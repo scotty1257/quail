@@ -79,6 +79,8 @@ export type EngineToMain =
   /** How the assistant stands, each time that changed. Nothing is told while it stays off. */
   | ({ type: 'assistant' } & AssistantSaid)
   | ({ type: 'notice' } & NoticeSaid)
+  /** A Stop from a notification didn't stop it: it had gone out, or couldn't be stopped. The owner is told so. */
+  | { type: 'stopFailed' }
   /** An attention frame from any conversation, with the folder it runs in (all a notification may name). */
   | { type: 'attention'; sessionId: string; cwd: string; controller: unknown }
   /**
@@ -238,6 +240,8 @@ export function asEngineToMain(data: unknown): EngineToMain | undefined {
       };
     case 'assistant':
       return { type: 'assistant', ...assistantSaidFrom(msg) };
+    case 'stopFailed':
+      return { type: 'stopFailed' };
     case 'notice': {
       const notice = noticeFrom(msg.notice);
       if (!notice) return undefined;

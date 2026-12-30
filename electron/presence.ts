@@ -1,10 +1,11 @@
 import { basename } from 'node:path';
 import type { MenuItemConstructorOptions } from 'electron';
 import type { ConversationLists, ListedConversation } from '../src/engine/hub';
+import { presenceStep } from '../src/initiative/moment';
 import { noticeText } from '../src/interaction/assistant';
 import { type AttentionCounts, notificationFor } from '../src/interaction/attention';
 import { clipToWords } from '../src/interaction/describe';
-import type { KeeperState } from '../src/keeper/types';
+import type { KeeperState, Presence } from '../src/keeper/types';
 import { nameInOneLine } from '../src/util/text';
 import type { DesktopCommand } from '../web/src/desktop';
 import { asLabel } from './contextmenu';
@@ -148,6 +149,57 @@ export function assistantNotification({ notice, details, quiet }: NoticeSaid): A
   return stop === undefined
     ? { title, body, silent: quiet, buttons: ['Open'] }
     : { title, body, silent: quiet, buttons: ['Stop', 'Open'], stop };
+}
+
+/**
+ * What says that a Stop didn't stop it: it had gone out already, or the engine couldn't be reached. It names nothing,
+ * since what it is about could show on a locked screen, and Open shows where to look.
+ */
+export const STOP_FAILED: Readonly<AssistantNotification> = {
+  title: "Quail couldn't stop it",
+  body: 'It may have gone out already. Look at it on the Assistant page.',
+  silent: false,
+  buttons: ['Open'],
+};
+
+/** What macOS says of the owner: powerMonitor.getSystemIdleState and getSystemIdleTime. */
+export interface IdleReading {
+  state: 'active' | 'idle' | 'locked' | 'unknown';
+  seconds: number;
+}
+
+/**
+ * Where the owner is, as the engine was told (01-core.md, 12.1): each change is told once, and nothing while the
+ * assistant is off. Whatever can't be told for sure is locked, since a hold runs out only while somebody could stop it:
+ * a state macOS can't say, an idle time that is no number, and the moment the screen locks or the Mac goes to sleep,
+ * which the next look would see only a second later or after the wake.
+ */
+export class OwnerWhereabouts {
+  private told?: Presence;
+
+  /** A reading of macOS's: what to tell the engine, or undefined when that is nothing new. */
+  look(on: boolean, { state, seconds }: IdleReading, now: number): Presence | undefined {
+    if (!on) return this.forget();
+    const locked = state === 'locked' || state === 'unknown' || !Number.isFinite(seconds);
+    return this.step(presenceStep(this.told, locked ? 0 : seconds * 1000, locked, now));
+  }
+
+  /** The screen locked, or the Mac goes to sleep. */
+  locked(on: boolean, now: number): Presence | undefined {
+    return on ? this.step(presenceStep(this.told, 0, true, now)) : undefined;
+  }
+
+  /** A new engine, or none: it knows nothing of what was told, so the next reading is told whole. */
+  forget(): undefined {
+    this.told = undefined;
+    return undefined;
+  }
+
+  private step(next: Presence): Presence | undefined {
+    if (next === this.told) return undefined;
+    this.told = next;
+    return next;
+  }
 }
 
 /**

@@ -188,11 +188,20 @@ export function startEngine(o: EngineOptions): Engine {
         return;
       }
       case 'assistant':
-        if (!stopping)
-          void assistant.act(msg).then((told) => told && toLog(`The menu bar or a notification: ${told.text}`));
+        void actFor(msg);
         return;
     }
   });
+
+  /**
+   * Does what the menu bar or a notification asked for. A Stop that didn't stop it is told at once, also one that came
+   * while the engine quits: the owner must never be left believing that it stopped.
+   */
+  const actFor = async (asked: AssistantAsked) => {
+    const told = stopping ? QUITTING : await assistant.act(asked);
+    if (told) toLog(`The menu bar or a notification: ${told.text}`);
+    if (asked.do === 'takeBack' && !told?.ok) o.parent.post({ type: 'stopFailed' });
+  };
 
   o.parent.post({
     type: 'ready',
@@ -253,10 +262,15 @@ function withoutDetails(n: AssistantNotice): AssistantNotice {
   return rest;
 }
 
+/** What a press that comes while the engine quits is told. */
+const QUITTING: Told = { ok: false, text: 'Nothing was done: Quail is quitting.' };
+
 /** How often the menu bar is told, at most. */
 const ASSISTANT_EVERY_MS = 500;
 /** How often it looks again while something records: a note that isn't renewed is void after 90 seconds. */
 const RECORDING_LOOK_MS = 30_000;
+/** How soon it looks again when the database couldn't be read: it is locked for a moment, as a rule. */
+const RETRY_MS = 1_000;
 
 /**
  * The assistant as the main process shows it: the menu bar's Pause or Resume, its glyph while something records, and
@@ -265,8 +279,13 @@ const RECORDING_LOOK_MS = 30_000;
  * request does, at the Mac.
  */
 class AssistantLine {
-  private timer?: NodeJS.Timeout;
+  /** The look a change asked for, within half a second. */
+  private soon?: NodeJS.Timeout;
+  /** The look that comes by itself: while something records, or after the database couldn't be read. */
+  private later?: NodeJS.Timeout;
   private isClosed = false;
+  /** What was told last, kept when the database can't be read. */
+  private last: AssistantSaid = NO_ASSISTANT;
   /** What the owner had it begin, which the engine waits for when it stops. */
   private readonly acts = new Set<Promise<unknown>>();
   private readonly tell: (said: AssistantSaid) => void;
@@ -279,34 +298,53 @@ class AssistantLine {
     this.tell = onlyChanges(post, NO_ASSISTANT);
   }
 
-  /** Something may have changed. It is told within half a second, once however often this was called. */
+  /**
+   * Something may have changed. It is told within half a second, once however often this was called, also while a
+   * look that comes by itself is still a while off: that one is for nothing then.
+   */
   changed(): void {
-    if (this.timer || this.isClosed) return;
-    this.timer = setTimeout(() => this.look(), ASSISTANT_EVERY_MS);
-    this.timer.unref();
+    if (this.soon || this.isClosed) return;
+    clearTimeout(this.later);
+    this.later = undefined;
+    this.soon = setTimeout(() => this.look(), ASSISTANT_EVERY_MS);
+    this.soon.unref();
   }
 
   private look(): void {
-    this.timer = undefined;
-    let said: AssistantSaid;
-    try {
-      said = this.saidNow();
-    } catch {
-      return; // A database that is locked for now. The next change tells them.
+    this.soon = undefined;
+    clearTimeout(this.later);
+    this.later = undefined;
+    const said = this.saidNow();
+    if (said === undefined) {
+      this.lookLater(RETRY_MS);
+      return;
     }
     this.tell(said);
-    if (said.recording.length) {
-      this.timer = setTimeout(() => this.look(), RECORDING_LOOK_MS);
-      this.timer.unref();
-    }
+    if (said.recording.length) this.lookLater(RECORDING_LOOK_MS);
   }
 
-  private saidNow(): AssistantSaid {
+  private lookLater(ms: number): void {
+    if (this.isClosed) return;
+    this.later = setTimeout(() => this.look(), ms);
+    this.later.unref();
+  }
+
+  /**
+   * How it stands, or undefined when the database couldn't be read. Whether the app opens at login is in the settings
+   * alone, so it is told all the same: turning that off always takes the app out of the login items.
+   */
+  private saidNow(): AssistantSaid | undefined {
     const config = this.settings();
-    if (!config.assistant.on) return NO_ASSISTANT;
-    const { state, waiting, questions, held, recording } = this.desk.view();
-    const counts = { waiting: waiting.length + questions.length, held: held.length };
-    return { state, ...counts, recording, openAtLogin: opensAtLogin(config) };
+    if (!config.assistant.on) return (this.last = NO_ASSISTANT);
+    const openAtLogin = opensAtLogin(config);
+    try {
+      const { state, waiting, questions, held, recording } = this.desk.view();
+      const counts = { waiting: waiting.length + questions.length, held: held.length };
+      return (this.last = { state, ...counts, recording, openAtLogin });
+    } catch {
+      this.tell({ ...this.last, openAtLogin });
+      return undefined;
+    }
   }
 
   /**
@@ -348,7 +386,8 @@ class AssistantLine {
   /** Tells nothing any more. */
   close(): void {
     this.isClosed = true;
-    clearTimeout(this.timer);
+    clearTimeout(this.soon);
+    clearTimeout(this.later);
   }
 
   /** What the owner had it begin, ended or not. */

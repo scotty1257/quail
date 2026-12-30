@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Engine, NoticeGate, startEngine, WAITING_AGAIN_MS } from '../electron/engine-core';
+import { type EngineChild, EngineSupervisor } from '../electron/engineproc';
 import { GLYPH_POINTS, glyphPixels } from '../electron/glyphs';
 import {
   asEngineToMain,
@@ -16,6 +17,8 @@ import {
   assistantItem,
   assistantNotification,
   noticePressed,
+  OwnerWhereabouts,
+  STOP_FAILED,
   type TrayCommand,
   trayMenu,
   trayState,
@@ -166,6 +169,85 @@ describe('a press on a notification', () => {
     expect(noticePressed(held, 2)).toBeUndefined();
     expect(noticePressed(waiting, 1)).toBeUndefined();
     expect(noticePressed({ ...held, stop: undefined }, 0)).toBeUndefined();
+  });
+});
+
+describe('a Stop that could not stop it', () => {
+  it('is said in a notification of its own that names nothing and only opens Quail', () => {
+    expect(STOP_FAILED).toEqual({
+      title: "Quail couldn't stop it",
+      body: 'It may have gone out already. Look at it on the Assistant page.',
+      silent: false,
+      buttons: ['Open'],
+    });
+    expect(noticePressed(STOP_FAILED, 0)).toBe('open');
+    expect(asEngineToMain({ type: 'stopFailed', effect: 4 })).toEqual({ type: 'stopFailed' });
+  });
+
+  it('is known in the main process when no engine was there to hear it', () => {
+    const said: unknown[] = [];
+    let hear: (data: unknown) => void = () => {};
+    const child: EngineChild<never> = {
+      postMessage: (msg) => void said.push(msg),
+      onMessage: (fn) => (hear = fn),
+      onExit: () => {},
+      onStderr: () => {},
+      kill: () => {},
+    };
+    const supervisor = new EngineSupervisor<never>({ fork: () => child });
+    const stop = { type: 'assistant', do: 'takeBack', id: 4 } as const;
+    expect(supervisor.tell(stop)).toBe(false);
+    supervisor.start();
+    expect(supervisor.tell(stop)).toBe(false);
+    hear({ type: 'ready', version: '1', notify: { on: true, afterSeconds: 20 } });
+    expect(supervisor.tell(stop)).toBe(true);
+    expect(said).toEqual([stop]);
+  });
+});
+
+describe('where the owner is, as the main process tells the engine', () => {
+  const active = (seconds = 0) => ({ state: 'active', seconds }) as const;
+
+  it('is told when it changed, and not at all while the assistant is off', () => {
+    const where = new OwnerWhereabouts();
+    expect(where.look(false, active(), 1)).toBeUndefined();
+    expect(where.look(true, active(), 1)).toEqual({ state: 'typing', since: 1 });
+    expect(where.look(true, active(2), 3)).toBeUndefined();
+    expect(where.look(true, active(20), 4)).toEqual({ state: 'pause', since: 4 });
+  });
+
+  it('is locked when macOS can say neither, or says what is no number', () => {
+    for (const reading of [
+      { state: 'unknown', seconds: 0 },
+      { state: 'locked', seconds: 0 },
+      { state: 'active', seconds: Number.NaN },
+    ] as const)
+      expect(new OwnerWhereabouts().look(true, reading, 1)?.state, JSON.stringify(reading)).toBe('locked');
+  });
+
+  it('is locked at once when the screen locks or the Mac goes to sleep, before the next look', () => {
+    const where = new OwnerWhereabouts();
+    where.look(true, active(), 1);
+    expect(where.locked(true, 2)).toEqual({ state: 'locked', since: 2 });
+    expect(where.locked(true, 3)).toBeUndefined();
+    // Back at the Mac: they came back, so a hold that ran out meanwhile starts again.
+    expect(where.look(true, active(), 4)).toEqual({ state: 'typing', since: 4, back: 4 });
+    expect(new OwnerWhereabouts().locked(false, 5)).toBeUndefined();
+  });
+
+  it('tells a new engine a fresh reading, never what an earlier one was told', () => {
+    const where = new OwnerWhereabouts();
+    where.look(true, active(), 1);
+    where.forget();
+    // The same reading is told again, to the engine that knows nothing yet.
+    expect(where.look(true, active(), 2)).toEqual({ state: 'typing', since: 2 });
+  });
+
+  it('forgets what it told while the assistant is off, so a reading after it is told whole', () => {
+    const where = new OwnerWhereabouts();
+    where.look(true, active(), 1);
+    where.look(false, active(), 2);
+    expect(where.look(true, active(), 3)).toEqual({ state: 'typing', since: 3 });
   });
 });
 
@@ -364,8 +446,14 @@ describe('the engine of the app', () => {
     engine = undefined;
   });
 
-  /** A desk that notes what it is asked, and shows `view`. */
-  function fakeDesk(view: Partial<AssistantView> = {}) {
+  /** What a fake desk does wrong: its view throws this many times, its takeBack says no or throws. */
+  interface Faults {
+    viewThrows?: number;
+    takeBack?: Told | 'throws';
+  }
+
+  /** A desk that notes what it is asked, and shows `view`, which a test may change. */
+  function fakeDesk(view: Partial<AssistantView>, faults: Faults) {
     const asked: unknown[][] = [];
     const told = (text: string): Told => ({ ok: true, text });
     /** Notes what it was asked, and gives `answer`. */
@@ -376,21 +464,31 @@ describe('the engine of the app', () => {
         return answer;
       };
     const desk = {
-      view: () => noting({ state: 'working', waiting: [], questions: [], held: [], recording: [], ...view })('view'),
+      view: () => {
+        if (faults.viewThrows) {
+          faults.viewThrows--;
+          throw new Error('database is locked');
+        }
+        return noting({ state: 'working', waiting: [], questions: [], held: [], recording: [], ...view })('view');
+      },
       pause: (o: unknown) => noting(told('Paused.'))('pause', o),
       resume: (on: unknown) => noting(told('Quail goes on.'))('resume', on),
-      takeBack: async (id: unknown, on: unknown) => noting(told('Stopped.'))('takeBack', id, on),
+      takeBack: async (id: unknown, on: unknown) => {
+        if (faults.takeBack === 'throws') throw new Error('the database is closed');
+        return noting(faults.takeBack ?? told('Stopped.'))('takeBack', id, on);
+      },
     } as unknown as Desk;
     return { desk, asked };
   }
 
-  function start(o: { config?: Config; view?: Partial<AssistantView> } = {}) {
+  function start(o: { config?: Config; view?: Partial<AssistantView>; faults?: Faults } = {}) {
     vi.useRealTimers();
     const posted: EngineToMain[] = [];
     let handler: (msg: MainToEngine) => void = () => {};
     const pokes: string[] = [];
     const given: { parts?: KeeperParts } = {};
-    const { desk, asked } = fakeDesk(o.view);
+    const view = o.view ?? {};
+    const { desk, asked } = fakeDesk(view, o.faults ?? {});
     const config = o.config ?? settings();
     engine = startEngine({
       config,
@@ -416,7 +514,7 @@ describe('the engine of the app', () => {
       const read = asMainToEngine(structuredClone(msg));
       if (read) handler(read);
     };
-    return { posted, send, asked, pokes, parts: () => given.parts as KeeperParts };
+    return { posted, send, asked, pokes, view, parts: () => given.parts as KeeperParts };
   }
 
   const waitFor = async <T>(pick: () => T | undefined, what: string): Promise<T> => {
@@ -492,6 +590,69 @@ describe('the engine of the app', () => {
     });
     await new Promise((r) => setTimeout(r, 600));
     expect(posted.filter((m) => m.type === 'assistant')).toHaveLength(1);
+  });
+
+  const assistantSaid = (posted: EngineToMain[]) => posted.filter((m) => m.type === 'assistant');
+  const recordingScreen = () => ({ recording: ['screen' as const] });
+
+  it('tells a change within half a second while something records, not at the next look for the recording', async () => {
+    const { posted, parts, view } = start({ view: recordingScreen() });
+    parts().changed();
+    await waitFor(() => assistantSaid(posted)[0], 'the first');
+    Object.assign(view, { state: 'paused', recording: [] });
+    const changed = Date.now();
+    parts().changed();
+    const second = await waitFor(() => assistantSaid(posted)[1], 'the change');
+    expect(Date.now() - changed).toBeLessThan(1_500);
+    expect(second).toMatchObject({ state: 'paused', recording: [] });
+  });
+
+  it('looks again soon when the database could not be read, and says whether to open at login all the same', async () => {
+    const { posted, parts } = start({ config: settings({ openAtLogin: true }), faults: { viewThrows: 1 } });
+    parts().changed();
+    // The page can't be drawn, but that the app opens at login is known without it.
+    const first = await waitFor(() => assistantSaid(posted)[0], 'what is known');
+    expect(first).toMatchObject({ openAtLogin: true });
+    const second = await waitFor(() => assistantSaid(posted)[1], 'a look that worked');
+    expect(second).toMatchObject({ state: 'working', openAtLogin: true });
+  });
+
+  it('takes the app out of the login items when that is turned off, with a database that never answers', async () => {
+    const config = settings({ openAtLogin: true });
+    const { posted, parts } = start({ config, faults: { viewThrows: Number.POSITIVE_INFINITY } });
+    parts().changed();
+    await waitFor(() => assistantSaid(posted)[0], 'on');
+    config.assistant.openAtLogin = false;
+    parts().changed();
+    expect(await waitFor(() => assistantSaid(posted)[1], 'off')).toMatchObject({ openAtLogin: false });
+  });
+
+  it.each<[string, Faults['takeBack']]>([
+    ['it had already gone out', { ok: false, text: 'It had already gone out.' }],
+    ['the desk failed', 'throws'],
+  ])('says so when a Stop could not stop it: %s', async (_, takeBack) => {
+    const { posted, send } = start({ faults: { takeBack } });
+    send({ type: 'assistant', do: 'takeBack', id: 4 });
+    expect(await waitFor(() => posted.find((m) => m.type === 'stopFailed'), 'the follow-up')).toEqual({
+      type: 'stopFailed',
+    });
+  });
+
+  it('says nothing more when the Stop stopped it', async () => {
+    const { posted, send, asked } = start();
+    send({ type: 'assistant', do: 'takeBack', id: 4 });
+    await waitFor(() => asked.find(([what]) => what === 'takeBack'), 'takeBack');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(posted.map((m) => m.type)).not.toContain('stopFailed');
+  });
+
+  it('says a Stop could not stop it while the engine quits', async () => {
+    const { posted, send, asked } = start();
+    const quitting = engine?.shutdown();
+    send({ type: 'assistant', do: 'takeBack', id: 4 });
+    await quitting;
+    expect(asked.filter(([what]) => what === 'takeBack')).toEqual([]);
+    expect(posted.map((m) => m.type)).toContain('stopFailed');
   });
 
   it('reads nothing of the assistant and tells nothing while it is off', async () => {

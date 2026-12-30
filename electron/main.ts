@@ -48,9 +48,7 @@ import {
   type WebContents,
 } from 'electron';
 import { asEggLook } from '../src/art/egglook';
-import { presenceStep } from '../src/initiative/moment';
 import { Attention } from '../src/interaction/attention';
-import type { Presence } from '../src/keeper/types';
 import { configPath } from '../src/paths';
 import { appBundleOf, setOpenAtLogin } from '../src/util/openatlogin';
 import { nameInOneLine } from '../src/util/text';
@@ -101,6 +99,8 @@ import {
   doneStep,
   menuStatus,
   noticePressed,
+  OwnerWhereabouts,
+  STOP_FAILED,
   suspendNote,
   type TrayCommand,
   type TrayMenuState,
@@ -238,8 +238,8 @@ let conversations: TrayMenuState['conversations'] = NO_CONVERSATIONS;
 /** How the assistant stands, as the engine last said: Pause or Resume in the menu, and the glyph while it records. */
 let assistantSaid: Readonly<AssistantSaid> = NO_ASSISTANT;
 
-/** Where the owner is, as the engine was last told; undefined while the assistant is off, which needs none. */
-let ownerPresence: Presence | undefined;
+/** Where the owner is, as the engine was last told: nothing while the assistant is off, which needs none. */
+const whereabouts = new OwnerWhereabouts();
 
 /** Gives the menu-bar icon its menu when what it says changed: an open menu closes when another takes its place. */
 const showTrayMenu = onlyChanges((state: TrayMenuState) =>
@@ -1070,19 +1070,22 @@ function engineSaid(msg: EngineToMain): void {
   if (msg.type === 'conversations') listConversations(msg);
   if (msg.type === 'assistant') assistantChanged(msg);
   if (msg.type === 'notice') presentNotice(msg);
+  if (msg.type === 'stopFailed') presentNotice(STOP_FAILED);
 }
 
-/** A new engine takes the owner for away until it is told where they are, so it is told at once. */
+/**
+ * A new engine takes the owner for locked until it is told where they are. What an earlier engine was told may be old
+ * by now, so this one gets a fresh reading, at the next look.
+ */
 function engineReady(msg: Extract<EngineToMain, { type: 'ready' }>): void {
   notifySettings = msg.notify;
   openAtLogin(msg.openAtLogin === true);
-  if (ownerPresence) engine.tell({ type: 'presence', ...ownerPresence });
+  whereabouts.forget();
 }
 
 /** The menu bar shows how the assistant stands; where the owner is matters to it only while it is on. */
 function assistantChanged({ type: _, ...said }: Extract<EngineToMain, { type: 'assistant' }>): void {
   assistantSaid = said;
-  if (said.state === 'off') ownerPresence = undefined;
   openAtLogin(said.openAtLogin);
   updateTray();
 }
@@ -1107,9 +1110,9 @@ const openAtLogin = onlyChanges((on: boolean) => {
  * and a click bring Quail forward: none of them allows anything. macOS shows the buttons because Info.plist asks for
  * alerts (scripts/desktop-package.mjs).
  */
-function presentNotice(said: NoticeSaid): void {
+function presentNotice(said: NoticeSaid | AssistantNotification): void {
   if (!Notification.isSupported()) return;
-  const shown = assistantNotification(said);
+  const shown = 'notice' in said ? assistantNotification(said) : said;
   const notification = new Notification({
     title: shown.title,
     body: shown.body,
@@ -1127,11 +1130,14 @@ function presentNotice(said: NoticeSaid): void {
   notification.show();
 }
 
-/** Carries out a press on an assistant notification (noticePressed). */
+/**
+ * Carries out a press on an assistant notification (noticePressed). A Stop no engine was there to hear stopped
+ * nothing, and the owner is told so.
+ */
 function answerNotice(shown: AssistantNotification, button: number | 'click'): void {
   const answer = noticePressed(shown, button);
   if (answer === 'open') runTrayCommand('show');
-  else if (answer) engine.tell(answer.tell);
+  else if (answer && !engine.tell(answer.tell)) presentNotice(STOP_FAILED);
 }
 
 /** Lists the conversations in the menu-bar icon's menu. */
@@ -1148,6 +1154,7 @@ function listConversations({ waiting, running, unseen }: TrayMenuState['conversa
 function engineStopped(stopped: EngineStopped): void {
   attention.reset();
   assistantSaid = NO_ASSISTANT;
+  whereabouts.forget();
   listConversations(NO_CONVERSATIONS);
   tellWindowsPortsClosed();
   engineNotice?.close();
@@ -1333,27 +1340,43 @@ function watchPower(): void {
     app.quit();
   });
   powerMonitor.on('suspend', () => {
+    tellPresence(whereabouts.locked(isAssistantOn(), Date.now()));
     const note = suspendNote(attention.counts().running, new Date());
     if (note) appendEngineLog(note);
   });
-  powerMonitor.on('resume', () => engine.tell({ type: 'resumed' }));
+  // Where the owner is first: the keeper looks at once when it hears that the Mac woke.
+  powerMonitor.on('resume', () => {
+    lookWhereOwnerIs();
+    engine.tell({ type: 'resumed' });
+  });
 }
 
 /**
  * Tells the engine where the owner is, each time that changed, by how long no key or mouse was used and whether the
  * screen is locked: a hold of the assistant's runs out only while they could stop it. Looked at every second while the
- * assistant is on, and not at all while it is off. A state macOS can't tell is taken for locked.
+ * assistant is on, and not at all while it is off. The screen locking is told at once, not at the next look.
  */
 function watchPresence(): void {
-  setInterval(() => {
-    if (assistantSaid.state === 'off') return;
-    const idle = powerMonitor.getSystemIdleState(1);
-    const locked = idle === 'locked' || idle === 'unknown';
-    const next = presenceStep(ownerPresence, powerMonitor.getSystemIdleTime() * 1000, locked, Date.now());
-    if (next === ownerPresence) return;
-    ownerPresence = next;
-    engine.tell({ type: 'presence', ...next });
-  }, LOOK_MS);
+  setInterval(lookWhereOwnerIs, LOOK_MS);
+  powerMonitor.on('lock-screen', () => tellPresence(whereabouts.locked(isAssistantOn(), Date.now())));
+  powerMonitor.on('unlock-screen', lookWhereOwnerIs);
+}
+
+const isAssistantOn = (): boolean => assistantSaid.state !== 'off';
+
+/** Reads where the owner is, and tells it when that changed. While the assistant is off macOS isn't asked. */
+function lookWhereOwnerIs(): void {
+  if (!isAssistantOn()) {
+    whereabouts.forget();
+    return;
+  }
+  const reading = { state: powerMonitor.getSystemIdleState(1), seconds: powerMonitor.getSystemIdleTime() };
+  tellPresence(whereabouts.look(true, reading, Date.now()));
+}
+
+/** Tells a ready engine where the owner is. One that isn't ready keeps them locked, and hears a fresh reading. */
+function tellPresence(presence: ReturnType<OwnerWhereabouts['look']>): void {
+  if (presence && !engine.tell({ type: 'presence', ...presence })) whereabouts.forget();
 }
 
 /** Brings forward a window showing the conversation (the focused one first), or opens one on it. */
