@@ -788,6 +788,22 @@ something was done, look there yourself and type `quail assistant settle 41 yes`
 first looks itself, some minutes after the longest it could take. While the assistant is off or paused, it does so only
 once you have opened the Quail app again.
 
+When quail asks in a chat before it adds an event, a reminder or a note for you, the card shows all of what it will do
+(the calendar, the time and how long, or the whole text) in place of the tool's arguments, and offers no "always". The
+row after it says what came of it, also when you open the conversation again: in Quail.app and quail web it has **Undo**,
+or **Stop** while it waits for its time, and in the terminal it ends in `undo: /assistant back 41`. A row that was put
+back says so and has no button.
+
+While the assistant is on, the Quail app tells you when something waits for you (`Quail is waiting for you`, at most once
+in ten minutes) and when it is about to do something that you allowed it to do by itself, with **Stop** and **Open**. A
+notification can stop something, never allow it, and if Stop comes too late it says so. In `assistant.quietHours`
+(`22:00-7:30`) only the second kind shows, without a sound. A notification names nothing unless you set
+`assistant.noticeDetails = true`. The menu-bar icon's menu has **Pause the Assistant** (and Resume), and the icon is a dot
+while something records. An act you allowed waits while your Mac is locked or asleep, and once you are back it waits a
+little longer so you can stop it. `assistant.openAtLogin = true` opens the app in the background when you log in, with
+`~/Library/LaunchAgents/fly.quail.open.plist`; setting it back to false removes that file. For Stop and Open on screen,
+set Quail to Alerts in System Settings, Notifications.
+
 ### Your mail account: `quail mail`
 
 ```sh
@@ -803,11 +819,18 @@ says where to make one. It signs in to read and to send, looks at the senders of
 server says who a mail is really from, and saves nothing unless both work. It marks, moves and sends nothing.
 
 With `sources.mail = true` and the assistant on, the Quail app or `quail keep` then follows your Inbox and what you send.
-It doesn't answer your mail or tell you about it yet. It begins with the last two weeks, at most 1,000 mails in each of
+It doesn't tell you about it yet. It begins with the last two weeks, at most 1,000 mails in each of
 the two, and then reads each mail as it comes. It marks, moves and deletes nothing at the server. The mails are kept in
 quail's database: their text goes after 30 days, and all of it when you type `quail mail remove` or set up another
 mailbox. When the server keeps refusing to let quail in, quail stops trying, so that your account isn't locked:
 `quail mail test` says what is wrong, and after `quail mail setup` it goes on.
+
+The assistant can answer a mail, send a new one or leave a draft, but nothing asks it to yet. Each mail is shown to you
+whole first (who gets it, the subject and all of its text), and nothing is sent before your yes. Who gets a reply comes
+from the mails in your Inbox, never from what the model wrote: a new mail goes to addresses, or to people you have
+written with by name, at most 10. quail looks in Sent before it sends, so a mail goes out once even when the connection
+breaks; if it can't look, it sends nothing. An account with no Sent folder keeps no copy, and then quail can't tell
+afterwards whether a mail went out. A draft that quail leaves can be taken back.
 
 The account goes to `[mail]` in config.toml, and the password to `~/.config/quail/mail-password`, which only you can
 read. quail signs in over an encrypted connection or not at all, except to a server on this Mac. The password is only for

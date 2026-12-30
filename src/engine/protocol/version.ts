@@ -2,7 +2,7 @@
  * The protocol version this build speaks. A hello with another major is refused, because the frame shapes differ
  * between majors; the minor only grows by adding optional fields.
  */
-export const PROTOCOL = { major: 1, minor: 34 } as const;
+export const PROTOCOL = { major: 1, minor: 35 } as const;
 
 /**
  * The largest frame, in UTF-8 bytes, newline excluded. Both ends refuse bigger lines (the app and the helper must
@@ -24,7 +24,7 @@ export const REPLY_OVERHEAD_BYTES = 1024;
  * voice control when a ready frame leaves it out. `mockups` (1.9) is the Mockups pane's frames (mockups.changed and
  * the mockup.* methods), which only the hub serves. `assistant` (1.33) is the assistant that works by itself: its frame
  * and the assistant.* methods, which only the hub serves, on quail web too, where it says that it works on the Mac.
- * `pictures` (1.34) is pictures drawn on this Mac: their frame and the pictures.* methods. The hub offers it only to
+ * `pictures` (1.35) is pictures drawn on this Mac: their frame and the pictures.* methods. The hub offers it only to
  * the desktop app's own windows, where pictures are drawn. The stdio helper offers none of these six.
  */
 export const CAPABILITIES = [
@@ -53,10 +53,10 @@ export const HELPER_CAPABILITIES = CAPABILITIES.filter((c) => !HUB_ONLY.includes
  * came late: a Stop that arrives after its turn stops the next one, a delete made again deletes a conversation that
  * was continued on another device meanwhile, an undo made again takes back the change before, and a scheduled question
  * added or run again (1.30) asks everything twice. So does what the owner says to the assistant (1.33): a yes made
- * again reads "already answered", as if something else had answered it. And a picture asked for again (1.34) takes the
- * Mac another minute, or six. The hub remembers its reply to each, so a
- * client whose connection dropped before that reply asks for it (request.outcome) and never has to guess whether to ask
- * again. Shared by the hub and the browser client.
+ * again reads "already answered", as if something else had answered it, and a Go on made again (1.34) counts the
+ * owner's take-backs from then on. And a picture asked for again (1.35) takes the Mac another minute, or six. The hub
+ * remembers its reply to each, so a client whose connection dropped before that reply asks for it (request.outcome) and
+ * never has to guess whether to ask again. Shared by the hub and the browser client.
  */
 export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'turn.submit',
@@ -78,6 +78,7 @@ export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'assistant.wrong',
   'assistant.allow',
   'assistant.renew',
+  'assistant.goOn',
   'assistant.setUp',
   'assistant.mailSetup',
   'assistant.phone',
@@ -113,7 +114,7 @@ export const VOICE_LIMITS = {
 export const SCHEDULE_LIMITS = { whenChars: 100, questionChars: 4000 } as const;
 
 /**
- * What a client may send to have a picture drawn (1.34), shared by the engine's schemas and the page, which makes the
+ * What a client may send to have a picture drawn (1.35), shared by the engine's schemas and the page, which makes the
  * picture to edit small enough: its base64 fits one frame beside the longest words, six bytes for each character. The
  * engine cuts longer words, which a tool or the terminal may have drawn from, in what it lists.
  */

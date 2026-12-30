@@ -6,6 +6,7 @@ import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLinks } from '../src/links';
+import { readEffect } from '../src/store/assistant';
 import { compactSummary, ThoughtLine, ToolLine } from '../src/ui/components';
 import { compactTurns } from '../src/ui/items';
 import { theme } from '../src/ui/theme';
@@ -268,8 +269,9 @@ describe('the row of a call that did something in the owner’s name', () => {
   afterEach(assistantGone);
 
   const added = { name: 'reminders', label: 'add Milk', risk: 'write', ms: 900 };
-  const row = (effect: number | undefined, over: object = {}) =>
-    render({ ...added, result: { output: 'Added.', summary: 'added to Quail', effect }, ...over }, 100);
+  /** The row of a call that names the row `effect`, by its key as the tool runner kept it unless `effectKey` says. */
+  const row = (effect: number | undefined, over: object = {}, effectKey = effect && readEffect(effect)?.key) =>
+    render({ ...added, result: { output: 'Added.', summary: 'added to Quail', effect, effectKey }, ...over }, 100);
 
   it('ends with what to type to take it back, in one row as in full', () => {
     const id = became(propose(reminder()), 'done');
@@ -285,5 +287,11 @@ describe('the row of a call that did something in the owner’s name', () => {
   it('says nothing of what can’t be taken back, was taken back, or wrote no row', () => {
     const [sent, undone] = [became(propose(mail()), 'done'), became(propose(reminder()), 'undone')];
     for (const effect of [sent, undone, 999, undefined]) expect(row(effect)).not.toContain('/assistant');
+  });
+
+  it('says nothing for a row that has the id since, as after a database was put back from an older copy', () => {
+    const id = became(propose(reminder()), 'done');
+    expect(row(id, {}, 'the key of an act in the copy that was replaced')).not.toContain('/assistant');
+    expect(row(id, {}, '')).not.toContain('/assistant');
   });
 });

@@ -282,6 +282,11 @@ export interface ToolResult {
    * runner sets it, and the model never sees it.
    */
   effect?: number;
+  /**
+   * The key of that row, kept beside the stored result. `effect` is shown only while the row with that id has this key:
+   * a database put back from an older copy gives the id to another row. Neither a model nor a client ever gets it.
+   */
+  effectKey?: string;
   /** The file that the picture in `images` shows, as it was opened. It stays with the rule for hosted models (isShareable). */
   pictureOf?: FilePlace;
   /** What the owner is told about the call, beside its row: quail didn't do what they allowed. The model never sees it. */

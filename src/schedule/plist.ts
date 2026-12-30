@@ -16,7 +16,10 @@ export interface AgentFile {
   folder: string;
   /** Where what it prints goes. */
   log: string;
+  /** When launchd starts it. None: only at login, which `atLogin` asks for. */
   intervals: CalendarInterval[];
+  /** It is started when the owner logs in (RunAtLoad). */
+  atLogin?: true;
 }
 
 /** XML 1.0 has no way to write these, and none belongs in a path. */
@@ -39,6 +42,14 @@ const dict = (entries: [string, string][]) =>
 const intervalDict = (interval: CalendarInterval) =>
   dict(Object.entries(interval).map(([key, value]) => [key, integer(value)]));
 
+/** StartCalendarInterval, which a file with no time of its own leaves out. */
+function calendarEntry(intervals: CalendarInterval[]): [string, string][] {
+  if (intervals.length === 0) return [];
+  return [
+    ['StartCalendarInterval', intervals.length === 1 ? intervalDict(intervals[0]) : array(intervals.map(intervalDict))],
+  ];
+}
+
 /**
  * The plist's text. ProcessType is Interactive, which means no limits: a run may start llama-server, which goes on
  * after it and serves the owner's next conversation. Started by a Background or a Standard job, the server would be
@@ -50,10 +61,8 @@ export function agentPlist(a: AgentFile): string {
     ['ProgramArguments', array(a.program.map(string))],
     ['EnvironmentVariables', dict(Object.entries(a.env).map(([name, value]) => [name, string(value)]))],
     ['WorkingDirectory', string(a.folder)],
-    [
-      'StartCalendarInterval',
-      a.intervals.length === 1 ? intervalDict(a.intervals[0]) : array(a.intervals.map(intervalDict)),
-    ],
+    ...calendarEntry(a.intervals),
+    ...(a.atLogin ? [['RunAtLoad', '<true/>'] as [string, string]] : []),
     ['StandardOutPath', string(a.log)],
     ['StandardErrorPath', string(a.log)],
     ['ProcessType', string('Interactive')],

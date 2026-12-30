@@ -28,8 +28,15 @@ function callSaid({ tool, args, shown }: Pick<Proposed, 'tool' | 'args' | 'shown
   return `${tool} ${label || shown.title}`;
 }
 
-/** What an answer about a row has beside its words. It names what the row holds, so the session has read that. */
-const about = ({ id, control, content }: EffectRow) => ({ effect: id, brings: join(control, content) });
+/**
+ * What an answer about a row has beside its words. It names what the row holds, so the session has read that, and the
+ * row by its id and its key: an id alone names another row once a database was put back from an older copy.
+ */
+const about = ({ id, key, control, content }: EffectRow) => ({
+  effect: id,
+  effectKey: key,
+  brings: join(control, content),
+});
 
 /** An error's sentence in the middle of one of quail's. */
 const inside = (why: string | null): string => (why ?? 'quail did not note why').replace(/\.$/, '');

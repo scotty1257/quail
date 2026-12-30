@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { beingDone, glancing, shownWith, takeBackHint } from '../src/autonomy/glance';
+import type { AgentEvent } from '../src/agent/events';
+import { beingDone, glancing, isKeptRow, shownWith, takeBackHint } from '../src/autonomy/glance';
 import { lastMonth } from '../src/autonomy/lastmonth';
+import { projectEvent } from '../src/engine/host';
 import * as store from '../src/store/assistant';
 import { getDb } from '../src/store/db';
 import {
@@ -83,23 +85,69 @@ describe('what the status line knows of the assistant', () => {
 });
 
 describe('the end of a tool’s row', () => {
+  /** The key a transcript keeps beside the id. */
+  const keyOf = (id: number) => store.readEffect(id)?.key;
+  const hint = (id: number) => takeBackHint(id, keyOf(id));
+
   it('names how to take back what was done, and what is still to go out', () => {
     const done = became(propose(reminder()), 'done');
-    expect(takeBackHint(done)).toBe(`undo: /assistant back ${done}`);
+    expect(hint(done)).toBe(`undo: /assistant back ${done}`);
     const held = goingOut(mail(), mayDo()).id;
-    expect(takeBackHint(held)).toBe(`stop: /assistant back ${held}`);
+    expect(hint(held)).toBe(`stop: /assistant back ${held}`);
   });
 
   it('names nothing for what can’t be taken back, or isn’t there', () => {
-    expect(takeBackHint(became(propose(mail()), 'done'))).toBeUndefined();
-    expect(takeBackHint(became(propose(reminder()), 'undone'))).toBeUndefined();
-    expect(takeBackHint(propose(reminder('Eggs')).id)).toBeUndefined();
-    expect(takeBackHint(999)).toBeUndefined();
-    expect(takeBackHint(undefined)).toBeUndefined();
+    expect(hint(became(propose(mail()), 'done'))).toBeUndefined();
+    expect(hint(became(propose(reminder()), 'undone'))).toBeUndefined();
+    expect(hint(propose(reminder('Eggs')).id)).toBeUndefined();
+    expect(takeBackHint(999, 'k')).toBeUndefined();
+    expect(takeBackHint(undefined, 'k')).toBeUndefined();
     vi.spyOn(getDb(), 'prepare').mockImplementation(() => {
       throw new Error('disk I/O error');
     });
-    expect(takeBackHint(1)).toBeUndefined();
+    expect(takeBackHint(1, 'k')).toBeUndefined();
+  });
+
+  it('names nothing for another row that has the id since, or without a key', () => {
+    const done = became(propose(reminder()), 'done');
+    // After a database was put back from an older copy, the id is another act's.
+    expect(takeBackHint(done, 'the key of an act in the copy that was replaced')).toBeUndefined();
+    expect(takeBackHint(done, undefined)).toBeUndefined();
+    expect(takeBackHint(done, '')).toBeUndefined();
+  });
+});
+
+describe('the row of an act, as a client gets it', () => {
+  const ended = (effect: number, effectKey?: string): AgentEvent => ({
+    type: 'tool_end',
+    id: 'c1',
+    name: 'reminders',
+    label: 'add_event Dentist',
+    ms: 5,
+    result: { output: 'Added.', summary: 'added', effect, ...(effectKey === undefined ? {} : { effectKey }) },
+  });
+  const sent = (e: AgentEvent) => (e.type === 'tool_end' ? e.result : undefined);
+
+  it('goes along while the row with that id is the one it was, and its key never does', () => {
+    const done = became(propose(reminder()), 'done');
+    const key = store.readEffect(done)?.key;
+    expect(isKeptRow(done, key)).toBe(true);
+    expect(sent(projectEvent(ended(done, key)))).toEqual({ output: 'Added.', summary: 'added', effect: done });
+  });
+
+  it('is left out for another row that has the id since, without a key, or for no row', () => {
+    const done = became(propose(reminder()), 'done');
+    // A database put back from an older copy: the id is another act's, whose Undo the page would offer.
+    expect(sent(projectEvent(ended(done, 'the key of an act in the copy that was replaced')))).toEqual({
+      output: 'Added.',
+      summary: 'added',
+    });
+    expect(sent(projectEvent(ended(done)))).toEqual({ output: 'Added.', summary: 'added' });
+    expect(sent(projectEvent(ended(999, 'k')))).toEqual({ output: 'Added.', summary: 'added' });
+    vi.spyOn(getDb(), 'prepare').mockImplementation(() => {
+      throw new Error('disk I/O error');
+    });
+    expect(isKeptRow(done, 'k')).toBe(false);
   });
 });
 

@@ -28,6 +28,7 @@ import {
   type RunStep,
   type ShownImage,
   type Step,
+  type TurnEffect,
   type TurnFinance,
   type TurnImage,
   type TurnMap,
@@ -35,6 +36,7 @@ import {
   thoughtWords,
   toolRowVerb,
   turnCards,
+  turnEffects,
   turnFinances,
   turnImages,
   turnMap,
@@ -213,6 +215,7 @@ export type ToolPiece =
       finances: TurnFinance[];
       cards: MergedCard[];
       images: TurnImage[];
+      effects: TurnEffect[];
     }
   | {
       kind: 'run';
@@ -226,6 +229,7 @@ export type ToolPiece =
       finances: TurnFinance[];
       cards: MergedCard[];
       images: TurnImage[];
+      effects: TurnEffect[];
     };
 
 /**
@@ -321,6 +325,18 @@ export interface ImagesRow {
   images: ShownImage[];
 }
 
+/**
+ * What a folded turn's call did for the owner, on a row of its own after its pictures and so above the answer: what came
+ * of it, and its Undo. `toolId` is the call's block.
+ */
+export interface EffectRow {
+  kind: 'effect';
+  id: string;
+  turnId: string;
+  toolId: string;
+  effect: number;
+}
+
 /** The stats of a finished turn with no answer row to carry them, on a line of their own after the turn. */
 export interface TurnStatsRow {
   kind: 'turn-stats';
@@ -345,6 +361,7 @@ export type TranscriptRow =
   | FinanceRow
   | CardRow
   | ImagesRow
+  | EffectRow
   | TurnStatsRow;
 
 /**
@@ -731,6 +748,7 @@ function groupRowsFor(g: Group, ctx: Context, top: boolean, held: boolean): Tran
       ...financeRows(g),
       ...cardRows(g, ctx),
       ...imageRows(g),
+      ...effectRows(g),
     ];
   // groupBlocks gathers every tool call into a group; a lone one here would be a group of one.
   if (g.kind === 'tool') return runRows([g], ctx, top, false);
@@ -755,6 +773,8 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
   const cardsOf = (of: readonly RunStep[]) => (top ? cardsFrom(of, turnOf(run), ctx) : []);
   const pictures = new Map(top ? turnImages(calls).map((m) => [m.id, m]) : []);
   const imagesOf = (of: readonly RunStep[]) => of.flatMap((b) => pictures.get(b.id) ?? []);
+  const acts = new Map(top ? turnEffects(calls).map((e) => [e.id, e]) : []);
+  const effectsOf = (of: readonly RunStep[]) => of.flatMap((b) => acts.get(b.id) ?? []);
   const out: TranscriptRow[] = [];
   let pieces: ToolPiece[] = [];
   const flush = () => {
@@ -770,6 +790,7 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
     finances: financesOf([call]),
     cards: cardsOf([call]),
     images: imagesOf([call]),
+    effects: effectsOf([call]),
   });
   for (const p of all) {
     if (p.kind === 'fold')
@@ -780,6 +801,7 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
           finances: financesOf(p.steps),
           cards: cardsOf(p.steps),
           images: imagesOf(p.steps),
+          effects: effectsOf(p.steps),
         }),
       );
     else if (p.step.kind === 'tool') pieces.push(callPiece(p.step));
@@ -808,7 +830,7 @@ function toolsRow(pieces: ToolPiece[], turnId: string): ToolsRow {
 function foldPiece(
   steps: RunStep[],
   ctx: Context,
-  shown: Pick<ToolPiece, 'map' | 'weathers' | 'finances' | 'cards' | 'images'>,
+  shown: Pick<ToolPiece, 'map' | 'weathers' | 'finances' | 'cards' | 'images' | 'effects'>,
 ): ToolPiece {
   const calls = steps.filter((s) => s.kind === 'tool');
   return {
@@ -975,6 +997,17 @@ function imageRows(activity: Activity): ImagesRow[] {
     id: `images-${id}`,
     turnId: activity.turnId,
     images,
+  }));
+}
+
+/** What a folded turn's calls did for the owner, a line each, after its pictures and so above the answer. */
+function effectRows(activity: Activity): EffectRow[] {
+  return turnEffects(activity.steps).map(({ id, effect }) => ({
+    kind: 'effect',
+    id: `effect-${id}`,
+    turnId: activity.turnId,
+    toolId: id,
+    effect,
   }));
 }
 

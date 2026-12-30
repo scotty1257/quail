@@ -163,7 +163,7 @@ showDrawing?(jobId: string): void;   // a front end that draws the job itself, l
 
 **Files:** Create `src/engine/pictures.ts`, `test/engine-pictures.test.ts`. Modify `src/engine/protocol/{version,intents,results,frames}.ts`, `src/engine/hub.ts`, `src/engine/host.ts` (the stdio helper refuses them, as `assistant.*`), `docs/desktop/helper.md`, `macos/QuailProtocol/…`, fixtures under `test/fixtures/desktop/v1/frames/valid/`.
 
-**Interfaces — produces** (protocol 1.34, capability `pictures`, hub only, offered when `drawsHere`):
+**Interfaces — produces** (protocol 1.35, capability `pictures`, hub only, offered when `drawsHere`):
 
 ```ts
 'pictures.list'   {} → { pictures: Picture[]; jobs: JobView[]; missing: string[] }

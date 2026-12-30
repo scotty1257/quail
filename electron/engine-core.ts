@@ -1,21 +1,27 @@
-import type { Config } from '../src/config';
+import { createDesk, type Desk, type Told } from '../src/autonomy/desk';
+import { type Config, quietAt, readConfig } from '../src/config';
 import { settleOnceStarted } from '../src/engine/assistant';
 import { type FramePort, serveChannel } from '../src/engine/channel';
 import { type ConversationLists, SessionHub } from '../src/engine/hub';
 import { createKeeper, macParts, withFeatures } from '../src/keeper/keeper';
-import type { Keeper } from '../src/keeper/types';
+import type { AssistantNotice, Keeper, Presence } from '../src/keeper/types';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
+import { configPath } from '../src/paths';
 import { closeDb as closeStore } from '../src/store/db';
 import { displayAlone } from '../src/util/text';
 import { within } from '../src/util/within';
 import { QUAIL_VERSION } from '../src/version';
 import { oncePerTurn, onlyChanges } from './changes';
 import {
+  type AssistantAsked,
+  type AssistantSaid,
   ENGINE_SHUTDOWN_GUARD_MS,
   type EngineToMain,
   isAttentionKind,
   type MainToEngine,
+  NO_ASSISTANT,
   NO_CONVERSATIONS,
+  type NoticeSaid,
 } from './messages';
 
 /**
@@ -46,6 +52,10 @@ export interface EngineOptions {
   startKeeper?: typeof createKeeper;
   /** The environment an `env` message changes. Default process.env, where quail reads its keys; the tests pass one. */
   env?: Record<string, string | undefined>;
+  /** Makes the desk the menu bar and the notifications act through. Default createDesk; the tests pass a fake. */
+  makeDesk?: typeof createDesk;
+  /** The settings as config.toml has them now. Default: read from the file, or `config` when it can't be. */
+  settings?: () => Config;
 }
 
 export interface Engine {
@@ -70,6 +80,7 @@ export function startEngine(o: EngineOptions): Engine {
   // builds a session.
   const mcp = (o.startMcp ?? createMcpHost)(o.config);
   const log = o.log ?? ((text: string) => process.stderr.write(text));
+  const settings = o.settings ?? (() => settingsNow(o.config));
   const hub = new SessionHub({
     ...{ config: o.config, roots: o.roots, mcp },
     // The keeper is made below, of parts that need the hub.
@@ -77,7 +88,11 @@ export function startEngine(o: EngineOptions): Engine {
       get state() {
         return keeper.state;
       },
-      poke: (why) => keeper.poke(why),
+      poke: (why) => {
+        keeper.poke(why);
+        // A setting, a Resume or a row: the menu bar may have something else to show.
+        assistant.changed();
+      },
       lookAt: (source) => keeper.lookAt(source),
     },
   });
@@ -98,8 +113,13 @@ export function startEngine(o: EngineOptions): Engine {
   const stopWatching = hub.watchLists(lists.ask);
 
   const mac = macParts();
-  const started = Date.now();
   const toLog = (line: string) => log(`--- ${new Date().toISOString()} ${displayAlone(line)}\n`);
+  // Until the main process says where the owner is (the app may have opened by itself at login), nobody is taken to be
+  // here to stop anything, and no hold runs out. The same once the keeper is off: what was told may be old when it
+  // starts again.
+  let presence: Presence = nobodyHere();
+  let madeKeeper: Keeper | undefined;
+  const notices = new NoticeGate(settings);
   const parts = {
     ...mac,
     // Another quail's conversations are the owner's too. Those are asked for only when none of these works.
@@ -107,21 +127,38 @@ export function startEngine(o: EngineOptions): Engine {
       const own = idleMs();
       return own && Math.min(own, mac.idleMs());
     },
-    // The main process doesn't say yet where the owner is, and the app may have opened by itself at login. So nobody is
-    // taken to be here to stop anything, and no hold runs out.
-    presence: () => ({ state: 'locked' as const, since: started }),
+    presence: () => presence,
     // Before withFeatures, which hands these on to the parts it adds.
-    changed: () => hub.assistantChanged(),
+    changed: () => {
+      if (madeKeeper?.state === 'off') presence = nobodyHere();
+      hub.assistantChanged();
+      assistant.changed();
+    },
+    notify: (n: AssistantNotice) => {
+      const said = notices.pass(n, Date.now());
+      if (said) o.parent.post({ type: 'notice', ...said });
+    },
     log: toLog,
   };
   const keeper = (o.startKeeper ?? createKeeper)(o.config, withFeatures(o.config, parts));
+  madeKeeper = keeper;
+  const desk = (o.makeDesk ?? createDesk)(
+    o.config,
+    () => {
+      keeper.poke('row');
+      parts.changed();
+    },
+    () => keeper.state,
+  );
+  const assistant = new AssistantLine(desk, settings, (said) => o.parent.post({ type: 'assistant', ...said }));
   keeper.start();
   const cancelSettling = settleOnceStarted({ changed: () => hub.assistantChanged(), log: toLog });
 
   let stopping: Promise<void> | undefined;
   const shutdown = () => {
     cancelSettling();
-    stopping ??= closeEverything({ keeper, hub, mcp }, o.closeDb ?? closeStore, () => {
+    assistant.close();
+    stopping ??= closeEverything({ keeper, hub, mcp, assistant }, o.closeDb ?? closeStore, () => {
       stopObserving();
       stopWatching();
       lists.cancel();
@@ -143,20 +180,237 @@ export function startEngine(o: EngineOptions): Engine {
         // A turn the sleep stopped or slowed shows in the log next to this line.
         log(`--- ${new Date().toISOString()} The Mac woke from sleep.\n`);
         keeper.poke('woke');
+        assistant.changed();
         return;
       case 'env':
         applyEnv(o.env ?? process.env, msg.vars);
         return;
+      case 'presence': {
+        const { type: _, ...now } = msg;
+        presence = cameBack(presence, now);
+        keeper.poke('row');
+        return;
+      }
+      case 'assistant':
+        void actFor(msg);
+        return;
     }
   });
+
+  /**
+   * Does what the menu bar or a notification asked for. A Stop that didn't stop it is told at once, also one that came
+   * while the engine quits: the owner must never be left believing that it stopped.
+   */
+  const actFor = async (asked: AssistantAsked) => {
+    const told = stopping ? QUITTING : await assistant.act(asked);
+    if (told) toLog(`The menu bar or a notification: ${told.text}`);
+    if (asked.do === 'takeBack' && !told?.ok) o.parent.post({ type: 'stopFailed' });
+  };
 
   o.parent.post({
     type: 'ready',
     version: QUAIL_VERSION,
     notify: { on: o.config.ui.notify, afterSeconds: o.config.ui.notifyAfter },
+    ...(opensAtLogin(settings()) && { openAtLogin: true }),
   });
   postLists(hub.lists());
   return { hub, shutdown };
+}
+
+/** Where the owner is while nobody has said: locked, so no hold runs out. */
+const nobodyHere = (): Presence => ({ state: 'locked', since: Date.now() });
+
+/**
+ * The next presence. One that is here after locked or away is somebody who came back, also when the message doesn't
+ * say so: a hold that came due meanwhile then starts again (holdNow) instead of going out the moment they arrive.
+ */
+export function cameBack(was: Presence, next: Presence): Presence {
+  const isHere = next.state === 'typing' || next.state === 'pause';
+  const wasGone = was.state === 'locked' || was.state === 'away';
+  return isHere && wasGone && next.back === undefined ? { ...next, back: next.since } : next;
+}
+
+/** The settings as config.toml has them now; `config` when the file can't be read, as at the start. */
+function settingsNow(config: Config): Config {
+  try {
+    return readConfig(configPath());
+  } catch {
+    return config;
+  }
+}
+
+/** Whether the app is to open at login: assistant.openAtLogin, which does nothing while the assistant is off. */
+const opensAtLogin = (config: Config): boolean => config.assistant.on && config.assistant.openAtLogin;
+
+/** How long after one notification that something waits the next may come (01-core.md, 16.7). */
+export const WAITING_AGAIN_MS = 10 * 60_000;
+
+/**
+ * What of the notices the keeper asks for goes to the main process, and with what (01-core.md, 16.7). Nothing while
+ * the assistant is off. In the quiet hours only what is held shows, without sound, since it goes out after them and
+ * can be stopped. That something waits is said once for all the cards, and not again within ten minutes. With
+ * assistant.noticeDetails off (the default) no title leaves the engine: a notification shows on a locked screen.
+ */
+export class NoticeGate {
+  private lastWaiting?: number;
+
+  constructor(private readonly settings: () => Config) {}
+
+  pass(n: AssistantNotice, now: number): NoticeSaid | undefined {
+    const config = this.settings();
+    if (!config.assistant.on) return undefined;
+    const quiet = quietAt(config, now);
+    if (quiet && n.what !== 'held') return undefined;
+    if (n.what === 'waiting') {
+      // Either way, or a clock set back would keep them quiet for as long.
+      if (this.lastWaiting !== undefined && Math.abs(now - this.lastWaiting) < WAITING_AGAIN_MS) return undefined;
+      this.lastWaiting = now;
+    }
+    const details = config.assistant.noticeDetails;
+    return { notice: details ? n : withoutDetails(n), details, quiet };
+  }
+}
+
+/** A notice without the words of the card or the nudge it is about. */
+function withoutDetails(n: AssistantNotice): AssistantNotice {
+  if (n.what === 'nudge') return { ...n, title: '', text: '' };
+  if (!('title' in n)) return n;
+  const { title: _, ...rest } = n;
+  return rest;
+}
+
+/** What a press that comes while the engine quits is told. */
+const QUITTING: Told = { ok: false, text: 'Nothing was done: Quail is quitting.' };
+
+/** How often the menu bar is told, at most. */
+const ASSISTANT_EVERY_MS = 500;
+/** How often it looks again while something records: a note that isn't renewed is void after 90 seconds. */
+const RECORDING_LOOK_MS = 30_000;
+/** How soon it looks again when the database couldn't be read: it is locked for a moment, as a rule. */
+const RETRY_MS = 1_000;
+
+/**
+ * The assistant as the main process shows it: the menu bar's Pause or Resume, its glyph while something records, and
+ * what it may do there. While the assistant is off nothing is read: the desk's page would write the mark of its
+ * records, for an owner who may never want one. What the main process asks for goes through the desk, as a window's
+ * request does, at the Mac.
+ */
+class AssistantLine {
+  /** The look a change asked for, within half a second. */
+  private soon?: NodeJS.Timeout;
+  /** The look that comes by itself: while something records, or after the database couldn't be read. */
+  private later?: NodeJS.Timeout;
+  private isClosed = false;
+  /** What was told last, kept when the database can't be read. */
+  private last: AssistantSaid = NO_ASSISTANT;
+  /** What the owner had it begin, which the engine waits for when it stops. */
+  private readonly acts = new Set<Promise<unknown>>();
+  private readonly tell: (said: AssistantSaid) => void;
+
+  constructor(
+    private readonly desk: Desk,
+    private readonly settings: () => Config,
+    post: (said: AssistantSaid) => void,
+  ) {
+    this.tell = onlyChanges(post, NO_ASSISTANT);
+  }
+
+  /**
+   * Something may have changed. It is told within half a second, once however often this was called, also while a
+   * look that comes by itself is still a while off: that one is for nothing then.
+   */
+  changed(): void {
+    if (this.soon || this.isClosed) return;
+    clearTimeout(this.later);
+    this.later = undefined;
+    this.soon = setTimeout(() => this.look(), ASSISTANT_EVERY_MS);
+    this.soon.unref();
+  }
+
+  private look(): void {
+    this.soon = undefined;
+    clearTimeout(this.later);
+    this.later = undefined;
+    const said = this.saidNow();
+    if (said === undefined) {
+      this.lookLater(RETRY_MS);
+      return;
+    }
+    this.tell(said);
+    if (said.recording.length) this.lookLater(RECORDING_LOOK_MS);
+  }
+
+  private lookLater(ms: number): void {
+    if (this.isClosed) return;
+    this.later = setTimeout(() => this.look(), ms);
+    this.later.unref();
+  }
+
+  /**
+   * How it stands, or undefined when the database couldn't be read. Whether the app opens at login is in the settings
+   * alone, so it is told all the same: turning that off always takes the app out of the login items.
+   */
+  private saidNow(): AssistantSaid | undefined {
+    const config = this.settings();
+    if (!config.assistant.on) return (this.last = NO_ASSISTANT);
+    const openAtLogin = opensAtLogin(config);
+    try {
+      const { state, waiting, questions, held, recording } = this.desk.view();
+      const counts = { waiting: waiting.length + questions.length, held: held.length };
+      return (this.last = { state, ...counts, recording, openAtLogin });
+    } catch {
+      this.tell({ ...this.last, openAtLogin });
+      return undefined;
+    }
+  }
+
+  /**
+   * Does what the owner asked for in the menu bar or a notification; undefined for what does nothing yet. It never
+   * throws: a failure is a sentence.
+   */
+  async act(asked: AssistantAsked): Promise<Told | undefined> {
+    let told: Promise<Told> | undefined;
+    try {
+      told = this.toldOf(asked);
+    } catch (e) {
+      return { ok: false, text: `Nothing was done: ${messageOf(e)}` };
+    }
+    if (!told) return undefined;
+    this.acts.add(told);
+    try {
+      return await told;
+    } catch (e) {
+      return { ok: false, text: `Nothing was done: ${messageOf(e)}` };
+    } finally {
+      this.acts.delete(told);
+      this.changed();
+    }
+  }
+
+  private toldOf({ do: what, id }: AssistantAsked): Promise<Told> | undefined {
+    switch (what) {
+      case 'pause':
+        return Promise.resolve(this.desk.pause({}));
+      case 'resume':
+        return Promise.resolve(this.desk.resume('desktop'));
+      case 'takeBack':
+        return id === undefined ? undefined : this.desk.takeBack(id, 'desktop');
+      default:
+        return undefined;
+    }
+  }
+
+  /** Tells nothing any more. */
+  close(): void {
+    this.isClosed = true;
+    clearTimeout(this.soon);
+    clearTimeout(this.later);
+  }
+
+  /** What the owner had it begin, ended or not. */
+  ended(): Promise<unknown> {
+    return Promise.all(this.acts);
+  }
 }
 
 /**
@@ -237,6 +491,8 @@ export function runEngineProcess(o: EngineOptions, proc: EngineProcess, guardMs 
  * this is only for what it has begun. An act of up to a minute must not cost them the time they have to be saved in.
  */
 const KEEPER_FIRST_MS = 1_000;
+/** How long an act the owner began from the menu bar or a notification is waited for. As long as a window's. */
+const LAST_ACTS_MS = 8_000;
 
 /**
  * Stops the keeper, saves and closes every conversation, stops the MCP servers, closes the database, then calls `done`.
@@ -246,13 +502,15 @@ const KEEPER_FIRST_MS = 1_000;
  * back to zero.
  */
 async function closeEverything(
-  { keeper, hub, mcp }: { keeper: Keeper; hub: SessionHub; mcp: McpHost },
+  { keeper, hub, mcp, assistant }: { keeper: Keeper; hub: SessionHub; mcp: McpHost; assistant: AssistantLine },
   closeDb: () => void,
   done: () => void,
 ): Promise<void> {
-  const keeperEnded = keeper.stop().catch((e: unknown) => {
+  const stopped = keeper.stop().catch((e: unknown) => {
     process.stderr.write(`The engine could not stop the assistant's work: ${messageOf(e)}\n`);
   });
+  // A Stop pressed just before Quit is the owner's too: it gets the while the keeper does.
+  const keeperEnded = Promise.all([stopped, within(LAST_ACTS_MS, assistant.ended())]).then(() => undefined);
   await within(KEEPER_FIRST_MS, keeperEnded);
   try {
     await hub.closeAll();

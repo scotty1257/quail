@@ -834,7 +834,7 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   /** 1.1: the conversation was rewritten (/retry, /rewind): clear the transcript and fold the frames that follow. */
   z.strictObject({ kind: z.literal('transcript.reset') }),
   /**
-   * 1.1: Markdown a slash command shows. Display only: it is not part of the conversation. `drawing` (1.34) is the job
+   * 1.1: Markdown a slash command shows. Display only: it is not part of the conversation. `drawing` (1.35) is the job
    * id of the picture /image has started, for a client that shows it as it is drawn; the Markdown says so to any other.
    */
   z.strictObject({ kind: z.literal('command.output'), markdown: z.string(), drawing: z.string().optional() }),

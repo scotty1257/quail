@@ -128,6 +128,7 @@ describe('who may ask the assistant for what', () => {
     'assistant.resume': {},
     'assistant.notNow': { effect: 1 },
     'assistant.end': { grant: 1 },
+    'assistant.goOn': { grant: 1 },
     'assistant.refresh': { source: 'mail' },
     'assistant.allow': { starter: 'reminders' },
     'assistant.renew': { grant: 1 },
@@ -562,6 +563,20 @@ describe('each method of the assistant', () => {
     const said = "Quail doesn't offer this for 30 days.";
     expect(text(await page.askFor('assistant.notNow', { effect }))).toBe(said);
     expect(text(await page.askFor('assistant.notNow', { effect, forGood: false }))).toBe(said);
+  });
+
+  it('goes on with a standing yes the owner was asked about, from a browser too, and not with one that ended', async () => {
+    const page = connect(BROWSER);
+    const grant = mayDo();
+    const goOn = await page.askFor('assistant.goOn', { grant }, 'go-on');
+    expect(goOn).toMatchObject({ ok: true, result: { text: 'Quail goes on, and you can still undo each one.' } });
+    expect(liveGrants()).toHaveLength(1);
+    // Made again, it would count the owner's take-backs from then on: one id is done once.
+    const back = await page.askFor('request.outcome', { asked: 'go-on' });
+    expect(resultOf(back)).toEqual({ reply: { ok: true, result: resultOf(goOn) } });
+    await page.askFor('assistant.end', { grant });
+    const ended = await page.askFor('assistant.goOn', { grant });
+    expect(ended).toMatchObject({ ok: false, error: { code: 'invalid', message: 'That one has ended.' } });
   });
 
   it('says plainly what this quail has no part for yet', async () => {

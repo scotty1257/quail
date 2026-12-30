@@ -5663,6 +5663,46 @@ button.row-title:disabled {
   color: var(--color-text-error);
 }
 
+/*
+ * What an act for the owner would do (an event, a mail): its rows as name and value side by side, then its whole text as
+ * written. Prose, not code, but every line and space of the text stays as it is.
+ */
+.approval-shown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  font-family: inherit;
+  white-space: normal;
+}
+
+.approval-shown-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--spacing-1) var(--spacing-4);
+  margin: 0;
+}
+
+.approval-shown-rows > dt {
+  color: var(--color-text-secondary);
+}
+
+.approval-shown-rows > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-shown-body {
+  margin: 0;
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.approval-shown-start {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
 /* A plan is prose: the Markdown of an answer in the preview's box, so its lines break where Markdown says. */
 .approval-plan {
   font-family: inherit;
@@ -6534,6 +6574,49 @@ button.row-title:disabled {
 
 .row-images {
   min-width: 0;
+}
+
+/*
+ * What came of an act a call did for the owner, on a quiet line of its own, with its Undo beside the words: what the
+ * engine answers the press stands under it.
+ */
+.row-effect,
+.effect-line {
+  min-width: 0;
+}
+
+.effect-receipt {
+  margin: 0;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.effect-undo {
+  margin-inline-start: var(--spacing-3);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-accent);
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.effect-undo:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.effect-undo:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+  border-radius: var(--radius-element);
+}
+
+.effect-told {
+  margin: var(--spacing-1) 0 0;
+  color: var(--color-text-secondary);
 }
 
 .row-map {

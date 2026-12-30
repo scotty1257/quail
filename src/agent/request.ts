@@ -10,6 +10,7 @@ import { takesReasoningBack } from '../llm/providers';
 import type { ReasoningDetail } from '../llm/reasoningdetails';
 import type { ShownImage } from '../tools/registry';
 import { asSent, canonicalArguments } from './callargs';
+import type { AgentEvent } from './events';
 import type { MessageKind } from './kind';
 import { leftOutNote, type PicturesLeftOut } from './refusedpicture';
 import type { Owed } from './steer';
@@ -84,6 +85,10 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  *
  * `kind` stays out of the request too: the same bytes reach the model whether a message carries one or not.
  *
+ * `effect` is the id of the row in `effects` of what the call did for the owner (ToolResult.effect), and `effectKey` that
+ * row's key: a reopened transcript asks that row what came of it, and offers its Undo from there, while the row with that
+ * id still has that key. The model never sees either.
+ *
  * `failed` marks the result of a call that changed no file though it was made to: one quail refused, or an edit or a
  * write that failed. A reopened transcript goes by it once compaction has taken the words that said so.
  *
@@ -134,6 +139,8 @@ export type StoredMessage = Message & {
   weather?: WeatherDisplay;
   finance?: FinanceDisplay;
   card?: CardDisplay;
+  effect?: number;
+  effectKey?: string;
   failed?: true;
   unstarted?: true;
   ownWords?: string;
@@ -165,6 +172,23 @@ export function withoutReasoning<M extends Message>(m: M): M {
   if (!('ownReasoning' in m)) return m;
   const { ownReasoning: _, ...rest } = m as M & StoredMessage;
   return rest as unknown as M;
+}
+
+/**
+ * A stored message as a program outside quail reads it (quail serve, an eval report): without the reasoning that only its
+ * own model gets back, and without the row of `effects` it names, whose id and key are for quail's own clients alone.
+ */
+export function forOutside(m: StoredMessage): StoredMessage {
+  if (!('ownReasoning' in m) && !('effect' in m) && !('effectKey' in m)) return m;
+  const { ownReasoning: _reasoning, effect: _effect, effectKey: _key, ...rest } = m;
+  return rest;
+}
+
+/** An event as `quail serve` streams it: a tool's result carries no row of `effects`, as in forOutside. */
+export function eventForOutside(event: AgentEvent): AgentEvent {
+  if (event.type !== 'tool_end') return event;
+  const { effect: _effect, effectKey: _key, ...result } = event.result;
+  return { ...event, result };
 }
 
 /** `m` with the reasoning kept for its model marked as gone, if it has any: no request sends it again. */
@@ -269,6 +293,18 @@ export function shownFinance(m: Message): FinanceDisplay | undefined {
 /** The display card a stored tool result carries, or undefined; read as strictly as a frame, like shownMap. */
 export function shownCard(m: Message): CardDisplay | undefined {
   return m.role === 'tool' ? readCardDisplay((m as StoredMessage).card) : undefined;
+}
+
+/**
+ * The row a stored tool result names for what its call did for the owner, by its id and its key, or undefined. Read as
+ * strictly as the protocol reads an id (a whole number above 0), and one without its key names no row: nothing could
+ * tell it from another row that has its id since.
+ */
+export function shownEffect(m: Message): { effect: number; effectKey: string } | undefined {
+  if (m.role !== 'tool') return undefined;
+  const { effect, effectKey } = m as StoredMessage;
+  const isId = typeof effect === 'number' && Number.isSafeInteger(effect) && effect > 0;
+  return isId && typeof effectKey === 'string' && effectKey !== '' ? { effect, effectKey } : undefined;
 }
 
 /** What a model reads in place of `count` images quail no longer has. */

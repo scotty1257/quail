@@ -136,6 +136,9 @@ const SESSION_GRANT: Record<string, string> = {
   company: 'company lookups',
   generate_image: 'image generation',
   ask_expert: 'questions to the expert',
+  // A call that changes something there always asks (EffectDraft.asks), so what this allows is to add one.
+  reminders: 'reminders and events',
+  notes: 'notes',
 };
 
 /**

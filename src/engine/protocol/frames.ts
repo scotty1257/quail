@@ -129,6 +129,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('assistant.allow'),
   requestFor('assistant.renew'),
   requestFor('assistant.end'),
+  requestFor('assistant.goOn'),
   requestFor('assistant.refresh'),
   requestFor('assistant.permission'),
   requestFor('assistant.setUp'),
@@ -242,7 +243,7 @@ export const assistantFrame = z.strictObject({
 /** What a picture and a job say of the words. `promptCut`: they were longer (PICTURE_LIMITS), and this is the start. */
 const words = { prompt: z.string(), promptCut: z.literal(true).optional() };
 
-/** A picture of the library (1.34), as src/images/library.ts keeps it. Its bytes come with pictures.read. */
+/** A picture of the library (1.35), as src/images/library.ts keeps it. Its bytes come with pictures.read. */
 const pictureView = z.strictObject({
   id: pictureId,
   ...words,
@@ -260,7 +261,7 @@ const pictureView = z.strictObject({
   hasSource: z.literal(true).optional(),
 });
 
-/** A picture that is drawn, waits for that, or ended in the last hour (1.34). */
+/** A picture that is drawn, waits for that, or ended in the last hour (1.35). */
 const pictureJobView = z.strictObject({
   id: z.string().min(1),
   ...words,
@@ -286,7 +287,7 @@ const pictureJobView = z.strictObject({
 });
 
 /**
- * The pictures being drawn on this Mac (1.34). The hub sends it to the desktop app's own windows alone, at most twice a
+ * The pictures being drawn on this Mac (1.35). The hub sends it to the desktop app's own windows alone, at most twice a
  * second, when one of the jobs changed. First the one that is drawn, then those that wait, then those that ended, the
  * latest first; the last ones are left out when there are too many for the frame.
  */
@@ -354,7 +355,7 @@ export function isAssistantRequest(frame: Extract<Frame, { kind: 'request' }>): 
 /** What the assistant's frame says (1.33). */
 export type AssistantFrame = z.infer<typeof assistantFrame>;
 
-/** A request about the pictures drawn on this Mac (1.34), which needs no conversation. */
+/** A request about the pictures drawn on this Mac (1.35), which needs no conversation. */
 export type PicturesRequest = Extract<Frame, { kind: 'request'; method: `pictures.${string}` }>;
 
 /** Whether a request is one of the pictures' methods, which the hub serves for the desktop app's own windows. */

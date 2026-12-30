@@ -601,6 +601,7 @@ export type MethodResults = {
   'assistant.allow': AssistantTold;
   'assistant.renew': AssistantTold;
   'assistant.end': AssistantTold;
+  'assistant.goOn': AssistantTold;
   'assistant.refresh': AssistantTold;
   'assistant.permission': AssistantTold;
   'assistant.setUp': AssistantTold;

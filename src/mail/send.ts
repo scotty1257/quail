@@ -52,10 +52,12 @@ export interface Outbox {
   /** `refused`: the addresses the server didn't take, when it took the mail for others. */
   send(m: OutgoingMail, signal: AbortSignal): Promise<{ refused: readonly string[] }>;
   /**
-   * Whether a mail with this id is in Sent. Throws when quail can't look, also where there is no such folder, and never
-   * NotDone: not knowing is no answer about the mail.
+   * Whether a mail with this id is in Sent. Throws when quail can't look, and never NotDone: not knowing is no answer
+   * about the mail. Where there is no such folder it throws NoSentFolder, so a caller can tell that apart.
    */
   inSent(messageId: string): Promise<boolean>;
+  /** Whether a mail with this id is in Drafts. Throws when quail can't look: it has changed nothing then. */
+  inDrafts(messageId: string): Promise<boolean>;
   /**
    * Saves it in Drafts or Sent, except in the Sent of Gmail, which keeps what it sends itself. For Sent it never throws
    * NotDone: the mail is out by then, whatever became of the copy.
@@ -71,6 +73,12 @@ export interface Outbox {
 
 /** Quail can't tell whether it happened. The words are quail's own, as in MailTrouble. */
 class Unsure extends Error {}
+
+/**
+ * The server has no folder for sent mail, so quail can't tell whether a mail went out before. A mail can still be sent,
+ * and nothing will ever say afterwards that it was (src/autonomy/perform/mail.ts).
+ */
+export class NoSentFolder extends Unsure {}
 
 const BROKE = "The connection to the mail server broke. Quail can't tell whether it did what it was asked.";
 /** Said of a mail that a package held back, since the server had named its limit. */
@@ -250,8 +258,8 @@ async function handOver(
   }
 }
 
-/** A Message-ID without its angle brackets. */
-const ID = /^[^\s<>\p{Cc}]{3,250}$/u;
+/** A Message-ID without its angle brackets. src/tools/assistant/mail.ts has a copy (test/mail-send.test.ts). */
+export const ID = /^[^\s<>\p{Cc}]{3,250}$/u;
 
 /** What is wrong with a mail that no server should see, or undefined. */
 function problemOf(m: OutgoingMail): string | undefined {
@@ -560,13 +568,20 @@ export async function openOutbox(account: MailAccount): Promise<Outbox> {
         inbox(async ({ client }) => {
           const { sent } = await foldersOf(client);
           if (!sent)
-            throw new Unsure(
+            throw new NoSentFolder(
               "Your mail server has no folder for sent mail, so quail can't tell whether this one went out before.",
             );
           await client.mailboxOpen(sent, { readOnly: true });
           return (await mailsWith(client, id)).length > 0;
         }),
       ),
+    inDrafts: (id) =>
+      inbox(async ({ client }) => {
+        const { drafts } = await foldersOf(client);
+        if (!drafts) throw new NotDone(NO_DRAFTS);
+        await client.mailboxOpen(drafts, { readOnly: true });
+        return (await mailsWith(client, id)).length > 0;
+      }),
     async append(folder, m) {
       const mail = await bytesOf(m);
       const saving = inbox((box) => append(box, folder, mail));

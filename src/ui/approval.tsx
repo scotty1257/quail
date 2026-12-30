@@ -130,10 +130,11 @@ export function Approval({
   const preview = useMemo(() => previewRows(req, width), [req, width]);
   const kind = previewKind(req);
   const unseen = typing === 'edit' ? unseenNote(edited ?? command, command) : undefined;
+  // What an act for the owner would do names itself: "Add an event: Dentist".
+  const heading = req.shown ? inOneLine(req.shown.title) : (titles[req.tool.name] ?? verb);
   const words: ApprovalWords = {
-    title: [req.agent ? `[${req.agent} agent]` : '', titles[req.tool.name] ?? verb, subject(req)]
-      .filter(Boolean)
-      .join(' '),
+    title: [req.agent ? `[${req.agent} agent]` : '', heading, subject(req)].filter(Boolean).join(' '),
+    ...(req.shown && { titleWhole: true }),
     preview,
     reasons: why,
     question: asked,
@@ -216,10 +217,10 @@ export function Approval({
       borderBottom={false}
       borderLeftColor={color}
     >
-      <Text wrap={fit.folded ? 'truncate-middle' : 'wrap'}>
+      <Text wrap={fit.folded && !words.titleWhole ? 'truncate-middle' : 'wrap'}>
         {req.agent ? <Text color={theme.think}>[{req.agent} agent] </Text> : null}
         <Text bold color={isPlan ? theme.accent : color}>
-          {titles[req.tool.name] ?? verb}
+          {heading}
         </Text>
         {subject(req) ? <Text color={theme.muted}> {subject(req)}</Text> : null}
       </Text>
@@ -291,7 +292,8 @@ export function Approval({
 const SHOWN_BELOW: ReadonlySet<string> = new Set(['run_command', 'exit_plan', ASK_EXPERT]);
 
 /** What the title names after the tool: the file, the page or the search. */
-const subject = (req: ApprovalRequest): string => (SHOWN_BELOW.has(req.tool.name) ? '' : inOneLine(req.label));
+const subject = (req: ApprovalRequest): string =>
+  SHOWN_BELOW.has(req.tool.name) || req.shown ? '' : inOneLine(req.label);
 
 /** Why the box asks, a line each. */
 function reasons(req: ApprovalRequest, auto: boolean): string[] {

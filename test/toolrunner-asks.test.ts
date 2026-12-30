@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { ApprovalRequest, Session } from '../src/agent/session';
 import type { Label } from '../src/autonomy/label';
 import { DEFAULTS } from '../src/config';
+import { approvalChoices } from '../src/interaction/approvals';
 import { createSession } from '../src/modes';
 import { see } from '../src/store/assistant';
 import { closeDb } from '../src/store/db';
@@ -147,14 +148,43 @@ describe('what the owner is asked about', () => {
     standIn('reminder.add');
     const s = chat(true);
     const [moving] = await calling(s, { action: 'move_event', id: 2, when: '2027-01-01 10:00', minutes: 60 });
-    expect(moving.preview?.split('\n')).toEqual([
-      ...['Move an event: Dentist', 'Calendar: "Home"', 'From: Thursday 31 December 2026, 14:00'],
-      ...['To: Friday 1 January 2027, 10:00', 'How long: 1 hour'],
-    ]);
+    // What it would do takes the place of the tool's preview, which said the same in other words.
+    expect(moving.preview).toBeUndefined();
+    expect(moving.shown).toEqual({
+      title: 'Move an event: Dentist',
+      rows: [
+        { label: 'Calendar', value: '"Home"' },
+        { label: 'From', value: 'Thursday 31 December 2026, 14:00' },
+        { label: 'To', value: 'Friday 1 January 2027, 10:00' },
+        { label: 'How long', value: '1 hour' },
+      ],
+    });
     const [adding] = await calling(s, { action: 'add', title: 'Call Ana', notes: 'About lunch.' });
-    expect(adding.preview).toBe(
-      'Add a reminder: Call Ana\nList: the default one in Reminders\nWhen: no time\n\nAbout lunch.',
-    );
+    expect(adding.shown).toEqual({
+      title: 'Add a reminder: Call Ana',
+      rows: [
+        { label: 'List', value: 'the default one in Reminders' },
+        { label: 'When', value: 'no time' },
+      ],
+      body: 'About lunch.',
+    });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['event.move', { action: 'move_event', id: 2, when: '2027-01-01 10:00' }],
+    ['reminder.done', { action: 'done', id: 1 }],
+  ])('%s offers no "always" and no "don\u2019t ask again", as it asks each time', async (kind, args) => {
+    standIn(kind as 'event.move');
+    const [asked] = await calling(chat(true), args);
+    expect(asked.shown).toBeDefined();
+    expect(asked.reason).toBeTruthy();
+    const answers = approvalChoices(asked).map((c) => c.answer);
+    expect(answers).toEqual(['yes', 'feedback']);
+    expect(
+      approvalChoices(asked)
+        .map((c) => c.label)
+        .join(' '),
+    ).not.toMatch(/always|don't ask again/i);
   });
 
   it('can be an event that is running, which goes on for longer', async () => {

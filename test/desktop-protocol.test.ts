@@ -115,6 +115,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-assistant-answer.json',
       'request-assistant-end.json',
       'request-assistant-get.json',
+      'request-assistant-go-on.json',
       'request-assistant-mail-setup.json',
       'request-assistant-not-now.json',
       'request-assistant-pause.json',
@@ -288,7 +289,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(109);
+    expect(Object.keys(methodSchemas)).toHaveLength(110);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -348,6 +349,7 @@ describe('request params are checked against their method', () => {
         'assistant.allow',
         'assistant.renew',
         'assistant.end',
+        'assistant.goOn',
         'assistant.refresh',
         'assistant.permission',
         'assistant.setUp',
@@ -526,8 +528,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.34, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 34 });
+  it('is 1.35, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 35 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');
@@ -1001,7 +1003,7 @@ describe('the assistant (1.33)', () => {
   });
 });
 
-describe('the pictures drawn on this Mac (1.34)', () => {
+describe('the pictures drawn on this Mac (1.35)', () => {
   const draw = (over: object) => {
     const params = { prompt: 'an owl', shape: 'square', quality: 'quick', ...over };
     return decodeFrame(JSON.stringify({ kind: 'request', requestId: 'r'.repeat(64), method: 'pictures.draw', params }));

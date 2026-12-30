@@ -2,6 +2,7 @@ import { NotDone, type Performer } from '../effect';
 import type { Kind } from '../kinds';
 import { APPLE } from './apple';
 import { COMMANDS } from './command';
+import { MAIL } from './mail';
 import { QUAILS_OWN } from './quail';
 
 /**
@@ -20,11 +21,10 @@ const PERFORMERS: Record<Kind, Performer> = {
   ...QUAILS_OWN,
   ...APPLE,
   ...COMMANDS,
+  ...MAIL,
   'event.invite': notYet,
-  'mail.draft': notYet,
   'mail.file': notYet,
   'mail.label': notYet,
-  'mail.send': notYet,
   'mail.sendFiles': notYet,
   'message.send': notYet,
   'file.write': notYet,

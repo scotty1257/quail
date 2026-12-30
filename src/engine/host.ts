@@ -16,13 +16,15 @@ import type { Steering } from '../agent/steer';
 import { namedAsRan } from '../agent/storedcall';
 import { pipedAlone, typedWords } from '../attachments';
 import type { Surface } from '../autonomy/desk';
+import type { EffectShown, FileShown } from '../autonomy/effect';
+import { isKeptRow } from '../autonomy/glance';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { type Expansion, expandCommand, loadCommands, parseSlash } from '../custom/commands';
 import { ownCommands, ownHelp } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, scanSkills } from '../custom/skills';
 import { approvalArgs } from '../interaction/approvalargs';
-import { acceptedAnswers, keepsRunning } from '../interaction/approvals';
+import { acceptedAnswers, type ChoiceAnswer, keepsRunning } from '../interaction/approvals';
 import { shownPreview } from '../interaction/changepreview';
 import { type Changes, fitPatch, readChanges } from '../interaction/changes';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
@@ -55,7 +57,7 @@ import { imageIds } from '../store/images';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { briefingPrompt } from '../today';
 import type { ToolDef, ToolResult } from '../tools/registry';
-import { nameInOneLine, writtenOut } from '../util/text';
+import { inOneLine, nameInOneLine, writtenOut } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { within } from '../util/within';
 import type { ClientId } from './asked';
@@ -1689,7 +1691,7 @@ export class SessionHost {
   private replayInto(live: Live): void {
     const { session } = live;
     const { messages, numbering } = session.conversation.view;
-    for (const item of replayFrames(messages, session.tools, numbering.turns)) this.sendReplayed(live, item);
+    for (const item of replayedForClients(messages, session.tools, numbering.turns)) this.sendReplayed(live, item);
   }
 
   /**
@@ -1799,7 +1801,7 @@ export class SessionHost {
     const { messages, numbering } = session.conversation.view;
     const saved = live.turn ? withoutOpenCalls(messages) : messages;
     const replayed: Array<Omit<ReplayBody, 'body'> & { body: object }> = [
-      ...replayFrames(saved, session.tools, numbering.turns),
+      ...replayedForClients(saved, session.tools, numbering.turns),
       ...settingsProblems(session).map((text) => ({ body: { event: { type: 'notice', text } } })),
       ...holding,
       ...waiting,
@@ -2196,21 +2198,7 @@ export class SessionHost {
       offered: choices,
       ...optional({ picks: question?.options.length }),
     });
-    const requested = inPlainSight({
-      kind: 'approval.requested' as const,
-      decisionId,
-      tool: req.tool.name,
-      label: req.label,
-      risk: req.risk,
-      ...optional({ preview: req.preview, reason: req.reason, rule: req.rule, agent: req.agent }),
-      ...optional({ args: approvalArgs(req) }),
-      ...(choices.includes('edit') && typeof req.args.command === 'string' ? { command: req.args.command } : {}),
-      ...(keepsRunning(req) ? { background: true as const } : {}),
-      // A sandbox rerun's 'always' remembers a prefix; the terminal names it there, and the frame lets a page do so too.
-      ...optional({ rerunPrefix: req.sandboxBlocked?.prefix || undefined }),
-      ...optional({ question }),
-      choices,
-    });
+    const requested = approvalFrame(req, decisionId, choices, question);
     live.approvals.set(decisionId, { turnId, requested });
     this.emitController(live, turnId, requested);
     const settled = await answer;
@@ -2538,6 +2526,37 @@ export function queuedAt(queue: readonly string[], at?: QueuedName): number | un
   return undefined;
 }
 
+/**
+ * The approval.requested frame for a request, as every client gets it (inPlainSight). A call that acts for the owner
+ * carries what it would do (`shown`) in place of its arguments and its preview: those say the same in a tool's words,
+ * and a second account of it beside the first is one the owner may read instead.
+ */
+export function approvalFrame(
+  req: ApprovalRequest,
+  decisionId: string,
+  choices: Array<ChoiceAnswer | 'no'>,
+  question?: ApprovalRequest['question'],
+): Extract<Controller, { kind: 'approval.requested' }> {
+  const { shown } = req;
+  return inPlainSight({
+    kind: 'approval.requested' as const,
+    decisionId,
+    tool: req.tool.name,
+    label: req.label,
+    risk: req.risk,
+    ...optional({ preview: shown ? undefined : req.preview }),
+    ...optional({ reason: req.reason, rule: req.rule, agent: req.agent }),
+    ...optional({ args: shown ? undefined : approvalArgs(req) }),
+    ...(choices.includes('edit') && typeof req.args.command === 'string' ? { command: req.args.command } : {}),
+    ...(keepsRunning(req) ? { background: true as const } : {}),
+    // A sandbox rerun's 'always' remembers a prefix; the terminal names it there, and the frame lets a page do so too.
+    ...optional({ rerunPrefix: req.sandboxBlocked?.prefix || undefined }),
+    ...optional({ question }),
+    ...optional({ shown }),
+    choices,
+  });
+}
+
 /** The parts of an approval frame a client shows in words. */
 interface ApprovalWords {
   tool: string;
@@ -2546,6 +2565,7 @@ interface ApprovalWords {
   reason?: string;
   rule?: string;
   rerunPrefix?: string;
+  shown?: EffectShown;
 }
 
 /**
@@ -2563,9 +2583,29 @@ export function inPlainSight<T extends ApprovalWords>(card: T): T {
       reason: shown(card.reason),
       rule: shown(card.rule),
       rerunPrefix: shown(card.rerunPrefix),
+      shown: card.shown && effectInPlainSight(card.shown),
     }),
   };
 }
+
+/**
+ * What an act would do, written out field by field as the terminal's box writes it (assistantcard.ts): what stands on
+ * one line (the title, each row, a file's name and place) on that line, and the text and the start of each file as
+ * prose. Built key by key, so that nothing the strict frame doesn't know can ride along.
+ */
+function effectInPlainSight({ title, rows, body, files }: EffectShown): EffectShown {
+  return {
+    title: inOneLine(title),
+    rows: rows.map(({ label, value }) => ({ label: inOneLine(label), value: inOneLine(value) })),
+    ...optional({ body: body === undefined ? undefined : writtenOut(body, { prose: true }) }),
+    ...optional({ files: files?.map(fileInPlainSight) }),
+  };
+}
+
+const fileInPlainSight = ({ name, path, size, sha256, start }: FileShown): FileShown => ({
+  ...{ name: inOneLine(name), path: inOneLine(path), size, sha256 },
+  ...optional({ start: start === undefined ? undefined : writtenOut(start, { prose: true }) }),
+});
 
 /**
  * What a refusal calls the decisions that wait for the owner: "A question" when each is one the model asked with
@@ -2655,11 +2695,15 @@ function runningAfter(event: AgentEvent, call: CallStart | undefined): CallStart
 
 /**
  * The event as the app receives it. A tool result drops `display` (ANSI colour codes the app can't use) and an output
- * over OUTPUT_LIMIT_CHARS is cut and marked `truncated`. Every other event passes through unchanged.
+ * over OUTPUT_LIMIT_CHARS is cut and marked `truncated`. The row of what a call did for the owner (`effect`) goes along
+ * only while the row with that id has the key kept with it (isKeptRow), and the key never does: after a database was put
+ * back from an older copy the id can be another act's, and a page would offer that one's Undo. Every other event passes
+ * through unchanged.
  */
 export function projectEvent(event: AgentEvent): AgentEvent {
   if (event.type !== 'tool_end') return event;
-  const { display: _display, ...result } = event.result;
+  const { display: _display, effect, effectKey, ...rest } = event.result;
+  const result = effect !== undefined && isKeptRow(effect, effectKey) ? { ...rest, effect } : rest;
   if (result.output.length <= OUTPUT_LIMIT_CHARS) return { ...event, result };
   const cut: ToolResult & { truncated: true } = {
     ...result,
@@ -2667,6 +2711,17 @@ export function projectEvent(event: AgentEvent): AgentEvent {
     truncated: true,
   };
   return { ...event, result: cut };
+}
+
+/** A saved conversation as replayFrames gives it, with each event as a client receives it (projectEvent). */
+function replayedForClients(
+  messages: Parameters<typeof replayFrames>[0],
+  tools: ToolDef[],
+  turnsBefore: number,
+): ReplayBody[] {
+  return replayFrames(messages, tools, turnsBefore).map((item) =>
+    'event' in item.body ? { ...item, body: { event: projectEvent(item.body.event) } } : item,
+  );
 }
 
 /**

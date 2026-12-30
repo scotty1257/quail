@@ -10,7 +10,7 @@ public enum Frame: Equatable, Sendable {
     case event(sessionId: String, seq: Int, turnId: String?, body: EventBody)
     /// How the assistant that works by itself stands (1.33). The hub sends it to its clients; the helper never does.
     case assistant(rev: Int, state: String, waiting: Int, held: Int, recording: [String])
-    /// Hub only (1.34): the pictures being drawn on this Mac, for the desktop app's own windows.
+    /// Hub only (1.35): the pictures being drawn on this Mac, for the desktop app's own windows.
     case pictures(jobs: [JSONValue])
     /// Hub only (1.19): whether a conversation runs, waits for its owner, or has a reply no page has shown (1.30).
     case live(sessionId: String, running: Bool, waiting: Bool, unseen: Bool)

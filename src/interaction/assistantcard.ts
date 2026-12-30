@@ -78,8 +78,11 @@ const startSaid = ({ name, start }: FileShown): string | undefined =>
     ? undefined
     : `The file ${inOneLine(name)} begins:\n${setIn(writtenOut(start, { prose: true }), IN.repeat(2))}`;
 
-/** All of what would be done, or was: its lines, its whole text, and the files that go along. */
-const shownSaid = (shown: EffectShown): string =>
+/**
+ * All of what would be done, or was: its lines, its whole text, and the files that go along. The approval box of a
+ * chat shows it too, so that a card reads the same there as under /assistant.
+ */
+export const shownSaid = (shown: EffectShown): string =>
   apart(
     rowsSaid(shown),
     shown.body && setIn(writtenOut(shown.body, { prose: true })),

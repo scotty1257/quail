@@ -878,6 +878,7 @@ describe('what a standing yes let through', () => {
     const due = Number(effect(id)?.due);
     expect(due - on(28, 8, 14)).toBeLessThan(5 * SECOND);
     expect(due).toBeGreaterThanOrEqual(on(28, 8, 14));
+    // Its hold ran out while nobody could be told, so this is the one notice.
     expect(parts.notices).toEqual([{ what: 'held', effect: id, due, title: 'Send a mail to Ana', again: true }]);
 
     await parts.clock.advance(10 * MINUTE - SECOND);
@@ -977,13 +978,14 @@ describe('what a standing yes let through', () => {
     const { id } = held({ grant: mayMailAna(), due: NOW + 10 * MINUTE });
     await parts.clock.advance(HOUR);
     expect(effect(id)).toMatchObject({ state: 'held', due: NOW + 10 * MINUTE });
-    expect(parts.notices).toEqual([]);
+    // Told once that it is held, which a notification on the locked screen can stop.
+    expect(parts.notices).toEqual([{ what: 'held', effect: id, due: NOW + 10 * MINUTE, title: 'Send a mail to Ana' }]);
 
     parts.where = { state: 'typing', since: parts.now(), back: parts.now() };
     keeper.poke('row');
     await parts.clock.advance(0);
     expect(effect(id)?.due).toBe(NOW + HOUR + 10 * MINUTE);
-    expect(parts.notices).toHaveLength(1);
+    expect(parts.notices).toHaveLength(2);
     await parts.clock.advance(10 * MINUTE + A_PASS);
     expect(mail.did).toHaveLength(1);
   });
@@ -1085,6 +1087,91 @@ describe('what a standing yes let through', () => {
     expect(todos.asked).toEqual([]);
     await parts.clock.advance(A_PASS);
     expect(todos.did).toHaveLength(1);
+  });
+});
+
+describe('what the owner is told is held or waits', () => {
+  /** Writes a card that waits for the owner, made by `origin`. */
+  const cardFrom = (origin: store.NewEffect['origin'], title = 'Send a mail to Ana') => {
+    count++;
+    return store.proposeRow(
+      { ...MAIL, shown: { ...MAIL.shown, title } },
+      {
+        ...{ tool: 'mail', args: { n: count }, key: `key ${count}`, cause: `job:${count}` },
+        ...{ control: OWNER_SAID, content: OWNER_SAID, model: 'ornith', origin, state: 'waiting' },
+      },
+      NOW,
+    );
+  };
+
+  it('tells once of what a standing yes holds for them, with when it goes out', async () => {
+    resume();
+    standIn('mail.send');
+    const parts = fakeParts({ start: NOW });
+    await keep(parts);
+    const { id } = held({ grant: mayMailAna(), due: NOW + 10 * MINUTE });
+    await parts.clock.advance(A_PASS);
+    expect(parts.notices).toEqual([{ what: 'held', effect: id, due: NOW + 10 * MINUTE, title: 'Send a mail to Ana' }]);
+    await parts.clock.advance(5 * MINUTE);
+    expect(parts.notices).toHaveLength(1);
+  });
+
+  it('tells nothing of what goes out at once, nor of what the owner said yes to themselves', async () => {
+    resume();
+    standIn('mail.send');
+    const parts = fakeParts({ start: NOW });
+    await keep(parts);
+    held({ grant: mayMailAna() });
+    held({ due: NOW + HOUR });
+    await parts.clock.advance(A_PASS);
+    expect(parts.notices).toEqual([]);
+  });
+
+  it('says once that something waits, for all the cards that came, and with its title only when there is one', async () => {
+    resume();
+    const parts = fakeParts({ start: NOW });
+    await keep(parts);
+    const { id } = cardFrom('mission');
+    await parts.clock.advance(A_PASS);
+    expect(parts.notices).toEqual([{ what: 'waiting', count: 1, title: 'Send a mail to Ana' }]);
+    expect(store.readEffect(id)?.state).toBe('waiting');
+
+    cardFrom('recall', 'Add an event');
+    cardFrom('chat', 'Add a note');
+    await parts.clock.advance(A_PASS);
+    expect(parts.notices.slice(1)).toEqual([{ what: 'waiting', count: 3 }]);
+  });
+
+  it("leaves a card of initiative's to its nudge", async () => {
+    resume();
+    const parts = fakeParts({ start: NOW });
+    await keep(parts);
+    cardFrom('initiative');
+    await parts.clock.advance(A_PASS);
+    expect(parts.notices).toEqual([]);
+    cardFrom('mission');
+    await parts.clock.advance(A_PASS);
+    // The count is of the cards it tells of.
+    expect(parts.notices).toEqual([{ what: 'waiting', count: 1, title: 'Send a mail to Ana' }]);
+  });
+
+  it('tells nothing of what was there before the first keeper, and nothing while paused', async () => {
+    resume();
+    cardFrom('mission');
+    held({ grant: mayMailAna(), due: NOW + HOUR });
+    const parts = fakeParts({ start: NOW });
+    await keep(parts);
+    await parts.clock.advance(A_PASS);
+    expect(parts.notices).toEqual([]);
+
+    store.stopRunning(parts.now());
+    await parts.clock.advance(A_PASS);
+    cardFrom('mission', 'Add an event');
+    await parts.clock.advance(A_PASS);
+    expect(parts.notices).toEqual([]);
+    resume(parts.now());
+    await parts.clock.advance(A_PASS);
+    expect(parts.notices).toEqual([{ what: 'waiting', count: 2 }]);
   });
 });
 

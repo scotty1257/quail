@@ -583,7 +583,9 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   one keeper watches, and every act is a row before it happens. Built on the branch `jarvis`, everything off until it
   is switched on. The contract and the six specs are in docs/superpowers/specs/2026-12-27-assistant/, the items and
   their waves in docs/superpowers/plans/2026-12-27-assistant.md.
-  1. [ ] The kernel, the keeper, mail, Undo, the Assistant page, summaries, the phone (waves 1 to 16).
+  1. [ ] The kernel, the keeper, mail, Undo, the Assistant page, summaries, the phone (waves 1 to 16). Waves 1 to 8 are on `main` (2026-12-29):
+     the groundwork, cards and Undo on all three surfaces, notifications and Pause in the app, and sending mail. Next:
+     wave 9, the Assistant page.
   2. [ ] Missions (waves 17 to 25).
   3. [ ] Recall (waves 26 to 33).
   4. [ ] Watch me once (waves 34 to 39).

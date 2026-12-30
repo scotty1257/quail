@@ -165,6 +165,8 @@ export class AssistantService {
         return outcomeOf(desk.renew(frame.params.grant, on));
       case 'assistant.end':
         return outcomeOf(desk.end(frame.params.grant));
+      case 'assistant.goOn':
+        return outcomeOf(desk.goOn(frame.params.grant));
       case 'assistant.refresh':
         return this.lookAgain(frame.params.source);
       case 'assistant.setUp': {

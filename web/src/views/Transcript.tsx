@@ -22,7 +22,7 @@ import type { FinanceDisplay } from '../../../src/interaction/finance';
 import type { Reading } from '../../../src/interaction/reading';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
 import { withoutReversal } from '../../../src/util/text';
-import type { Draft, TurnFinance, TurnImage, TurnMap, TurnWeather } from '../activity';
+import type { Draft, TurnEffect, TurnFinance, TurnImage, TurnMap, TurnWeather } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { changedFile } from '../cards';
 import { inFolder, showDiffFile } from '../diffpane';
@@ -33,6 +33,7 @@ import { keepSame, sameFields } from '../keep';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
 import { useReducedMotion } from '../pixel/frame';
+import { type Receipts, receiptLine } from '../receipts';
 import { drawOnce, itemsAtRest, maySkip } from '../resting';
 import {
   type ActivityRow,
@@ -125,6 +126,8 @@ interface Drawing {
   pictures?: PicturesHere;
   /** The conversation shown, whose Changes pane a change chip opens. */
   session: string;
+  /** What came of the acts the calls did for the owner, and their Undo (useReceipts); without it they have no line. */
+  receipts?: Receipts;
   row: MessageRow;
   /** The owner's messages whose exchange divider shows their time: their own rows keep it for a screen reader only. */
   dated: ReadonlySet<string>;
@@ -168,6 +171,7 @@ export function Transcript({
   onError,
   docked,
   tail,
+  receipts,
 }: {
   blocks: Block[];
   onAnswer: SendAnswer;
@@ -218,6 +222,8 @@ export function Transcript({
   stats?: TurnStatsState;
   /** The model each finished turn used, which leads its stats. */
   turnModels?: Readonly<Record<string, string>>;
+  /** What came of the acts the calls did for the owner, and their Undo (useReceipts). */
+  receipts?: Receipts;
 } & MessageRow): ReactNode {
   const list = useRef<HTMLOListElement>(null);
   const [marked, setMarked] = useState(startsMarked);
@@ -254,6 +260,7 @@ export function Transcript({
     readSent,
     pictures,
     session,
+    receipts,
     arrived: arrivedHere(arrivals.arrived, fromDock),
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
     row: { actionsFor, now, locale, onError },
@@ -428,7 +435,8 @@ interface RowProps {
 /** Every block a row draws, by id: its own, and those of the steps folded into it. */
 function drawnIds(row: TranscriptRow): string[] {
   if (row.kind === 'activity') return [row.id, row.firstStep, ...row.steps.flatMap(drawnIds)];
-  if (row.kind === 'weather' || row.kind === 'finance' || row.kind === 'card') return [row.id, row.toolId];
+  if (row.kind === 'weather' || row.kind === 'finance' || row.kind === 'card' || row.kind === 'effect')
+    return [row.id, row.toolId];
   if (row.kind !== 'tools') return [row.id];
   return row.pieces.flatMap((p) =>
     p.kind === 'call' ? [p.call.id] : p.steps.map((s) => (s.kind === 'call' ? s.call.id : s.answer.id)),
@@ -484,6 +492,12 @@ const RowItem = memo(function RowItem({ row, drawing, rests = false }: RowProps)
           <AnswerCard card={row.card} drawing={drawing} />
         </li>
       );
+    case 'effect':
+      return (
+        <li className="row-effect" data-kind="effect">
+          <EffectLine effect={row.effect} receipts={drawing.receipts} />
+        </li>
+      );
     case 'images':
       return (
         <li className="row-images" data-kind="images">
@@ -519,7 +533,10 @@ function RowBody({
   row,
   drawing,
 }: {
-  row: Exclude<TranscriptRow, { kind: 'tools' | 'map' | 'weather' | 'finance' | 'card' | 'images' | 'turn-stats' }>;
+  row: Exclude<
+    TranscriptRow,
+    { kind: 'tools' | 'map' | 'weather' | 'finance' | 'card' | 'images' | 'effect' | 'turn-stats' }
+  >;
   drawing: Drawing;
 }): ReactNode {
   switch (row.kind) {
@@ -611,6 +628,48 @@ const pieceCards = (cards: readonly MergedCard[], drawing: Drawing) =>
 const pieceImages = (images: readonly TurnImage[], drawing: Drawing) =>
   images.map(({ id, images: shown }) => <ToolImages key={`images-${id}`} images={shown} read={drawing.readImage} />);
 
+/** The acts of a piece of a tool group, a line each, drawn after its pictures. */
+const pieceEffects = (effects: readonly TurnEffect[], drawing: Drawing) =>
+  effects.map(({ id, effect }) => <EffectLine key={`effect-${id}`} effect={effect} receipts={drawing.receipts} />);
+
+/**
+ * What came of an act a call did for the owner, as its row says now, with Undo while it can be taken back: "✓ Added to
+ * the calendar Home: Dentist, Thursday 31 December 2026, 14:00, 45 minutes.  Undo". What the engine answers the press
+ * stands under it, and the line asks for the row again, so it says `Put back` once it is.
+ */
+function EffectLine({ effect, receipts }: { effect: number; receipts?: Receipts }): ReactNode {
+  const view = receipts?.views.get(effect);
+  const [told, setTold] = useState<string>();
+  const [pressed, setPressed] = useState(false);
+  if (!view || !receipts) return null;
+  const line = receiptLine(view);
+  const press = () => {
+    setPressed(true);
+    receipts.takeBack(effect).then((text) => {
+      setTold(text);
+      setPressed(false);
+    });
+  };
+  return (
+    <div className="effect-line" data-state={view.state}>
+      <p className="effect-receipt">
+        {line.mark && <span aria-hidden="true">{`${line.mark} `}</span>}
+        <InOrder text={line.text} />
+        {line.button && (
+          <button type="button" className="effect-undo" disabled={pressed} onClick={press}>
+            {line.button}
+          </button>
+        )}
+      </p>
+      {told && (
+        <p className="effect-told" role="status">
+          {told}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * A run of tool calls, drawn as a timeline: each call's row, or a run folded into one line, each followed by the
  * turn's map when it found it, then, under a turn's last steps, the files the turn changed.
@@ -626,6 +685,7 @@ function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): React
           {pieceFinances(p.finances, drawing)}
           {pieceCards(p.cards, drawing)}
           {pieceImages(p.images, drawing)}
+          {pieceEffects(p.effects, drawing)}
         </Fragment>
       ))}
       {row.changes && <ChangeChips changes={row.changes} session={drawing.session} folder={drawing.folder} />}

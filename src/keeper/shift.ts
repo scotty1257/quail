@@ -180,6 +180,8 @@ export class Shift {
     return [
       ['Looking after what was left unfinished', () => settleUnfinished(parts.now())],
       ['Ending old cards', () => !this.isCatchingUp() && held.endOldCards()],
+      // Before what is due: one whose hold ran out meanwhile is told of there, when it is held again.
+      ['Saying what is held or waits', () => held.tellNew()],
       ['Doing what is due', () => held.doWhatIsDue()],
       ['Saying what nobody can tell', () => held.tellUnknown()],
       ['Opening the sources', () => this.openSources()],

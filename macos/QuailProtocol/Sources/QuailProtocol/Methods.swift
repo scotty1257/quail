@@ -100,7 +100,7 @@ enum Methods {
         "decision.answer": [sessionId, req("decisionId", .nonEmptyString), req("answer", answer)],
         // 1.16: with a conversation, its project's own commands and skills too.
         "command.list": [opt("sessionId", .nonEmptyString)],
-        // 1.25: the images of the message it starts. 1.34: the first is the picture that /image edits.
+        // 1.25: the images of the message it starts. 1.35: the first is the picture that /image edits.
         "command.invoke": [sessionId, req("line", .string), opt("images", .array(.string))],
         // 1.25: the clipboard took the text of a copy effect.
         "copy.done": [sessionId, req("copyId", .text(min: 1, max: 64))],
@@ -265,6 +265,8 @@ enum Methods {
         ],
         "assistant.renew": [req("grant", .sequence)],
         "assistant.end": [req("grant", .sequence)],
+        // 1.34.
+        "assistant.goOn": [req("grant", .sequence)],
         "assistant.refresh": [req("source", .oneOf(sources))],
         "assistant.permission": [req("name", .oneOf(permissions))],
         "assistant.setUp": [
@@ -277,7 +279,7 @@ enum Methods {
             opt("smtp", .text(min: 0, max: 300)),
         ],
         "assistant.phone": [opt("believe", .text(min: 1, max: 400)), opt("forget", .text(min: 1, max: 400))],
-        // 1.34, hub only: the pictures drawn on this Mac, for the operator (the desktop app) alone.
+        // 1.35, hub only: the pictures drawn on this Mac, for the operator (the desktop app) alone.
         "pictures.list": [],
         "pictures.draw": [
             req("prompt", .text(min: 1, max: 8000)), req("shape", pictureShape), req("quality", pictureQuality),

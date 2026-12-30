@@ -3,6 +3,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
+import { eventForOutside } from './agent/request';
 import type { Session } from './agent/session';
 import { note } from './cli/print';
 import { type Config, MODES, type Mode } from './config';
@@ -344,7 +345,7 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
             searchFor: b.input,
             approve: async (r) => (s.auto && !r.reason ? 'yes' : 'no'),
           }))
-            send(ev);
+            send(eventForOutside(ev));
           send({ type: 'end' });
         } catch (e) {
           send({ type: 'error', text: (e as Error)?.message ?? String(e) });

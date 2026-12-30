@@ -108,6 +108,7 @@ function applyController(
         ...(line.background ? { background: line.background } : {}),
         ...(line.rerunPrefix ? { rerunPrefix: line.rerunPrefix } : {}),
         ...(line.question ? { question: line.question } : {}),
+        ...(line.shown ? { shown: line.shown } : {}),
         choices: line.choices,
       });
     case 'approval.answered':
@@ -456,6 +457,7 @@ function endTool(
       weather?: unknown;
       finance?: unknown;
       card?: unknown;
+      effect?: unknown;
     };
     ms: number;
   },
@@ -474,6 +476,7 @@ function endTool(
   const weather = end.result?.isError ? undefined : readWeatherDisplay(end.result?.weather);
   const finance = end.result?.isError ? undefined : readFinanceDisplay(end.result?.finance);
   const card = keptCard(readCardDisplay(end.result?.card), end.result?.isError);
+  const effect = effectId(end.result?.effect);
   return withBlocks(
     state,
     state.blocks.with(at, {
@@ -488,9 +491,14 @@ function endTool(
       ...(weather ? { weather } : {}),
       ...(finance ? { finance } : {}),
       ...(card ? { card } : {}),
+      ...(effect === undefined ? {} : { effect }),
     }),
   );
 }
+
+/** The id of an effect's row as a result carries it, or undefined for anything but a whole number above 0. */
+const effectId = (effect: unknown): number | undefined =>
+  typeof effect === 'number' && Number.isSafeInteger(effect) && effect > 0 ? effect : undefined;
 
 /** The plan is one block per turn: a new plan from the model replaces the steps rather than adding a second list. */
 function setPlan(state: TranscriptState, id: string, steps: Extract<Block, { kind: 'plan' }>['steps']) {

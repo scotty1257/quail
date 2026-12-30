@@ -211,7 +211,7 @@ export const methodSchemas = {
   'command.list': z.strictObject({ sessionId: sessionId.optional() }),
   /**
    * `images` (1.25) go with the turn a custom command, a skill or an MCP prompt starts. Quail's own commands take none,
-   * so a client keeps them for the message after one of those. Only /image does (1.34): the first is the picture to edit.
+   * so a client keeps them for the message after one of those. Only /image does (1.35): the first is the picture to edit.
    */
   'command.invoke': z.strictObject({ sessionId, line: z.string(), images: z.array(z.string()).optional() }),
   /**
@@ -628,6 +628,11 @@ function assistantMethodSchemas() {
     ),
     'assistant.renew': z.strictObject({ grant: id }),
     'assistant.end': z.strictObject({ grant: id }),
+    /**
+     * The owner was asked about a standing yes whose acts they often take back, and wants it to go on (1.34). It gives
+     * nothing new: only what they take back after it counts towards asking again.
+     */
+    'assistant.goOn': z.strictObject({ grant: id }),
     /** Looks at a source again now. */
     'assistant.refresh': z.strictObject({ source }),
     /** Has macOS ask the owner for a permission, or opens its settings where it asks no more. */
@@ -658,7 +663,7 @@ function assistantMethodSchemas() {
 }
 
 /**
- * Pictures drawn on this Mac (1.34, hub only): the Pictures page. All of them are for the desktop app's own windows and
+ * Pictures drawn on this Mac (1.35, hub only): the Pictures page. All of them are for the desktop app's own windows and
  * are refused for anyone else, by the connection.
  */
 function picturesMethodSchemas() {

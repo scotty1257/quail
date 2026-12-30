@@ -62,13 +62,31 @@ export function glancing(): () => Glance | undefined {
   };
 }
 
-/** How what a tool did in a chat is taken back, for the end of its row: "undo: /assistant back 41". */
-export function takeBackHint(effect: number | undefined): string | undefined {
+/**
+ * Whether the row with this id is the one a transcript kept the id for: it has the key kept beside it. A database put back
+ * from an older copy gives an id to another row, whose Undo would take back something else. False without a key, and
+ * when the row can't be read.
+ */
+export function isKeptRow(effect: number, key: string | undefined): boolean {
+  if (!key) return false;
+  try {
+    return readEffect(effect)?.key === key;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * How what a tool did in a chat is taken back, for the end of its row: "undo: /assistant back 41". Only for the row it
+ * did, by its key (isKeptRow).
+ */
+export function takeBackHint(effect: number | undefined, key: string | undefined): string | undefined {
   if (effect === undefined) return undefined;
   try {
     const row = readEffect(effect);
-    if (row?.state === 'held') return `stop: /assistant back ${effect}`;
-    return row?.state === 'done' && specOf(row.kind)?.tier === 'undo' ? `undo: /assistant back ${effect}` : undefined;
+    if (!key || !row || row.key !== key) return undefined;
+    if (row.state === 'held') return `stop: /assistant back ${effect}`;
+    return row.state === 'done' && specOf(row.kind)?.tier === 'undo' ? `undo: /assistant back ${effect}` : undefined;
   } catch {
     return undefined;
   }

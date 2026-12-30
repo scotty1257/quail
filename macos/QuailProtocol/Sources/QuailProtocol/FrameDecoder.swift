@@ -105,7 +105,7 @@ public enum FrameDecoder {
         extensions,
     ]
 
-    // 1.34, hub: the pictures being drawn. `promptCut` when the words were longer than a frame has room for.
+    // 1.35, hub: the pictures being drawn. `promptCut` when the words were longer than a frame has room for.
     private static let pictureFields: [Field] = [
         req("id", Methods.pictureId), req("prompt", .string), opt("promptCut", .trueValue),
         req("shape", Methods.pictureShape), req("quality", Methods.pictureQuality),

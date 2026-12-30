@@ -6,6 +6,7 @@ import {
   type StoredMessage,
   saidAt,
   shownCard,
+  shownEffect,
   shownFinance,
   shownImages,
   shownMap,
@@ -180,43 +181,55 @@ function givenArguments(tool: ToolDef | undefined, stored: Record<string, unknow
  */
 export function replayedResults(messages: readonly Message[], index: number): ToolResult[] {
   const calls = messages[index]?.tool_calls ?? [];
-  return storedResults(messages, index).map((result, k): ToolResult => {
-    const card = result && shownCard(result);
-    const failedCard = keptCard(card, true);
-    const whenFailed = failedCard ? { card: failedCard } : {};
-    if (result && wasInterrupted(result.content))
-      return { output: asAnswered(result.content), isError: true, summary: 'interrupted', ...whenFailed };
-    const failure = result && commandFailure(calls[k], result.content);
-    if (failure) return { output: '', isError: true, summary: `${failure} · earlier`, ...whenFailed };
-    // Compaction took the words that would say so, and left what the session noted beside them.
-    if (result && isCompacted(result.content) && (result as StoredMessage).failed)
-      return { output: '', isError: true, summary: 'earlier', ...whenFailed };
-    const refused = result && refusedAs(calls[k], result.content);
-    if (refused) {
-      const output = refused === 'declined' ? refused : asAnswered(result.content);
-      return { output, isError: true, summary: refused, ...whenFailed };
-    }
-    const proposed = result && proposedAs(calls[k], result.content);
-    if (proposed) return { output: asAnswered(result.content), ...proposed };
-    if (result && FILE_TOOLS.has(ranTool(calls[k], result.content))) return replayedEdit(result.content);
-    const answered = result && ranTool(calls[k], result.content) === ASK_USER && replayedAnswer(result.content);
-    if (answered) return answered;
-    const map = result ? shownMap(result) : undefined;
-    const sources = result ? shownSources(result) : undefined;
-    const images = result ? shownImages(result) : undefined;
-    const weather = result ? shownWeather(result) : undefined;
-    const finance = result ? shownFinance(result) : undefined;
-    return {
-      output: '',
-      summary: 'earlier',
-      ...(map ? { map } : {}),
-      ...(sources ? { sources } : {}),
-      ...(images ? { shownImages: images } : {}),
-      ...(weather ? { weather } : {}),
-      ...(finance ? { finance } : {}),
-      ...(card ? { card } : {}),
-    };
-  });
+  return storedResults(messages, index).map((result, k) => withEffect(endedAs(calls[k], result), result));
+}
+
+/**
+ * The ending with the row of what the call did for the owner, whatever else it says: a page asks that row what came of
+ * it, so a call that was undone last week says so today.
+ */
+function withEffect(ended: ToolResult, result: Message | undefined): ToolResult {
+  const row = result && shownEffect(result);
+  return row ? { ...ended, ...row } : ended;
+}
+
+/** How one call of a reopened transcript ends, from its stored result (replayedResults). */
+function endedAs(call: ToolCall, result: Message | undefined): ToolResult {
+  const card = result && shownCard(result);
+  const failedCard = keptCard(card, true);
+  const whenFailed = failedCard ? { card: failedCard } : {};
+  if (result && wasInterrupted(result.content))
+    return { output: asAnswered(result.content), isError: true, summary: 'interrupted', ...whenFailed };
+  const failure = result && commandFailure(call, result.content);
+  if (failure) return { output: '', isError: true, summary: `${failure} · earlier`, ...whenFailed };
+  // Compaction took the words that would say so, and left what the session noted beside them.
+  if (result && isCompacted(result.content) && (result as StoredMessage).failed)
+    return { output: '', isError: true, summary: 'earlier', ...whenFailed };
+  const refused = result && refusedAs(call, result.content);
+  if (refused) {
+    const output = refused === 'declined' ? refused : asAnswered(result.content);
+    return { output, isError: true, summary: refused, ...whenFailed };
+  }
+  const proposed = result && proposedAs(call, result.content);
+  if (proposed) return { output: asAnswered(result.content), ...proposed };
+  if (result && FILE_TOOLS.has(ranTool(call, result.content))) return replayedEdit(result.content);
+  const answered = result && ranTool(call, result.content) === ASK_USER && replayedAnswer(result.content);
+  if (answered) return answered;
+  const map = result ? shownMap(result) : undefined;
+  const sources = result ? shownSources(result) : undefined;
+  const images = result ? shownImages(result) : undefined;
+  const weather = result ? shownWeather(result) : undefined;
+  const finance = result ? shownFinance(result) : undefined;
+  return {
+    output: '',
+    summary: 'earlier',
+    ...(map ? { map } : {}),
+    ...(sources ? { sources } : {}),
+    ...(images ? { shownImages: images } : {}),
+    ...(weather ? { weather } : {}),
+    ...(finance ? { finance } : {}),
+    ...(card ? { card } : {}),
+  };
 }
 
 /**

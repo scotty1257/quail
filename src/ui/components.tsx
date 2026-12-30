@@ -337,8 +337,8 @@ const outcomeColor = (outcome: ToolOutcome): string | undefined =>
  * What to type to take back what the call did in the owner's name, or to stop it. Read once for each row: a hint that is
  * out of date by then is answered with what became of it.
  */
-function TakeBackHint({ effect }: { effect?: number }) {
-  const hint = useMemo(() => takeBackHint(effect), [effect]);
+function TakeBackHint({ effect, effectKey }: Pick<ToolResult, 'effect' | 'effectKey'>) {
+  const hint = useMemo(() => takeBackHint(effect, effectKey), [effect, effectKey]);
   return hint ? <Text color={theme.faint}> · {hint}</Text> : null;
 }
 
@@ -430,7 +430,7 @@ export function ToolLine({
             <Text color={theme.faint}>
               · <Text color={theme.muted}>{compactSummary(result)}</Text>
               {ms && ms > 500 ? ` · ${(ms / 1000).toFixed(1)}s` : ''}
-              <TakeBackHint effect={result.effect} />
+              <TakeBackHint effect={result.effect} effectKey={result.effectKey} />
             </Text>
           </Box>
         ) : null}
@@ -450,7 +450,7 @@ export function ToolLine({
               {detab(result.summary ?? (result.isError ? firstLine(result.output) : 'done'))}
             </Text>
             {ms && ms > 500 ? <Text color={theme.faint}> · {(ms / 1000).toFixed(1)}s</Text> : null}
-            <TakeBackHint effect={result.effect} />
+            <TakeBackHint effect={result.effect} effectKey={result.effectKey} />
           </Text>
           <MapsLink result={result} />
           <ImagesLink result={result} />

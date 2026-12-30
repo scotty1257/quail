@@ -1,4 +1,5 @@
 import type { Message } from 'ollama';
+import type { EffectShown } from '../autonomy/effect';
 import type { Picks, Question } from '../interaction/question';
 import type { Spending } from '../interaction/turnstats';
 import type { Stats } from '../llm/client';
@@ -41,6 +42,11 @@ export interface ApprovalRequest {
    * or 'no' for a skip.
    */
   question?: Question;
+  /**
+   * What a call that acts for the owner would do (EffectDraft.shown), made by code from its arguments and complete. A
+   * surface shows all of it in place of the arguments and the preview, and cuts none of it: a yes is a yes to this.
+   */
+  shown?: EffectShown;
 }
 /** 'project' saves `rule` for this project; for exit_plan, 'always' means "approve and switch to auto mode". */
 /** `edit`: run it, but with these arguments changed (the user edited the command before approving). */

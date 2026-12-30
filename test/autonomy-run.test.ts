@@ -962,9 +962,10 @@ describe('who does what', () => {
     const own = ['memory.save', 'todo.add', 'todo.done'];
     const kinds = Object.keys(KINDS) as Kind[];
     expect(kinds.filter((kind) => performerOf(kind).inside).sort()).toEqual(own);
-    // Done in Reminders, Calendar and Notes, and in a shell: test/perform-apple.test.ts and test/perform-command.test.ts.
+    // Done in Reminders, Calendar and Notes, in a shell and in the owner's mail: test/perform-apple.test.ts,
+    // test/perform-command.test.ts and test/perform-mail.test.ts.
     const apps = ['event.add', 'event.move', 'note.add', 'reminder.add', 'reminder.done'];
-    const made = [...own, ...apps, 'command.run'];
+    const made = [...own, ...apps, 'command.run', 'mail.send', 'mail.draft'];
     for (const kind of kinds.filter((name) => !made.includes(name)))
       await expect(performerOf(kind).act({} as EffectRow, {} as never), kind).rejects.toThrow(
         "Quail can't do this yet.",

@@ -30,7 +30,8 @@ export function AnsweredCard({
   const mark = answeredMark(block);
   const asked = answeredAsk(block);
   // The arguments are for the decision only, as in the terminal: they may hold what should not stay in a transcript.
-  const preview = block.question ? undefined : approvalPreview({ ...block, args: undefined });
+  // So is what an act would have done: the row of what came of it says what was done.
+  const preview = block.question ? undefined : approvalPreview({ ...block, args: undefined, shown: undefined });
   return (
     <div className="answered" data-answered={block.answer}>
       <Collapsible

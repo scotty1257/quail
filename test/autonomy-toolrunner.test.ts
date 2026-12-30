@@ -12,7 +12,7 @@ import { EgressPolicy } from '../src/agent/egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from '../src/agent/events';
 import { openFileHistory } from '../src/agent/filehistory';
 import { LabelGuard } from '../src/agent/labels';
-import type { StoredMessage } from '../src/agent/request';
+import { canonicalMessage, type StoredMessage } from '../src/agent/request';
 import { Session } from '../src/agent/session';
 import { wasDeclined } from '../src/agent/toolcall';
 import { ToolRunner, type ToolRunnerHost } from '../src/agent/toolrunner';
@@ -241,7 +241,7 @@ function harness(tools: ToolDef[], o: Setting = {}) {
     const told = events.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
     return { ...end?.result, stopped: next.value === 'stop', stored: messages.at(-1)?.content ?? '', told };
   };
-  return { run, asked, state, strikes, turn, labels, host };
+  return { run, asked, state, strikes, turn, labels, host, messages };
 }
 
 describe('an act in a chat', () => {
@@ -335,6 +335,41 @@ describe('an act in a chat', () => {
     expect(act.did).toHaveLength(1);
     expect(run).not.toHaveBeenCalled();
     expect(rows()).toMatchObject([{ state: 'done', decidedBy: 'owner', tool: 'post', args: { text: 'Yes.' } }]);
+  });
+
+  it('asks with what it would do, in place of the tool’s own preview', async () => {
+    standIn('mail.send');
+    const preview = vi.fn(async () => 'the tool’s own words');
+    const h = harness([mail({ preview } as Partial<ToolDef>).tool]);
+    await h.run({ text: 'Thursday works.' });
+    expect(h.asked).toMatchObject([{ shown: { title: 'Send a mail to Ana', rows: [], body: 'Thursday works.' } }]);
+    expect(h.asked[0].preview).toBeUndefined();
+    expect(preview).not.toHaveBeenCalled();
+  });
+
+  it('keeps the row beside the result for the transcript, and never in what the model reads', async () => {
+    standIn('mail.send');
+    const h = harness([mail().tool]);
+    await h.run({ text: 'Yes.' });
+    // By its id and its key: a database put back from an older copy gives the id to another row.
+    const key = rows()[0].key;
+    expect(h.messages.at(-1)).toMatchObject({ role: 'tool', content: 'Done: Send a mail to Ana.', effect: 1 });
+    expect((h.messages.at(-1) as StoredMessage).effectKey).toBe(key);
+    expect(JSON.stringify(canonicalMessage(h.messages.at(-1) as StoredMessage))).not.toContain('effect');
+    expect(JSON.stringify(canonicalMessage(h.messages.at(-1) as StoredMessage))).not.toContain(key);
+  });
+
+  it('shows no card for a call that a chat runs as its tool does, not through a row', async () => {
+    // A to-do is never done through a row in a chat (inChats false): its card would describe what does not run.
+    const preview = vi.fn(async () => 'Add the to-do "Milk".');
+    const { tool } = acting(() => draftFor('todo.add', { recipients: [], shown: { title: 'Add a to-do', rows: [] } }), {
+      preview,
+    } as Partial<ToolDef>);
+    const h = harness([tool], { rules: { ask: ['post'] }, approve: () => 'no' });
+    await h.run({ text: 'Milk' });
+    expect(h.asked).toHaveLength(1);
+    expect(h.asked[0].shown).toBeUndefined();
+    expect(h.asked[0].preview).toBe('Add the to-do "Milk".');
   });
 
   it('keeps all that led to it, and all that its answer holds', async () => {

@@ -4,6 +4,7 @@ import type { BackgroundRun, Purpose } from '../autonomy/background';
 import type { Origin } from '../autonomy/effect';
 import { nowString } from '../clock';
 import type { Config } from '../config';
+import { mailTool } from '../tools/assistant/mail';
 import { assistantRemindersTool } from '../tools/assistant/reminders';
 import { calculateTool } from '../tools/calc';
 import { writeFileTool } from '../tools/edit';
@@ -59,12 +60,12 @@ export const NOT_BUILT = "Quail can't do this yet.";
 
 /**
  * The tools a purpose can name. `task` must never be one: a subagent would be a second session that nobody watches,
- * with tools of its own. `reminders` is the one whose calls become rows of `effects`.
+ * with tools of its own. `mail` and `reminders` are the ones whose calls become rows of `effects`.
  */
 const BACKGROUND_TOOLS: ReadonlyMap<string, ToolDef> = new Map(
   [
     ...[webSearchTool, fetchUrlTool, weatherTool, routeTool, calculateTool],
-    ...[assistantRemindersTool, todosTool, notesHere()],
+    ...[mailTool, assistantRemindersTool, todosTool, notesHere()],
     ...[readFileTool, writeFileTool, runCommandTool],
   ].map((tool) => [tool.name, tool]),
 );

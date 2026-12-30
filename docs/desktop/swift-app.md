@@ -56,7 +56,9 @@ Quail` can't post them).
 When the engine wants to change a file or run a command, a card above the message box shows what it wants to do, how
 risky it is and the diff, with exactly the answers the terminal would offer: declining on the left, allowing on the
 right. Return never allows: click **Allow once** (or press ⌘Return), and Escape declines. An approval waits for you
-however long you take; Stop or closing the window declines it.
+however long you take; Stop or closing the window declines it. The card (DecisionBar) draws only an approval's
+`preview`, which the frame of an act for the owner (an event, a reminder, a note) now leaves out in favour of `shown`,
+so it shows less for an act than the terminal and the page do until it draws `shown`.
 
 In the conversation, a run of tool calls is one card, one line per call, with a shield on calls you approved. The
 transcript follows new output while you are at its end; scroll up and it stays put, with **Jump to latest** to go back.

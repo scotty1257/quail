@@ -221,7 +221,7 @@ let controllerFields: [String: [Field]] = [
     "transcript.reset": [req("kind", .literal("transcript.reset"))],
     "command.output": [
         req("kind", .literal("command.output")), req("markdown", .string),
-        // 1.34: the job id of the picture /image has started.
+        // 1.35: the job id of the picture /image has started.
         opt("drawing", .string),
     ],
     "client.effect": [

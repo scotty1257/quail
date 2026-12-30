@@ -173,7 +173,7 @@ describe('where pictures are drawn', () => {
     serveChannel(port, hub, { operator });
     const hello = {
       kind: 'hello',
-      protocol: { major: 1, minor: 34 },
+      protocol: { major: 1, minor: 35 },
       client: { name: 't', version: '1' },
       requires: [],
     };

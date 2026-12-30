@@ -54,7 +54,7 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   (`quail web` beside the app) that has the same conversation open lists the same messages, and each goes once: after a
   turn of the engine it was sent to, or when a client of either sends it. While both have it open, `/clear` in one
   leaves them with the conversation; otherwise they go along to the new one.
-- `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown; since 1.34 with
+- `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown; since 1.35 with
   `drawing`, a job id, when `/image` has started a picture that the client can show as it is drawn); a command that asks
   (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
   offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client
@@ -431,7 +431,7 @@ the open todos, or the next time it lists them.
 
 1.25 adds one optional parameter and one optional field to `command.invoke`, and changes no earlier shape. `images` go
 to the model with the turn a custom command, a skill or an MCP prompt starts, as they do in a `turn.submit`. Quail's own
-commands take none, so a client keeps them for the message after one of those; only `/image` does, since 1.34. When a
+commands take none, so a client keeps them for the message after one of those; only `/image` does, since 1.35. When a
 turn started at once, the reply names it in `turnId`; without one, the command waits in the queue. `turn.started` also
 gets an optional `line`: the slash command that started the turn, as it was typed, which `input` shows in place of the
 prompt it stands for. A client that sent a command which waited knows its message by it. A message the owner typed has
@@ -975,7 +975,20 @@ the first one's answer. A check counts for five minutes (docs/web-seam.md). The 
 
 ## Protocol 1.34
 
-1.34 changes no earlier shape. It adds the pictures that a model on this Mac draws: the capability `pictures`, one frame
+1.34 changes no earlier shape. It adds one method for the assistant, which any client of the hub may send; the stdio
+helper answers it with `unavailable`, as it does the others.
+
+- `assistant.goOn` takes `{ grant }`, a standing yes from `assistant.get`, and replies with `{ text }`. It is the
+  owner's answer to the question a grant's `takenBack` asks ("You took back 3 of the last 10. Go on?"): it gives nothing
+  new, and only what they take back after it counts towards asking again. A grant that has ended is refused as
+  `invalid`.
+- Like `assistant.answer`, it is done once for one request id, and `request.outcome` has its reply: made again later,
+  it would pass over what was taken back meanwhile. For the same reason a client sends it within a minute of the press
+  or not at all.
+
+## Protocol 1.35
+
+1.35 changes no earlier shape. It adds the pictures that a model on this Mac draws: the capability `pictures`, one frame
 and six methods.
 
 They are for a window of Quail.app alone, by its connection and never by what a frame says. Any other client gets

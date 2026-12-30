@@ -127,6 +127,25 @@ const notAskedAbout = (id: number) => `The act ${id} was not asked about again`;
 
 /** The row of `assistant_state` with the newest inbox row the owner was told of here. */
 const TOLD = 'told:unknown';
+/** The row with the newest act the owner was told of, or that they needn't be: one that waits, or is held. */
+const TOLD_NEW = 'told:effects';
+
+/** The acts written since the last that was looked at, as they are now. */
+const NEW_EFFECTS = `SELECT id, state, origin, decided_by AS by, decided, due FROM effects WHERE id > ? ORDER BY id`;
+const NEWEST_EFFECT = 'SELECT COALESCE(MAX(id), 0) AS id FROM effects';
+/** The cards a notification is about: initiative's have a nudge of their own (01-core.md, 16.7). */
+const CARDS_TOLD_OF = `SELECT COUNT(*) AS n FROM effects WHERE state = 'waiting' AND origin <> 'initiative'
+AND expires > ?`;
+
+/** A row NEW_EFFECTS read. */
+type Fresh = { id: number; state: unknown; origin: unknown; by: unknown; decided: unknown; due: unknown };
+
+/**
+ * What a standing yes let through and that waits its hold: the owner never saw it, and may stop it. One whose hold has
+ * run out by now is for doWhatIsDue(), which tells of it when its hold starts again.
+ */
+const isHeldForThem = ({ state, by, decided, due }: Fresh, now: number): boolean =>
+  state === 'held' && by === 'grant' && Number(due) > Number(decided) && Number(due) > now;
 
 /** The acts of which nobody can say whether they happened, by the inbox row that says so. */
 const UNKNOWN_SINCE = `SELECT e.id, i.id AS news FROM inbox i JOIN effects e ON i.external = 'effect:' || e.id
@@ -237,7 +256,45 @@ export class HeldRows {
 
   /** The first keeper of a database tells of nothing that was there before it. */
   beginToTell(): void {
-    if (!stateRows([TOLD]).has(TOLD)) this.noteTold(newestRow());
+    const told = stateRows([TOLD, TOLD_NEW]);
+    if (!told.has(TOLD)) this.noteTold(newestRow());
+    if (!told.has(TOLD_NEW))
+      putStateRow(TOLD_NEW, String(Number(getDb().prepare(NEWEST_EFFECT).get()?.id)), this.parts.now());
+  }
+
+  /**
+   * Tells the owner once of each act a standing yes holds for them, and that something waits for their answer: one
+   * notice for all the cards that came. How far it has looked is a row, as for tellUnknown(); it moves before the owner
+   * is told, so a notice that throws is lost rather than given again at every pass.
+   */
+  tellNew(): void {
+    const upto = Number(stateRows([TOLD_NEW]).get(TOLD_NEW)?.value);
+    if (!Number.isSafeInteger(upto)) return;
+    const fresh = getDb()
+      .prepare(NEW_EFFECTS)
+      .all(upto)
+      .map((r) => ({ ...r, id: Number(r.id) }) as Fresh);
+    if (!fresh.length) return;
+    putStateRow(TOLD_NEW, String(fresh[fresh.length - 1].id), this.parts.now());
+    const now = this.parts.now();
+    for (const row of fresh.filter((r) => isHeldForThem(r, now))) this.tellHeld(row.id);
+    const card = fresh.find((r) => r.state === 'waiting' && r.origin !== 'initiative');
+    if (card) this.tellWaiting(card.id);
+  }
+
+  private tellHeld(id: number): void {
+    const row = readEffect(id);
+    if (row?.state !== 'held' || row.due === null) return;
+    const screen = usesScreen(row);
+    this.parts.notify({ what: 'held', effect: id, due: row.due, title: row.shown.title, ...(screen && { screen }) });
+  }
+
+  /** `card`: a new one. The title is said only when it is the one card there is. */
+  private tellWaiting(card: number): void {
+    const count = Number(getDb().prepare(CARDS_TOLD_OF).get(this.parts.now())?.n);
+    if (!(count > 0)) return;
+    const title = count === 1 ? readEffect(card)?.shown.title : undefined;
+    this.parts.notify({ what: 'waiting', count, ...(title !== undefined && { title }) });
   }
 
   /**
