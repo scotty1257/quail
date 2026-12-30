@@ -42,9 +42,12 @@ const NAME_CHARS = 100;
 /** An account as the Overview has it. */
 type Listed = Overview['accounts'][number];
 
-/** What to do about the transactions of an account whose kind was wrong when they came in, once it is changed. */
+/**
+ * What to do about the transactions of an account whose kind was wrong when they came in, once it is changed. Files that
+ * say themselves which way money went are right already, and an Undo would lose the notes typed since.
+ */
 const signsKeptText = (name: string): string =>
-  `${shownName(name)} is changed. Its imported transactions keep the sign they came in with. To put them right, go to Transactions: Undo their import under Imports, then import the file again.`;
+  `${shownName(name)} is changed. Its imported transactions keep the sign they came in with. If money out shows as money in, go to Transactions: Undo their import under Imports, then import the file again.`;
 
 /** What goes with an account, asked before it does. */
 function removalQuestion({ name, moves }: Listed): string {

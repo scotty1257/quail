@@ -446,22 +446,29 @@ describe('edit mode', () => {
 describe('net worth', () => {
   const values = DATA.investmentValues!.filter((v) => v.on >= '2026-12-10');
 
-  it('says which account counts from a day in the range, and takes what it came with for no gain', async () => {
-    const grown = DATA.investments!.cents - (values[0].cents ?? 0);
-    await open(engine({ 'money.overview': () => replyFor({ ...DATA, investmentValues: values }) }).request);
-    expect(widget('networth').textContent).toContain('Brokerage counts from 10 Dec 2026');
-    const { netWorth } = replyFor({
-      ...DATA,
-      investments: undefined,
-      investmentValues: [],
-      accounts: DATA.accounts.slice(0, 3),
-    }).overview!;
-    // The same year without that account, and what its holdings gained since.
+  it('says which account counts from a day in the range, and counts what it came with in the change', async () => {
+    const reply = replyFor({ ...DATA, investmentValues: values });
+    await open(engine({ 'money.overview': () => reply }).request);
+    expect(widget('networth').textContent).toMatch(
+      /Brokerage counts from 10 Dec 2026, with £[\d,.]+, which is part of the change\./,
+    );
+    const { netWorth } = reply.overview!;
     const start = netWorth.find((p) => p.on >= '2025-12-22')!.cents;
-    const moved = netWorth.at(-1)!.cents - start + grown;
+    const moved = netWorth.at(-1)!.cents - start;
     expect(widget('networth').querySelector('.money-change')?.textContent).toContain(
       money(Math.abs(moved), 'GBP', { short: true }),
     );
+  });
+
+  it('shows no change for shares bought the same day from an account it has', async () => {
+    const o = replyFor({ ...DATA, investmentValues: values });
+    o.overview!.netWorth = [
+      { on: '2026-12-01', cents: 500000 },
+      { on: '2026-12-22', cents: 500000 },
+    ];
+    await open(engine({ 'money.overview': () => o }).request);
+    expect(widget('networth').textContent).toContain('No change since 1 Dec 2026');
+    expect(widget('networth').textContent).toContain('which is part of the change');
   });
 
   it('says that its figure is today’s when another month is chosen', async () => {
@@ -488,7 +495,9 @@ describe('the accounts', () => {
     };
     await change();
     expect(said()).toContain(SIGNS);
-    expect(said()).toContain('Undo their import under Imports, then import the file again.');
+    expect(said()).toContain(
+      'If money out shows as money in, go to Transactions: Undo their import under Imports, then import the file again.',
+    );
     signsKept = false;
     await change();
     expect(said()).not.toContain(SIGNS);

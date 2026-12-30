@@ -1714,6 +1714,15 @@ describe('the surfaces and the one column', () => {
       },
     );
 
+    it('stacks the parts of an import with room between them, as other parts of the Money page', () => {
+      for (const property of ['display', 'grid-template-columns', 'gap']) {
+        const stack = declaredAtTop('.money-stack', property);
+        expect(stack, property).toBeDefined();
+        for (const part of ['.money-import-results', '.money-import-part'])
+          expect(declaredAtTop(part, property), `${part} ${property}`).toBe(stack);
+      }
+    });
+
     it.each(THEMES)("draws the Money page's lines at 3:1 on the surface, in %s", (theme) => {
       for (const name of ['quail-chart-line', 'quail-chart-before', 'quail-chart-1'])
         expect(contrast(token(name)[theme], token('color-background-surface')[theme]), name).toBeGreaterThanOrEqual(3);
