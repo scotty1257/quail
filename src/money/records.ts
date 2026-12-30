@@ -89,22 +89,24 @@ function changeAccount(id: number, name: string, kind: AccountKind, hasNewBalanc
 }
 
 /**
- * Removes the account's balances that no import gave, also those that undoing an import would bring back. What another
- * statement gave for the same day can still come back.
+ * Leaves the account's balances as if only its imports had happened, in their order: a day has the balance of the
+ * latest import that gave one, and undoing that import goes back to the one before it, never to a typed one.
  */
 function removeTypedBalances(accountId: number): void {
-  const isGiven = (day: string, cents: string) =>
-    `EXISTS (SELECT 1 FROM imports AS given
-       WHERE given.account_id = ? AND given.balance_day = ${day} AND given.balance_cents = ${cents})`;
   run(
-    `UPDATE imports SET replaced_cents = NULL
-     WHERE account_id = ? AND NOT ${isGiven('imports.balance_day', 'imports.replaced_cents')}`,
-    accountId,
+    `UPDATE imports SET replaced_cents = (
+       SELECT earlier.balance_cents FROM imports AS earlier
+       WHERE earlier.account_id = imports.account_id AND earlier.balance_day = imports.balance_day
+         AND earlier.id < imports.id
+       ORDER BY earlier.id DESC LIMIT 1)
+     WHERE account_id = ? AND balance_day IS NOT NULL`,
     accountId,
   );
+  run('DELETE FROM balances WHERE account_id = ?', accountId);
   run(
-    `DELETE FROM balances WHERE account_id = ? AND NOT ${isGiven('balances.day', 'balances.cents')}`,
-    accountId,
+    `INSERT INTO balances(account_id, day, cents)
+     SELECT account_id, balance_day, balance_cents FROM imports WHERE id IN (
+       SELECT max(id) FROM imports WHERE account_id = ? AND balance_day IS NOT NULL GROUP BY balance_day)`,
     accountId,
   );
 }

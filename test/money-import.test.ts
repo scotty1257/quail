@@ -375,13 +375,78 @@ describe('the balance of a statement of an account whose kind was wrong', () => 
     expect(balances()).toEqual([['2026-05-02', -800]]);
   });
 
-  it('goes when you had typed over it, and the import can still be undone', () => {
+  it('comes back when you had typed over it, and goes with the import', () => {
     const { importId } = applyImport(current, ofx('-5.00'));
     setBalance(current, 700, '2026-04-30');
     asCard(-800, '2026-05-02');
-    expect(balances()).toEqual([['2026-05-02', -800]]);
+    expect(balances()).toEqual([
+      ['2026-04-30', -500],
+      ['2026-05-02', -800],
+    ]);
     undoImport(importId!);
     expect(balances()).toEqual([['2026-05-02', -800]]);
+  });
+
+  it('brings no typed one back that was the same as the statement’s', () => {
+    setBalance(current, 500, '2026-04-30');
+    const { importId } = applyImport(current, ofx('5.00'));
+    asCard(-800, '2026-05-02');
+    undoImport(importId!);
+    expect(balances()).toEqual([['2026-05-02', -800]]);
+  });
+
+  it('brings no typed one back that was the same as two statements’, whichever is undone first', () => {
+    for (const order of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      saveAccount({ id: current, name: 'Current', kind: 'checking', balance: { cents: 1, on: '2026-05-02' } });
+      setBalance(current, 500, '2026-04-30');
+      const ids = [
+        applyImport(current, ofx('5.00')),
+        applyImport(current, ofx('5.00', undefined, undefined, 'other')),
+      ].map((done) => done.importId!);
+      asCard(-800, '2026-05-02');
+      undoImport(ids[order[0]!]!);
+      expect(balances()[0]).toEqual(['2026-04-30', 500]);
+      undoImport(ids[order[1]!]!);
+      expect(balances()).toEqual([['2026-05-02', -800]]);
+    }
+  });
+
+  it('stays through a change of kind there and back, and what you typed over it does not', () => {
+    const { importId } = applyImport(current, ofx('5.00'));
+    setBalance(current, 700, '2026-04-30');
+    asCard(-800, '2026-05-02');
+    saveAccount({ id: current, name: 'Current', kind: 'checking', balance: { cents: 800, on: '2026-05-02' } });
+    expect(balances()).toEqual([
+      ['2026-04-30', 500],
+      ['2026-05-02', 800],
+    ]);
+    undoImport(importId!);
+    expect(balances()).toEqual([['2026-05-02', 800]]);
+  });
+
+  it('comes back with the undoing of a later one, though you had typed over it in between', () => {
+    applyImport(current, ofx('-5.00'));
+    setBalance(current, 700, '2026-04-30');
+    const later = applyImport(current, ofx('-6.00', undefined, undefined, 'other'));
+    asCard(-800, '2026-05-02');
+    expect(balances()[0]).toEqual(['2026-04-30', -600]);
+    undoImport(later.importId!);
+    expect(balances()).toEqual([
+      ['2026-04-30', -500],
+      ['2026-05-02', -800],
+    ]);
+  });
+
+  it('gives way to the new balance on the same day, which stays when the import is undone', () => {
+    setBalance(current, 700, '2026-04-30');
+    const { importId } = applyImport(current, ofx('-5.00'));
+    asCard(-800, '2026-04-30');
+    expect(balances()).toEqual([['2026-04-30', -800]]);
+    undoImport(importId!);
+    expect(balances()).toEqual([['2026-04-30', -800]]);
   });
 
   it('goes back to that of another statement for the day, but not to the typed one before both', () => {

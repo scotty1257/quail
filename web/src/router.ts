@@ -128,8 +128,8 @@ function documentRoute(path: string | null): Route {
 
 /**
  * What makes a route a different page to look at: the page, the open conversation and the Money page's tab. The shell's
- * main area is one scroller that lives across routes, so it goes back to the top when this changes. A search page's `q` and `folder`
- * are left out, since typing in the search box or choosing a project must not jump the page.
+ * main area is one scroller that lives across routes, so it goes back to the top when this changes. A search page's `q`
+ * and `folder` are left out, since typing in the search box or choosing a project must not jump the page.
  */
 export function scrollKey(route: Route): string {
   if (route.page === 'conversation') return `conversation:${route.id}`;
