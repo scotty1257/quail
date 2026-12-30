@@ -79,6 +79,12 @@ const PLACE_COST = 20;
 const ENTRY_COST = 5;
 /** What each line has at least, so that one before it doesn't leave it without. */
 const LEAST_WORK = MAX_WORK / 10;
+/**
+ * What a line has besides, for patterns that find the limit used up by one before them. Each takes SHARE of what is
+ * still there, so a line of hundreds stays within it.
+ */
+const SPARE_WORK = MAX_WORK / 5;
+const SHARE = 1 / 75;
 const TOO_MUCH = 'has a wildcard that matches more files and folders than quail looks through';
 const IN_CIRCLES = "goes through links that quail can't follow";
 /** How many links made on the line may lead to each other. */
@@ -107,6 +113,7 @@ export class PatternWalk {
   private depth = 0;
   /** What is left of MAX_WORK, for all lines judged in the same look: a saved conversation can have hundreds. */
   private work = oncePerLook('walk', () => ({ left: MAX_WORK }));
+  private spare = SPARE_WORK;
 
   constructor(private o: WalkOptions) {
     this.work.left = Math.max(this.work.left, LEAST_WORK);
@@ -158,6 +165,12 @@ export class PatternWalk {
    */
   walk(pattern: string, from = this.o.cwd): Walked {
     if (this.depth >= MAX_DEPTH) return { ends: [], why: IN_CIRCLES };
+    const share = this.spare * SHARE;
+    // A line that makes links needs none: past the limit it asks.
+    if (this.work.left < share && !this.hasLinks) {
+      this.work.left = share;
+      this.spare -= share;
+    }
     this.depth++;
     try {
       return this.walkParts(partsOf(pattern), pattern.startsWith('/') ? '/' : (realTarget(from) ?? from));
@@ -172,8 +185,7 @@ export class PatternWalk {
     const next: Place[] = [{ at: start, i: 0 }];
     const deeper: Place[] = []; // what `**` goes into, after the folders above: a link near the top is found early
     const firstWild = parts.findIndex((part) => WILDCARD.test(part));
-    const isLate = this.work.left <= 0 && !parts.includes('**');
-    let asksPastLimit = this.links.length > 0 || isLate;
+    let asksPastLimit = this.hasLinks;
     for (let n = 0; next.length || n < deeper.length; ) {
       const { at, i, shown, isLost } = next.pop() ?? deeper[n++];
       if (i === parts.length) {
@@ -199,6 +211,8 @@ export class PatternWalk {
       const isLast = i === parts.length - 1;
       const entries = this.entriesFor(at, part);
       if (typeof entries === 'string') return { ends: [], why: entries };
+      // What comes last is walked next. A link does: in a large project the limit would end the walk before it.
+      if (!isDeep) entries.sort((a, b) => Number(a.isLink) - Number(b.isLink));
       for (const entry of entries) {
         if (entry.isFile && !isLast) continue;
         const led = this.follow(at, entry, isLast);

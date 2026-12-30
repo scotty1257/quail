@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -314,7 +314,44 @@ describe('the walk through the folders ends', () => {
       ['the folder above it', 'cat ../**/*.ts', wide],
       ['one with links made on the line', 'ln -s a0 n; cat **/*.ts', wide],
     ])('it asks from %s', (_, command, cwd) => {
-      expect(danger(command, cwd)).toMatch(/may read a secret|more .* than quail looks/);
+      expect(danger(command, cwd)).toMatch(/may read a secret|SSH keys|more .* than quail looks/);
+    });
+
+    it.each([
+      'ls */*/*.ts */*/*.js',
+      'ls */*/*.md */*/*.json */*/*/*.ts',
+      'ls a*/*/*.ts; ls a1*/*.ts a2*/*.ts',
+      'cat **/*.ts **/*.md */*/*.ts */*/*.md',
+    ])('a pattern after one that used it up goes by the written path too: %s', (command) => {
+      expect(danger(command, wide)).toBeUndefined();
+    });
+
+    it.each([
+      'cat */*/*.ts; cat zlink/i*',
+      'cat */*/*.ts */*/../../zlink/i*',
+      'cat */*/*.ts */*/*.js; cat zl*/../.s*/i*',
+    ])('and one after it is still followed to a secret: %s', (command) => {
+      expect(danger(command, wide)).toContain('SSH keys');
+    });
+
+    describe('a link near the top is followed before the folders beside it', () => {
+      const linked = join(root, 'linked');
+      beforeAll(() => {
+        for (let i = 0; i < 80; i++)
+          for (let j = 0; j < 100; j++) mkdirSync(join(linked, `m${i}/n${j}`), { recursive: true });
+      });
+
+      // A folder is listed in no order that can be told, so one name could be found by luck.
+      it.each(['aa', 'm5x', 'q', 'zz'])('named %s', (name) => {
+        const link = join(linked, name);
+        symlinkSync(join(home, '.local', 'share'), link);
+        try {
+          for (const command of ['cat */*/t*', 'head -5 */*/*.db', 'cat */*/*.ts */*/t*'])
+            expect(danger(command, linked), command).toBeTruthy();
+        } finally {
+          unlinkSync(link);
+        }
+      });
     });
 
     it('and the calls of a saved conversation do not use up the limit of the next', () => {
