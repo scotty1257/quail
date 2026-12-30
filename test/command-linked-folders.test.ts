@@ -341,16 +341,70 @@ describe('the walk through the folders ends', () => {
           for (let j = 0; j < 100; j++) mkdirSync(join(linked, `m${i}/n${j}`), { recursive: true });
       });
 
+      const askedWith = (to: string, at: string, commands: string[], cwd = linked) => {
+        symlinkSync(to, at);
+        try {
+          return commands.map((command) => [command, danger(command, cwd) !== undefined]);
+        } finally {
+          unlinkSync(at);
+        }
+      };
+      const allAsk = (commands: string[]) => commands.map((command) => [command, true]);
+      const data = join(home, '.local', 'share');
+      const keys = join(home, '.ssh');
+
       // A folder is listed in no order that can be told, so one name could be found by luck.
       it.each(['aa', 'm5x', 'q', 'zz'])('named %s', (name) => {
-        const link = join(linked, name);
-        symlinkSync(join(home, '.local', 'share'), link);
-        try {
-          for (const command of ['cat */*/t*', 'head -5 */*/*.db', 'cat */*/*.ts */*/t*'])
-            expect(danger(command, linked), command).toBeTruthy();
-        } finally {
-          unlinkSync(link);
-        }
+        const commands = ['cat */*/t*', 'head -5 */*/*.db', 'cat */*/*.ts */*/t*', 'cat **/t*', 'cat */**/t*'];
+        expect(askedWith(data, join(linked, name), commands)).toEqual(allAsk(commands));
+      });
+
+      it('also by a late pattern whose `**` stands for no folder', () => {
+        const commands = ['cat */*/*/*.ts **/a?/*/*.db', 'cat */*/*/*.ts **/**/*/[a-z]*/t*'];
+        expect(askedWith(data, join(linked, 'aa'), commands)).toEqual(allAsk(commands));
+      });
+
+      it.each(['m0/k', 'm0/zz', 'm17/a', 'm42/k', 'm63/n5x', 'm79/a', 'm79/zz'])('or one folder down: %s', (at) => {
+        const short = ['cat */*/id*', 'cat **/id*', 'cat */**/id*', 'cat **/*/id*', 'cat m*/**/id*'];
+        expect(askedWith(keys, join(linked, at), short)).toEqual(allAsk(short));
+        const further = ['cat */*/*/t*', 'cat **/t*', 'cat */*/quail/t*', 'cat */*/../../.ssh/id*'];
+        expect(askedWith(data, join(linked, at), further)).toEqual(allAsk(further));
+      });
+
+      it.each([
+        ['cat **/*.ts', 'aa'],
+        ['cat **/*.ts', 'm0/k'],
+        ['cat */**/*.ts', 'm0/k'],
+        ['ls */*/*.md', 'aa'],
+      ])('but does not make a pattern ask for the limit alone: %s beside %s', (command, at) => {
+        expect(askedWith(keys, join(linked, at), [command])).toEqual([[command, false]]);
+      });
+
+      describe('also when a large folder uses up the share of a late pattern', () => {
+        const packages = join(root, 'packages');
+        beforeAll(() => {
+          for (const at of ['node_modules', 'sub/node_modules'])
+            for (let i = 0; i < 600; i++) mkdirSync(join(packages, at, `p${i}`), { recursive: true });
+          symlinkSync(linked, join(packages, 'big'));
+        });
+
+        const LATE: [at: string, command: string][] = [
+          ['node_modules', 'cat big/*/*/*.ts node_modules/*/*/t*'],
+          ['node_modules', 'cat big/*/*/*.ts node_modules/*/**/*/t*'],
+          ['node_modules', 'cat big/*/*/*.ts big/*/*/*.js; cat node_modules/*/**/t*'],
+          ['sub/node_modules', 'cat big/*/*/*.ts s*/node_modules/*/*/t*'],
+          ['sub/node_modules', 'cat big/**/*.ts s*/*/*/**/t*'],
+        ];
+        it.each(LATE.flatMap(([at, command]) => ['a', 'keys', 'p30x', 'zz'].map((name) => [`${at}/${name}`, command])))(
+          '%s: %s',
+          (at, command) => {
+            expect(askedWith(data, join(packages, at), [command], packages)).toEqual([[command, true]]);
+          },
+        );
+
+        it('and one without such a link does not ask', () => {
+          expect(danger('cat big/*/*/*.ts node_modules/*/*/t*', packages)).toBeUndefined();
+        });
       });
     });
 

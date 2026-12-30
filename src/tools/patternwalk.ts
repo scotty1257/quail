@@ -85,6 +85,8 @@ const LEAST_WORK = MAX_WORK / 10;
  */
 const SPARE_WORK = MAX_WORK / 5;
 const SHARE = 1 / 75;
+/** What each place that comes first may take of that past the limit: about what a small folder needs. */
+const FIRST_WORK = 200;
 const TOO_MUCH = 'has a wildcard that matches more files and folders than quail looks through';
 const IN_CIRCLES = "goes through links that quail can't follow";
 /** How many links made on the line may lead to each other. */
@@ -182,12 +184,15 @@ export class PatternWalk {
   private walkParts(parts: string[], start: string): Walked {
     const ends = new Set<string>();
     const seen = parts.map(() => new Set<string>());
+    // Level by level, but first what can come to a secret soon, so that the limit doesn't end the walk before it: links,
+    // what is in a folder near a secret, ways up and matches.
     const next: Place[] = [{ at: start, i: 0 }];
-    const deeper: Place[] = []; // what `**` goes into, after the folders above: a link near the top is found early
+    const first: Place[] = [];
     const firstWild = parts.findIndex((part) => WILDCARD.test(part));
-    let asksPastLimit = this.hasLinks;
-    for (let n = 0; next.length || n < deeper.length; ) {
-      const { at, i, shown, isLost } = next.pop() ?? deeper[n++];
+    let startsNear: boolean | undefined; // whether the folder that the wildcards start from is near a secret
+    for (let n = 0; first.length || n < next.length; ) {
+      const comesFirst = first.length > 0;
+      const { at, i, shown, isLost } = first.pop() ?? next[n++];
       if (i === parts.length) {
         const why = ends.has(at) ? undefined : this.o.reasonFor(shown ?? at, isLost ? undefined : at);
         if (why) return { ends: [], why };
@@ -197,22 +202,24 @@ export class PatternWalk {
       if (seen[i].has(at)) continue;
       seen[i].add(at);
       const isNear = this.o.isNear(at);
-      if (i === firstWild) asksPastLimit ||= isNear;
+      if (i === firstWild) startsNear ??= isNear;
       this.work.left -= PLACE_COST;
       // The folder the wildcards start from is always looked for: whether this asks depends on it.
-      if (this.work.left <= 0 && i >= firstWild)
-        return asksPastLimit ? { ends: [], why: TOO_MUCH } : { ends: [...ends] };
+      if (this.work.left <= 0 && i >= firstWild) {
+        if (startsNear || this.hasLinks) return { ends: [], why: TOO_MUCH };
+        if (!comesFirst || this.spare < FIRST_WORK) return { ends: [...ends] };
+        this.spare -= FIRST_WORK;
+        this.work.left = FIRST_WORK;
+      }
       const part = parts[i];
       if (part === '..') {
-        next.push({ at: dirname(at), i: i + 1 });
+        first.push({ at: dirname(at), i: i + 1 });
         continue;
       }
       const isDeep = part === '**';
       const isLast = i === parts.length - 1;
       const entries = this.entriesFor(at, part);
       if (typeof entries === 'string') return { ends: [], why: entries };
-      // What comes last is walked next. A link does: in a large project the limit would end the walk before it.
-      if (!isDeep) entries.sort((a, b) => Number(a.isLink) - Number(b.isLink));
       for (const entry of entries) {
         if (entry.isFile && !isLast) continue;
         const led = this.follow(at, entry, isLast);
@@ -220,12 +227,13 @@ export class PatternWalk {
         // Of thousands of plain files in a folder away from every secret, none needs a look of its own.
         const isPlain = isLast && !entry.isLink && !isNear && !entry.name.toLowerCase().startsWith('.env');
         for (const place of led.places) {
+          const isSoon = entry.isLink || isNear;
           if (isPlain) ends.add(place.at);
-          else next.push({ ...place, i: i + 1 });
-          if (isDeep && !entry.isFile) deeper.push({ ...place, i });
+          else (isSoon || isLast || parts[i + 1] === '..' ? first : next).push({ ...place, i: i + 1 });
+          if (isDeep && !entry.isFile) (isSoon ? first : next).push({ ...place, i });
         }
       }
-      if (isDeep) next.push({ at, i: i + 1 });
+      if (isDeep) first.push({ at, i: i + 1 }); // in the same folder, which is listed by now
     }
     return { ends: [...ends] };
   }
