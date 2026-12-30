@@ -2476,7 +2476,7 @@ const notWritten = (cmd: string, written: Written | undefined): Served =>
     : failure('cancelled', `You stopped ${cmd} before its message was ready, so it was not sent.`);
 
 /** Said of a picture /image has started, by a client that can't show the drawing itself. */
-const DRAWING = 'Your picture is being drawn. It will be on the Pictures page.';
+const DRAWING = 'The picture is on the Pictures page once it is drawn.';
 
 /** Each phase in words: the command that starts it, and what quail is doing and will have done. */
 const PHASES: Record<WorkingPhase, { command: string; doing: string; done: string }> = {
