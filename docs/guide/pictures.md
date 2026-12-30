@@ -16,7 +16,7 @@ the Mac.
 ```
 
 `--portrait`, `--landscape` and `--best` go before the words. `@file` names a picture to edit, and the result keeps its
-proportions. The chat model sees neither the words nor the picture, so nothing it would object to matters. Press `esc` to
+proportions. In the app, attach the picture instead; in the terminal, drop it in or paste it with `ctrl+v`. The chat model sees neither the words nor the picture, so nothing it would object to matters. Press `esc` to
 stop.
 
 **The Pictures page** in the Quail app has the same choices, shows the picture sharpening as it is drawn, and keeps every

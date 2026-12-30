@@ -66,7 +66,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail doctor` | Check the local server (or Ollama), your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions (prune keeps pinned ones); the list and the `/sessions` picker show one sentence about each, and typing in the picker matches it |
 
-**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/fork [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/unload`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/schedule`, `/assistant`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
+**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/fork [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/unload`, `/image`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/schedule`, `/assistant`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
 
 `/export [path]` saves the conversation as Markdown; `/export html [path]` saves it as one self-contained web page you can send to someone (no scripts, nothing loaded from the network; tool calls are one line each, tool output and thinking are left out). `/copy html` copies the last answer as such a page. In quail web and the desktop app, every message has a small Copy button under it, with the time it was said, every answer has a Share menu beside that, and the conversation has one in the chat area's top corner (Copy as Markdown, Download Markdown, Download HTML, and Share… where the system can take a file); the desktop app's File menu has Export as Markdown… and Export as HTML…. Sharing a whole conversation waits for a running answer to finish, and a conversation whose page passes 1 MB can't be sent to the page whole: share one answer, or use `/export html <path>` in the terminal. A small ring beside the message box's Send button fills as the model's context does, green through amber to red, and its tip gives the tokens the last request used out of the window (`[context]` for the conversation's model); a tick marks where quail starts summarising, and it appears after a conversation's first reply.
 
@@ -665,11 +665,19 @@ says how they differ and asks which to keep.
   network: its own scripts run, but fetches, links, forms, nested frames and WebRTC are blocked. Nothing a mockup
   does can pick, keep or write for you; only the pane's own buttons can.
 
-### Images: `generate_image` and MCP pictures
+### Images: `/image`, `generate_image` and MCP pictures
 
-In chat and code mode the model has a `generate_image` tool. Ask for a picture ("draw a diagram of the sync flow",
-"make an icon for this app") and it describes what to draw and calls the tool, which sends the description to an
-OpenRouter image model and saves the result in the project.
+On a Mac, quail draws pictures itself with an uncensored model (Qwen-Image-2.1 Omni). Nothing leaves the Mac, nothing
+filters what you ask for, and it costs nothing. [Pictures](docs/guide/pictures.md) has the set-up and the settings.
+
+- **`/image <what to draw>`** gives the image model your exact words. `--best`, `--portrait` or `--landscape` go before
+  them, and `@photo.png` names a picture to edit; in the app, attach one. The chat model sees neither the words nor the
+  picture.
+- **The Pictures page** in the Quail app draws, edits and keeps every picture made on this Mac.
+- **Ask for one in a conversation** ("draw a diagram of the sync flow", "make an icon for this app") and the model
+  describes it and calls its `generate_image` tool, which saves the picture in the project too.
+
+About the pictures that a conversation makes:
 
 - **Where pictures go.** Each picture is saved as `.quail/images/<date>-<id>.png` in the conversation's folder
   (`.jpg`, `.webp` or `.gif` when that is what its bytes are), and the model is told the path, so it can use the file
@@ -683,9 +691,10 @@ OpenRouter image model and saves the result in the project.
 - **Editing a picture.** Name an image ("make the background of logo.png transparent") and the model passes its path
   as `image`. That file gets the same checks as `read_file`: your deny and ask rules for `read_file` cover it, and a
   secret-looking path always asks.
-- **Cost and approval.** Each call costs money on OpenRouter, so it asks first unless auto mode is on. It needs an
-  OpenRouter key (`OPENROUTER_API_KEY`, or `quail setup openrouter`). `imageModel` picks the model; the default is
-  `google/gemini-3.1-flash-image`.
+- **With OpenRouter.** quail web on a server, and a Mac with `images.local = false`, make pictures with an OpenRouter
+  image model instead. Each one costs money, so it asks first unless auto mode is on. It needs an OpenRouter key
+  (`OPENROUTER_API_KEY`, or `quail setup openrouter`). `imageModel` picks the model; the default is
+  `google/gemini-3.1-flash-image`. With local drawing on, quail never falls back to it.
 - **Pictures from MCP tools.** When an MCP tool returns an image, quail saves it in `.quail/images/` the same way and
   shows it to you. The model gets the image too when it can see images (PNG and JPEG only); otherwise it gets the
   saved path. An image that can't be read, or is over 20 MB, is named in the result and not saved.
@@ -1011,7 +1020,9 @@ Other settings worth knowing:
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file, except when it holds something you don't share under `[share]` |
 | `share.toolPictures` | `false` | Let a hosted model see the pictures quail's own tools take: web pages, mockups, 3D views and picture files (see [Pictures that tools take](docs/guide/hosted-tools.md#pictures-that-tools-take)). Only your own config sets it |
-| `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses |
+| `images.local` | `true` | Draw pictures on this Mac ([Pictures](docs/guide/pictures.md)). Off, `generate_image` uses OpenRouter. Applies after a restart |
+| `images.server`, `images.model` | in `~/models-image` | The program that draws and the folder with its model |
+| `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses where pictures aren't drawn on this Mac |
 | `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built, so they do little you can see yet. `quail assistant setup` asks what you want from it and sets what that needs (see [What quail does by itself](#what-quail-does-by-itself-quail-assistant)). `assistant.on` lets new conversations do more in Reminders and Calendar (see [Assistant mode](#assistant-mode)). With it the Quail app, or `quail keep` in a terminal, also follows what you switch on under `[sources]` and the weather for your `location`, and says nothing about them yet; `sources.mail` needs [your mail account](#your-mail-account-quail-mail). `share.calendar` is explained under [Network after secrets and What you don't share](#permissions-checks-and-hooks). `quail mail` keeps your account in `[mail]`. `/settings` says what each is for. A project's settings file can't set them. In quail web a switch turns off at once, and any other change asks for your passkey, once in five minutes; `assistant.on` and `[sources]` can't be turned on there, and `[mail]` can't be changed. While the assistant is on, changing `models.chat` there asks for your passkey too, also with `/model save`. A `[share]` switch that can't be read, or whose name is mistyped, is off |
 
 ### Environment variables
