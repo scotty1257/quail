@@ -2594,6 +2594,9 @@ export const assistantClient: { … };   // web/src/assistantclient.ts: the meth
 
 ### Wave 8: Mail with a card, Undo everywhere
 
+**Landed** 2026-12-29: C10b, A4b, A5 and A9. Still to try: the owner's gates (the notification and its buttons; a mail
+to a second address of their own), and "answer Ana" in a chat, which needs C7b's chat tool to call `mailDraft()`.
+
 Ends with: "Answer Ana that Thursday works" gives a card and then one mail. Cards and Undo look the same in the terminal, in Quail.app and on quail.fly. The menu bar has Pause.
 
 #### C10b. Notifications, the menu bar, open at login
