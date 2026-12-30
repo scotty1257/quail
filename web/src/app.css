@@ -12475,3 +12475,42 @@ button.talk-speaking:focus-visible {
   flex-direction: column;
   gap: var(--spacing-1);
 }
+
+/* What quail does by itself, what it looks at and setup's questions: a list of rows, each its lines and buttons. */
+.assistant-grants {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-grant {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.assistant-grant-title {
+  margin: 0;
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+/* One that ended: struck through, and quieter than those in force. */
+.assistant-grant[data-ended] .assistant-grant-title {
+  color: var(--color-text-secondary);
+}
+
+/* Setup: its questions one under the other, further apart than the lines of one. */
+.assistant-setup {
+  gap: var(--spacing-4);
+}
+
+.assistant-place {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  max-width: var(--quail-page-width);
+}

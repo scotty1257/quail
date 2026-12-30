@@ -141,7 +141,7 @@ describe('the browser client', () => {
     expect([...VIEWER_FONT_PATHS].sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
   });
 
-  it('imports only from src/interaction, src/engine/protocol, src/art, src/autonomy/said, src/store/match, src/util/count, src/util/duration, src/util/exif, src/util/flowchart, src/util/latex, src/util/literalmarkdown, src/util/mathsyntax, src/util/mdtext, src/util/modelname, src/util/text, src/model3d (not its readers), src/mockup/limits and src/mockup/picture, and the packages it needs', () => {
+  it('imports only from src/interaction, src/engine/protocol, src/art, src/autonomy/said, words, offer, starters and numbers, src/mail/address, src/store/match, src/util/count, src/util/duration, src/util/exif, src/util/flowchart, src/util/latex, src/util/literalmarkdown, src/util/mathsyntax, src/util/mdtext, src/util/modelname, src/util/text, src/model3d (not its readers), src/mockup/limits and src/mockup/picture, and the packages it needs', () => {
     const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(files.length).toBeGreaterThan(0);
     const stray: string[] = [];
@@ -157,6 +157,14 @@ describe('the browser client', () => {
             target.startsWith('src/art/') ||
             // The times of a card as the engine says them (a countdown, a day): it imports src/util/count and text.
             target === 'src/autonomy/said' ||
+            // A standing yes in the words the desk gives it, so the page can say what a starter at a place would give
+            // before the owner presses Allow (spec-autonomy 5.1). Pure: src/autonomy's other pure files, and
+            // src/mail/address, which imports nothing. The desk compares what the owner read with its own words.
+            target === 'src/autonomy/words' ||
+            target === 'src/autonomy/offer' ||
+            target === 'src/autonomy/starters' ||
+            target === 'src/autonomy/numbers' ||
+            target === 'src/mail/address' ||
             target === 'src/store/match' ||
             target === 'src/util/count' ||
             target === 'src/util/duration' ||

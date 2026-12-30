@@ -17,8 +17,11 @@ export const NUMBERS = {
   yesLateMs: 600_000,
   /** What was set for a time goes out up to this late, when the Mac slept through it; later it asks again. */
   setLateMs: 4 * 3_600_000,
-  /** How long a card waits, a yes to sending lasts, and a yes to what can be undone. */
-  days: { card: 7, sends: 90, undoes: 365 },
+  /**
+   * How long a card waits, a yes to sending lasts, and a yes to what can be undone. `around`: how long before its end a
+   * standing yes can be kept, and after its end allowed again.
+   */
+  days: { card: 7, sends: 90, undoes: 365, around: 14 },
   /** Cards from one run, and in all. */
   cards: { run: 3, all: 12 },
   /** How long the text of mails, events and messages is kept, and a background conversation. */

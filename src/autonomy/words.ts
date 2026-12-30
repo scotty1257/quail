@@ -69,7 +69,7 @@ export function daySaid(ms: number): string {
 /** What the sentence of a standing yes says beside what is in it. */
 export interface SaidWith {
   readonly home: string;
-  /** Whether a mail from this domain proves the person and not only the domain (PINS_FROM, src/mail/parse.ts). */
+  /** Whether a mail from this domain proves the person and not only the domain (PINS_FROM, src/mail/address.ts). */
   pins(domain: string): boolean;
   /** The day of the live standing yes that this one takes the place of. */
   readonly replaces?: number;

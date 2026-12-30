@@ -5,7 +5,15 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AssistantView } from '../../../src/interaction/assistant';
 import { inOneLine } from '../../../src/util/text';
-import { engineNow, groupedByRun, hasOpenRows, NOTHING_YET, pauseUntil, recordingSaid } from '../assistant';
+import {
+  engineNow,
+  groupedByRun,
+  hasOpenRows,
+  hasSpending,
+  NOTHING_YET,
+  pauseUntil,
+  recordingSaid,
+} from '../assistant';
 import { assistantClient } from '../assistantclient';
 import type { Connection } from '../connection';
 import { InOrder } from '../inorder';
@@ -13,13 +21,17 @@ import { noteAssistant } from '../sidebar';
 import { ButtonRow } from './assistant/ButtonRow';
 import { type CardContext, EffectCard, HeldCard, QuestionCard } from './assistant/Cards';
 import { Receipts } from './assistant/Receipts';
+import { Setup } from './assistant/Setup';
+import { LooksAt, Sharing, Spending } from './assistant/Sources';
+import { Standing, standingCount } from './assistant/Standing';
 import { LoadError, Loading, Page, type Request, ResultLine, useBackInView, useBackOnline } from './page';
 
 /**
  * The Assistant page: what quail does by itself, and what it waits for (core 16.4, spec-autonomy 8.2). Its parts, each
  * left out while it has nothing: the state with Pause or Resume, what waits for the owner, what quail can't tell was
  * done, what goes out with the time left, and what it did, each with its Undo. A standing yes is given in Quail on the
- * Mac alone; a browser answers, stops, undoes and pauses.
+ * Mac alone; a browser answers, stops, undoes and pauses. Below: what quail does by itself, what it looks at, what of
+ * the owner's goes to which model, and what it spent; and setup, which Turn on the assistant opens in Quail on the Mac.
  */
 
 /** The connection as the page needs it: what changed about the assistant, and the link coming back. */
@@ -93,8 +105,22 @@ export function useAssistant(request: Request, connection?: AssistantConnection)
   return { ...state, reload: onShow };
 }
 
-/** The first part: the state in one sentence, what records, and Pause or Resume. */
-function StatusPart({ view, cameAt, ctx }: { view: AssistantView; cameAt: number; ctx: CardContext }): ReactNode {
+/** What the first part says of an assistant that is off, in a browser, where it can't be turned on. */
+export const TURN_ON_AT_THE_MAC = 'You can turn the assistant on in Quail on your Mac.';
+
+/** The first part: the state in one sentence, what records, Pause or Resume, and Turn on the assistant while off. */
+function StatusPart({
+  view,
+  cameAt,
+  ctx,
+  onSetUp,
+}: {
+  view: AssistantView;
+  cameAt: number;
+  ctx: CardContext;
+  /** Opens setup; absent while it is open. */
+  onSetUp?: () => void;
+}): ReactNode {
   const [pending, setPending] = useState(false);
   const recording = recordingSaid(view.recording);
   const paused = view.state === 'paused' || view.recordsReplaced !== undefined;
@@ -124,6 +150,12 @@ function StatusPart({ view, cameAt, ctx }: { view: AssistantView; cameAt: number
           <span className="assistant-recording-dot" aria-hidden="true" />
           {recording}
         </p>
+      )}
+      {!view.on && !ctx.atTheMac && <Text>{TURN_ON_AT_THE_MAC}</Text>}
+      {!view.on && ctx.atTheMac && onSetUp && (
+        <ButtonRow>
+          <Button variant="primary" size="sm" label="Turn on the assistant" onClick={onSetUp} />
+        </ButtonRow>
       )}
       {paused && view.on && (
         <ButtonRow>
@@ -176,23 +208,29 @@ function Part({ title, count, children }: { title: string; count: number; childr
   );
 }
 
-/** The parts of the page that a view has, in the order of core 16.4. */
+/** The parts of the page that a view has, in the order of core 16.4. `reload` reads the view again. */
 export function AssistantParts({
   view,
   cameAt,
   ctx,
+  reload = () => {},
 }: {
   view: AssistantView;
   cameAt: number;
   ctx: CardContext;
+  reload?: () => void;
 }): ReactNode {
+  const [settingUp, setSettingUp] = useState(false);
+  const setUp = ctx.atTheMac ? () => setSettingUp(true) : undefined;
+  const now = engineNow(view.now, cameAt);
   const [receipts, setReceipts] = useState({ count: 0, loaded: false });
   const onCount = useCallback((count: number, loaded: boolean) => setReceipts({ count, loaded }), []);
   const waiting = view.waiting.length + view.questions.length;
   const isEmpty = !hasOpenRows(view) && receipts.loaded && receipts.count === 0;
   return (
     <>
-      <StatusPart view={view} cameAt={cameAt} ctx={ctx} />
+      <StatusPart view={view} cameAt={cameAt} ctx={ctx} onSetUp={settingUp ? undefined : setUp} />
+      {settingUp && ctx.atTheMac && <Setup view={view} ctx={ctx} reload={reload} onClose={() => setSettingUp(false)} />}
       <Part title="Waiting for you" count={waiting}>
         {view.questions.map((q) => (
           <QuestionCard key={`question-${q.id}`} q={q} ctx={ctx} viewNow={view.now} cameAt={cameAt} />
@@ -218,6 +256,18 @@ export function AssistantParts({
       </Part>
       <Receipts ctx={ctx} rev={view.rev} onCount={onCount} />
       {isEmpty && <EmptyState title={NOTHING_YET} headingLevel={2} />}
+      <Part title="What it does by itself" count={standingCount(view, ctx.atTheMac)}>
+        <Standing view={view} now={now} ctx={ctx} />
+      </Part>
+      <Part title="What it looks at" count={view.sources.length + view.outcomes.length}>
+        <LooksAt view={view} now={now} ctx={ctx} onSetUp={settingUp ? undefined : setUp} />
+      </Part>
+      <Part title="Sharing" count={view.sources.length}>
+        <Sharing view={view} ctx={ctx} />
+      </Part>
+      <Part title="Spending" count={hasSpending(view) ? 1 : 0}>
+        <Spending view={view} />
+      </Part>
     </>
   );
 }
@@ -241,7 +291,7 @@ export function AssistantPage({
       <ResultLine text={said.text} nth={said.nth} />
       <LoadError what="the assistant" error={viewed.view ? undefined : viewed.error} onRetry={viewed.reload} />
       {!viewed.view && !viewed.error && <Loading text="Loading the assistant…" />}
-      {viewed.view && <AssistantParts view={viewed.view} cameAt={viewed.cameAt} ctx={ctx} />}
+      {viewed.view && <AssistantParts view={viewed.view} cameAt={viewed.cameAt} ctx={ctx} reload={viewed.reload} />}
     </Page>
   );
 }

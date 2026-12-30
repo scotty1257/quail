@@ -3,7 +3,7 @@ import { type Holds, type Label, OWNER_SAID, savable, UNLABELLED, type Writer } 
 import type { NewItem } from '../keeper/types';
 import { shortHash } from '../util/hash';
 import { headText, plainLine } from '../util/text';
-import { isMailAddress } from './address';
+import { isMailAddress, PINS_FROM } from './address';
 import type { MailIn, MailOut } from './data';
 import type { Fetched } from './imap';
 
@@ -219,23 +219,6 @@ export const isOwners = ({ headers }: Fetched, { address, trust }: { address: st
   soleSender(headers) === address.toLowerCase() && !wordsOf(headers, trust).length;
 
 const domainOf = (address: string): string => address.slice(address.lastIndexOf('@') + 1).toLowerCase();
-
-/**
- * The domains that let an account send only from an address it has shown to be its own, so that a proven domain proves
- * the person. Whoever runs another domain decides that for themselves.
- */
-export const PINS_FROM: readonly string[] = [
-  'gmail.com',
-  'googlemail.com',
-  'icloud.com',
-  'me.com',
-  'mac.com',
-  'outlook.com',
-  'hotmail.com',
-  'live.com',
-  'msn.com',
-  'yahoo.com',
-];
 
 /** What programs write above a quote: "On … Eve wrote:". The name in it is one that Eve chose. */
 const WROTE = [

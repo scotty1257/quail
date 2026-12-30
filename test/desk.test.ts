@@ -1711,6 +1711,13 @@ describe('setup', () => {
   const hosted = `[models]\nchat = "${HOSTED}"\n`;
   const outcome = (name: string) => desk.view().outcomes.find((o) => o.name === name);
 
+  it('names the mail account once there is one, so that the page asks for it before the question about mail', () => {
+    settings();
+    expect(desk.view().mail).toBeUndefined();
+    settings('[mail]\naddress = "me@example.com"\n');
+    expect(desk.view().mail).toBe('me@example.com');
+  });
+
   it('sets all of an answer at once: the sources, what may go out and the starters', () => {
     settings(`# mine\n[models]\nassistant = "${HOSTED}"\n[share]\ncalendar = false\n`);
     standIn('reminder.add');

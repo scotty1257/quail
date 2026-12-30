@@ -2,8 +2,7 @@ import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Config } from '../config';
-import { isMailAddress } from '../mail/address';
-import { PINS_FROM } from '../mail/parse';
+import { isMailAddress, PINS_FROM } from '../mail/address';
 import type { Rules } from '../settings';
 import { type GrantRecord, grantRecord, grantRecords, readGrants, seenPlaces } from '../store/assistant';
 import { getDb } from '../store/db';
@@ -28,7 +27,7 @@ import { grantSentence, stillAsks } from './words';
 const DAY = 24 * 3_600_000;
 
 /** How long after its end a standing yes can be given once more, and how long before it can be kept. */
-export const AROUND_ITS_END_MS = 14 * DAY;
+export const AROUND_ITS_END_MS = NUMBERS.days.around * DAY;
 
 /** What one look goes by, read once for all of it. */
 export interface Look {
