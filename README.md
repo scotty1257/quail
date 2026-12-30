@@ -771,7 +771,14 @@ that is open already hears that you turned it on when your Mac wakes, when you s
 starts.
 
 `/assistant` does most of this inside quail, while a turn runs too. `setup`, `on`, `off`, `edit` and `reply` are for the
-shell. In quail web and the Quail app it only says to use the terminal.
+shell. In quail web and the Quail app it opens the Assistant page.
+
+**The Assistant page**, in the sidebar after Projects with the number of what waits for you, shows in one place what
+waits for your answer, what is about to go out (with the time left, Stop and Send now), what quail can't tell was done,
+and everything it did, by day, with Undo, Undo all, This was wrong and a search. Pause and Resume are at its top. A long
+mail is folded and can't be sent until you open it, and a button pressed the moment it appears, or a key held down, does
+nothing. From a browser you can answer, stop, undo and pause; a standing yes ("Do it, and from now on", "Let quail do
+this by itself") is given only in Quail on the Mac.
 
 Whatever allows something shows you all of it first and then asks you at the terminal. A script or a pipe can look, say
 no, undo, pause and switch off, but it can't say yes, and it can't end a pause sooner. When quail can't tell whether
@@ -790,10 +797,17 @@ in ten minutes) and when it is about to do something that you allowed it to do b
 notification can stop something, never allow it, and if Stop comes too late it says so. In `assistant.quietHours`
 (`22:00-7:30`) only the second kind shows, without a sound. A notification names nothing unless you set
 `assistant.noticeDetails = true`. The menu-bar icon's menu has **Pause the Assistant** (and Resume), and the icon is a dot
-while something records. An act you allowed waits while your Mac is locked or asleep, and once you are back it waits a
+while something records. All of the assistant's interruptions share one limit: at most six in 24 hours, none in quiet
+hours, and none while you are in a meeting. Only something about to go out is always told, silently at night. An act you
+allowed by a trusted standing yes shows in the menu bar instead, as `Going out at 14:32` with **Stop**. `quail keep`
+shows them too, without buttons and naming nothing. An act you allowed waits while your Mac is locked or asleep, and once you are back it waits a
 little longer so you can stop it. `assistant.openAtLogin = true` opens the app in the background when you log in, with
 `~/Library/LaunchAgents/fly.quail.open.plist`; setting it back to false removes that file. For Stop and Open on screen,
 set Quail to Alerts in System Settings, Notifications.
+
+With the assistant on, a new chat also has the tool `assistant`: it says what waits for your answer and what goes out
+soon, stops something held before it goes out, and writes a mail you ask for, shown to you on a card first. A rule that
+denies or asks for `mail` covers the mail it writes too. Whether a chat has it is decided when the chat starts.
 
 ### Your mail account: `quail mail`
 
@@ -816,7 +830,8 @@ quail's database: their text goes after 30 days, and all of it when you type `qu
 mailbox. When the server keeps refusing to let quail in, quail stops trying, so that your account isn't locked:
 `quail mail test` says what is wrong, and after `quail mail setup` it goes on.
 
-The assistant can answer a mail, send a new one or leave a draft, but nothing asks it to yet. Each mail is shown to you
+The assistant can answer a mail, send a new one or leave a draft. In a chat started with the assistant on, ask it
+("answer Ana that Thursday at one works"). Each mail is shown to you
 whole first (who gets it, the subject and all of its text), and nothing is sent before your yes. Who gets a reply comes
 from the mails in your Inbox, never from what the model wrote: a new mail goes to addresses, or to people you have
 written with by name, at most 10. quail looks in Sent before it sends, so a mail goes out once even when the connection
