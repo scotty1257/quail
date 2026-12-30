@@ -303,17 +303,12 @@ export const macParts = (): KeeperParts => ({
 });
 
 /**
- * How `quail keep` shows a notification the gate let through: the system's own, without buttons, and with sound unless
- * the gate said not. One macOS didn't take was no interruption.
+ * How `quail keep` shows a notification the gate let through: the system's own, without buttons, and always without
+ * sound, which osascript's has none of unless asked. It names nothing, whatever assistant.noticeDetails says: nobody
+ * here can tell whether the screen is locked. One macOS didn't take was no interruption.
  */
 function showWithoutButtons(n: AssistantNotice, _way: 'sound' | 'silent', row: number): void {
-  let details = false;
-  try {
-    details = readConfig(configPath()).assistant.noticeDetails;
-  } catch {
-    // Without the settings it names nothing, as by default.
-  }
-  const { title, body } = noticeText(n, details);
+  const { title, body } = noticeText(n, false);
   if (!showNotification(title, body)) refuseNotice(row);
 }
 

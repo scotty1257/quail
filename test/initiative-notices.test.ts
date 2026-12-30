@@ -8,16 +8,18 @@ import { type Config, DEFAULTS, readConfig } from '../src/config';
 import { askNotice, noticeName, WAITING_AGAIN_MS } from '../src/initiative/notices';
 import { NOTICES, nudgesRunner } from '../src/initiative/nudges';
 import { deleteOldNotices, trimOldNudges } from '../src/keeper/daily';
-import { createKeeper, DAILY, withFeatures } from '../src/keeper/keeper';
+import { createKeeper, DAILY, macParts, withFeatures } from '../src/keeper/keeper';
 import { RUNNERS } from '../src/keeper/runners';
 import type { AssistantNotice, Job, Keeper, Presence } from '../src/keeper/types';
 import { configPath } from '../src/paths';
+import { showNotification } from '../src/schedule/notify';
 import * as store from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
-import { openNotices, refuseNotice, toldSince } from '../src/store/nudges';
+import { heldInBar, openNotices, refuseNotice, toldSince } from '../src/store/nudges';
 import { fakeParts } from './fakes/keeper-parts';
 import { realTempDir } from './helpers';
 
+vi.mock('../src/schedule/notify', () => ({ showNotification: vi.fn(() => true) }));
 vi.mock('../src/store/assistant', async (real) => {
   const actual = await real<typeof store>();
   return { ...actual, worldNow: vi.fn(actual.worldNow) };
@@ -379,6 +381,44 @@ describe('the gate', () => {
     }
   });
 
+  it('has the menu bar list every act a trusted yes holds, however many there are', async () => {
+    const g = gate();
+    const real = vi.mocked(store.worldNow).getMockImplementation() as typeof store.worldNow;
+    vi.mocked(store.worldNow).mockImplementation((now, model) => ({ ...real(now, model), trusted: () => true }));
+    try {
+      const trusted = [1, 2, 3, 4].map(() => heldAct() as Extract<AssistantNotice, { what: 'held' }>);
+      for (const held of trusted) g.ask(held);
+      await g.pass();
+      expect(g.said()).toEqual([]);
+      expect(heldInBar()).toEqual(trusted.map((h) => h.effect));
+      // One that has gone out, or was stopped, is no longer in it.
+      getDb().prepare("UPDATE effects SET state = 'stopped' WHERE id = ?").run(trusted[0].effect);
+      expect(heldInBar()).toEqual(trusted.slice(1).map((h) => h.effect));
+    } finally {
+      vi.mocked(store.worldNow).mockImplementation(real);
+    }
+  });
+
+  it('tells of a held act it cannot judge, without sound, since the act may still go out', async () => {
+    const g = gate();
+    g.where = LOCKED;
+    const held = heldAct();
+    g.ask(held);
+    g.ask(mission(1));
+    const real = vi.mocked(store.worldNow).getMockImplementation() as typeof store.worldNow;
+    vi.mocked(store.worldNow).mockImplementation(() => {
+      throw new Error('database is locked');
+    });
+    try {
+      await g.pass();
+    } finally {
+      vi.mocked(store.worldNow).mockImplementation(real);
+    }
+    expect(g.said()).toEqual([`held:${(held as { effect: number }).effect} silent`]);
+    expect(toldSince(g.now)).toHaveLength(1);
+    expect(openNotices().map((r) => r.name)).toEqual(['mission:1']);
+  });
+
   it('tells what is held as early as its hold, also when it is on screen and it is late at night', async () => {
     const g = gate();
     g.now = at(28, 23, 30);
@@ -461,6 +501,38 @@ describe('the gate in the keeper', () => {
     const held = heldAct();
     await parts.clock.advance(16_000);
     expect(parts.shown.map((s) => [s.notice, s.way])).toEqual([[held, 'sound']]);
+  });
+});
+
+describe('the gate in quail keep', () => {
+  beforeEach(() => vi.mocked(showNotification).mockReset().mockReturnValue(true));
+
+  it('asks the gate when a feature has something to say, and shows nothing by itself', () => {
+    macParts().notify(mission(3));
+    expect(openNotices().map((r) => [r.name, r.notice])).toEqual([['mission:3', mission(3)]]);
+    expect(showNotification).not.toHaveBeenCalled();
+  });
+
+  it('shows what the gate let through, and counts none that macOS did not take', () => {
+    toldAlready(1);
+    const [row] = getDb().prepare('SELECT id FROM notices').all();
+    vi.mocked(showNotification).mockReturnValue(false);
+    macParts().show(mission(3), 'sound', Number(row.id));
+    expect(showNotification).toHaveBeenCalledWith(
+      'A mission is done',
+      'Open the Assistant page to see what came of it.',
+    );
+    expect(toldSince(NOW)).toEqual([]);
+  });
+
+  it('names nothing even with assistant.noticeDetails on: nobody can say whether the screen is locked', () => {
+    mkdirSync(dirname(configPath()), { recursive: true });
+    writeFileSync(configPath(), '[assistant]\non = true\nnoticeDetails = true\n');
+    expect(readConfig(configPath()).assistant.noticeDetails).toBe(true);
+    const held = heldAct(NOW + 10 * MINUTE) as Extract<AssistantNotice, { what: 'held' }>;
+    macParts().show({ ...held, title: 'Send a mail to Ana' }, 'sound', 1);
+    macParts().show({ what: 'mission', id: 4, came: 'done', title: 'Find a flat' }, 'silent', 2);
+    expect(JSON.stringify(vi.mocked(showNotification).mock.calls)).not.toMatch(/Ana|flat/);
   });
 });
 

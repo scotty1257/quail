@@ -153,12 +153,20 @@ function waitingSaidLately(now: number): boolean {
 export type Decision = 'drop' | 'wait' | { way: Exclude<Way, 'wait'>; counts: boolean; notice: AssistantNotice };
 
 /**
- * What comes of one waiting row. `bar` is the menu bar's line with Stop: where there is no app (no presence) there is
- * no menu bar either, so it is a notification without sound. A held act is never `wait` or `summary`: wayOf lets it
+ * What comes of one waiting row. `bar` is the menu bar's line with Stop, which lists every held act whose notice went
+ * there (heldInBar), so a `bar` is always listed while the app runs. Where there is no app (no presence) there is no
+ * menu bar either, so it is a notification without sound. A held act is never `wait` or `summary`: wayOf lets it
  * past the quiet hours and the day's limit, since it goes out unless the owner stops it.
  */
 export function decide(row: NoticeRow, at: GateAt): Decision {
-  const so = stillSo(row.notice, at.now);
+  let so: ReturnType<typeof stillSo>;
+  try {
+    so = stillSo(row.notice, at.now);
+  } catch (e) {
+    // An act that can't be judged may still go out, so the owner hears of it, as of one on trial at night.
+    if (row.notice.what === 'held') return { way: 'silent', counts: true, notice: row.notice };
+    throw e;
+  }
   if (!so) return 'drop';
   if (so.notice.what === 'waiting' && waitingSaidLately(at.now)) return 'wait';
   const between = atBreak({

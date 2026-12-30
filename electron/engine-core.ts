@@ -8,7 +8,7 @@ import type { AssistantNotice, Keeper, Presence } from '../src/keeper/types';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
 import { configPath } from '../src/paths';
 import { closeDb as closeStore } from '../src/store/db';
-import { refuseNotice } from '../src/store/nudges';
+import { heldInBar, refuseNotice } from '../src/store/nudges';
 import { displayAlone } from '../src/util/text';
 import { within } from '../src/util/within';
 import { QUAIL_VERSION } from '../src/version';
@@ -61,6 +61,8 @@ export interface EngineOptions {
   settings?: () => Config;
   /** Notes that a notification wasn't shown, so it was no interruption. Default refuseNotice; the tests pass a fake. */
   refuseNotice?: (row: number) => void;
+  /** The held acts whose notice went to the menu bar alone. Default heldInBar; the tests pass a fake. */
+  heldInBar?: () => readonly number[];
 }
 
 export interface Engine {
@@ -162,7 +164,8 @@ export function startEngine(o: EngineOptions): Engine {
     },
     () => keeper.state,
   );
-  const assistant = new AssistantLine(desk, settings, (said) => o.parent.post({ type: 'assistant', ...said }));
+  const post = (said: AssistantSaid) => o.parent.post({ type: 'assistant', ...said });
+  const assistant = new AssistantLine(desk, settings, o.heldInBar ?? heldInBar, post);
   keeper.start();
   const cancelSettling = settleOnceStarted({ changed: () => hub.assistantChanged(), log: toLog });
 
@@ -274,12 +277,16 @@ export function noticeSaid(
   return { notice: details ? n : withoutDetails(n), details, way, row };
 }
 
-/** How long the main process has to say that macOS showed a notification, before it is taken for one it didn't. */
+/**
+ * How long the main process has to say that macOS didn't show a notification. Without an answer by then it counts as
+ * shown (spec-initiative 11.5): macOS may report neither `show` nor `failed`, and a limit that never fills is worse.
+ */
 export const NOTICED_MS = 10_000;
 
 /**
- * The notifications the main process was asked to show and hasn't answered for. One it says macOS didn't show, or
- * doesn't answer for in time, is refused: it used up none of the day's interruptions.
+ * The notifications the main process was asked to show and hasn't answered for. One it says macOS didn't show is
+ * refused: it used up none of the day's interruptions. The main process says so too when notifications aren't
+ * supported or ui.notify is off.
  */
 class ShownNotices {
   private readonly waiting = new Map<number, NodeJS.Timeout>();
@@ -290,12 +297,12 @@ class ShownNotices {
   ) {}
 
   wait(row: number): void {
-    const timer = setTimeout(() => this.answered(row, false), NOTICED_MS);
+    const timer = setTimeout(() => this.answered(row, true), NOTICED_MS);
     timer.unref();
     this.waiting.set(row, timer);
   }
 
-  /** An answer for a row nobody waits for any more changes nothing: it was refused already, or never asked about. */
+  /** An answer for a row nobody waits for any more changes nothing: it was taken for shown, or never asked about. */
   answered(row: number, ok: boolean): void {
     const timer = this.waiting.get(row);
     if (!timer) return;
@@ -358,6 +365,7 @@ class AssistantLine {
   constructor(
     private readonly desk: Desk,
     private readonly settings: () => Config,
+    private readonly inBar: () => readonly number[],
     post: (said: AssistantSaid) => void,
   ) {
     this.tell = onlyChanges(post, NO_ASSISTANT);
@@ -405,7 +413,8 @@ class AssistantLine {
     try {
       const { state, waiting, questions, held, recording } = this.desk.view();
       const counts = { waiting: waiting.length + questions.length, held: held.length };
-      return (this.last = { state, ...counts, going: goingOf(held), recording, openAtLogin });
+      const going = goingOf(held, new Set(this.inBar()));
+      return (this.last = { state, ...counts, going, recording, openAtLogin });
     } catch {
       this.tell({ ...this.last, openAtLogin });
       return undefined;
@@ -461,12 +470,16 @@ class AssistantLine {
   }
 }
 
-/** The held acts that go out at a time, soonest first, as the menu bar lists them. */
-function goingOf(held: readonly { id: number; due?: number }[]): Going[] {
-  return held
+/**
+ * The held acts that go out at a time, soonest first, as the menu bar lists them: every one whose notice went to the
+ * menu bar alone (`inBar`), since nothing else tells of it, and of the others, which had a notification, the first few.
+ */
+function goingOf(held: readonly { id: number; due?: number }[], inBar: ReadonlySet<number>): Going[] {
+  const timed = held
     .flatMap(({ id, due }) => (due === undefined ? [] : [{ effect: id, due }]))
-    .sort((a, b) => a.due - b.due)
-    .slice(0, GOING_LISTED);
+    .sort((a, b) => a.due - b.due);
+  const others = timed.filter((g) => !inBar.has(g.effect)).slice(0, GOING_LISTED);
+  return timed.filter((g) => inBar.has(g.effect) || others.includes(g));
 }
 
 /**

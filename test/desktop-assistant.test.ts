@@ -533,7 +533,9 @@ describe('the engine of the app', () => {
     return { desk, asked };
   }
 
-  function start(o: { config?: Config; view?: Partial<AssistantView>; faults?: Faults } = {}) {
+  function start(
+    o: { config?: Config; view?: Partial<AssistantView>; faults?: Faults; inBar?: readonly number[] } = {},
+  ) {
     vi.useRealTimers();
     const posted: EngineToMain[] = [];
     let handler: (msg: MainToEngine) => void = () => {};
@@ -554,6 +556,7 @@ describe('the engine of the app', () => {
       log: () => {},
       makeDesk: () => desk,
       refuseNotice: (row) => void refused.push(row),
+      heldInBar: () => o.inBar ?? [],
       startKeeper: (_config, parts): Keeper => {
         given.parts = parts;
         return {
@@ -638,23 +641,25 @@ describe('the engine of the app', () => {
     ]);
   });
 
-  it('counts no interruption for one macOS did not show, nor for one nobody answered for in 10 seconds', () => {
+  it('counts no interruption for one macOS says it did not show', () => {
     const { parts, send, refused } = start();
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     parts().show(WAITING, 'sound', 7);
     parts().show(SOURCE, 'sound', 8);
-    parts().show(UNKNOWN, 'sound', 9);
     send({ type: 'noticed', row: 7, ok: true });
     send({ type: 'noticed', row: 8, ok: false });
     expect(refused).toEqual([8]);
-    vi.advanceTimersByTime(NOTICED_MS - 1);
-    expect(refused).toEqual([8]);
-    vi.advanceTimersByTime(1);
-    expect(refused).toEqual([8, 9]);
-    // One that is answered after it was refused stays refused, and one shown stays shown.
-    send({ type: 'noticed', row: 9, ok: true });
+    // A second answer changes nothing.
     send({ type: 'noticed', row: 7, ok: false });
-    expect(refused).toEqual([8, 9]);
+    expect(refused).toEqual([8]);
+  });
+
+  it('takes one nobody answered for in 10 seconds for one that was shown, since macOS may say neither', () => {
+    const { parts, send, refused } = start();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    parts().show(UNKNOWN, 'sound', 9);
+    vi.advanceTimersByTime(NOTICED_MS);
+    send({ type: 'noticed', row: 9, ok: false });
+    expect(refused).toEqual([]);
   });
 
   it('takes the owner for away until the main process says where they are, and looks again when it does', () => {
@@ -716,6 +721,20 @@ describe('the engine of the app', () => {
   });
 
   const assistantSaid = (posted: EngineToMain[]) => posted.filter((m) => m.type === 'assistant');
+
+  it('tells the menu bar of every act a trusted yes holds, and of three others at most', async () => {
+    // Four trusted ones, whose notice went to the menu bar alone, and three on trial that go out sooner.
+    const dues = [at(14, 50), at(14, 51), at(14, 52), at(14, 53), at(14, 10), at(14, 11), at(14, 12), at(14, 13)];
+    const held = dues.map((due, i) => ({ id: i + 1, due })) as AssistantView['held'];
+    const { posted, parts } = start({ view: { held }, inBar: [1, 2, 3, 4] });
+    parts().changed();
+    const said = await waitFor(() => assistantSaid(posted)[0], 'the assistant');
+    expect(said).toMatchObject({
+      going: [5, 6, 7, 1, 2, 3, 4].map((effect) => ({ effect, due: dues[effect - 1] })),
+    });
+    // The main process keeps every one of them.
+    expect(asEngineToMain(structuredClone(said))).toMatchObject({ going: said.type === 'assistant' && said.going });
+  });
 
   it('tells the menu bar when each held act goes out, soonest first, three at most', async () => {
     const dues = [at(14, 40), undefined, at(14, 32), at(15), at(16)];

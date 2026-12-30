@@ -45,7 +45,7 @@ export interface AssistantSaid {
   state: KeeperState;
   waiting: number;
   held: number;
-  /** What a standing yes holds and that goes out at a time, soonest first: the menu has Stop for each. */
+  /** Held acts that go out at a time, soonest first, with Stop for each in the menu (goingOf in engine-core.ts). */
   going: Going[];
   recording: Recording[];
   openAtLogin: boolean;
@@ -57,7 +57,10 @@ export interface Going {
   due: number;
 }
 
-/** How many held acts the menu lists, at most: the page has all of them. */
+/**
+ * How many held acts the menu lists of those that made a notification of their own: the page has all of them. Those a
+ * trusted yes holds made none, so the menu lists every one of those.
+ */
 export const GOING_LISTED = 3;
 
 /** The assistant switched off: what the main process holds until the engine says, and once the engine stopped. */
@@ -305,16 +308,14 @@ function assistantSaidFrom(msg: Record<string, unknown>): AssistantSaid {
   };
 }
 
-/** The held acts of an `assistant` message, each one that names no act or no time left out. */
+/** The held acts of an `assistant` message, each one that names no act or no time left out. All of them: see goingOf. */
 function goingFrom(value: unknown): Going[] {
   if (!Array.isArray(value)) return [];
-  return value
-    .flatMap((entry: unknown) => {
-      if (typeof entry !== 'object' || entry === null) return [];
-      const { effect, due } = entry as Record<string, unknown>;
-      return isId(effect) && isTime(due) ? [{ effect, due }] : [];
-    })
-    .slice(0, GOING_LISTED);
+  return value.flatMap((entry: unknown) => {
+    if (typeof entry !== 'object' || entry === null) return [];
+    const { effect, due } = entry as Record<string, unknown>;
+    return isId(effect) && isTime(due) ? [{ effect, due }] : [];
+  });
 }
 
 /** Every source by name, so that a notice can't name one there isn't. */

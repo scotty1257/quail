@@ -8,6 +8,7 @@ import { join as joined, type Label, OWNER_SAID, QUAIL_SAID, UNLABELLED } from '
 import { NUMBERS } from '../src/autonomy/numbers';
 import { settleUnfinished } from '../src/autonomy/run';
 import { type Config, DEFAULTS, readConfig } from '../src/config';
+import { askNotice } from '../src/initiative/notices';
 import { nextOf } from '../src/keeper/held';
 import { createKeeper, DAILY, macParts, withFeatures } from '../src/keeper/keeper';
 import { keeperLockPath } from '../src/keeper/lockpath';
@@ -1298,6 +1299,29 @@ describe('the rest of the acts', () => {
     await parts.clock.advance(MINUTE);
     expect(effect(id)?.state).toBe('unknown');
     expect(parts.notices).toEqual([{ what: 'unknown', effect: id, title: 'Send a mail to Ana' }]);
+  });
+
+  it('shows it through the gate while paused, and nothing is done during the pause', async () => {
+    resume();
+    const todos = Object.assign(standIn('todo.add'), { acting: 'breaks after' as const, seeing: 'unsure' as const });
+    todos.onAct = () => void store.stopRunning(NOW);
+    const { id } = held({ ...TODO, at: NOW - MINUTE });
+    const parts = fakeParts({ start: NOW });
+    parts.where = { state: 'typing', since: NOW - MINUTE, back: NOW - MINUTE };
+    parts.notify = (n) => askNotice(n, parts.now());
+    const config = readConfig(configPath());
+    parts.runners.push(...RUNNERS.map((make) => make(config, parts)));
+    await keep(parts, config);
+    await parts.clock.advance(MINUTE);
+    expect(effect(id)?.state).toBe('unknown');
+    expect(store.savedState().running).toBe(false);
+    expect(parts.shown.map((s) => s.notice)).toEqual([{ what: 'unknown', effect: id, title: 'Send a mail to Ana' }]);
+    // What a standing yes would do in the pause waits for the owner instead.
+    const other = held({ ...TODO, grant: mayAddTodos(), at: parts.now() });
+    await parts.clock.advance(A_PASS);
+    expect(todos.did).toHaveLength(1);
+    expect(effect(other.id)?.state).toBe('waiting');
+    expect(parts.shown).toHaveLength(1);
   });
 
   it('says so after the next start when quail was ended in the middle of it, and never a second time', async () => {
