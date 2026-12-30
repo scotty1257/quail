@@ -108,6 +108,8 @@ allocation, and history from the day a holding is added: quail doesn't make up t
   conversation summaries that sync. A web search or other network call after it asks first, as after reading a secret.
   "Remember that…" still works, since you asked.
 - The chat's transcript, with the figures in it, is saved on this Mac like any other.
+- A file written from such a chat follows the mode's usual rules, so in auto mode it is written unasked, and a later chat
+  in that folder can read it, also on a hosted model **(my call)**. The guide says so.
 - Looking up prices sends ticker symbols to Yahoo Finance, never amounts.
 
 ## Constraints

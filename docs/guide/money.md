@@ -1,0 +1,90 @@
+# Money
+
+The Money page in the Quail app shows your accounts, spending, budgets, bills and investments. You bring in statements
+from your bank as files; quail never signs in to a bank. Everything stays on this Mac, in a file of its own. The page is
+in the app only: a browser on `quail web` doesn't get it.
+
+## Getting started
+
+1. Open **Money** in the sidebar and press **Add an account**, or drop a statement on the page. Your first account sets
+   the currency for all of them, and it can't be changed later.
+2. Download a statement from your bank as CSV, OFX or QFX. OFX and QFX are read with the fewest questions.
+3. Press **Import a statement**, or drop the file anywhere on the page. Several files go in one after another.
+4. Check the preview, then press **Import**. Nothing is added before that.
+
+Net worth needs a balance for every account. OFX files usually bring one. After a CSV file, type it: press **Balance**
+beside the account. For a card or a loan, type what you owe.
+
+## Importing
+
+The preview says how many transactions are new, how many the account has already, how each column was read and which
+lines were left out. quail asks when it can't tell:
+
+- **Which comes first, the day or the month?** when every date in the file could be either.
+- **Which column is what?** when the header doesn't say.
+- **How are purchases written?** when a card's file could mean either. Many cards write them as positive amounts.
+
+It remembers your answers for files with the same header in that account.
+
+Statements that overlap are fine: what is already there isn't added again. Two equal purchases on one day both count,
+unless you import the same account once as CSV and once as OFX, when they can count as one. Keep to one format for an
+account. A column with a running balance isn't read.
+
+"The lines in this file have different lengths" means that a comma inside a text may have moved an amount. Check the
+amounts before you import.
+
+**Undo** is beside the result, and later under **Imports** in the Transactions tab, for the latest 20. It takes out what
+that import added, with the categories and notes you gave those transactions.
+
+## The tabs
+
+- **Overview** has 15 widgets. **Edit widgets** moves, resizes, removes and adds them. Every chart has **Show as table**
+  and works with the arrow keys. A month before your first transaction says that nothing is known, and shows no zero.
+- **Transactions** can be searched and filtered, and changed one or many at a time. **Always use this category** makes a
+  rule for a merchant, for old and new transactions. **Export as CSV** saves everything the filters find.
+- **Budgets** sets a monthly limit for a category, beside what you usually spend: the average of the last three whole
+  months. Transactions without a category count in no budget.
+- **Investments** values what you hold. Add an account of the kind Investment first. Type a symbol or a name, and check
+  what quail found. Its history starts on the day you add a holding.
+
+**Suggest categories** asks a model on this Mac, never a hosted one. It sees merchants' names and whether money came in
+or went out, never amounts. A suggestion is marked until you accept or change it.
+
+**Transfers.** Equal and opposite amounts in two of your accounts within four days count as a move between them, neither
+in nor out. **Not a transfer** undoes a wrong match.
+
+**Coming up** lists bills quail expects from what repeats: a merchant paid three times or more at even intervals.
+
+## Asking in a chat
+
+In chat mode, once you have an account: "How much did I spend on food in November?", "What bills are coming up?". quail
+works out the figures and the model repeats them. A new chat is needed after you add your first account.
+
+A chat that has read your money records stays on this Mac:
+
+- quail refuses to send it to a hosted model, after `/model` too. A model server at a local address counts as this Mac
+  unless it says that it runs the model elsewhere, as Ollama does for its cloud models. quail can't tell when a proxy of
+  your own passes requests on.
+- Nothing from it goes into automatic memory or into the summaries that sync.
+- Saving a todo, note, reminder, event or memory from it, writing a mail, or drawing a picture asks first, in auto mode
+  too, and shows the whole text: other chats, also on hosted models, can read what you save.
+- A web search or another network call asks first, unless you set `askNetworkAfterSecrets = false` under
+  `[permissions]`.
+
+What these rules don't cover:
+
+- **Files.** A file written from such a chat follows the usual rules, so in auto mode it is written without asking. A
+  later chat in that folder can read it, also on a hosted model.
+- **Hooks** you set up get the tools' output, as they always do.
+- **A browser** that has the same chat open in `quail web` shows its answers.
+
+## Where it is kept
+
+`~/.local/share/quail/money.db`, readable only by you, and never synced. `QUAIL_MONEY_DB` names another file. The model
+has to ask before it reads the file, and sandboxed commands can't.
+
+Before each import quail keeps a copy in `~/.local/share/quail/money-backups/`, the latest five. To go back to one, quit
+Quail and every `quail` in a terminal, move `money.db`, `money.db-wal` and `money.db-shm` (those that are there) to
+another folder, then copy the backup to `money.db`. What you did after that copy is not in it.
+
+Prices come from Yahoo Finance: it gets the symbols you hold and the names you search for, never amounts.
