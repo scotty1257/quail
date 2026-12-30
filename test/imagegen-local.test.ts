@@ -56,7 +56,9 @@ describe('generate_image on this Mac', () => {
     const paidFor = vi.fn();
     const result = await draw({ prompt: '--x "é"\n🦉 @no' }, { progress: (text) => said.push(text), paidFor });
     expect(result.isError).toBeFalsy();
-    expect(result.output).toMatch(/^Saved the picture to \.quail\/images\/\d{4}-\d{2}-\d{2}-[0-9a-f]{8}\.png\.$/);
+    expect(result.output).toMatch(
+      /^Saved the picture to \.quail\/images\/\d{4}-\d{2}-\d{2}-[0-9a-f]{8}\.png\. The user can already see it, so don't open it to show them\.$/,
+    );
     expect(result.shownImages).toEqual([{ path: expect.stringContaining(cwd), mime: 'image/png' }]);
     expect(readFileSync(result.shownImages![0].path).equals(DRAWN)).toBe(true);
 

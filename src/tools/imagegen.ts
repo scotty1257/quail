@@ -15,7 +15,7 @@ import { holdsSignIn, withShownAddresses } from '../util/http';
 import { drawnHere } from './imagegenlocal';
 import { defineTool, type ToolDef, type ToolResult } from './registry';
 import { secretPathReason } from './sensitive';
-import { imageMime, MAX_TOOL_IMAGE_BYTES, saveToolImage } from './toolimages';
+import { imageMime, MAX_TOOL_IMAGE_BYTES, savedPictureNote, saveToolImage } from './toolimages';
 import { traitsFor } from './traits';
 
 /** How long OpenRouter gets to make a picture: image models are slower than text ones. */
@@ -171,7 +171,7 @@ function hostedImageGenTool(config: Config, options: ImageGenOptions): ToolDef {
         const saved = saveToolImage(ctx.cwd, bytes);
         const path = relative(ctx.cwd, saved.path);
         return {
-          output: `Saved the picture to ${path}.${text ? `\n${text}` : ''}`,
+          output: `${savedPictureNote(path)}${text ? `\n${text}` : ''}`,
           summary: basename(saved.path),
           shownImages: [saved],
         };

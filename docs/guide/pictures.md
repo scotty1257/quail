@@ -16,8 +16,9 @@ the Mac.
 ```
 
 `--portrait`, `--landscape` and `--best` go before the words. `@file` names a picture to edit, and the result keeps its
-proportions. In the app, attach the picture instead; in the terminal, drop it in or paste it with `ctrl+v`. The chat model sees neither the words nor the picture, so nothing it would object to matters. Press `esc` to
-stop.
+proportions. In the app, attach the picture instead; in the terminal, drop it in or paste it with `ctrl+v`. The chat
+model sees neither the words nor the picture, so nothing it would object to matters. Press `esc` in the terminal, or
+**Stop** in the app, to stop.
 
 **The Pictures page** in the Quail app has the same choices, shows the picture sharpening as it is drawn, and keeps every
 picture made on this Mac: open one to edit it, draw it again, copy it, save it or delete it. Pictures wait in line, and
@@ -72,9 +73,11 @@ OpenRouter.
 
 ## Memory
 
-The chat model stays loaded. quail starts the image model for the first picture and lets it go after 10 minutes without
-one. Between pictures it holds almost no memory. While it draws it uses up to about 10 GB; on a Mac that is short of
-memory a picture takes much longer, and if one fails for memory, close something large and draw again.
+The chat model stays loaded and answers while a picture is drawn, more slowly. quail starts the image model for the first
+picture and lets it go after 10 minutes without one. Between pictures it holds almost no memory. While it draws it uses
+up to about 10 GB. On a Mac that is short of memory a picture takes several times as long: with two 20 GB chat models
+loaded, a quick one took 3 to 7 minutes. `/unload` frees the chat model. If a picture fails for memory, close something
+large and draw again.
 
 ## Licence
 

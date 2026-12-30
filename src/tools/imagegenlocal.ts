@@ -7,7 +7,7 @@ import { stopped } from '../images/server';
 import { resolvePath } from '../pathutil';
 import type { ToolContext, ToolDef, ToolResult } from './registry';
 import { readTaintReason } from './sensitive';
-import { saveToolImage } from './toolimages';
+import { savedPictureNote, saveToolImage } from './toolimages';
 import { traitsFor } from './traits';
 
 /** `generate_image` where the pictures are drawn on this Mac (src/images). Nothing here can send anything out. */
@@ -26,7 +26,7 @@ async function draw(
   if (!bytes) throw new Error('The picture was deleted before it was saved in the project.');
   const saved = saveToolImage(cwd, bytes);
   return {
-    output: `Saved the picture to ${relative(cwd, saved.path)}.`,
+    output: savedPictureNote(relative(cwd, saved.path)),
     summary: basename(saved.path),
     shownImages: [saved],
   };

@@ -83,3 +83,11 @@ export function saveToolImage(cwd: string, data: Buffer): ShownImage {
   writeFileSync(path, data, { flag: 'wx' });
   return { path, mime };
 }
+
+/**
+ * What `generate_image` tells the model about the picture it saved. The last sentence is for local models, which took
+ * a screenshot and read the file to show the owner a picture that already stood under the call.
+ */
+export function savedPictureNote(path: string): string {
+  return `Saved the picture to ${path}. The user can already see it, so don't open it to show them.`;
+}
