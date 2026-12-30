@@ -665,6 +665,30 @@ describe("Homebrew's names for the GNU tools (#443)", () => {
   });
 });
 
+// In the sandbox it mounts nothing and ends as if it had, or gives a reason that isn't the one.
+describe('hdiutil', () => {
+  it.each([
+    'hdiutil create -size 2m -fs HFS+ -volname Probe new.dmg',
+    'npm run build && hdiutil create -srcfolder build -volname App app.dmg',
+    'sh -c "hdiutil create -srcfolder build app.dmg"',
+    'hdiutil unmount /Volumes/x',
+    'hdiutil attach app.dmg',
+    'hdiutil attach -nobrowse -mountpoint /Volumes/x app.dmg && ls /Volumes/x',
+    '/usr/bin/hdiutil mount app.dmg',
+    'sh -c "HDIUTIL attach app.dmg"',
+    'hdiutil "$verb" app.dmg',
+  ])('asks before it makes, mounts or unmounts an image: %s', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+
+  it.each(['hdiutil info', 'hdiutil verify app.dmg', 'hdiutil makehybrid -o created.iso folder'])(
+    'does not ask for the rest: %s',
+    (command) => {
+      expect(asks(command)).toBeUndefined();
+    },
+  );
+});
+
 describe('the wrappers of #316 leave ordinary lines alone', () => {
   it.each([
     'arch',

@@ -4,6 +4,7 @@ import { isBrokenOff, type Think, wasCut } from '../llm/backend';
 import { chatStream } from '../llm/client';
 import { costOfFailed } from '../llm/providers';
 import type { SentReasoning } from '../llm/reasoningdetails';
+import type { Carried } from '../llm/share';
 import { carriedReasoning } from './ownreasoning';
 import type { RequestRecorder } from './recorder';
 import { buildRequest, type FrozenPrefix, type StoredMessage } from './request';
@@ -18,12 +19,19 @@ export interface RequestSource {
   stallSec: number;
   /** Session.holdsMoney, for the check where requests leave (ChatOptions.holdsMoney). */
   holdsMoney: boolean;
+  /** What the session holds (Session.carries): a side request resends the conversation, or tells of it. */
+  carries: Carried | undefined;
 }
 
 /** What a continuation request needs from the session it continues. */
 export interface ContinuationSource extends RequestSource {
   prefix: FrozenPrefix;
   history: readonly StoredMessage[];
+  /**
+   * The name the conversation's own requests carry, so this one reaches the host that has them cached. Not Claude's
+   * cache: that isn't found again by a request with a `format`, as each of these is (ChatRequest.cacheKey).
+   */
+  cacheKey: string;
 }
 
 /** How a side request is answered: JSON in `format`, at most `maxTokens` of it. */
@@ -51,7 +59,8 @@ export async function continuation(
   const ownReasoning = carriedReasoning(req, s.history, s.model)?.details;
   req.messages.push({ role: 'user', content: instruction });
   const { messages, tools } = req;
-  return jsonReply(s, { messages, tools, replayThinking: reasoning === 'preserve', ownReasoning }, o);
+  const replayThinking = reasoning === 'preserve';
+  return jsonReply(s, { messages, tools, replayThinking, ownReasoning, cacheKey: s.cacheKey }, o);
 }
 
 /**
@@ -111,6 +120,8 @@ interface SideRequest {
   replayThinking: boolean;
   ownReasoning?: SentReasoning;
   standalone?: boolean;
+  /** The conversation's own name for its requests (ContinuationSource.cacheKey). */
+  cacheKey?: string;
 }
 
 /** What a side request asks of the model beside the text. Neither field is sent when it is undefined. */
@@ -139,6 +150,7 @@ async function sideReply(s: RequestSource, req: SideRequest, o: ReplyOptions): P
     for await (const ev of chatStream(s.config.host, {
       model: s.model,
       messages,
+      carries: s.carries,
       tools,
       think,
       format: o.format,
@@ -159,6 +171,7 @@ async function sideReply(s: RequestSource, req: SideRequest, o: ReplyOptions): P
       // A standalone request is cut to fit by the caller, and one a little too long is better cut than refused.
       refuseTooLong: !req.standalone,
       holdsMoney: s.holdsMoney,
+      cacheKey: req.cacheKey,
       signal: watch.signal,
     })) {
       if (ev.type !== 'done') {

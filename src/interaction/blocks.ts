@@ -1,5 +1,6 @@
 import type { Message } from 'ollama';
 import type { AgentEvent, ApprovalAnswer, NoticeTone, NoticeTopic } from '../agent/events';
+import type { EffectShown } from '../autonomy/effect';
 import type { PlanStep, Risk, ShownImage } from '../tools/registry';
 import type { CardDisplay } from './card';
 import type { Source } from './citations';
@@ -85,6 +86,11 @@ export type Block =
       finance?: FinanceDisplay;
       /** A finished call's display card, checked by readCardDisplay; a failed call has one only if it survives that. */
       card?: CardDisplay;
+      /**
+       * The row in `effects` of what the call did for the owner: a client asks it what came of it (assistant.receipts)
+       * and offers its Undo. Failed or not, since a row says more than the call's end does.
+       */
+      effect?: number;
     }
   | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
   /**
@@ -133,6 +139,11 @@ export type Block =
        * of yes and no. It stays on the block once answered, so the card can say which option won.
        */
       question?: Question;
+      /**
+       * What a call that acts for the owner would do, complete, with what can't be seen written out by the engine. With
+       * it the frame has no arguments and no preview: a client draws this in their place, all of it.
+       */
+      shown?: EffectShown;
       choices: string[];
       /**
        * The name of the answer given, from any client: a plain answer itself ('yes', 'no'), an object answer by its
@@ -154,8 +165,11 @@ export type Block =
        */
       picks?: number[];
     }
-  /** Markdown a slash command printed (/diff, /help). Display only: it is not part of the conversation. */
-  | { id: string; kind: 'output'; turnId: string; markdown: string };
+  /**
+   * Markdown a slash command printed (/diff, /help). Display only: it is not part of the conversation. With `drawing`
+   * it stands for a picture that is being drawn, the job of that id (/image).
+   */
+  | { id: string; kind: 'output'; turnId: string; markdown: string; drawing?: string };
 
 /** A call's tool and arguments, `call_tool(name, arguments)` read as the call of `name` it stands for. */
 export function unwrappedCall(raw: NonNullable<Message['tool_calls']>[number]): {
@@ -214,13 +228,14 @@ export type ControllerLine =
       background?: true;
       rerunPrefix?: string;
       question?: Question;
+      shown?: EffectShown;
       choices: string[];
     }
   /** The answer as the engine settled it: a plain word, or an object for a note, an edited command, a pick or ticks. */
   | { kind: 'approval.answered'; decisionId: string; answer: ApprovalAnswer }
   | { kind: 'approval.expired'; decisionId: string }
-  /** A slash command printed this Markdown. */
-  | { kind: 'command.output'; markdown: string }
+  /** A slash command printed this Markdown, or started the drawing with this job id. */
+  | { kind: 'command.output'; markdown: string; drawing?: string }
   /** The conversation was rewritten (/retry, /rewind): start over from the frames that follow. */
   | { kind: 'transcript.reset' };
 

@@ -1,6 +1,8 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { inOneLook, realRoot } from '../pathutil';
+import { type Confinement, canSandbox, confinement, isInQuailsSandbox, tooBroadFolder } from '../sandbox';
 import { languageServerEnv } from '../util/childenv';
 import { readPlainFileSync } from '../util/plainfile';
 import { type Diagnostic, frame, type IncomingMessage, normUri, takeFrames } from './protocol';
@@ -18,6 +20,43 @@ type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; time
  */
 export const QUIET_MS = 1500;
 
+/** What holds a language server, as it holds the commands of the project that run unasked. */
+export interface ServerLimits {
+  /** For a conversation that has read a secret: without the network, which only a sandbox can cut off. */
+  isOffline?: boolean;
+  /** `sandbox` in config.toml: without it the commands that run unasked have no sandbox, so a server has none either. */
+  isSandboxed?: boolean;
+}
+
+/**
+ * What puts a language server in the sandbox of a command of the project at `root`. A server does what files say that
+ * such a command can write: rust-analyzer builds the project (build.rs, macros, .cargo/config.toml) and is started by
+ * rustup, which takes a toolchain from the project; TypeScript's has npm install types in ~/Library/Caches, by the
+ * .npmrc there; others load the project's own compiler. It starts by itself at the first edit, so without this a
+ * program that a command planted would run with all that the owner may do.
+ *
+ * Throws where the sandbox would close nothing off, as in the home folder: there no server runs. So it does for one that
+ * has to be offline in a quail that a command started: the sandbox around that quail may have the network, and quail
+ * can't put another one in there.
+ */
+function serverSandbox(root: string, { isOffline = false, isSandboxed = true }: ServerLimits): Confinement {
+  if (!canSandbox || !isSandboxed) return { words: [], env: {} };
+  if (isOffline && isInQuailsSandbox())
+    throw new Error(
+      "the conversation has read a secret, so it must not have the network, and quail can't switch that off in the sandbox of another quail",
+    );
+  // In one look, so that the folder that is opened is the one that was judged.
+  return inOneLook(() => {
+    const folder = tooBroadFolder(root);
+    if (folder)
+      throw new Error(
+        `quail runs it in the sandbox, where it can write anywhere in the project folder, and that is ${folder}`,
+      );
+    // By the real path, as for a command of the project: the owner may have opened it through a link.
+    return confinement(realRoot(root), [], { isOffline, keepsProject: true });
+  });
+}
+
 /**
  * One running language server and the JSON-RPC session with it: requests with timeouts, the documents it has open,
  * and the diagnostics it has published. A dead server (crashed, exited) fails every pending and later request.
@@ -32,19 +71,26 @@ export class LspClient {
   private diagWaiters = new Set<() => void>();
   capabilities: Record<string, unknown> = {};
   readonly started = Date.now();
+  /** Whether it was cut off from the network when it started, which it then is until it ends. */
+  readonly isOffline: boolean;
   dead: string | undefined;
   stderr = '';
 
+  /** Starts it within its `limits`. Throws when it can't have the sandbox it needs (serverSandbox). */
   constructor(
     readonly server: ResolvedServer,
     readonly root: string,
+    limits: ServerLimits = {},
   ) {
-    this.proc = spawn(server.command[0], server.command.slice(1), {
+    const sandbox = serverSandbox(root, limits);
+    this.isOffline = !!limits.isOffline && sandbox.words.length > 0;
+    const [program = '', ...args] = [...sandbox.words, ...server.command];
+    this.proc = spawn(program, args, {
       cwd: root,
       stdio: ['pipe', 'pipe', 'pipe'],
       // A language server runs project code paths but needs no keys: the minimal environment plus where the
       // toolchains are (see languageServerEnv), and what its own command needs (ELECTRON_RUN_AS_NODE in the app).
-      env: { ...languageServerEnv(), ...server.env },
+      env: { ...languageServerEnv(), ...server.env, ...sandbox.env },
     });
     this.proc.stdout.on('data', (d: Buffer) => this.onData(d));
     this.proc.stderr.on('data', (d: Buffer) => (this.stderr = (this.stderr + d.toString()).slice(-4000)));

@@ -10,7 +10,15 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inOneLook, inTempFolder, oncePerLook, realRoot, realTarget, scratchRoots, within } from '../pathutil';
 import { readSmallFile } from '../util/smallfile';
 import { changesJobs, installFolders, positionals, schedulesText, showsConversations, valuesOf } from './installs';
-import { filesNamed, holdsFile, matchesName, type NamedFile, type SecretFiles, WILDCARD } from './namedfiles';
+import {
+  filesNamed,
+  holdsFile,
+  matchesName,
+  type NamedFile,
+  type SecretFiles,
+  THROUGH_LINKS,
+  WILDCARD,
+} from './namedfiles';
 import { PatternWalk } from './patternwalk';
 import {
   couldBeEnvFileName,
@@ -20,6 +28,8 @@ import {
   isNearSecret,
   isSecretFileName,
   isToolPicturePath,
+  privateTextReason,
+  quailWriteReason,
   type ReadTaintOptions,
   RUNS_LATER_NAMES,
   readTaintReason,
@@ -60,11 +70,15 @@ const oneOf =
   (args) =>
     args.length === 1 && allowed.includes(args[0]);
 
-/** Passes unless some argument is one of the forbidden options (see isOption). */
+/** Whether some argument is one of these options, in any way to write it (see isOption). */
+const hasOption = (args: string[], ...options: string[]) =>
+  args.some((arg) => options.some((option) => isOption(arg, option)));
+
+/** Passes unless some argument is one of the forbidden options. */
 const noneOf =
   (...forbidden: string[]): ArgCheck =>
   (args) =>
-    !args.some((arg) => forbidden.some((option) => isOption(arg, option)));
+    !hasOption(args, ...forbidden);
 
 /**
  * Whether `arg` is `option`: written out, with a value (`--output=x`), abbreviated (git and getopt accept any
@@ -118,19 +132,44 @@ const GIT_READ_ONLY = new Map<string, ArgCheck>([
 ]);
 
 /**
- * Programs that only read, so they run without asking, each with a check for the options that would run
- * code or write files. `env` and `printenv` are left out on purpose: they print API keys into the model's
- * context.
+ * The programs of READ_ONLY that start none that the project names, whatever files it holds. These may also run outside
+ * the sandbox, on a line with an install that the owner let out of it (isPlainReader).
  */
-const READ_ONLY = new Map<string, ArgCheck>([
-  ...['cat', 'df', 'du', 'echo', 'grep', 'head', 'ls', 'pwd', 'stat', 'tail', 'uname', 'wc', 'which', 'whoami'].map(
+const PLAIN_READERS = new Map<string, ArgCheck>([
+  ...['cat', 'df', 'echo', 'head', 'pwd', 'stat', 'tail', 'uname', 'wc', 'which', 'whoami'].map(
     (program): [string, ArgCheck] => [program, anyArgs],
   ),
   ['date', dateOnlyPrints],
+  ['du', noneOf('-L')], // follows links
+  ['grep', noneOf('-S')], // follows links
+  ['ls', (args) => !(hasOption(args, '-L') && listsRecursively(args))], // follows links
   ['file', noneOf('-C', '--compile')], // writes a compiled magic file
-  ['tree', noneOf('-o', '-R')], // -o writes its output to a file; -R writes 00Tree.html in every directory
-  ['rg', noneOf('--pre', '--hostname-bin')], // both run a program: on every file, or to find the host name
-  ['find', noneOf('-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint', '-fprint0', '-fprintf', '-fls')],
+  // -o writes its output to a file; -R writes 00Tree.html in every directory; -l follows links
+  ['tree', noneOf('-o', '-R', '-l')],
+  // The first two run a program: on every file, or to find the host name. The others follow links.
+  ['rg', noneOf('--pre', '--hostname-bin', '-L', '--follow')],
+  [
+    'find',
+    noneOf(
+      ...['-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint', '-fprint0', '-fprintf', '-fls'],
+      ...['-L', '-follow'], // follow links
+    ),
+  ],
+  ['ollama', ([sub]) => sub === 'list' || sub === 'ps' || sub === 'show'],
+]);
+
+/**
+ * Programs that only read, so they run without asking, each with a check for the options that would run
+ * code or write files, or make it go through the links in a folder: one that the project brings can lead to what is
+ * private. `env` and `printenv` are left out on purpose: they print API keys into the model's context.
+ *
+ * Those that are not PLAIN_READERS can start a program that the project names, and a command in the sandbox may have
+ * written that there: git by its config, npm by .npmrc, and the others where they are the launcher of a version manager
+ * (pyenv's .python-version, asdf's .tool-versions). They run unasked in a sandbox of their own (readingProfile in
+ * src/sandbox.ts).
+ */
+const READ_ONLY = new Map<string, ArgCheck>([
+  ...PLAIN_READERS,
   ['git', ([subcommand, ...args]) => GIT_READ_ONLY.get(subcommand)?.(args) ?? false],
   ['node', oneOf('-v', '--version')],
   [
@@ -143,13 +182,15 @@ const READ_ONLY = new Map<string, ArgCheck>([
   ['python', oneOf('--version')],
   ['python3', oneOf('--version')],
   ['uv', oneOf('--version')],
-  ['ollama', ([sub]) => sub === 'list' || sub === 'ps' || sub === 'show'],
 ]);
 
 const isReadOnly = ([program, ...args]: string[]) => READ_ONLY.get(program)?.(args) ?? false;
 
-/** Whether one command's words only read (`tail -8`, `grep x`): what the session's rerun prefixes let through. */
-export const isReadOnlyCommand = (argv: string[]) => isReadOnly(argv);
+/**
+ * Whether one command's words only read and start nothing that the project names (`tail -8`, `grep x`): what may stand
+ * beside an install that runs outside the sandbox (matchesRerunPrefix in src/agent/rerun.ts).
+ */
+export const isPlainReader = ([program, ...args]: string[]) => PLAIN_READERS.get(program)?.(args) ?? false;
 
 /**
  * `rm` (or `grm`, GNU's by Homebrew's name) with a recursive or forced option. Options may come after the files
@@ -209,6 +250,9 @@ const DANGEROUS: [RegExp, string][] = [
   ],
   [/\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b/, 'pipes a download into a shell'],
   [/\b(mkfs|dd\s+if=|shutdown|reboot|diskutil)\b/, 'system-level command'],
+  // The sandbox lets nothing be mounted (MOUNT_RULES), nor an image be made that is mounted to fill it. hdiutil then ends
+  // as if it had done it, or gives a wrong reason: only a yes gets it done.
+  [/\bhdiutil\s+(?:attach|mount|unmount|create)\b/, 'system-level command'],
   [LAUNCHCTL_CHANGES, 'system-level command'],
   [/\bchmod\s+-R\b|\bchown\b/, 'permission change'],
   [/\b(npm|pnpm|yarn)\s+publish\b/, 'publishes a package'],
@@ -441,8 +485,8 @@ function argvDanger(line: ShellLine, cwd: string | undefined): string | undefine
 
 /** The programs DANGEROUS is about: with a variable among their words, quail can't rule a pattern out. */
 const DANGER_PROGRAMS = new Set([
-  ...['rm', 'sudo', 'doas', 'git', 'curl', 'wget', 'mkfs', 'dd', 'shutdown', 'reboot', 'launchctl', 'diskutil'],
-  ...['chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall', 'pkill'],
+  ...['rm', 'sudo', 'doas', 'git', 'curl', 'wget', 'mkfs', 'dd', 'shutdown', 'reboot', 'launchctl'],
+  ...['diskutil', 'hdiutil', 'chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall', 'pkill'],
 ]);
 
 /**
@@ -2089,6 +2133,11 @@ function nothingRunsBeforeRm({ statements, connectors, commands }: ShellLine): b
 
 /** find tests whose value is a pattern matched against paths, not a path to work on. */
 const FIND_PATTERN_TESTS = new Set(['-path', '-ipath', '-wholename', '-iwholename', '-regex', '-iregex']);
+/**
+ * The first `-e` or `-f` in a word of short options: any other can stand before it, a digit or ripgrep's `-.` too. In
+ * ripgrep `-g`, `-t`, `-T`, `-E` and `-r` take the rest of the word, whatever it says.
+ */
+const [GREP_PATTERN_OPTION, RG_PATTERN_OPTION] = [/^-[^-]*?[ef]/, /^-[^-gtTEr]*?[ef]/];
 /** Options of grep and ripgrep whose value is a glob that filters files, whatever it says. */
 const SEARCH_GLOB_OPTIONS = ['--exclude', '--exclude-dir', '--include', '--include-dir', '--glob', '--iglob', '-g'];
 
@@ -2106,6 +2155,7 @@ function patternWords(argv: string[]): Set<number> {
     return new Set([...patternWords(argv.slice(at))].map((i) => i + at));
   }
   if (!['grep', 'egrep', 'fgrep', 'rg'].includes(program)) return found;
+  const patternOption = program === 'rg' ? RG_PATTERN_OPTION : GREP_PATTERN_OPTION;
   let patternGiven = program === 'rg' && argv.includes('--files');
   let positional: number | undefined;
   for (let i = 1; i < argv.length; i++) {
@@ -2115,25 +2165,27 @@ function patternWords(argv: string[]): Set<number> {
       break;
     }
     const attached = SEARCH_GLOB_OPTIONS.some((o) => o.startsWith('--') && word.startsWith(`${o}=`));
+    const [options] = patternOption.exec(word) ?? [];
     if (attached) found.add(i);
     else if (/^--(?:reg|fil)[a-z]*=/.test(word)) {
       // `--regexp=PATTERN`, `--file=PATH`, also cut short; only the first is a pattern.
       patternGiven = true;
       if (word.startsWith('--reg')) found.add(i);
     } else if (SEARCH_GLOB_OPTIONS.includes(word)) found.add(++i);
-    else if (word === '--regexp') {
+    else if (/^--reg[a-z]*$/.test(word)) {
       patternGiven = true;
       found.add(++i);
+    } else if (word === '--files') {
+      patternGiven = true; // ripgrep lists the files of the folders it is given, and looks for nothing
     } else if (word === '--file') {
       patternGiven = true;
       i++; // patterns come from a file, which is a path
-    } else if (/^-[A-Za-z]*[ef]/.test(word)) {
+    } else if (options) {
       // `-e PATTERN`, `-ne PATTERN` or `-ePATTERN` gives the pattern by option, so no word by position is one. `-f FILE`
       // gives patterns in a file, which is a path.
       patternGiven = true;
-      const at = word.search(/[ef]/);
-      const pattern = word[at] === 'e';
-      if (at === word.length - 1) {
+      const pattern = options.endsWith('e');
+      if (options === word) {
         i++;
         if (pattern) found.add(i);
       } else if (pattern) found.add(i);
@@ -2301,6 +2353,7 @@ function lineDanger(cmd: string, line: ShellLine, facts: LineFacts): string | un
     killProbeDanger(cmd, line) ??
     (cwd === undefined ? undefined : commandPathReason(line, cwd, root, pictures)) ??
     secretTextReason(cmd) ??
+    privateTextReason(cmd) ??
     runsLaterTextReason(runsLaterText(line, cmd, pictures)) ??
     (line.feedsInput && line.commands.some((c) => runsItsInput(c.argv)) ? 'runs its input as code' : undefined) ??
     (line.commands.some((c) => FOLDER_CHANGERS.has(c.argv[0]))
@@ -2345,17 +2398,14 @@ const UNKNOWN_FROM = /[*?[{$`]/;
 
 /**
  * How a word could name a path: itself, the value in `--opt=value` or `NAME=value`, and either one without a leading
- * `@` (curl's `-d @file` and `-F key=@file` upload the file), each with the home folder written out.
+ * `@` (curl's `-d @file` and `-F key=@file` upload the file), each with the home folder written out, and `.` for `~+`.
  */
 function pathForms(word: string): string[] {
   const eq = word.indexOf('=');
   const words = eq > 0 ? [word, word.slice(eq + 1)] : [word];
   const forms = words.flatMap((w) => (w.startsWith('@') ? [w, w.slice(1)] : [w]));
-  return forms.map((form) => form.replace(/^(~(?=\/|$)|\$HOME\b|\$\{HOME\})/, homedir()));
+  return forms.map((form) => form.replace(/^(~(?=\/|$)|\$HOME\b|\$\{HOME\})/, homedir()).replace(/^~\+(?=\/|$)/, '.'));
 }
-
-/** Where find's folders end and its tests begin (`-name '.*'`), after options such as `-L`. */
-const FIND_TEST = /^(?:-[^HLPEXdsx]|-.{2}|[(!])/;
 
 /** A wildcard that also matches `..` in the Mac's bash: `.*`, `.?`, `..*`. */
 const MATCHES_PARENT = /^\.(?:\*+|\?\**|\.\*+)$/;
@@ -2399,23 +2449,53 @@ function envGlobReason(word: string, { folder }: WordPath, root: string): string
 const RECURSIVE_READERS = new Set(['rg', 'ag', 'ack', 'find', 'fd', 'tree', 'tar', 'zip', 'rsync', 'scp']);
 const GREPS = new Set(['grep', 'egrep', 'fgrep', 'zgrep']);
 
-/** grep's ways to recurse: `-r`, `-R`, `-rn`, `--recursive`, `-d recurse`, `-drecurse`, `--directories=recurse`. */
+/** grep's ways to recurse: `-r`, `-3R`, `--recu`, and `recurse` in any case after `-d`, `-nd` or `--dir`. */
 function grepRecurses(args: string[]): boolean {
-  return args.some(
-    (a, i) =>
-      /^-[a-zA-Z]*[rR]/.test(a) ||
-      /^--(dereference-)?recursive$|^--directories=recurse$/.test(a) ||
-      ((a === '-d' || a === '--directories') && args[i + 1] === 'recurse'),
-  );
+  if (hasOption(args, '-r', '-R', '--recursive', '--dereference-recursive')) return true;
+  return args.some((arg, i) => {
+    const [option, action = args[i + 1]] = arg.split('=');
+    const saysHow = /^-[^-]*d$/.test(option) || isOption(option, '--directories');
+    return saysHow && action?.toLowerCase() === 'recurse';
+  });
 }
 
-function readsRecursively([program, ...args]: string[]): boolean {
+const listsRecursively = (args: string[]) => hasOption(args, '-R', '--recursive');
+
+/** `git diff A B` compares any two folders, in a repository or not, and prints every file in them. */
+const isGitDiff = (argv: string[]) => gitSubcommand(argv)?.subcommand === 'diff';
+
+function readsRecursively(argv: string[]): boolean {
+  const [program, ...args] = argv;
   if (RECURSIVE_READERS.has(program)) return true;
   if (GREPS.has(program)) return grepRecurses(args);
-  if (program === 'ls') return args.some((a) => /^-[a-zA-Z1]*R/.test(a) || a === '--recursive');
-  if (program === 'du') return args.some((a) => /^-[a-zA-Z]*a/.test(a) || a === '--all');
-  if (program === 'cp') return args.some((a) => /^-[a-zA-Z]*[rRa]/.test(a) || a === '--recursive' || a === '--archive');
-  return false;
+  if (program === 'ls') return listsRecursively(args);
+  if (program === 'du') return hasOption(args, '-a', '--all');
+  if (program === 'cp') return hasOption(args, '-r', '-R', '-a', '--recursive', '--archive');
+  return isGitDiff(argv);
+}
+
+/** Where the tests of a find command begin (`-name '.*'`): after its options (`-H`, `-f FOLDER`, `--`) and folders. */
+function findTests(argv: string[]): number {
+  let at = 1;
+  while (/^-(?:[HLPEXdsx]+$|[HLPEXdsx]*f)/.test(argv[at] ?? '')) at += /^-[HLPEXdsx]*f$/.test(argv[at]) ? 2 : 1;
+  if (argv[at] === '--') at++;
+  const test = argv.findIndex((word, i) => i >= at && /^[-(!]/.test(word));
+  return test < 0 ? argv.length : test;
+}
+
+/**
+ * The words of one command that are patterns and nothing else (patternWords). For one with a wildcard the shell can
+ * fill in several names (`rg *`): the first is the pattern then, and the rest are files to search.
+ */
+const onlyPatterns = (argv: string[], { wildcards }: ShellLine): Set<number> =>
+  new Set([...patternWords(argv)].filter((i) => !wildcards.includes(argv[i])));
+
+/** Which words of one command name what it goes through, when it reads recursively: no pattern, and no test of find's. */
+function searchedWords(argv: string[], line: ShellLine): Set<number> {
+  if (!readsRecursively(argv)) return new Set();
+  const patterns = onlyPatterns(argv, line);
+  const end = programName(argv[0]) === 'find' ? findTests(argv) : argv.length;
+  return new Set([...argv.keys()].filter((i) => i > 0 && i < end && !patterns.has(i)));
 }
 
 /** Redirections that write their file. `>&` and `<&` with a number only copy a file descriptor. */
@@ -2437,13 +2517,18 @@ function writesGitConfig([program, ...args]: string[]): boolean {
   );
 }
 
-/** Why writing `abs` runs later, judged on its real path relative to the project, or as it is when outside. */
+/**
+ * Why writing `abs` runs later or changes quail's settings or checkpoints, judged on its real path relative to the
+ * project, or as it is when outside.
+ */
 function writeRunsLaterReason(abs: string, cwd: string): string | undefined {
   const root = realRoot(cwd);
-  for (const form of new Set([abs, realTarget(abs) ?? abs])) {
-    const reason = runsLaterReason(within(root, form) ? relative(root, form) : form);
-    if (reason) return reason;
-  }
+  const real = realTarget(abs) ?? abs;
+  return (
+    firstReason([...new Set([abs, real])], (form) =>
+      runsLaterReason(within(root, form) ? relative(root, form) : form),
+    ) ?? quailWriteReason(real, cwd)
+  );
 }
 
 /**
@@ -2529,6 +2614,75 @@ function walkFor(line: ShellLine, cwd: string, root: string, fillIn: FillIn): Pa
 }
 
 /**
+ * What may be the value of a short option it stands right behind (`file -fnames`, `grep -rf../names`, ripgrep's
+ * `-.f../names`), or nothing.
+ */
+function attachedValues(word: string): string[] {
+  const letters = /^-((?:\w|\.(?=\w)){1,8})/.exec(word)?.[1] ?? '';
+  return [...letters].map((_, i) => word.slice(i + 2)).filter(Boolean);
+}
+
+/** What a word of a command is judged against, for its secrets. */
+interface SecretLook {
+  cwd: string;
+  root: string;
+  /** Every secret location, by name and by real path. */
+  secrets: string[];
+  /** The line it stands on. */
+  line: ShellLine;
+  /** The line lets a wildcard match hidden files (HIDDEN_MATCH). */
+  hidden: boolean;
+}
+
+/** Where a word leads by name, and as programs walk it: `link/../x` is beside what `link` leads to. */
+const placesOf = ({ path, known }: WordPath, cwd: string) => [...new Set([path, physicalPath(cwd, known)])];
+
+/** Why a word leads to a secret location or may do so, by what is written out of it. */
+function writtenSecretReason(word: string, { cwd, root, secrets }: SecretLook): string | undefined {
+  return firstReason(wordPaths(word, cwd), (wordPath) =>
+    firstReason(placesOf(wordPath, cwd), (place) => {
+      if (!wordPath.partial) return secretPathReason(place, root);
+      return couldBe(place, secrets) ? `may read a secret location (${word})` : envGlobReason(word, wordPath, root);
+    }),
+  );
+}
+
+/**
+ * Why a word's wildcard reads a secret location that its text doesn't show, looked up on disk as the shell does: with
+ * nothing written out before it (a star for `Library` in the home folder), or by a link that leads there. With
+ * `isSearched` the command goes through what matches, so a folder that holds one counts too.
+ */
+function wildcardSecretReason(word: string, look: SecretLook, isSearched = false): string | undefined {
+  const { cwd, root, hidden, secrets } = look;
+  // A variable that can't be told, or no wildcard.
+  if (/[$`]/.test(word) || !/[*?[]/.test(word)) return;
+  const judge = isSearched ? searchSecretReason : secretPathReason;
+  return firstReason(pathForms(word), (form) => {
+    const files = filesNamed(form, cwd, hidden);
+    if (files) return firstReason(maybeSecret(files, root), ({ path }) => judge(path, root));
+    // More folders than quail looks in: from a project they hold no secret location, from the home folder they do, and
+    // so may those that a link leads to.
+    const isAnywhere = isSearched || THROUGH_LINKS.test(form) || /(?:^|\/)\.\.(?:\/|$)/.test(form);
+    return isAnywhere || couldBe(cwd, secrets) ? `may read a secret location (${word})` : undefined;
+  });
+}
+
+/** Why a command that reads recursively goes through a folder that is or holds a secret location (`grep -r . ~`). */
+function searchedSecretReason(argv: string[], filledIn: (word: string) => string[], look: SecretLook) {
+  const { cwd, root } = look;
+  // An option's value can stand right behind it: `find -f../x`.
+  const words = argv.slice(1).flatMap((word) => [word, ...attachedValues(word)]);
+  const named = words.flatMap(filledIn).flatMap((word) => wordPaths(word, cwd));
+  // Without a folder it goes through this one, but git compares what is in the repository.
+  const folders = [...named.flatMap((at) => placesOf(at, cwd)), ...(isGitDiff(argv) ? [] : [resolve(cwd)])];
+  const searched = [...searchedWords(argv, look.line)].flatMap((i) => filledIn(argv[i]));
+  return (
+    firstReason([...new Set(folders)], (folder) => searchSecretReason(folder, root)) ??
+    firstReason(searched, (word) => wildcardSecretReason(word, look, true))
+  );
+}
+
+/**
  * Why a command reads a secret location through the paths its words name: any word of any command or redirection
  * (`cat ~/.ssh/id_rsa`, `~/.s*`), or a folder a recursive reader walks that holds one (`grep -r . ~`). A word counts
  * by its written path and by where the links in it lead, also those made on the line itself.
@@ -2539,29 +2693,32 @@ function commandSecretReason(line: ShellLine, cwd: string, root: string): string
 
 function secretReadBy(line: ShellLine, cwd: string, root: string): string | undefined {
   const secrets = secretLocations().flatMap((l) => [l.path, l.real]);
+  const look = { cwd, root, secrets, line, hidden: HIDDEN_MATCH.test(line.texts[0]) };
   // The environment isn't looked in: `echo $KUBECONFIG` prints a path.
   const fillIn = fillsIn(line, cwd);
   const filledIn = (word: string) => [word, ...(fillIn(word) ?? [])];
   // Each word once: `npx --x a b c` could run any of its words, so it is read as a command from each of them on.
   const written = new Set([...line.commands.flatMap((c) => c.argv), ...line.redirects.map((r) => r.target)]);
-  const words = new Set([...written].flatMap(filledIn));
-  for (const word of words)
-    for (const wordPath of wordPaths(word, cwd)) {
-      const { path, partial } = wordPath;
-      const reason = partial
-        ? (couldBe(path, secrets) && `may read a secret location (${word})`) || envGlobReason(word, wordPath, root)
-        : secretPathReason(path, root);
-      if (reason) return reason;
-    }
+  const words = new Set([...written].flatMap(filledIn).flatMap((word) => [word, ...attachedValues(word)]));
+  const readers = line.commands.filter(({ argv }) => readsRecursively(argv));
+  return (
+    firstReason([...words], (word) => writtenSecretReason(word, look) ?? wildcardSecretReason(word, look)) ??
+    firstReason(readers, ({ argv }) => searchedSecretReason(argv, filledIn, look)) ??
+    firstReason(line.commands, ({ argv }) => showsConversations(argv.flatMap((w) => fillIn(w) ?? [w]))) ??
+    walkedSecretReason(line, look, fillIn)
+  );
+}
 
-  const shown = firstReason(line.commands, ({ argv }) => showsConversations(argv.flatMap((w) => fillIn(w) ?? [w])));
-  if (shown) return shown;
-
-  // The written path of a word without any of these is judged above by where it really leads.
+/**
+ * Why a line reads a secret location through a wildcard or a link, found by going through the folders on the disk as
+ * the shell does (PatternWalk): also by a link that the line itself makes, and by a way up from what a wildcard matched.
+ */
+function walkedSecretReason(line: ShellLine, { cwd, root }: SecretLook, fillIn: FillIn): string | undefined {
+  // The written path of a word without any of these is judged by where it really leads (writtenSecretReason).
   const walk = walkFor(line, cwd, root, fillIn);
   const needsWalk = (pattern: string) => walk.hasLinks || WILDCARD.test(pattern) || /\/\.\.(?:\/|$)/.test(pattern);
   const patterns = (word: string) =>
-    filledIn(word)
+    [word, ...(fillIn(word) ?? [])]
       .flatMap((filled) => pathForms(filled).flatMap((form) => patternOf(form) ?? []))
       .filter(needsWalk)
       .flatMap((pattern) => (isGrouped(word, line.texts[0]) ? [pattern, withGroup(pattern)] : [pattern]));
@@ -2584,18 +2741,51 @@ function secretReadBy(line: ShellLine, cwd: string, root: string): string | unde
     ({ ends, why }) => why ?? firstReason(ends.filter(isNearSecret), (path) => searchSecretReason(path, root)),
   );
   if (linked) return `makes a link, and ${linked}`;
+  const searched = line.commands
+    .filter(({ argv }) => readsRecursively(argv))
+    .flatMap(({ argv }) => argv.slice(1).flatMap(patterns))
+    .flatMap((pattern) => matched.get(pattern) ?? []);
+  return firstReason(searched, (path) => searchSecretReason(path, root));
+}
 
-  for (const command of line.commands.filter(({ argv }) => readsRecursively(argv))) {
-    const args = command.argv.slice(1);
-    const written = args.flatMap(filledIn).flatMap((word) => wordPaths(word, cwd));
-    const folders = [
-      ...written.flatMap(({ path, partial }) => (partial ? [] : [path])),
-      ...args.flatMap(patterns).flatMap((pattern) => matched.get(pattern) ?? []),
-      resolve(cwd),
-    ];
-    const reason = firstReason(folders, (path) => searchSecretReason(path, root));
-    if (reason) return reason;
-  }
+/**
+ * The folder that a command runs in, which the paths it prints start from: where a plain `cd` at its start leads, also
+ * in a plain `sh -c '…'`, else `cwd`.
+ */
+export function startFolder(cmd: string, cwd: string): string {
+  const cd = LEADING_CD.exec(shellWrapped(cmd) ?? cmd);
+  return resolve(cwd, cd ? cdFolder(cd) : '.');
+}
+
+/**
+ * The folder that git runs in (startFolder) on a line that classifyCommand calls safe, or undefined where the line
+ * starts none: `grep -r x .git` only names it. All that such a line starts is on it, and git goes by its plain name.
+ */
+export function gitStartFolder(cmd: string, cwd: string): string | undefined {
+  const startsGit = parseShellLine(cmd).commands.some(({ argv }) => argv[0] === 'git');
+  return startsGit ? startFolder(cmd, cwd) : undefined;
+}
+
+/**
+ * The folders whose sizes a line adds up with `du`, by the words that name them, or the one it runs in. `du` runs
+ * unasked, since it prints no more than sizes, but in the sandbox its total is without what is private in there.
+ */
+export function foldersAddedUp(cmd: string, cwd: string): string[] {
+  const here = startFolder(cmd, cwd);
+  const line = parseShellLine(cmd);
+  const fillIn = fillsIn(line, here);
+  return line.commands
+    .filter(({ argv }) => argv[0] === 'du')
+    .flatMap(({ argv }) => {
+      const words = argv.slice(1).flatMap((word) => fillIn(word) ?? [word]);
+      // An option and its value (`-d 1`) are the names of nothing that is there.
+      const named = words
+        .flatMap(pathForms)
+        .flatMap((form) => filesNamed(form, here) ?? [])
+        .map(({ path }) => path)
+        .filter((path) => existsSync(path));
+      return named.length ? named : [here];
+    });
 }
 
 /** Names of environment variables that usually hold a secret (`$OPENAI_API_KEY`, `${GH_TOKEN}`). */
@@ -2685,12 +2875,16 @@ function withoutDeletes(line: ShellLine): ShellLine {
  * left out (readsOf). With `deletesAside`, so is a file that the line only deletes (withoutDeletes).
  */
 export function commandReadTaint(cmd: string, cwd: string, o: CommandReadOptions = {}): string | undefined {
+  return inOneLook(() => commandTaint(cmd, cwd, o));
+}
+
+function commandTaint(cmd: string, cwd: string, o: CommandReadOptions): string | undefined {
   const start = leadingCd(cmd, cwd);
   const here = start?.cwd ?? cwd;
   const rest = start?.rest ?? cmd;
   const parse = (text: string) => (o.deletesAside ? withoutDeletes(parseShellLine(text)) : parseShellLine(text));
   const line = parse(rest);
-  const secret = commandSecretReason(line, here, cwd) ?? secretTextReason(cmd);
+  const secret = commandSecretReason(line, here, cwd) ?? secretTextReason(cmd) ?? privateTextReason(cmd);
   if (secret) return `ran a command that reads secrets (${secret})`;
   const printed = line.commands.map((c) => secretPrinter(c.argv)).find(Boolean);
   if (printed) return `ran a command that prints a saved secret (${printed})`;
@@ -2781,13 +2975,14 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
   const words = [
     ...line.commands.flatMap(({ argv }) => {
       const search = readsRecursively(argv);
-      const patterns = patternWords(argv);
-      const tests = programName(argv[0]) === 'find' ? argv.findIndex((a) => FIND_TEST.test(a)) : -1;
-      return argv.slice(1).map((w, i) => {
-        const isPattern = patterns.has(i + 1);
-        const isSearched = search && !isPattern && (tests < 0 || i + 1 < tests);
-        return { w, search, isSearched, picksNone: isPattern && !choosesFiles(argv, i + 1) };
-      });
+      const searched = searchedWords(argv, line);
+      const patterns = onlyPatterns(argv, line);
+      return argv.slice(1).map((w, i) => ({
+        w,
+        search,
+        isSearched: searched.has(i + 1),
+        picksNone: patterns.has(i + 1) && !choosesFiles(argv, i + 1),
+      }));
     }),
     ...line.redirects
       .filter((r) => !writesTo(r))
@@ -2855,7 +3050,7 @@ function wildcardTaint(word: string, text: string, here: string, cwd: string): s
       if (!hidden && name && !couldBeEnvFileName(name) && !secretReadReason(here, cwd, true)) continue;
       return `ran a command whose wildcard matches in more folders than quail looks in (${word})`;
     }
-    const read = inOneLook(() => secretAmong(files, cwd));
+    const read = secretAmong(files, cwd);
     if (read) return `ran a command that reads ${read}`;
   }
 }
@@ -2877,21 +3072,27 @@ function choosesFiles(argv: string[], at: number): boolean {
   return !(attached ?? option).startsWith('--exclude') && !glob.startsWith('!');
 }
 
+/** The first of these files that is a secret one, as secretReadReason says it, or a login file outside the project. */
+const secretAmong = (files: NamedFile[], cwd: string): string | undefined =>
+  firstReason(maybeSecret(files, cwd), ({ path }) => secretReadReason(path, cwd) ?? loginFileOutside(path, cwd));
+
+/** A file of a secret's name outside the project: programs keep logins in such a file wherever it is. */
+const loginFileOutside = (path: string, cwd: string): string | undefined =>
+  isSecretFileName(basename(path)) && !within(realRoot(cwd), realTarget(path) ?? path)
+    ? `${displayPath(cwd, path)} (a file that programs keep logins in)`
+    : undefined;
+
 /**
- * The first of these files that is a secret one, as secretReadReason says it. In a folder that neither holds a secret
- * location nor is in one, only a file of a secret's name or a link can be, so a folder of thousands is judged once.
+ * The files that have to be looked at one by one. In a folder that neither holds a secret location nor is in one, only
+ * a file of a secret's name or a link can be secret, so a folder of thousands is judged once.
  */
-function secretAmong(files: NamedFile[], cwd: string): string | undefined {
+function maybeSecret(files: NamedFile[], cwd: string): NamedFile[] {
   const holdsSecrets = new Map<string, boolean>();
-  for (const { path, isLink } of files) {
+  return files.filter(({ path, isLink }) => {
     const folder = dirname(path);
     if (!holdsSecrets.has(folder)) holdsSecrets.set(folder, secretReadReason(folder, cwd, true) !== undefined);
-    if (isLink === false && !isSecretFileName(basename(path)) && !holdsSecrets.get(folder)) continue;
-    const read = secretReadReason(path, cwd);
-    if (read) return read;
-    if (isSecretFileName(basename(path)) && !within(realRoot(cwd), realTarget(path) ?? path))
-      return `${displayPath(cwd, path)} (a file that programs keep logins in)`;
-  }
+    return isLink !== false || isSecretFileName(basename(path)) || holdsSecrets.get(folder);
+  });
 }
 
 // ── folders outside the project ─────────────────────────────────────────────
@@ -3796,14 +3997,15 @@ function ownsScript(real: string, path: string, cwd: string): boolean {
 
 /**
  * Programs that reach the network whatever their arguments: transfer tools, remote shells, DNS lookups (a name can
- * carry data out), URL openers, cloud and sync CLIs, and `npx`-style runners that download what they run.
+ * carry data out), URL openers, cloud and sync CLIs, and `npx`-style runners that download what they run. `ollama` asks
+ * its server for everything, and that one sends a question to a cloud model on, so an offline command can't reach it.
  */
 const NETWORK_PROGRAMS = new Set([
   ...['curl', 'wget', 'nc', 'ncat', 'netcat', 'socat', 'telnet', 'ftp', 'tftp', 'lftp', 'aria2c', 'http', 'https'],
   ...['xh', 'ssh', 'scp', 'sftp', 'mosh', 'dig', 'nslookup', 'host', 'ping', 'ping6', 'traceroute', 'whois'],
   ...['gh', 'aws', 'gcloud', 'gsutil', 'az', 'kubectl', 'heroku', 'vercel', 'netlify', 'fly', 'flyctl', 'firebase'],
   ...['npx', 'bunx', 'pnpx', 'mail', 'sendmail', 'mutt', 'osascript', 'open', 'xdg-open', 'lynx', 'w3m', 'links'],
-  ...['elinks', 'rclone', 's3cmd', 'terraform', 'pulumi', 'tailscale'],
+  ...['elinks', 'rclone', 's3cmd', 'terraform', 'pulumi', 'tailscale', 'ollama'],
 ]);
 
 /** Subcommands per program, from rows of (programs, subcommands) that may name a program more than once. */

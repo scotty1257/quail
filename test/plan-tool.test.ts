@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { planTool } from '../src/tools/plan';
 import type { PlanStep } from '../src/tools/registry';
+import { HOLDS_NOTHING } from './helpers';
 
 type Result = { output: string; isError?: boolean };
 
@@ -12,6 +13,7 @@ async function runPlan(statuses: PlanStep['status'][], args: { start?: number; d
     cwd: '/',
     config: DEFAULTS,
     signal: new AbortController().signal,
+    ...HOLDS_NOTHING,
     plan,
     setPlan: (p: PlanStep[]) => {
       plan = p;
@@ -68,6 +70,7 @@ function planSession() {
     cwd: '/',
     config: DEFAULTS,
     signal: new AbortController().signal,
+    ...HOLDS_NOTHING,
     plan: undefined as PlanStep[] | undefined,
     setPlan: (p: PlanStep[]) => {
       ctx.plan = p;

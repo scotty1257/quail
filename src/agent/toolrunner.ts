@@ -2,18 +2,24 @@ import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { ToolCall } from 'ollama';
-import type { Config, HookEvent, Mode } from '../config';
+import type { Actions, Answered, Proposed } from '../autonomy/actions';
+import type { BackgroundHost } from '../autonomy/background';
+import type { EffectShown } from '../autonomy/effect';
+import { join as joined, type Label, UNLABELLED } from '../autonomy/label';
+import { type Config, type HookEvent, type Mode, sharedKinds } from '../config';
 import { keptCard } from '../interaction/card';
 import { questionResult, readQuestion } from '../interaction/question';
-import { NOT_ALLOWED_UNATTENDED, UNUSABLE_EDIT } from '../interaction/refusals';
+import { NOT_ALLOWED_IN_BACKGROUND, NOT_ALLOWED_UNATTENDED, UNUSABLE_EDIT } from '../interaction/refusals';
+import { keptFrom } from '../llm/client';
 import { serverOf } from '../llm/providers';
+import { keptBack, leftOutFor } from '../llm/share';
 import { moneyScratchDir } from '../paths';
 import { inOneLook, realTarget, resolvePath } from '../pathutil';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
 import { ASK_USER } from '../tools/ask';
 import { fileAskedAbout, targetPath } from '../tools/edit';
-import type { Openable } from '../tools/openable';
+import { Openable } from '../tools/openable';
 import { capOutput, capSummarised, scratchRoot } from '../tools/output';
 import {
   type AskedAbout,
@@ -24,6 +30,7 @@ import {
   type ToolResult,
   traitsOf,
 } from '../tools/registry';
+import { changeAttempt, guardedAttempt, guardedUses, unclearAttempt } from '../tools/sandboxdenial';
 import type { Reads } from '../tools/sensitive';
 import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
@@ -31,12 +38,23 @@ import { WEB_SEARCH } from '../tools/web';
 import type { FilePlace } from '../util/plainfile';
 import { normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
+import {
+  askForEffect,
+  backgroundRefusal,
+  carriedBy,
+  draftOf,
+  goesThroughRow,
+  limitOf,
+  notOfferedInBackground,
+  proposalOf,
+} from './background';
 import { type Egress, type EgressGuard, egressReason, lookBefore, outputTaint, printedTaint, sendsOut } from './egress';
 import type { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback } from './feedback';
 import type { FileHistory } from './filehistory';
 import { isUiPath } from './finishnudges';
+import { ANYWHERE, type LabelGuard } from './labels';
 import { firstIssue } from './refused';
 import type { StoredMessage } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
@@ -108,13 +126,18 @@ export interface ToolRunnerHost {
   readonly ephemeral: boolean;
   /** Nobody is there to answer (a scheduled run): only a call that looks something up runs (src/agent/unattended.ts). */
   readonly unattended: boolean;
-  /** Then: the addresses it may open. */
+  /** Set when quail started the session itself, as `unattended` then is: what a call would leave behind is proposed. */
+  readonly background?: BackgroundHost;
+  /** What the session can do about effects: an act that needs a row in `effects` happens there and nowhere else. */
+  readonly actions: Actions;
+  /** The addresses the owner gave or a search found: then, the only ones it may open. */
   readonly openable?: Openable;
   /** What the session's "don't ask again" answers cover: tools by name, and command rules. */
   readonly allowed: Set<string>;
   /** Command prefixes the user said to run outside the sandbox this session. */
   readonly unsandboxed: string[][];
   readonly egress: EgressGuard;
+  readonly labels: LabelGuard;
   readonly policy: EgressPolicy;
   readonly history: FileHistory;
   /** The tools the model may call right now (plan mode hides some). */
@@ -210,9 +233,10 @@ export class ToolRunner {
   /**
    * One tool call, from the model's request to the result in history: admission (exists, parses, allowed, not a
    * repeat), exit_plan and ask_user, plan mode, permissions, the PreToolUse hook, the user's approval, the run
-   * itself, checks after an edit, the PostToolUse hook and the output cap. `salvaged` marks a write_file salvaged
-   * from a reply cut off at its token limit: it runs exactly as the model's own call would, and its result says
-   * where to pick up.
+   * itself, checks after an edit, the PostToolUse hook and the output cap. In a session quail started itself a call
+   * that would leave something behind ends before the approval: it is proposed (background.ts). `salvaged` marks a
+   * write_file salvaged from a reply cut off at its token limit: it runs exactly as the model's own call would, and its
+   * result says where to pick up.
    */
   async *run(
     call: ToolCall,
@@ -246,6 +270,12 @@ export class ToolRunner {
       if (shown?.finance) message.finance = shown.finance;
       if (shown?.card) message.card = shown.card;
       if (shown?.failed) message.failed = true;
+      // The row of what the call did for the owner, by its id and its key: a reopened conversation asks it what came of
+      // it, for its Undo, and only while the id still names that row. Without its key it is kept not at all.
+      if (shown?.effect !== undefined && shown.effectKey) {
+        message.effect = shown.effect;
+        message.effectKey = shown.effectKey;
+      }
       this.host.add(message);
       // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, a
       // rewrite, so not a prefix break.
@@ -257,7 +287,8 @@ export class ToolRunner {
     if ('refusal' in admitted) {
       if (isText) state.textNotRun(admitted.name);
       const unoffered = this.host.unattended && admitted.refusal.refused === 'unknown_tool';
-      const refusal = (unoffered && notOffered(admitted.name)) || admitted.refusal;
+      const outOfPlace = this.host.background ? notOfferedInBackground : notOffered;
+      const refusal = (unoffered && outOfPlace(admitted.name)) || admitted.refusal;
       yield* this.turnDown(refusal, answer, state, call.function.arguments);
       return;
     }
@@ -274,14 +305,12 @@ export class ToolRunner {
       state.refused.add({ tool: name, told: output, why: summary });
       return refuse(output, summary);
     };
-    if (this.host.unattended) {
-      const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(opts.signal)) : tool.risk;
-      const { openable } = this.host;
-      const why = unattendedRefusal(tool, args, { risk, label: admitted.label, openable });
-      if (why) {
-        yield block(why, NOT_ALLOWED_UNATTENDED);
-        return;
-      }
+    const proposal = this.proposalFor(tool, args, opts.signal);
+    let proposed = proposal && !('problem' in proposal) ? proposal : undefined;
+    const unfit = this.host.unattended && this.unattendedProblem(tool, args, admitted.label, !!proposal, opts.signal);
+    if (unfit) {
+      yield block(unfit.told, unfit.summary);
+      return;
     }
     if (name === 'exit_plan') {
       // Outside plan mode the answer never changes, so the same call again and again is a loop like any other.
@@ -298,7 +327,8 @@ export class ToolRunner {
       return;
     }
 
-    const judged = this.judge(tool, args, isText || state.sentBack !== undefined, opts.signal);
+    const recovered = isText || state.sentBack !== undefined;
+    const judged = this.judge(tool, args, recovered, opts.signal, !!proposal && !!this.host.background);
     let { risk, egress, reads } = judged;
     answer.risk = risk;
     const label = answer.label;
@@ -321,7 +351,15 @@ export class ToolRunner {
       );
       return;
     }
-    if (need.ask && this.host.unattended) {
+    // Told after the deny rules, since it can hold what the tool looked up.
+    if (proposal && 'problem' in proposal) {
+      const leftOut = await this.leftOutOf(tool.brings?.(args as never), opts.signal);
+      yield block(leftOut ?? proposal.problem, 'bad arguments');
+      return;
+    }
+    if (proposed && !this.host.unattended) need = askForEffect(proposed, need, this.host.policy.outTaint(ANYWHERE));
+    // what this session's own words may do
+    if (need.ask && this.host.unattended && !(this.host.background && proposed)) {
       yield block(needsAnswer(name, label, need), NOT_ALLOWED_UNATTENDED);
       return;
     }
@@ -342,7 +380,7 @@ export class ToolRunner {
       yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
       return 'stop';
     }
-    const refused = await tool.refusal?.(args as never, this.host.ctx(opts.signal)).catch(() => undefined);
+    const { refused, unchecked } = await refusalOf(tool, args, this.host.ctx(opts.signal));
     if (refused && isText) state.textNotRun(name, risk);
     // What the repeat guard counts: a refused call by its answer too (see RepeatedCalls).
     const counted = refused ? { ...admitted.args, refused: refused.output } : admitted.args;
@@ -350,19 +388,29 @@ export class ToolRunner {
       yield* this.turnDown(repeatedCall(name), answer, state, call.function.arguments);
       return;
     }
+    // run() would check again, but nobody calls it for an act that goes through its row: so the owner is asked.
+    if (unchecked && proposed && !opts.signal.aborted && (this.host.background || goesThroughRow(proposed)))
+      need = { ask: true, reason: need.reason ?? unchecked };
+    if (this.host.background && proposed && !refused) {
+      const by = { background: this.host.background, need, block, counted, signal: opts.signal };
+      return yield* this.propose(proposed, { tool, args, answer, state }, by);
+    }
     let editNote = '';
     let askedAbout: AskedAbout | undefined;
     let approvedFiles: readonly string[] | undefined;
     let shownSend: ToolContext['shownSend'];
     let { covers } = need;
     if (need.ask && !refused) {
-      const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
+      // Only what is done through its row is what its card says: any other call runs as its tool runs it.
+      const shown = proposed && goesThroughRow(proposed) ? proposed.shown : undefined;
+      const asked = await this.askToRun(tool, args, risk, need, answer.label, opts, shown);
       if ('declined' in asked) {
         const feedback =
           typeof asked.declined === 'object' && 'feedback' in asked.declined ? asked.declined.feedback : undefined;
         state.stepFailed = true;
         if (isText) state.textNotRun(name, risk);
         state.answered(false);
+        if (proposed && goesThroughRow(proposed)) this.host.actions.turnedDown(proposed, 'declined', answer.id);
         yield answer.refuse(declinedResult(name, feedback), 'declined', 'declined');
         if (asked.declined === 'no') return 'stop'; // hand control back to the user
         return;
@@ -383,7 +431,8 @@ export class ToolRunner {
         if ('problem' in edited) {
           // Nothing they allowed can run, so what the model makes of it asks again.
           state.answered(false);
-          yield refuse(unusableEditResult(name, asked.edit, edited.problem, edited.stopped), UNUSABLE_EDIT);
+          const told = edited.leftOut ?? edited.problem;
+          yield refuse(unusableEditResult(name, asked.edit, told, edited.stopped), UNUSABLE_EDIT);
           yield {
             type: 'notice',
             text: `Nothing was run: the ${name} call can't run as you changed it (${edited.problem}). The model was told, and goes on with the task.`,
@@ -395,6 +444,8 @@ export class ToolRunner {
         if (edited.judged) {
           ({ risk, egress, reads } = edited.judged);
           ({ covers } = edited.judged.need);
+          if (proposed && goesThroughRow(proposed)) this.host.actions.turnedDown(proposed, 'edited', answer.id);
+          proposed = edited.proposed;
         }
         answer.risk = risk;
         answer.label = tool.label?.(args as never) ?? answer.label;
@@ -419,6 +470,7 @@ export class ToolRunner {
     let result: ToolResult;
     let outcome: ReturnType<typeof answer.outcome>;
     let stopAfter = false;
+    let isKept = false;
     /** Whether tools' pictures were shared as the call started. */
     let sharedBefore = false;
     let pictureOf: FilePlace | undefined;
@@ -445,9 +497,11 @@ export class ToolRunner {
       const ctx: ToolContext = {
         ...common,
         canSeeImages: async (of) => !!(await common.canSeeImages?.()) || this.mayShowHosted(tool, args, of),
-        // Commands that ran without a human looking at them are sandboxed.
-        sandbox: risk === 'exec' && !need.ask && this.host.config.sandbox && !outside,
-        // After a secret, the sandbox also cuts the network off, and for a call that reads outside the project itself.
+        // Commands that ran without a human looking at them are sandboxed. So are those that only read, in every mode:
+        // the program they start can be one that an earlier command planted.
+        sandbox: !need.ask && this.host.config.sandbox && !outside && (risk === 'exec' || (risk === 'safe' && 'reads')),
+        // After a secret or the owner's private data, the sandbox also cuts the network off, and for a call that reads
+        // outside the project itself.
         offline: this.host.policy.offline(egress),
         envAtStart: before?.values[0],
         askedAbout,
@@ -457,25 +511,28 @@ export class ToolRunner {
       };
       if (!refused) this.host.policy.noteBeforeRun(tool, args, reads);
       // A refused call is never run, not even to be refused again: nobody was asked about it.
+      const throughRow = !refused && proposed && goesThroughRow(proposed) ? proposed : undefined;
       result =
         refused ??
         (yield* runWithProgress(
           (progress, notice) =>
-            tool.run(args as never, {
-              ...ctx,
-              progress,
-              spawnAgent: (agent, task, signal, report) =>
-                this.host.runAgent(agent, task, signal, report, notice, opts.approve, opts.interactive, (why) => {
-                  // Once a turn, as the subagent starts: it can run for minutes, and Stop can end it.
-                  if (state.toldKept.has(why)) return;
-                  state.toldKept.add(why);
-                  notice(why);
+            throughRow
+              ? this.actNow(throughRow, tool, args, need.ask ? 'owner' : 'rule', answer.id, opts.signal)
+              : tool.run(args as never, {
+                  ...ctx,
+                  progress,
+                  spawnAgent: (agent, task, signal, report) =>
+                    this.host.runAgent(agent, task, signal, report, notice, opts.approve, opts.interactive, (why) => {
+                      // Once a turn, as the subagent starts: it can run for minutes, and Stop can end it.
+                      if (state.toldKept.has(why)) return;
+                      state.toldKept.add(why);
+                      notice(why);
+                    }),
                 }),
-            }),
           answer.id,
           opts.signal,
         ));
-      if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
+      if (result.sandboxBlocked && ctx.sandbox === true && !opts.signal.aborted) {
         const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, egress, answerId: answer.id, opts });
         result = r.result;
         stopAfter = r.stop;
@@ -483,6 +540,12 @@ export class ToolRunner {
       // What the call made can be a way to a secret too: a link, a copy of a folder.
       // A tool that says itself what it reads has read nothing when it was refused.
       if (!(refused && tool.readTaint)) this.host.egress.note(this.host.policy.readsOfCall(tool, args));
+      // For a failed call too, whose error can hold what it had read by then.
+      const brought = result.brings ?? tool.brings?.(args as never);
+      // By the rule for chats in a background session too: it is they who may read what is written down.
+      isKept = !!brought && keptBack(false, carriedBy(brought, false, sharedKinds(this.host.config))).length > 0;
+      const leftOut = await this.leftOutOf(brought, opts.signal);
+      if (leftOut !== undefined) result = throughRow ? actLeftOut(leftOut, result) : resultLeftOut(leftOut, result);
       if (this.host.unattended) this.host.egress.note(fileRead(tool, args));
       for (const site of result.signedInSites ?? []) this.host.egress.readPage(site);
       readSignedIn = !!result.signedInSites?.length;
@@ -514,10 +577,8 @@ export class ToolRunner {
       if (result.shows !== undefined) state.repeats.looked(name, admitted.args, result.shows, result.showsPart);
       pictureOf = result.pictureOf;
       // For the guards only.
-      result = {
-        ...result,
-        ...{ shows: undefined, showsPart: undefined, wrote: undefined, pictureOf: undefined, signedInSites: undefined },
-      };
+      const forGuards = { shows: undefined, showsPart: undefined, wrote: undefined, brings: undefined };
+      result = { ...result, ...forGuards, pictureOf: undefined, signedInSites: undefined };
       if (result.ownerNotice) yield { type: 'notice', text: result.ownerNotice };
       const stay = this.picturesStayNotice();
       if (stay) yield { type: 'notice', text: stay };
@@ -573,19 +634,26 @@ export class ToolRunner {
       await endCall();
     }
     // Every tool result has a token cap; the full output goes to a scratch file the model can read. A summarised
-    // result (a failing test run) saves the output it summarised, and the clients never get that copy.
+    // result (a failing test run) saves the output it summarised, and the clients never get that copy. No label goes with
+    // the file, and any chat may read it: what the owner keeps from hosted models is not written there.
     const { fullOutput, ...shown } = result;
     result = shown;
     const cap = {
       tool: name,
       maxTokens: tool.maxOutputTokens ?? this.host.config.tools.maxOutputTokens,
       model: this.host.model,
-      scratchDir: join(this.host.egress.holdsMoney ? moneyScratchDir() : scratchRoot(), this.host.id),
+      scratchDir: isKept
+        ? undefined
+        : join(this.host.egress.holdsMoney ? moneyScratchDir() : scratchRoot(), this.host.id),
       hint: tool.outputHint,
     };
     const capped = fullOutput ? capSummarised(result.output, fullOutput, cap) : capOutput(result.output, cap);
     if (capped.capped)
-      result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
+      result = {
+        ...result,
+        output: capped.text,
+        summary: `${result.summary ?? 'done'} · long output ${capped.file ? 'saved' : 'cut'}`,
+      };
     const stuck =
       this.host.settings.checks.stuckNudge &&
       state.stuck.observe({
@@ -618,6 +686,8 @@ export class ToolRunner {
       weather: result.weather,
       finance: result.finance,
       card: result.card,
+      effect: result.effect,
+      effectKey: result.effectKey,
       failed: !!traits.writesPath && !!result.isError,
       // A picture taken while the owner's setting was off never goes, so it has to have been on all along.
       shareable:
@@ -699,13 +769,131 @@ export class ToolRunner {
    * What a call can do, what it could send out, and whether it runs, asks or is denied. One look at the disk for all
    * three: they compare the same paths with the same secret locations.
    */
-  private judge(tool: ToolDef, args: Record<string, unknown>, recovered: boolean, signal: AbortSignal): Judged {
+  private judge(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    recovered: boolean,
+    signal: AbortSignal,
+    /** The call is proposed in the background, where decide() judges who gets it (EgressPolicy.callEgress). */
+    isProposed = false,
+  ): Judged {
     return inOneLook(() => {
-      const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(signal)) : tool.risk;
+      const risk = this.riskOf(tool, args, signal);
       const reads = this.host.policy.readsOfCall(tool, args);
-      const egress = this.host.policy.callEgress(tool, args, reads);
+      const egress = this.host.policy.callEgress(tool, args, reads, isProposed);
       return { risk, egress, reads, need: this.host.approval(tool, args, risk, egress, recovered) };
     });
+  }
+
+  private riskOf(tool: ToolDef, args: Record<string, unknown>, signal: AbortSignal): Risk {
+    return typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(signal)) : tool.risk;
+  }
+
+  /**
+   * What the call would leave behind, with all that led to it, or why there can't be such an act. Undefined for a call
+   * that only looks, and in a schedule's run, which may do nothing else (unattendedRefusal).
+   */
+  private proposalFor(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Proposed | { problem: string } | undefined {
+    if (!tool.effect || (this.host.unattended && !this.host.background)) return undefined;
+    const draft = draftOf(tool, args, this.host.ctx(signal));
+    return draft && !('problem' in draft) ? proposalOf(tool, args, draft, this.host.labels.label) : draft;
+  }
+
+  /**
+   * Notes what a tool's words bring into the conversation, before the model reads them. When its model may not have
+   * that, they stay out and nothing is noted: this is then what the model reads in their place.
+   */
+  private async leftOutOf(brings: Label | undefined, signal: AbortSignal): Promise<string | undefined> {
+    const { config, model, background, labels } = this.host;
+    const label = brings ?? UNLABELLED;
+    const kinds = await keptFrom(config.host, model, carriedBy(label, !!background, sharedKinds(config)), signal);
+    if (kinds.length) return leftOutFor(kinds, model);
+    labels.note(label);
+  }
+
+  /** Why a session that nobody watches doesn't run this call, with its row's summary. Undefined when it may go on. */
+  private unattendedProblem(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    label: string,
+    proposed: boolean,
+    signal: AbortSignal,
+  ): { told: string; summary: string } | undefined {
+    const { background, openable, labels, config } = this.host;
+    const risk = this.riskOf(tool, args, signal);
+    if (!background) {
+      const told = unattendedRefusal(tool, args, { risk, label, openable });
+      return told ? { told, summary: NOT_ALLOWED_UNATTENDED } : undefined;
+    }
+    const told = backgroundRefusal(tool, args, {
+      ...{ risk, label, proposed, read: labels.label, shared: sharedKinds(config) },
+      openable: openable ?? new Openable(0), // without a list, nothing may be opened
+    });
+    return told ? { told, summary: NOT_ALLOWED_IN_BACKGROUND } : undefined;
+  }
+
+  /**
+   * Hands a call of a background session over, where the owner's standing yes is looked for: nobody is there to ask,
+   * and what was allowed for chats doesn't count. The run's own limits come first, and can only stop it or make it ask.
+   */
+  private async *propose(
+    proposed: Proposed,
+    {
+      tool,
+      args,
+      answer,
+      state,
+    }: { tool: ToolDef; args: Record<string, unknown>; answer: CallAnswer; state: TurnState },
+    by: {
+      background: BackgroundHost;
+      need: Approval;
+      block: (output: string, summary: string) => AgentEvent;
+      /** The call as the repeat guard counts it. */
+      counted: Record<string, unknown>;
+      signal: AbortSignal;
+    },
+  ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
+    const limit = limitOf(by.background, proposed);
+    if (limit.refuse !== undefined) {
+      yield by.block(limit.refuse, NOT_ALLOWED_IN_BACKGROUND);
+      return;
+    }
+    const started = Date.now();
+    yield answer.start();
+    // As in run(): telling a client can be what finds it gone.
+    if (by.signal.aborted) {
+      state.stepFailed = true;
+      yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+      return 'stop';
+    }
+    // That it would ask in a chat (need.ask) is no reason by itself: a standing yes is there to answer that.
+    const reason = by.need.reason ?? proposed.asks ?? limit.ask;
+    const answered = await this.host.actions.propose(proposed, reason, by.signal);
+    const leftOut = await this.leftOutOf(broughtBy(answered, tool, args), by.signal);
+    const told = leftOut === undefined ? answered : actLeftOut(leftOut, answered);
+    state.repeats.ran(answer.name, by.counted, false);
+    if (!told.isError && tool.changes?.(args)) state.repeats.changedOwn(answer.name, args);
+    yield answer.defer(told, Date.now() - started);
+    if (by.signal.aborted) return 'stop';
+    if (told.isError) this.host.strike(state, `${answer.name} kept failing`);
+  }
+
+  /** Does an act that the owner, or a rule of theirs, said yes to, through its row in `effects`. */
+  private async actNow(
+    proposed: Proposed,
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    by: 'owner' | 'rule',
+    callId: string,
+    signal: AbortSignal,
+  ): Promise<ToolResult> {
+    const told = await this.host.actions.actNow(proposed, by, callId, signal);
+    const { output, summary, isError, effect, effectKey } = told;
+    return { output, summary, isError, effect, effectKey, brings: broughtBy(told, tool, args) };
   }
 
   /** Plan mode only reads: whether it keeps a call of this risk from running. */
@@ -717,6 +905,7 @@ export class ToolRunner {
   /**
    * The call as the owner changed it, or why that one can't run. Plan mode, the deny rules and the PreToolUse hooks
    * have judged only the call the model made, so they judge the changed one too (`stopped` when one of them says no).
+   * So does the tool itself (ToolDef.refusal) for an act that goes through its row, as nobody calls run() for that one.
    * It never asks: the owner wrote it. A change that changes nothing has been judged already, and its hooks have run.
    */
   private async *judgeEdit(
@@ -726,17 +915,36 @@ export class ToolRunner {
     opts: CallOptions,
   ): AsyncGenerator<
     AgentEvent,
-    { args: Record<string, unknown>; judged?: Judged } | { problem: string; stopped?: boolean }
+    | { args: Record<string, unknown>; judged?: Judged; proposed?: Proposed }
+    | {
+        problem: string;
+        stopped?: boolean;
+        /** What the model reads in place of the problem, when it may not have what that is made of. */
+        leftOut?: string;
+      }
   > {
     const edited = editedCall(tool, args, edit);
     if ('problem' in edited || isDeepStrictEqual(edited.args, args)) return edited;
     const judged = this.judge(tool, edited.args, false, opts.signal);
     if (this.planModeStops(tool.name, judged.risk)) return { problem: 'plan mode is read-only', stopped: true };
     if (judged.need.deny) return { problem: deniedEdit(judged.need), stopped: true };
+    const proposed = this.proposalFor(tool, edited.args, opts.signal);
+    if (proposed && 'problem' in proposed) {
+      // Why there can't be such an act is said from what the tool looked up.
+      return { ...proposed, leftOut: await this.leftOutOf(tool.brings?.(edited.args as never), opts.signal) };
+    }
     const pre = await this.host.runHook('PreToolUse', opts.signal, { tool: tool.name, args: edited.args });
     for (const text of pre?.warnings ?? []) yield { type: 'notice', text };
     if (pre?.block) return { problem: hookedEdit(pre.block), stopped: true };
-    return { args: edited.args, judged };
+    if (proposed && goesThroughRow(proposed)) {
+      const { refused, unchecked } = await refusalOf(tool, edited.args, this.host.ctx(opts.signal));
+      const problem = refused?.output ?? unchecked;
+      if (problem !== undefined) {
+        const brings = refused?.brings ?? tool.brings?.(edited.args as never);
+        return { problem, leftOut: await this.leftOutOf(brings, opts.signal) };
+      }
+    }
+    return { args: edited.args, judged, proposed };
   }
 
   /** The user said to run commands like this one outside the sandbox this session (see `unsandboxed`). */
@@ -767,15 +975,23 @@ export class ToolRunner {
     if (!o.opts.interactive) return { result: first, stop: false };
     const command = String(args.command ?? '');
     const network = o.egress ? egressReason(o.egress) : undefined;
-    // No "don't ask again" after a taint, or while a bare program name could resolve to a file the model wrote.
-    const prefix = network || pathRunsFromWritable(this.host.cwd) ? undefined : rerunPrefix(command);
+    const block = first.sandboxBlocked ?? {};
+    const guarded = guardedAttempt(block);
+    const changed = changeAttempt(block);
+    const unclear = unclearAttempt(block);
+    const opened = guardedUses(block).find(({ act }) => act === 'open')?.what ?? (unclear && 'what may be private');
+    const why = [guarded && `it tried to ${guarded}`, changed, unclear, network].filter(Boolean).join('; ');
+    // No "don't ask again" after a taint, for what is or may be private or quail's settings (a yes there is about this
+    // one time), or while a bare program name could resolve to a file the model wrote.
+    const isOnce = network || guarded || changed || unclear || pathRunsFromWritable(this.host.cwd);
+    const prefix = isOnce ? undefined : rerunPrefix(command);
     const answer = await o.opts.approve({
       tool,
       label: tool.label?.(args as never) ?? command,
       args,
       risk,
       // A reason makes any approver that can't show this dialog say no.
-      reason: network ?? 'it would run outside the sandbox',
+      reason: why || 'it would run outside the sandbox',
       sandboxBlocked: { ...first.sandboxBlocked, prefix: prefix?.join(' '), network },
     });
     if (answer === 'always' && prefix) this.host.unsandboxed.push(prefix);
@@ -790,13 +1006,15 @@ export class ToolRunner {
       o.answerId,
       o.opts.signal,
     );
+    if (opened) this.host.egress.note(`ran a command that opened ${opened}`);
     const summary = `${again.summary ?? 'done'} · outside the sandbox`;
     return { result: { ...again, output: `${RERUN_NOTE}\n${again.output}`, summary }, stop: false };
   }
 
   /**
    * Ask the user about a call. 'always' and 'project' also remember the answer; `edit` is what they changed in it, for
-   * editedCall to judge, and `askedAbout`, `approvedFiles` and `shownSend` what their yes is about.
+   * editedCall to judge, and `askedAbout`, `approvedFiles` and `shownSend` what their yes is about. `shown` is what an
+   * act for the owner would do: it takes the place of the tool's preview, which would only say it again.
    */
   private async askToRun(
     tool: ToolDef,
@@ -805,6 +1023,7 @@ export class ToolRunner {
     need: Approval,
     label: string,
     opts: CallOptions,
+    shown?: EffectShown,
   ): Promise<
     | { declined: ApprovalAnswer }
     | ({ edit?: Record<string, unknown> } & Pick<ToolContext, 'askedAbout' | 'approvedFiles' | 'shownSend'>)
@@ -817,9 +1036,18 @@ export class ToolRunner {
     const looking = this.host.ctx(opts.signal);
     const shownSend = await tool.sendShown?.(args as never, looking).catch(() => undefined);
     const ctx = { ...looking, askedAbout, shownSend };
-    const preview = await tool.preview?.(args as never, ctx).catch(() => undefined);
+    const preview = shown ? undefined : await tool.preview?.(args as never, ctx).catch(() => undefined);
     const rule = need.reason ? undefined : suggestRule(tool.name, args, this.host.cwd, traitsOf(tool));
-    const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
+    const answer = await opts.approve({
+      tool,
+      label,
+      args,
+      risk,
+      preview,
+      reason: need.reason,
+      rule,
+      ...(shown && { shown }),
+    });
     if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.host.allowForProject(rule);
     // A change that is missing is an empty one, never a yes to the call as it was.
@@ -914,6 +1142,53 @@ export class ToolRunner {
     if (tool !== 'run_command') this.host.allowed.add(tool);
     else if (rule) this.host.allowed.add(rule);
   }
+}
+
+/** What the tool itself has against the call (ToolDef.refusal), or why it couldn't find that out. */
+async function refusalOf(
+  tool: ToolDef,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<{ refused?: ToolResult; unchecked?: string }> {
+  try {
+    return { refused: await tool.refusal?.(args as never, ctx) };
+  } catch (e) {
+    return { unchecked: `quail could not check it first: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/** The summary of a call whose result the model may not have. */
+const LEFT_OUT = 'left out';
+
+/**
+ * A result that the model may not have, with `leftOut` in its place. Built up from what tells of the call and not of its
+ * result, so that a part of a result that is added later doesn't slip through.
+ */
+function resultLeftOut(leftOut: string, result: ToolResult): ToolResult {
+  const { isError, wrote, edited, effect, effectKey, ownerNotice, progressed, idle, moved, textHeldBack } = result;
+  const ofTheCall = { isError, wrote, edited, effect, effectKey, ownerNotice, progressed, idle, moved, textHeldBack };
+  return { ...ofTheCall, output: leftOut, summary: LEFT_OUT };
+}
+
+/**
+ * The same of an act, which has happened or waits. Its summary is one of quail's own and says how it stands, and without
+ * that the model would do it again.
+ */
+function actLeftOut(leftOut: string, act: Pick<ToolResult, 'summary' | 'isError' | 'effect' | 'effectKey'>): Answered {
+  const { summary = 'done', isError, effect, effectKey } = act;
+  return {
+    output: `${leftOut} The owner reads beside this call: "${summary}". Do not make it again.`,
+    summary,
+    isError,
+    effect,
+    effectKey,
+  };
+}
+
+/** What the answer to an act brings into the conversation: what its row holds, and what a call of the tool brings. */
+function broughtBy(told: Answered, tool: ToolDef, args: Record<string, unknown>): Label {
+  const usual = tool.brings?.(args as never) ?? UNLABELLED;
+  return told.brings ? joined(told.brings, usual) : usual;
 }
 
 /**

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import type { ToolResult } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
-import { realTempDir } from './helpers';
+import { HOLDS_NOTHING, realTempDir } from './helpers';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -16,7 +16,7 @@ describe('run_command and editors', () => {
     vi.stubEnv('EDITOR', 'vi');
     vi.stubEnv('GIT_EDITOR', 'vi');
     vi.stubEnv('VISUAL', 'vi');
-    const ctx = { cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const ctx = { cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal, ...HOLDS_NOTHING };
 
     const started = Date.now();
     const r = (await runCommandTool.run({ command: 'git commit --allow-empty', timeout_sec: 5 }, ctx)) as ToolResult;

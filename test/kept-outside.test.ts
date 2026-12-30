@@ -63,7 +63,12 @@ const definitions = () =>
   readdirSync('src', { recursive: true, encoding: 'utf8' })
     .filter((file) => /\.tsx?$/.test(file) && !file.endsWith('registry.ts'))
     .flatMap((file) => readFileSync(join('src', file), 'utf8').match(/\bdefineTool\(/g) ?? []);
-const ctx = (holdsMoney: boolean) => ({ cwd: '/work', config: DEFAULTS, holdsMoney }) as unknown as ToolContext;
+/** A chat's context, without anything that the owner's sources brought. */
+const ctx = (holdsMoney: boolean) =>
+  ({
+    ...{ cwd: '/work', config: DEFAULTS, holdsMoney },
+    carries: () => ({ holds: [], background: false, shared: ['memory'] }),
+  }) as unknown as ToolContext;
 const reasonOf = (tool: ToolDef, args: Record<string, unknown>, holdsMoney: boolean) => {
   const asked = tool.alwaysAsk?.(args as never, ctx(holdsMoney));
   return typeof asked === 'object' ? asked.reason : asked;

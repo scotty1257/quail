@@ -1,13 +1,16 @@
+import { writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { approvalFor } from '../src/agent/approval';
 import { localServicePorts } from '../src/agent/egress';
 import { DEFAULTS } from '../src/config';
-import { canSandbox, type Offline, sandboxProfile, spawnSandboxed } from '../src/sandbox';
+import { type Offline, sandboxProfile, spawnSandboxed } from '../src/sandbox';
 import { runCheck, runHooks } from '../src/settings';
 import { runCommandTool } from '../src/tools/shell';
 import { realTempDir, toolCtx } from './helpers';
+import { canStartSandbox } from './own-sandbox';
 
 /**
  * The sandbox with the network off, which the egress guard asks for once a conversation is tainted. 192.0.2.1 is a
@@ -43,20 +46,26 @@ beforeAll(async () => {
 afterAll(() => server.close());
 
 describe('the offline sandbox profile', () => {
-  it('adds the network, Launch Services and Apple Event rules only when asked', () => {
-    expect(sandboxProfile('/tmp/x')).not.toContain('network-outbound');
-    const profile = sandboxProfile('/tmp/x', NO_LOCAL);
-    expect(profile).toContain('(deny network-outbound)');
-    expect(profile).toContain('(allow network-outbound (remote ip "localhost:*"))');
-    expect(profile).toContain('com.apple.coreservices.launchservicesd');
-    expect(profile).toContain('(deny appleevent-send)');
+  it('denies Launch Services and Apple Events always, and adds the network rules only when offline', () => {
+    const online = sandboxProfile('/tmp/x');
+    expect(online).toContain('(deny lsopen)');
+    expect(online).toContain('(deny appleevent-send)');
+    expect(online).not.toContain('network-outbound');
+    // The launchservicesd mach-lookup is no longer denied: with it unreachable `open` fell back to a local launch
+    // that escaped the sandbox (#189). The lsopen operation blocks the open cleanly with the daemon reachable.
+    expect(online).not.toContain('launchservicesd');
+    const offline = sandboxProfile('/tmp/x', NO_LOCAL);
+    expect(offline).toContain('(deny network-outbound)');
+    expect(offline).toContain('(allow network-outbound (remote ip "localhost:*"))');
+    expect(offline).toContain('(deny lsopen)');
+    expect(offline).toContain('(deny appleevent-send)');
   });
 
   it('denies localhost too when a known local service listens there', () => {
     expect(sandboxProfile('/tmp/x', { localPorts: [11434] })).not.toContain('localhost');
   });
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'refuses a connection out, allows one to localhost when no local service is known',
     async () => {
       const cwd = realTempDir('offline');
@@ -71,7 +80,7 @@ describe('the offline sandbox profile', () => {
     20_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'refuses localhost when a local service is known (the model server could forward the data)',
     async () => {
       const cwd = realTempDir('offline');
@@ -82,7 +91,7 @@ describe('the offline sandbox profile', () => {
     20_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'refuses DNS lookups, which can carry data out in the name',
     async () => {
       const cwd = realTempDir('offline');
@@ -92,16 +101,18 @@ describe('the offline sandbox profile', () => {
     20_000,
   );
 
-  it.runIf(canSandbox)(
-    'refuses Launch Services and Apple Events (open URL, osascript), while node and tsc still run',
+  it.runIf(canStartSandbox)(
+    'refuses Launch Services (open) and Apple Events (osascript), while node and tsc still run',
     async () => {
       const cwd = realTempDir('offline');
-      // Asks Finder something that needs an Apple Event; outside the sandbox it reaches Finder (or TCC refuses it).
+      writeFileSync(join(cwd, 'page.html'), '<html></html>');
+      // `open` asks Launch Services to run another app, which would be outside the sandbox; the lsopen operation is
+      // denied, so it fails with LS error -54 and starts nothing (#189).
+      const open = await sandboxed('open -g page.html', cwd, NO_LOCAL);
+      expect(open.out).toMatch(/error -54/);
+      // Asks Finder something that needs an Apple Event; the send is denied (-600), so it reaches nothing.
       const ae = await sandboxed(`osascript -e 'tell application "Finder" to count windows'`, cwd, NO_LOCAL);
       expect(ae.out).toMatch(/\((-600|-13056)\)/);
-      // lsappinfo asks launchservicesd, as `open` does; outside the sandbox it prints Finder's entry.
-      const ls = await sandboxed('lsappinfo info -only name Finder', cwd, NO_LOCAL);
-      expect(ls.out).not.toContain('Finder');
       const tools = await sandboxed(
         'node -e "console.log(\'node ok\')" && npx --no-install tsc --version',
         process.cwd(),
@@ -112,7 +123,7 @@ describe('the offline sandbox profile', () => {
     30_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'a failed check that ran offline says why',
     async () => {
       const cwd = realTempDir('offline');
@@ -125,7 +136,7 @@ describe('the offline sandbox profile', () => {
     20_000,
   );
 
-  it.runIf(canSandbox)(
+  it.runIf(canStartSandbox)(
     'a sandboxed hook runs offline after a taint',
     async () => {
       const cwd = realTempDir('offline');

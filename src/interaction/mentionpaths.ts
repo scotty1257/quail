@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { askGitSync } from '../git/ask';
 import { folderEntries } from '../repo/tree';
 import { folded } from '../store/match';
 import { canBeMentioned, typedInFolder } from './mentiontext';
@@ -7,11 +7,8 @@ import { canBeMentioned, typedInFolder } from './mentiontext';
 /** Paths offered for @mentions: git's file list, or a shallow walk outside a repository. */
 export function listMentionPaths(cwd: string): string[] {
   try {
-    const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 3000,
+    const out = askGitSync(cwd, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+      timeoutMs: 3000,
       maxBuffer: 50_000_000,
     });
     // -z: git otherwise quotes a name with non-ASCII letters as "caf\303\251-notes.md", quotes included.

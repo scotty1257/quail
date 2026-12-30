@@ -141,6 +141,7 @@ export const LATE = {
   'projects.remove': press('remove the project', 'Press Remove again'),
   'projects.glance': 'reads',
   'projects.pin': press('pin or unpin the project', 'Do it again'),
+  'projects.egg': press('save the egg', 'Press Save again'),
 
   // Extensions.
   'extensions.list': 'reads',
@@ -167,6 +168,45 @@ export const LATE = {
   'mockup.pick': press('take your pick', 'Press Use this again'),
   'mockup.point': press('take the element you pointed at', 'Point at it again'),
   'mockup.keep': press('save the mockup', 'Press Save again'),
+
+  // The assistant that works by itself. What answers a card or a question names it, and the engine refuses it when that
+  // one was answered, ran out or reads otherwise by then.
+  'assistant.get': 'reads',
+  'assistant.receipts': 'reads',
+  'assistant.answer': 'own',
+  'assistant.reply': 'own',
+  'assistant.takeBack': 'own',
+  'assistant.settle': 'own',
+  // The owner wanted it out now, and may have stopped it on another device since.
+  'assistant.sendNow': press('send it now', 'Press Send now again'),
+  'assistant.again': press('ask again', 'Do it again'),
+  // These three only ever have quail do less by itself.
+  'assistant.wrong': 'safe',
+  'assistant.notNow': 'safe',
+  'assistant.end': 'safe',
+  // Each could undo the other, pressed on another device since.
+  'assistant.pause': press('pause the assistant', 'Press Pause again'),
+  'assistant.resume': press('start the assistant again', 'Press Resume again'),
+  // Late, it would count the take-backs from then on, and so pass over those made on another device meanwhile.
+  'assistant.goOn': press('note that it should go on', 'Press Go on again'),
+  // What widens what quail may do goes while the owner is there, or not at all.
+  'assistant.allow': press('allow it', 'Allow it again'),
+  'assistant.renew': press('keep it', 'Press Keep again'),
+  'assistant.setUp': press('set this up', 'Answer again'),
+  'assistant.mailSetup': press('set up mail', 'Press Connect again'),
+  'assistant.phone': press('set up your phone', 'Press it again'),
+  // A question from macOS with nobody there to answer it.
+  'assistant.permission': press('ask macOS', 'Press Allow again'),
+  'assistant.refresh': 'reads',
+
+  // Pictures drawn on the Mac. A drawing takes it a minute or more, which nobody may want by then.
+  'pictures.list': 'reads',
+  'pictures.read': 'reads',
+  'pictures.draw': press('draw the picture', 'Press Draw again'),
+  'pictures.again': press('draw the picture again', 'Press Draw again'),
+  // It names its drawing.
+  'pictures.stop': 'own',
+  'pictures.remove': press('delete the picture', 'Press Delete again'),
 
   // Speech to words and back: nothing of it is kept.
   'voice.transcribe.start': 'reads',

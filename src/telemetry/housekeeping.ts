@@ -1,11 +1,10 @@
-import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { isIndexCopy } from '../git/indexcopy';
+import { packStore } from '../git/store';
 import { configDir as quailConfigDir, dataDir as quailDataDir } from '../paths';
 import { tightenPermissions, writePrivateFile } from '../privatefs';
 
-const run = promisify(execFile);
 const DAY = 86_400_000;
 
 /** Delete telemetry day files (YYYY-MM-DD.jsonl) older than `days`. Returns how many. */
@@ -70,12 +69,29 @@ export async function sweepCheckpoints(
         rmSync(repo, { recursive: true, force: true });
         removed++;
       } else if (looseObjects(repo) > 2000) {
-        await run('git', [`--git-dir=${repo}`, 'gc', '--quiet', '--prune=now'], { timeout: 120_000 });
+        await packStore(repo);
         packed++;
       }
     } catch {}
   }
   return { removed, packed };
+}
+
+/**
+ * Remove the copies of an index that a quail which was killed left with the checkpoints. By the time of the last change
+ * to the file, as the copy itself has the time of the index it is of.
+ */
+export function sweepIndexCopies(dir: string, now = Date.now()): number {
+  let removed = 0;
+  try {
+    for (const file of readdirSync(dir).filter(isIndexCopy)) {
+      const path = join(dir, file);
+      if (now - statSync(path).ctimeMs <= DAY) continue;
+      rmSync(path, { force: true });
+      removed++;
+    }
+  } catch {}
+  return removed;
 }
 
 /**
@@ -96,5 +112,6 @@ export async function housekeeping(
     return;
   }
   if (o.telemetryDays > 0) sweepTelemetry(join(dataDir, 'telemetry'), o.telemetryDays);
+  sweepIndexCopies(join(dataDir, 'checkpoints'));
   if (o.checkpointDays > 0) await sweepCheckpoints(join(dataDir, 'checkpoints'), o.checkpointDays);
 }

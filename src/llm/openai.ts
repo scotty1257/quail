@@ -720,6 +720,9 @@ function stoppedError(provider: string, why: ProviderStop, inCall: boolean): Bac
   );
 }
 
+/** Whether an OpenRouter id is one of Anthropic's: `~anthropic/…` is an alias for a family's newest model. */
+const isClaude = (id: string) => /^~?anthropic\//.test(id);
+
 export class OpenAIBackend implements Backend {
   readonly name: string = 'openai';
   readonly caps: Capabilities = { ...NO_CAPS };
@@ -764,6 +767,14 @@ export class OpenAIBackend implements Backend {
         : typeof req.think === 'string'
           ? { effort: req.think }
           : { enabled: true };
+    if (r.provider === 'openrouter' && req.cacheKey) {
+      // Keeps a conversation with the one of the model's hosts that has it cached, from its first reply on.
+      body.session_id = req.cacheKey;
+      // Claude caches only when asked, at a quarter more for what it stores. A format is part of its prompt: with one
+      // (a summary, a report) it finds nothing the chat stored, and nobody would read what this request stores.
+      // What the owner set in the provider's `body` (a longer `ttl`) stays.
+      if (isClaude(req.model) && !req.format) body.cache_control ??= { type: 'ephemeral' };
+    }
     return body;
   }
 

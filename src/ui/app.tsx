@@ -19,7 +19,7 @@ import { ownWords } from '../custom/owncommands';
 import { loadSkills } from '../custom/skills';
 import { TITLES_SHOWN } from '../interaction/actionsearch';
 import type { ContextBreakdown } from '../interaction/contextview';
-import { routeInput } from '../interaction/input';
+import { routeInput, runsImage } from '../interaction/input';
 import { savedAs } from '../interaction/lifecycle';
 import { createPathCache } from '../interaction/mentionpaths';
 import type { ViewerShown } from '../interaction/slash';
@@ -43,6 +43,7 @@ import type { ConflictChoice, ConflictPrompt } from './conflict';
 import { ConflictDialog } from './conflictdialog';
 import { ConnectBox } from './connect';
 import { ContextPanel } from './contextpanel';
+import { flowchartsLoaded } from './flowchart';
 import { drainNext, type Followup, FollowupQueue, type Readying } from './followups';
 import { pulse } from './gradient';
 import { Header } from './header';
@@ -417,7 +418,8 @@ export function App({
     if (!steps.offerMemories) return exit();
     showRemembering();
     try {
-      const facts = await suggestMemories(s.config, s.conversation.view.messages, { inUse: s.model, holdsMoney });
+      const from = { inUse: s.model, carries: s.carries(), holdsMoney };
+      const facts = await suggestMemories(s.config, s.conversation.view.messages, from);
       setBusy(false);
       if (facts.length) setReview(facts);
       else exit();
@@ -586,9 +588,11 @@ export function App({
 
   /**
    * The command line's message, readied as a typed one is: only the owner's typed words are read, never piped input
-   * or quail's briefing. A one-shot run that can't send it says why and exits with an error.
+   * or quail's briefing. A one-shot run that can't send it says why and exits with an error. /image runs as the command
+   * it is: as a message, its words would go to the chat model.
    */
   async function sendFirst(draft: Draft) {
+    if (draft.own && runsImage(draft.text)) return guarded(() => runSlash(draft.text, slashHost()), failed);
     if ((await send(draft)) || !oneShot) return;
     process.exitCode = 1;
     exit();
@@ -734,7 +738,8 @@ export function App({
     items,
     rows: layout.transcript,
     columns,
-    keyOf: (it) => `${it.id}:${columns}:${expanded ? 1 : 0}:${it.kind === 'banner' ? session.model : ''}`,
+    keyOf: (it) =>
+      `${it.id}:${columns}:${expanded ? 1 : 0}:${it.kind === 'banner' ? session.model : ''}:${flowchartsLoaded() ? 1 : 0}`,
     render: renderItem,
     isLive: isLiveItem,
   });
@@ -858,7 +863,8 @@ export function App({
           />
         ) : null}
 
-        {conflict ? (
+        {/* /assistant asks in it while a turn runs, which may ask too: one key must not answer both. */}
+        {conflict && !approval ? (
           <ConflictDialog
             prompt={conflict}
             width={boxWidth}
@@ -905,7 +911,8 @@ export function App({
             facts={review}
             onDone={async (keep) => {
               const { model, holdsMoney } = session;
-              for (const f of keep) await saveMemory(session.config, f, { inUse: model, holdsMoney });
+              const from = { inUse: model, carries: session.carries(), holdsMoney };
+              for (const f of keep) await saveMemory(session.config, f, from);
               if (keep.length) notice(`Remembered ${keep.length} thing${keep.length === 1 ? '' : 's'}`, 'ok');
               setReview(null);
               setTimeout(() => exit(), 50);

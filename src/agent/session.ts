@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { connectAdvice, installHeavyAdvice } from '../advice';
 import { hasInputBlock, typedWords } from '../attachments';
+import type { Actions } from '../autonomy/actions';
+import type { BackgroundHost } from '../autonomy/background';
+import { type DataKind, type Label, UNLABELLED } from '../autonomy/label';
 import type { Browser } from '../browser';
 import { todayString } from '../clock';
 import {
@@ -14,9 +17,19 @@ import {
   reasoningReplay,
   requestCtx,
   routeModel,
+  sharedKinds,
 } from '../config';
+import { readSources } from '../interaction/citations';
 import { CUT_CALL_NOTE, INTERRUPTED_NOTE } from '../interaction/strip';
-import { keptOn, pinForTurn, readPins, type TurnPins, turnOf } from '../interaction/turnpins';
+import {
+  keptOn,
+  pinForTurn,
+  readPins,
+  type StaysFrom,
+  type TurnPins,
+  turnOf,
+  whyItStays,
+} from '../interaction/turnpins';
 import type { SpentOn } from '../interaction/turnstats';
 import {
   BackendError,
@@ -31,7 +44,9 @@ import {
 import { calibration } from '../llm/calibration';
 import {
   alwaysThinks,
+  askWhereModelsRun,
   chatStream,
+  keptFrom,
   listModels,
   loadedModelsWithin,
   makeRoomFor,
@@ -47,14 +62,18 @@ import {
   missingKey,
   ollamaLoads,
   placeOf,
+  placesToAsk,
   providerAway,
   remoteModel,
   runsHere,
   serverOf,
+  surelyHere,
   takesReasoningBack,
+  whereToAsk,
 } from '../llm/providers';
 import { detailChars, type SentReasoning, sendableDetails } from '../llm/reasoningdetails';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
+import { type Carried, KeptBack, keptBack, mayGet, whyKept } from '../llm/share';
 import { countLoad, prefixBytes, type SessionSlot, sessionSlot } from '../llm/slotcache';
 import { MONEY_STAYS_HERE, mustStayHere } from '../llm/stayshere';
 import {
@@ -113,11 +132,13 @@ import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { view3dTool } from '../tools/view3d';
 import { targetUrl, WEB_SEARCH } from '../tools/web';
 import type { RequestCost } from '../util/cost';
+import { countOf } from '../util/count';
 import { inOneLine, nameInOneLine, normalizeText } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { untilStopped, within } from '../util/within';
 import { type Approval, approvalFor } from './approval';
 import { AutoCheckGate } from './autocheck';
+import { carriedBy, NO_ACTIONS } from './background';
 import { autoVerify } from './checks';
 import {
   type CompactOutcome,
@@ -148,7 +169,7 @@ import { withPipedNote } from './contextnote';
 import { continuation, standalone, standaloneAnswer, standaloneText } from './continuation';
 import { Conversation, danglingResults, type Memo, type View } from './conversation';
 import { DraftedCalls } from './draftcall';
-import { EgressGuard, UNKNOWN_COMPACTED } from './egress';
+import { type Egress, EgressGuard, UNKNOWN_COMPACTED } from './egress';
 import { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { EXPERT_ANSWER_TOKENS, EXPERT_TOKENS, type ExpertRequest, expertRequest } from './expert';
@@ -162,6 +183,7 @@ import {
   thoughtCallMessage,
   tryItMessage,
 } from './finishnudges';
+import { ANYWHERE, LabelGuard, labelOfMessage, type Outgoing } from './labels';
 import { applySetting, takeSettings } from './livesettings';
 import { type CarriedReasoning, carriedReasoning, keptReasoning, withReasoningRefused } from './ownreasoning';
 import { shownReading } from './reading';
@@ -265,6 +287,8 @@ export interface SessionInit {
    * saved before quail kept it.
    */
   egress?: string | null;
+  /** What the conversation had read, as saved with it (LabelGuard.toSave); null when saved before quail kept that. */
+  label?: string | null;
   /**
    * The folder the saved messages' calls ran in, when the conversation goes on in another: the project, for a worktree
    * of it. Judged from the worktree, a file read in the project counted as one outside it, from then on.
@@ -310,7 +334,14 @@ export interface SessionInit {
   drawsCards?: boolean;
   /** Nobody is there to answer or to watch: a schedule started it, and it only looks things up (unattended.ts). */
   unattended?: boolean;
-  /** What an unattended subagent may open: its parent's list. A conversation makes its own. */
+  /**
+   * Quail started it itself, for this run: what its calls would leave behind is proposed, not done (background.ts).
+   * Then nobody is there to answer either, so it is `unattended` too.
+   */
+  background?: BackgroundHost;
+  /** What it can do about effects (src/autonomy/actions.ts). Without it an act that needs a row isn't done. */
+  actions?: Actions;
+  /** A subagent's: its parent's list (Session.openable). A conversation makes its own. */
   openable?: Openable;
   /** The conversation's 3D viewer, shared by every Session the conversation passes through (/code, /chat). */
   viewer3d?: Viewer3d;
@@ -341,6 +372,8 @@ interface TurnOptions {
   hooked?: PromptHook;
   /** Lets the owner send a waiting message in at a step of the turn, which then ends for it (Steering). */
   steering?: Steering;
+  /** Asked after each step whose calls were answered: whether the turn ends there, as a background run's does. */
+  isOver?: () => boolean;
 }
 
 /** A turn's options, with what goes with the message that starts it. */
@@ -362,24 +395,18 @@ type MessageOptions = TurnOptions & {
   steers?: boolean;
   /** Where the message waited until this turn, noted as being sent until the conversation is saved with it. */
   waited?: Waited;
+  /**
+   * Whose words are in a message that code put together, and which private data. Without it such a message counts as
+   * one nobody can account for (labelOfMessage), which says nothing of the mail in it.
+   */
+  brings?: Label;
 };
 
-/** Why the conversation doesn't go to a model that runs elsewhere (Session.sendsOutTo), in words for a notice. */
-export interface StaysHere {
-  /** What it did that keeps it here: "read .env". */
-  taint: string;
-  /** Where the model runs: "at openrouter". */
-  place: string;
-  /** What the owner can do about it, as a sentence. */
-  remedy: string;
-}
-
-const SECRET_REMEDY = 'Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.';
 const MONEY_REMEDY = 'Pick a model on this Mac, or start a new conversation.';
 
 /** Why the heavy model doesn't get the conversation (Session.sendsOutTo). */
-const notSentTo = (heavy: string, out: StaysHere): string =>
-  `Didn't send this conversation to ${heavy}: it ${out.taint}, and ${heavy} runs ${out.place}. ${out.remedy}`;
+const notSentTo = (heavy: string, out: StaysFrom): string =>
+  `Didn't send this conversation to ${heavy}: it ${whyItStays(heavy, out)}`;
 
 /** What the owner said with a message, as what is looked up for it reads it (SessionInit.beforeTurn). */
 export interface TurnWords {
@@ -411,6 +438,12 @@ interface CompactOptions {
   budget?: number;
   tell?: (notice: string) => void;
 }
+
+/** The addresses a message brings that were there before the model: those its owner typed, and those a search gave. */
+const addressesGiven = (m: StoredMessage): string[] => [
+  ...(m.role === 'user' ? namedIn(typedWords(m)).map(targetUrl) : []),
+  ...(readSources(m.sources) ?? []).map((s) => s.url),
+];
 
 /** The owner's message as the conversation stores it; `content` has what quail put in front of their text. */
 function ownersMessage(content: string, opts: MessageOptions): StoredMessage {
@@ -453,6 +486,15 @@ const sentToProvider = (model: string, provider: string, own: string) =>
 /** The notice a blocked message gets, in the transcript and as a refused /retry or /edit. */
 export const blockedByHook = (why: string) => `A UserPromptSubmit hook blocked this message: ${why}`;
 
+/**
+ * The end of what is said of a hook that ended what quail started itself. What the hook said stays out: it can be
+ * anything on this Mac, and the reason such a session failed goes where its label doesn't (BackgroundHost.draft).
+ */
+const SEE_HOOKS = 'Hooks are under [[hooks]] in config.toml.';
+
+/** How the message begins with which a Stop hook sends an answer back. */
+const STOP_HOOK = '[Stop hook]';
+
 const STOPPED_BEFORE_HOOK =
   'This message was not sent: you stopped it before the UserPromptSubmit hook had let it through.';
 
@@ -480,7 +522,7 @@ export class Session {
   auto: boolean;
   /** Sampling seed for every request this session makes; unset in normal use (set by `quail eval --runs`). */
   seed?: number;
-  /** How long Ollama may take to say where its models run, in ms (learnWhereModelsRun). */
+  /** How long the servers on this Mac may take to say where their models run, in ms (learnWhereModelsRun). */
   whereLimitMs = 5000;
   /** The first wait before asking a busy or unreachable hosted provider again; each later wait doubles it. */
   hostedRetryMs = 2000;
@@ -564,6 +606,8 @@ export class Session {
   unsandboxed: string[][] = [];
   /** The secret this conversation has read, and apart from it an outside file (shared with its subagents). */
   egress = new EgressGuard();
+  /** Whose words this conversation has read, and which of the owner's private data. A subagent's starts as its parent's. */
+  labels = new LabelGuard();
   /** The folder the saved messages' calls ran in, when it isn't `cwd` (SessionInit.savedIn). */
   readonly savedIn?: string;
   /** The conversation's 3D part and scene (view3d); saved with the session. */
@@ -619,6 +663,8 @@ export class Session {
   heldBack = false;
   /** What ended the last turn before the model did; undefined when it finished, was interrupted or is running. */
   stoppedBy?: TurnGuard;
+  /** It was the server's doing and not the model's: it broke its reply off with an error, or sent nothing for too long. */
+  serverGaveUp = false;
   /**
    * The last turn ended for a message that the owner sent in, and that one's turn hasn't run. `handover`: it had been
    * handed to the heavy model by then. What it had still to check is with the messages (StoredMessage.owes).
@@ -672,8 +718,15 @@ export class Session {
   readonly drawsCards: boolean;
   /** Nobody is there to answer or to watch (SessionInit.unattended). */
   readonly unattended: boolean;
-  /** Then: the addresses its turn may open. */
-  readonly openable?: Openable;
+  /** The run a session belongs to that quail started itself (SessionInit.background). Shared with its subagents. */
+  readonly background?: BackgroundHost;
+  /** What this session can do about effects. Its subagents act through the same. */
+  readonly actions: Actions;
+  /**
+   * The addresses its owner typed and those a search gave. With nobody there, a turn opens no other (unattended.ts); in
+   * a chat that has read their calendar, another one asks first (EgressPolicy). Shared with its subagents.
+   */
+  openable: Openable;
 
   /**
    * The model the conversation is on, whatever the running turn uses: the one its saved copy names, so that a crash
@@ -729,15 +782,17 @@ export class Session {
     this.drawsCards = o.drawsCards === true;
     this.viewer3d = o.viewer3d;
     this.mockups = o.mockups;
+    this.background = o.background;
     this.browser = o.browser;
-    this.unattended = o.unattended === true;
-    if (this.unattended) this.openable = o.openable ?? new Openable();
+    this.unattended = o.unattended === true || !!o.background;
+    this.actions = o.actions ?? NO_ACTIONS;
+    this.openable = o.openable ?? new Openable();
     this.settings = this.readSettings();
     // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
     // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
     const { messages, summary } = this.conversation.view;
     this.savedIn = o.savedIn;
-    this.noteRead(o.egress);
+    this.noteRead(o);
     if (o.holdsMoney) this.egress.holdMoney();
     const summarized = legacy || !!summary || messages.some((m) => m.content.includes('<conversation_summary>'));
     if (o.egress == null && summarized) this.egress.note(UNKNOWN_COMPACTED);
@@ -755,8 +810,8 @@ export class Session {
   private prefixDate = '';
   /**
    * The prompt cache saved on disk for this prefix (src/llm/slotcache.ts): undefined until the conversation's first
-   * request decides, null when it doesn't apply (a hosted model, a subagent, a resumed conversation, `[local]
-   * slotCache` off).
+   * request decides, null when it doesn't apply (a hosted model, a subagent, a session that quail started itself, a
+   * resumed conversation, `[local] slotCache` off).
    */
   private slotCache?: SessionSlot | null;
 
@@ -1095,11 +1150,14 @@ export class Session {
     if (secondCopy) this.title = secondCopy;
   }
 
-  /** Taints the conversation with what its saved messages read, and with the taint saved beside them. */
-  private noteRead(saved: string | null | undefined) {
+  /** Taints the conversation with what its saved messages read, and with the taint and the label saved beside them. */
+  private noteRead({ egress: saved, label }: Pick<SessionInit, 'egress' | 'label'>) {
     const { tools, viewer3d } = this;
     const cwd = this.savedIn ?? this.cwd;
-    this.egress.resume(this.conversation.view.messages, { cwd, tools, saved, viewer3d });
+    const { messages } = this.conversation.view;
+    this.egress.resume(messages, { cwd, tools, saved, viewer3d });
+    this.labels.resume(label, !this.unsaid);
+    if (!this.unattended) this.openable.add(messages.flatMap(addressesGiven));
   }
 
   private snapshot(): Snapshot {
@@ -1118,11 +1176,14 @@ export class Session {
         title: this.title,
         egress: this.egress.toSave,
         holdsMoney: this.holdsMoney,
+        label: this.labels.toSave,
         checkpoints: this.history.saved,
         view3d: this.viewer3d?.saved,
         mockups: this.mockups?.saved,
         textHeldBack: this.textHeldBack,
         grounding: this.webChoice,
+        // A chat has none, also one that goes on with what quail had with itself: from then on it is the owner's.
+        purpose: this.background?.run.purpose ?? '',
       },
       cwd: this.cwd,
     };
@@ -1132,10 +1193,10 @@ export class Session {
    * Saves a copy of the conversation's first `count` messages as a conversation of its own, titled `title`, and
    * returns its row (/fork). This session and its own row stay as they are. Throws when the copy can't be saved.
    *
-   * What the conversation has read (the egress taint) goes with the copy whole, also when the message that read it is
-   * left out, as cutTo keeps it: what is left was shaped by it. Messages are judged while they are all here, whatever
-   * the guard's setting, since the copy can't be judged by one it doesn't have. The checkpoints stay behind: both
-   * conversations are in one folder, and rewinding the files under both would lose work.
+   * What the conversation has read (the egress taint and the label) goes with the copy whole, also when the message that
+   * read it is left out, as cutTo keeps it: what is left was shaped by it. Messages are judged while they are all here,
+   * whatever the guard's setting, since the copy can't be judged by one it doesn't have. The checkpoints stay behind:
+   * both conversations are in one folder, and rewinding the files under both would lose work.
    */
   saveFork(title: string | null, count: number): LoadedSession {
     const { view } = this.conversation;
@@ -1192,7 +1253,7 @@ export class Session {
     }
     // The part first: what the messages did with it is judged by its file.
     if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);
-    this.noteRead(newer.egress);
+    this.noteRead(newer);
     if (newer.holdsMoney) this.egress.holdMoney();
     if (!hadRead && this.egress.anyRead) this.egress.fromElsewhere = true;
     if (newer.mockups) this.mockups?.restoreSaved(newer.mockups);
@@ -1268,6 +1329,14 @@ export class Session {
   clear(o: { archiveAs?: string } = {}) {
     const { unsaid } = this;
     this.egress.reset();
+    // The mockups and the part in the 3D viewer stay in their panes. They have no label, and can hold the words of what
+    // was read, so they go with a conversation that a model which isn't on this Mac may not have.
+    if (keptBack(false, this.carries()).length) {
+      this.mockups?.forget();
+      this.viewer3d?.forget();
+    }
+    this.labels.reset();
+    this.openable = new Openable(this.openable.most);
     // A yes to a site was for the conversation that ends here.
     void this.browser?.forget();
     this.cutShort = undefined;
@@ -1860,6 +1929,7 @@ export class Session {
       recorder: this.recorder,
       stallSec: this.config.watchdog.requestSec,
       holdsMoney: this.holdsMoney,
+      carries: this.carries(),
     };
     const prevStep = this.nextStep;
     this.nextStep = 'compaction';
@@ -2079,9 +2149,9 @@ export class Session {
    *   and creation time.
    *
    * The conversation forgets its memos (the reminder, the git status), so the next message carries them again. What
-   * the conversation has read (the egress taint) is kept: a dropped turn may have shaped what is left. The files
-   * dropped turns changed are not touched; the caller says so. This is the one place a cut is applied with all this,
-   * so every front end calls it rather than applying a cut itself.
+   * the conversation has read (the egress taint and the label) is kept: a dropped turn may have shaped what is left. The
+   * files dropped turns changed are not touched; the caller says so. This is the one place a cut is applied with all
+   * this, so every front end calls it rather than applying a cut itself.
    */
   cutTo(count: number, o: { resending?: boolean } = {}) {
     this.cutShort = undefined;
@@ -2100,12 +2170,22 @@ export class Session {
     this.removeSaved();
   }
 
+  /**
+   * What of the owner's private data in this conversation makes a call that sends `out` ask first, as a phrase after
+   * "this conversation" (labels.ts); undefined when nothing does. Without `out`, one that could send it anywhere.
+   */
+  privateTaint(out: Outgoing = ANYWHERE): string | undefined {
+    return this.policy.privateTaint(out);
+  }
+
   private needsApproval(
     t: ToolDef,
     args: Record<string, unknown>,
     risk: Risk,
-    egress = this.policy.callEgress(t, args),
-    recovered = false,
+    // Given whole or not at all: a call that was judged and has no egress must not be judged again (ToolRunner.judge).
+    { egress, recovered = false }: { egress: Egress | undefined; recovered?: boolean } = {
+      egress: this.policy.callEgress(t, args),
+    },
   ): Approval {
     return approvalFor(t, args, risk, {
       recovered,
@@ -2117,6 +2197,7 @@ export class Session {
       autoApproveNetwork: this.config.autoApproveNetwork,
       egress,
       egressOffline: egress ? this.policy.canRunOffline() : undefined,
+      privateTaint: this.privateTaint(),
     });
   }
 
@@ -2142,6 +2223,20 @@ export class Session {
     return knownLines(abs, [...sent, ...next], this.cwd, this.callable());
   }
 
+  /** What a request made for this conversation may hold of the owner's data (ChatOptions.carries). */
+  carries(): Carried {
+    return carriedBy(this.labels.label, !!this.background, sharedKinds(this.config));
+  }
+
+  /**
+   * Whether the model this conversation is on may be shown this kind of the owner's data (src/llm/share.ts), as far as
+   * its server has said where it runs: runToolCalls asks that before a tool goes by it.
+   */
+  private mayRead(kind: DataKind): boolean {
+    const here = surelyHere(this.config.host, this.model);
+    return mayGet(here, { background: !!this.background, shared: sharedKinds(this.config) }, kind);
+  }
+
   /** The context tools run with. `approved` is what the user just approved this call to read (see readBlocked). */
   private ctx(signal: AbortSignal, approved: ApprovedReads = {}): ToolContext {
     const { path, files } = approved;
@@ -2153,6 +2248,7 @@ export class Session {
       signal,
       model: this.model,
       conversation: this.history.conversation,
+      planMode: this.planMode,
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
       readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approvedAs(abs)),
@@ -2164,6 +2260,10 @@ export class Session {
       viewer3d: this.viewer3d,
       mockups: this.mockups,
       openable: this.openable,
+      hasRead: this.labels.label,
+      background: this.background,
+      carries: () => this.carries(),
+      mayRead: (kind) => this.mayRead(kind),
       drawsCards: this.tellsOfCards,
       paidFor: (on, cost, model) => this.paidFor(on, cost, model),
       holdsMoney: this.holdsMoney,
@@ -2184,7 +2284,7 @@ export class Session {
   private async moneyRefusal(signal: AbortSignal): Promise<string | undefined> {
     if (this.turn.atThisMac !== true)
       return 'Money records can only be asked about in the Quail app or the terminal on the Mac they are on. Tell the user that.';
-    await this.askWhereModelsRun(signal);
+    await this.learnWhereThisRuns(signal);
     if (runsHere(this.config.host, routeModel(this.config, this.model))) return undefined;
     return 'Questions about money need a model on this Mac, and this one is hosted. Nothing was read. Tell the user to pick a local model and ask again.';
   }
@@ -2262,6 +2362,7 @@ export class Session {
           model,
           recorder: this.recorder,
           stallSec: this.config.watchdog.requestSec,
+          carries: this.carries(),
           holdsMoney: this.holdsMoney,
         },
         messages,
@@ -2288,7 +2389,13 @@ export class Session {
     const child = this.makeAgent?.(this, name);
     if (!child) return { output: `Could not start the ${name} agent.`, isError: true };
     if (child.kept && !signal.aborted) tell?.(child.kept);
-    const o = { name, task, parentModel: this.model, signal, progress, notice, approve, interactive };
+    const leaves = (label: Label) => {
+      const held = this.labels.toSave;
+      this.labels.note(label);
+      // What it leaves is on the disk at once, and this step is saved only when the subagent is done, minutes later.
+      if (this.labels.toSave !== held) this.save();
+    };
+    const o = { name, task, parentModel: this.model, signal, progress, notice, approve, interactive, leaves };
     try {
       return await runSubagent(child, o);
     } finally {
@@ -2327,8 +2434,10 @@ export class Session {
       model: this.model,
       prefix: this.frozenPrefix,
       history: this.withoutKeptPictures(o.history ?? this.conversation.view.messages),
+      cacheKey: this.id,
       recorder: this.recorder,
       stallSec: this.config.watchdog.requestSec,
+      carries: this.carries(),
       holdsMoney: this.holdsMoney,
     };
     const prevStep = this.nextStep;
@@ -2447,6 +2556,14 @@ export class Session {
     return true;
   }
 
+  /** Notes what an automatic search found, and gives its event as others may have it: without the label. */
+  private noteFound(end: Extract<AgentEvent, { type: 'tool_end' }>): AgentEvent {
+    const { brings, ...result } = end.result;
+    this.openable.add(result.sources?.map((s) => s.url) ?? []);
+    if (brings) this.labels.note(brings);
+    return { ...end, result };
+  }
+
   private async *turnEvents(input: string, opts: MessageOptions): AsyncGenerator<AgentEvent> {
     if (!opts.steers) this.cutShort = undefined;
     this.retrySettings();
@@ -2454,6 +2571,8 @@ export class Session {
     this.settingsNotice = undefined;
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
+    // First, since what the model may be sent depends on it.
+    if (opts.brings) this.labels.note(opts.brings);
     const held = await this.secretHeldBack(opts.signal);
     if (held) {
       this.heldBack = true;
@@ -2463,6 +2582,7 @@ export class Session {
     this.turn = { ...(opts.spoken && { spoken: true }), ...(opts.atThisMac && { atThisMac: true }) };
     this.expertQuestions = 0;
     this.stoppedBy = undefined;
+    this.serverGaveUp = false;
     // Before anything else reads the message, as the model does that plans a web search for it: a hook may refuse it.
     const { outcome: h, stopped } = opts.hooked ?? (await this.promptHook(input, opts.signal));
     if (stopped) {
@@ -2472,12 +2592,16 @@ export class Session {
     this.unsent = false;
     for (const w of h?.warnings ?? []) yield { type: 'notice', text: w };
     if (h?.block) {
-      yield { type: 'notice', text: this.sayRefused(blockedByHook(h.block)) };
+      const why = this.background
+        ? `A UserPromptSubmit hook blocked this message. ${SEE_HOOKS}`
+        : blockedByHook(h.block);
+      yield { type: 'notice', text: this.sayRefused(why) };
       return;
     }
     this.arriving = ownersMessage(input, opts);
+    if (!opts.brings) this.labels.note(labelOfMessage(input, opts));
     // What the owner wrote, not what came with it: a briefing holds invitations, which anyone can send.
-    this.openable?.add(namedIn(opts.ownWords ?? '').map(targetUrl));
+    this.openable.add(addressesGiven(this.arriving));
     // Which model the turn runs on is settled first, with the message at hand: only that one's server is made ready.
     const { handover } = this.cutShort ?? {};
     this.cutShort = undefined;
@@ -2507,8 +2631,7 @@ export class Session {
           extra = r.value;
           break;
         }
-        if (r.value.type === 'tool_end') this.openable?.add(r.value.result.sources?.map((s) => s.url) ?? []);
-        yield r.value;
+        yield r.value.type === 'tool_end' ? this.noteFound(r.value) : r.value;
       }
     }
 
@@ -2551,7 +2674,9 @@ export class Session {
 
     try {
       if (heavy) yield* this.stayOn(heavy, state, opts.signal);
-      for (let step = 0; step < this.config.maxSteps; step++) {
+      // A request that failed and is made again is no step of the model's: each kind of retry has its own limit.
+      let retries = 0;
+      for (let step = 0; step - retries < this.config.maxSteps; step++) {
         // Not while a plan is made, when nothing can be put right: at the step after it was approved.
         if (!this.planMode) this.takeOver(state);
         yield* this.makeRoom(state, opts.signal);
@@ -2562,7 +2687,10 @@ export class Session {
         this.writeReminder(state.planReminderDue(step));
         const answered = yield* this.requestStep(state, step, opts);
         if (answered === 'stop') return;
-        if (answered === 'retry') continue;
+        if (answered === 'retry') {
+          retries++;
+          continue;
+        }
         const assistant = answered.reply;
         const calls = assistant?.tool_calls ?? [];
         if (!calls.length) {
@@ -2572,7 +2700,9 @@ export class Session {
             if (hitLimit && (assistant?.content.trim() || state.leftOutCall))
               yield this.stopped('cut-off', this.cutOffAnswerNotice(answered.stop));
             if (stoppedBy && (assistant?.content.trim() || state.leftOutCall))
-              yield this.stopped('cut-off', stoppedAnswerNotice(this.model, stoppedBy));
+              yield this.stopped('cut-off', stoppedAnswerNotice(this.model, stoppedBy, !this.background), {
+                serverGaveUp: stoppedBy === 'error',
+              });
             return;
           }
           state.refused.reset(); // the model has been told something new: what the owner or a check said
@@ -2590,12 +2720,12 @@ export class Session {
         state.endStep();
         const unsaved = this.saveAndReport();
         if (unsaved) yield unsaved;
-        if (this.endsForMessage(state, opts)) return;
+        if (opts.isOver?.() || this.endsForMessage(state, opts)) return;
         // A handover that was put off for a message which then didn't go in (runToolCalls).
         yield* this.escalate(state, opts.signal);
         const refused = state.refused.endStep(calls.length);
         if (refused) {
-          yield this.stopped('refused-calls', refusedStepsNotice(refused, opts));
+          yield this.stopped('refused-calls', refusedStepsNotice(refused, { ...opts, unasked: !!this.background }));
           return;
         }
         // A subagent's requests have since displaced this conversation from the server's cache.
@@ -2674,7 +2804,7 @@ export class Session {
   private async *leavesPinned({ signal, steers }: MessageOptions): AsyncGenerator<AgentEvent, boolean> {
     const { model: named, pins, awayFrom: own } = this;
     if (!pins?.model || own === undefined) return false;
-    await this.learnWhereModelsRun(signal);
+    await this.learnWhereModelsRun(signal, named);
     const out = this.sendsOutTo(named, own);
     if (!out) return false;
     this.unpin?.();
@@ -2689,7 +2819,7 @@ export class Session {
    * is loaded and has read the conversation, so the work stays with it; if not, the owner is told.
    */
   private async *mayHaveMessage(heavy: string, signal: AbortSignal): AsyncGenerator<AgentEvent, boolean> {
-    await this.learnWhereModelsRun(signal);
+    await this.learnWhereModelsRun(signal, heavy);
     const out = this.sendsOutTo(heavy);
     if (out && !signal.aborted) yield { type: 'notice', text: notSentTo(heavy, out) };
     return !out;
@@ -2894,7 +3024,7 @@ export class Session {
     // and a resumed conversation may still be warm there, its whole history and not just the prefix.
     if (this.slotCache === undefined) {
       const resumed = this.conversation.view.messages.some((m) => m.role === 'assistant');
-      this.slotCache = resumed ? null : (sessionSlot(this.config, this.model) ?? null);
+      this.slotCache = resumed || this.background ? null : (sessionSlot(this.config, this.model) ?? null);
       const ms = await this.slotCache?.restore(prefixBytes(this.frozenPrefix), opts.signal);
       if (ms) state.earlierLoad = { model: this.model, ms, prevUse: this.lastUseOf(this.model) };
     }
@@ -2922,6 +3052,7 @@ export class Session {
       const stream = chatStream(this.config.host, {
         model: this.model,
         messages: req.messages,
+        carries: this.carries(),
         tools: req.tools,
         think: stepThink,
         numCtx: requestCtx(this.config, this.model),
@@ -2953,6 +3084,7 @@ export class Session {
         blamesPicture: (e) => goOnWithout(e, this.conversation.view.messages, this.model)?.mark.tried,
         holdsMoney: this.holdsMoney,
         refuseTooLong: true,
+        cacheKey: this.id,
         extraTools: this.surface?.extras.map(toOllamaTool),
         signal: watch.signal,
       });
@@ -3138,7 +3270,7 @@ export class Session {
             `for ${watch.waitedSec}s it sent nothing but signals that it is busy`,
             opts.signal,
           );
-        yield this.stopped('watchdog', waitedNotice(watch.waitedSec));
+        yield this.stopped('watchdog', waitedNotice(watch.waitedSec, !this.background), { serverGaveUp: true });
         return 'stop';
       }
       return yield* this.afterTrip(tripped, state, limits.requestSec, cap, opts.signal);
@@ -3246,9 +3378,10 @@ export class Session {
     this.think = thinkOf(clampLevel(levelOf(this.think), offeredLevels(this.config, this.model)));
   }
 
-  /** The notice that ends a turn the model didn't finish, and the record of which guard ended it. */
-  private stopped(by: TurnGuard, text: string): AgentEvent {
+  /** The notice that ends a turn the model didn't finish, and the record of which guard ended it, and for whose fault. */
+  private stopped(by: TurnGuard, text: string, { serverGaveUp = false } = {}): AgentEvent {
     this.stoppedBy = by;
+    this.serverGaveUp = serverGaveUp;
     return { type: 'notice', text: this.modelAdvice(text), ends: true };
   }
 
@@ -3288,10 +3421,12 @@ export class Session {
             : 'hit its output limit while thinking';
     if (state.watchdogRetried) {
       if (state.handedOverFrom !== undefined) return yield* this.handBack(state, `it ${what} again`, signal);
-      yield this.stopped(
-        'watchdog',
-        `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.`,
-      );
+      const next = this.background
+        ? 'Raise the limits under [watchdog] in config.toml, or switch to another model with /model.'
+        : 'Try rephrasing, /heavy, or raise watchdog limits in the config.';
+      yield this.stopped('watchdog', `The model ${what} again — stopped. ${next}`, {
+        serverGaveUp: tripped === 'timeout',
+      });
       return 'stop';
     }
     state.watchdogRetried = true;
@@ -3504,7 +3639,7 @@ export class Session {
     if (!h.block) return 'done';
     state.stopBlocks++;
     yield { type: 'notice', text: `Stop hook: ${h.block.split('\n')[0]}` };
-    this.add({ role: 'user', kind: 'harness', content: `[Stop hook] Before finishing: ${h.block}` });
+    this.add({ role: 'user', kind: 'harness', content: `${STOP_HOOK} Before finishing: ${h.block}` });
     this.nextStep = 'user';
     return 'again';
   }
@@ -3594,29 +3729,41 @@ export class Session {
   /**
    * Why an answer stops mid-sentence: the context window filling up, the decode cap (`watchdog.maxTokens`) or a
    * limit the server set. /compact is named only when it has something to take out: an answer that is the whole
-   * conversation is summarized when the next message makes room for itself.
+   * conversation is summarized when the next message makes room for itself. Nobody says "continue" to a session that
+   * quail started itself.
    */
   private cutOffAnswerNotice(stop: LengthStop | undefined): string {
     if (stop?.by === 'window') {
       const raise = stop.tunes
         ? "raise the model's context window with /tune"
         : 'raise [context] for this model in config.toml';
+      const what = `The answer stopped because the conversation filled the ${stop.tokens}-token context window, and may be cut off.`;
+      if (this.background) return `${what} To get all of it, ${raise}.`;
       const next = this.compactionPlan()
         ? `Run /compact, then say "continue" to get the rest; or ${raise}.`
         : `Say "continue" to get the rest, written from a summary of this answer. To keep all of it, ${raise} first.`;
-      return `The answer stopped because the conversation filled the ${stop.tokens}-token context window, and may be cut off. ${next}`;
+      return `${what} ${next}`;
     }
     const cap = this.config.watchdog.maxTokens;
     const limit = cap > 0 ? `the ${cap}-token limit (watchdog.maxTokens in config.toml)` : "the server's token limit";
-    return `The answer stopped at ${limit} and may be cut off. Say "continue" to get the rest.`;
+    const what = `The answer stopped at ${limit} and may be cut off.`;
+    return this.background ? what : `${what} Say "continue" to get the rest.`;
   }
 
   /**
    * The notice for a turn that ran out of steps. "Say continue" only works in a chat, where a person can answer; a
-   * headless run has no one to say it, so it is told which setting lets the run take more steps.
+   * headless run has no one to say it, so it is told which setting lets the run take more steps. What quail starts itself
+   * has a limit of its own, which no setting changes (PurposeSpec.steps); one without tools has a single step, for its
+   * answer, so a Stop hook that sends that back ends it.
    */
   private stepLimitNotice(opts: TurnOptions): string {
     const limit = this.config.maxSteps;
+    const last = this.conversation.view.messages.at(-1);
+    if (this.background && last?.role === 'tool' && !this.tools.length)
+      return `${this.model} called a tool instead of writing its answer.`;
+    if (this.background && last?.kind === 'harness' && last.content.startsWith(STOP_HOOK))
+      return `A Stop hook sent the answer back, and quail takes no more than ${countOf(limit, 'step')} for this. ${SEE_HOOKS}`;
+    if (this.background) return `Stopped after ${countOf(limit, 'step')}, the most quail takes for this.`;
     if (opts.interactive) return `Reached the step limit (${limit}). Say "continue" to keep going.`;
     return `Reached the step limit (${limit}). Raise maxSteps in config.toml to let a run take more steps.`;
   }
@@ -3626,6 +3773,7 @@ export class Session {
    * command that would change that, because the turn would otherwise just stop.
    */
   private async emptyReplyNotice(signal: AbortSignal): Promise<string> {
+    if (this.background) return `${this.model} sent an empty reply.`; // there is no message to send again
     const heavy = this.config.models.heavy;
     const again = `${this.model} sent an empty reply. Send your message again, or try another model with /model.`;
     if (!heavy) return `${again} Set models.heavy to let quail retry on a bigger model.`;
@@ -3719,6 +3867,7 @@ export class Session {
     if (state.heavyRefused || state.heavyFailed) return;
     const remote = remoteModel(heavy);
     if (!(remote ? !missingKey(remote) : await this.isInstalled(heavy, signal))) return;
+    await this.learnWhereModelsRun(signal, heavy);
     const out = this.sendsOutTo(heavy);
     if (out) {
       state.heavyRefused = true;
@@ -3729,54 +3878,74 @@ export class Session {
   }
 
   /**
-   * What stops the conversation going to `model`, the heavy one or the one a custom command's file names (pinForTurn):
-   * it read a secret or a file outside the project (the egress guard, `[permissions] askNetworkAfterSecrets`) and
-   * `model` doesn't run on this machine, as far as quail knows (runsHere). A session model on the same server has
-   * already sent it everything, so that move sends nothing new out. One with money records goes to no such model,
-   * whatever that setting says. Both are looked up as the profile routes them: between turns the session's own may
-   * still be a name for another model. `from`: the model it goes from, when the session is on `model` already.
+   * What stops the conversation going to `model`, the heavy one or the one a custom command's file names (pinForTurn),
+   * when that one doesn't run on this machine, as far as quail knows. It holds something the owner keeps from such models
+   * (`[share]`, surelyHere), or it read a secret or a file outside the project (the egress guard, `[permissions]
+   * askNetworkAfterSecrets`, runsHere). A session model on the same server has already sent that one everything it read,
+   * so such a move sends nothing new out; what the owner keeps back goes to no server, and one with money records to no
+   * such model whatever the settings say. Both are looked up as the profile routes them: between turns the session's own
+   * may still be a name for another model. `from`: the model it goes from, when the session is on `model` already.
    */
-  sendsOutTo(model: string, from = this.model): StaysHere | undefined {
+  sendsOutTo(model: string, from = this.model): StaysFrom | undefined {
     const { host } = this.config;
     const to = routeModel(this.config, model);
     const own = routeModel(this.config, from);
-    if (to === own || runsHere(host, to)) return;
-    if (this.holdsMoney)
+    if (to === own) return;
+    if (mustStayHere(host, to, this.holdsMoney))
       return { taint: 'has your money records in it', place: placeOf(host, to), remedy: MONEY_REMEDY };
+    const kinds = keptBack(surelyHere(host, to), this.carries());
+    if (kinds.length) return { kept: whyKept(kinds, to) };
+    if (runsHere(host, to)) return;
     const server = serverOf(host, to);
     if (server !== undefined && server === serverOf(host, own)) return;
     const taint = this.policy.anyRead();
     // Said in a notice, and it may name a file.
-    return taint ? { taint: nameInOneLine(taint), place: placeOf(host, to), remedy: SECRET_REMEDY } : undefined;
+    return taint ? { taint: nameInOneLine(taint), place: placeOf(host, to) } : undefined;
   }
 
   /**
-   * Asks Ollama where its models run, once the conversation has read what sendsOutTo keeps from other machines: until
-   * it has said so, sendsOutTo takes them to run elsewhere. For a command's model and a subagent's; the heavy one is
-   * looked up on its way (escalationTarget).
-   * A stop, or an Ollama that takes too long, ends the wait, and what it hasn't said stays unknown.
+   * Asks where models run, once the conversation has read a secret, a file outside the project, money records or
+   * something else the owner keeps on this Mac: until the server has said so, sendsOutTo takes them to run elsewhere. Without a `model`, as when
+   * a command or a subagent may yet name any, all the servers on this Mac are asked; with one, only the server that can
+   * say it. A stop, or a server that takes too long, ends the wait, and what it hasn't said stays unknown.
    */
-  async learnWhereModelsRun(signal?: AbortSignal): Promise<void> {
-    if (this.holdsMoney || this.policy.anyRead()) await this.askWhereModelsRun(signal);
-  }
-
-  private async askWhereModelsRun(signal?: AbortSignal): Promise<void> {
-    const listed = listModels(this.config.host).catch(() => undefined);
-    await within(this.whereLimitMs, listed, signal);
+  async learnWhereModelsRun(signal?: AbortSignal, model?: string): Promise<void> {
+    if (!this.holdsMoney && !this.policy.anyRead() && !keptBack(false, this.carries()).length) return;
+    const { host } = this.config;
+    const places =
+      model === undefined ? placesToAsk(host) : [whereToAsk(host, routeModel(this.config, model)) ?? []].flat();
+    const asked = Promise.all(places.map((server) => askWhereModelsRun(host, server)));
+    await within(this.whereLimitMs, asked, signal);
   }
 
   /**
-   * Why nothing goes to this session's model until the owner chooses one with /model or /heavy. Either the conversation
-   * holds their money records and the model is a hosted one, or another window read a secret or a file outside the
-   * project with a model of its own, and this one runs elsewhere. Nobody chose to send that there.
+   * Asks where this conversation's own model runs, whatever it has read by now: its tools leave out what that model may
+   * not have (ToolContext.mayRead). Nothing is asked once the server there has said it, nor about a hosted model.
+   */
+  private async learnWhereThisRuns(signal: AbortSignal): Promise<void> {
+    const { host } = this.config;
+    const server = surelyHere(host, this.model) ? undefined : whereToAsk(host, this.model);
+    if (server !== undefined) await within(this.whereLimitMs, askWhereModelsRun(host, server), signal);
+  }
+
+  /**
+   * Why nothing goes to this session's model until the owner chooses one with /model or /heavy. It runs elsewhere, and
+   * the conversation holds their money records or something else they keep on this Mac, as one does that was on a local
+   * model before. Or another window read a secret or a file outside the project with a model of its own, and nobody chose
+   * to send that here.
    */
   async secretHeldBack(signal?: AbortSignal): Promise<string | undefined> {
-    if (!this.holdsMoney && !this.egress.fromElsewhere) return;
-    await this.learnWhereModelsRun(signal);
     const { host } = this.config;
     const model = routeModel(this.config, this.model);
-    if (mustStayHere(host, model, this.holdsMoney)) return MONEY_STAYS_HERE;
+    if (this.holdsMoney) {
+      await this.learnWhereModelsRun(signal, model);
+      if (mustStayHere(host, model, true)) return MONEY_STAYS_HERE;
+    }
+    const kinds = await keptFrom(host, model, this.carries(), signal);
+    // After a stop Ollama may not have said yet that the model is here. Nothing is sent then either.
+    if (kinds.length && !signal?.aborted) return new KeptBack(kinds, model).message;
     if (!this.egress.fromElsewhere) return;
+    await this.learnWhereModelsRun(signal);
     const taint = this.policy.anyRead();
     if (!taint || runsHere(host, model)) return;
     const server = serverOf(host, model);
@@ -3829,12 +3998,14 @@ export class Session {
     let advice: string | undefined;
     let failure: string | undefined;
     try {
+      const { config, recorder } = this;
       advice = await standaloneText(
         {
-          config: this.config,
+          config,
           model: heavy,
-          recorder: this.recorder,
-          stallSec: this.config.watchdog.requestSec,
+          recorder,
+          stallSec: config.watchdog.requestSec,
+          carries: this.carries(),
           holdsMoney: this.holdsMoney,
         },
         messages,
@@ -3935,6 +4106,7 @@ export class Session {
     salvaged?: Salvaged,
   ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
     state.stepFailed = false;
+    await this.learnWhereThisRuns(opts.signal);
     const cut = cutOffAt !== undefined && !salvaged;
     const runnable = cut ? calls.slice(0, -1) : calls;
     for (const [i, call] of runnable.entries()) {
@@ -3996,6 +4168,12 @@ export class Session {
       get unattended() {
         return s.unattended;
       },
+      get background() {
+        return s.background;
+      },
+      get actions() {
+        return s.actions;
+      },
       get openable() {
         return s.openable;
       },
@@ -4008,6 +4186,9 @@ export class Session {
       get egress() {
         return s.egress;
       },
+      get labels() {
+        return s.labels;
+      },
       get policy() {
         return s.policy;
       },
@@ -4015,7 +4196,7 @@ export class Session {
         return s.history;
       },
       visibleTools: () => s.visibleTools(),
-      approval: (tool, args, risk, taint, recovered) => s.needsApproval(tool, args, risk, taint, recovered),
+      approval: (tool, args, risk, egress, recovered) => s.needsApproval(tool, args, risk, { egress, recovered }),
       recovered: (call) => s.textCalls.has(call),
       unread: (call) => s.unreadArguments.get(call),
       ctx: (signal, approved) => s.ctx(signal, approved),
@@ -4040,7 +4221,7 @@ export class Session {
     payload: Omit<Parameters<typeof runHooks>[2], 'cwd' | 'sessionId' | 'signal' | 'sandbox'>,
   ): Promise<Awaited<ReturnType<typeof runHooks>> | undefined> {
     if (!this.settings.hooks.some((h) => h.event === event)) return undefined;
-    return runHooks(this.settings.hooks, event, {
+    const outcome = await runHooks(this.settings.hooks, event, {
       cwd: this.cwd,
       sessionId: this.id,
       ...payload,
@@ -4048,6 +4229,9 @@ export class Session {
       sandbox: this.sandboxesProjectCommands(),
       offline: this.policy.offline(),
     });
+    // The model reads what it says, and a hook can print anything.
+    if (outcome.block || outcome.context.length) this.labels.note(UNLABELLED);
+    return outcome;
   }
 
   /**

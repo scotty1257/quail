@@ -11,7 +11,7 @@ import {
   onOpenFind,
   paintMatches,
   placeOf,
-  revealMatch,
+  revealAndSettle,
   startingMatch,
   stepMatch,
 } from '../find';
@@ -57,7 +57,7 @@ export function FindBar({ desktop }: { desktop: Pick<DesktopBridge, 'onCommand'>
     const match = matches[at];
     now.current = { ...now.current, matches, at, place: match && placeOf(match, at), page: location.href };
     paintMatches(matches, match);
-    if (reveal && match) revealMatch(match, bar.current);
+    if (reveal && match) revealAndSettle(match, bar.current);
     setFound({ at, count: matches.length });
   }, []);
 

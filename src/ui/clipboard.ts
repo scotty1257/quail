@@ -3,6 +3,7 @@ import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from '../paths';
 import { ensurePrivateDir } from '../privatefs';
+import { trustedProgram } from '../sandbox';
 import { osascriptBin } from '../util/osascript';
 
 export { type CopyPick, codeBlocks, pickCopy } from '../interaction/copy';
@@ -10,8 +11,8 @@ export { type CopyPick, codeBlocks, pickCopy } from '../interaction/copy';
 /** Put text on the system clipboard (pbcopy on macOS, xclip elsewhere); false when neither is there. */
 export function copyToClipboard(text: string): boolean {
   try {
-    const cmd = process.platform === 'darwin' ? ['pbcopy', []] : ['xclip', ['-selection', 'clipboard']];
-    execFileSync(cmd[0] as string, cmd[1] as string[], { input: text });
+    if (process.platform === 'darwin') execFileSync('/usr/bin/pbcopy', { input: text });
+    else execFileSync(trustedProgram('xclip', process.cwd()), ['-selection', 'clipboard'], { input: text });
     return true;
   } catch {
     return false;

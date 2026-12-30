@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { installedProgram } from '../sandbox';
 import type { LintKind } from './quality';
 
 /** The files each lint checks, by extension. */
@@ -69,8 +70,10 @@ const COMMAND: Record<LintKind, string[]> = {
 export function lintCount(kind: LintKind, dir: string): number {
   const files = sourceFiles(dir, LINTED[kind]);
   if (!files.length) return 0;
-  const [cmd, ...args] = COMMAND[kind];
-  const r = spawnSync(cmd, [...args, ...files], { cwd: dir, encoding: 'utf8', timeout: 30_000 });
+  const [name, ...args] = COMMAND[kind];
+  const program = installedProgram(name, { project: dir });
+  if (!program) return 0;
+  const r = spawnSync(program, [...args, ...files], { cwd: dir, encoding: 'utf8', timeout: 30_000 });
   const count = Number(r.stdout);
   return r.error || r.status !== 0 || !Number.isInteger(count) ? 0 : count;
 }

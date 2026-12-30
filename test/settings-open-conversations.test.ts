@@ -46,8 +46,12 @@ const field = (key: string): ConfigField => {
   return found;
 };
 
+/** Texts that are times: any other text is refused. */
+const OTHER_TIMES: Record<string, string> = { 'assistant.quietHours': '23:00-6:00', 'assistant.digests': '9:00' };
+
 /** A value the setting doesn't have in `c`. */
 function another(c: Config, f: ConfigField): TomlScalar {
+  if (Object.hasOwn(OTHER_TIMES, f.key)) return OTHER_TIMES[f.key];
   const value = fieldValue(c, f);
   if (f.kind === 'bool') return value !== true;
   if (f.kind === 'number') return Number(value) + 1;

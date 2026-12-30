@@ -7,7 +7,15 @@ import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import { CAPABILITIES, decodeFrame, type Frame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import * as store from '../src/store/db';
-import { Connection, type ConnectionState, readSignedIn, type WebSocketLike } from '../web/src/connection';
+import { assistantClient } from '../web/src/assistantclient';
+import {
+  type AssistantFrame,
+  Connection,
+  type ConnectionState,
+  type PicturesFrame,
+  readSignedIn,
+  type WebSocketLike,
+} from '../web/src/connection';
 import { liveActivity } from '../web/src/live';
 import { stopWorks } from '../web/src/phase';
 import {
@@ -170,6 +178,33 @@ describe('Connection', () => {
     expect(connection.engineVersion).toBeUndefined();
     await connection.request('session.live', {});
     expect(connection.engineVersion).toBe('test');
+  });
+
+  it('hears that something changed for the assistant, until it listens no more', async () => {
+    const { connection } = connect();
+    await connection.request('session.live', {});
+    const heard: AssistantFrame[] = [];
+    const stop = connection.onAssistant((frame) => heard.push(frame));
+    hub.assistantChanged();
+    await waitFor(() => heard[0], 'the frame');
+    const { view } = await assistantClient.get(connection.request.bind(connection));
+    expect(heard).toEqual([
+      { ...{ kind: 'assistant', rev: view.rev, state: 'elsewhere' }, ...{ waiting: 0, held: 0, recording: [] } },
+    ]);
+    stop();
+    await assistantClient.pause(connection.request.bind(connection), {}).catch(() => {});
+    hub.assistantChanged();
+    await new Promise((r) => setTimeout(r, 600));
+    expect(heard).toHaveLength(1);
+  });
+
+  it('asks for what each function of the assistant names', () => {
+    for (const [name, ask] of Object.entries(assistantClient)) {
+      const request = vi.fn();
+      (ask as (request: unknown, params: unknown) => unknown)(request, { id: 7 });
+      const isBare = name === 'get' || name === 'resume';
+      expect(request.mock.calls).toEqual([[`assistant.${name}`, isBare ? {} : { id: 7 }]]);
+    }
   });
 
   it('marks conversations no page here shows as running, then waiting, then at rest, and none while offline', async () => {
@@ -625,6 +660,38 @@ describe('signing out', () => {
     engine: { version: 'test' },
     capabilities: [...CAPABILITIES],
     limits: { maxFrameBytes: MAX_FRAME_BYTES },
+  });
+
+  it('hears of the drawings until it listens no more, and says where to look when one was lost on the way', async () => {
+    const socket = manual();
+    const sent: { requestId?: string; method?: string }[] = [];
+    socket.send = (data) => void sent.push(JSON.parse(data as string));
+    const later: (() => void)[] = [];
+    const connection = new Connection({ url: 'x', socket: () => socket, schedule: (_ms, fn) => later.push(fn) });
+    connection.connect();
+    socket.onopen?.();
+    socket.onmessage?.({ data: READY });
+    const heard: PicturesFrame[] = [];
+    const stop = connection.onPictures((frame) => heard.push(frame));
+    const frame = { kind: 'pictures', jobs: [] };
+    socket.onmessage?.({ data: JSON.stringify(frame) });
+    stop();
+    socket.onmessage?.({ data: JSON.stringify(frame) });
+    expect(heard).toEqual([frame]);
+
+    const asking = connection
+      .request('pictures.draw', { prompt: 'an owl', shape: 'square', quality: 'quick' })
+      .catch((e: Error) => e.message);
+    await waitFor(() => sent.find((f) => f.method === 'pictures.draw'), 'the request');
+    socket.onclose?.({ code: 1006 });
+    for (const open of later) open();
+    socket.onopen?.();
+    socket.onmessage?.({ data: READY });
+    const { requestId } = await waitFor(() => sent.find((f) => f.method === 'request.outcome'), 'what became of it');
+    socket.onmessage?.({ data: JSON.stringify({ kind: 'reply', requestId, ok: true, result: { reply: null } }) });
+    expect(await asking).toBe(
+      'Quail can’t tell whether that went through. Look at the Pictures page before you do it again.',
+    );
   });
 
   it('lets go of the socket, so a frame or a close that arrives late cannot bring the page back', () => {

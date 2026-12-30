@@ -47,6 +47,7 @@ const bridge: DesktopBridge = {
   pinFolder: async (path, pinned) => {
     await ipcRenderer.invoke(IPC.pinFolder, path, pinned);
   },
+  setFolderEgg: (path, egg) => ipcRenderer.invoke(IPC.setFolderEgg, path, egg),
   opened: (folder) => ipcRenderer.send(IPC.opened, folder),
   state: (s) => ipcRenderer.send(IPC.state, s),
   reveal: (path) => ipcRenderer.send(IPC.reveal, path),
@@ -75,6 +76,14 @@ const bridge: DesktopBridge = {
   liquidGlass: process.argv.includes(LIQUID_GLASS_ARG),
   glass: (width) => ipcRenderer.send(IPC.glass, width),
   theme: (choice) => ipcRenderer.send(IPC.theme, choice),
+  onAssistive: (fn) => {
+    const listener = (_event: IpcRendererEvent, isOn: unknown) => fn(isOn);
+    ipcRenderer.on(IPC.assistive, listener);
+    ipcRenderer.send(IPC.assistive);
+    return () => {
+      ipcRenderer.removeListener(IPC.assistive, listener);
+    };
+  },
   keys: () => ipcRenderer.invoke(IPC.keys) as Promise<KeyStatus[]>,
   setKey: (name, value) => ipcRenderer.invoke(IPC.setKey, name, value) as Promise<KeySaved>,
   removeKey: (name) => ipcRenderer.invoke(IPC.removeKey, name) as Promise<KeySaved>,

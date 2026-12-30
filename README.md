@@ -45,6 +45,9 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail ask "…"` | One-shot answer. Pipe input in: `git diff \| quail ask "review this"` (up to 10 million characters). Piped text is never taken for your own words: it isn't remembered, searched for or read for `@` mentions |
 | `quail today` | Morning briefing: calendar, Apple Reminders, todos, weather. It takes no words of its own |
 | `quail schedule [add\|run\|rm]` | Have quail ask itself something at set times, such as `today` every weekday at 8 (see [Ask something at set times](#ask-something-at-set-times-quail-schedule)) |
+| `quail mail [setup\|test\|remove]` | Connect your mail account, for the assistant that is still being built (see [Your mail account](#your-mail-account-quail-mail)) |
+| `quail assistant [setup\|on\|off\|may\|did\|back 41\|…]` | What waits for your answer and what quail did, with Undo; set up the assistant that is still being built (see [What quail does by itself](#what-quail-does-by-itself-quail-assistant)) |
+| `quail keep` | Do the assistant's work in this terminal while the Quail app is closed, until ctrl+c |
 | `quail cmd "…"` | Suggest a shell command. It uses the first 8,000 characters of piped text. Better: the `??` widget (below) |
 | `quail code --auto -p "…"` | Headless run for scripts, cron or git hooks. The answer goes to stdout, tool activity to stderr. Add `--output-format json` or `stream-json` for machine-readable output (`"estimated": true` in its usage marks token counts the provider didn't report). The prompt needs no quotes and may start with a dash, and piped text goes with it. In a `while read` loop or a git hook, add `< /dev/null`, or quail reads the loop's input |
 | `quail code --worktree[=name]` | Work in an isolated git worktree on branch `quail/<name>` |
@@ -63,11 +66,13 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail doctor` | Check the local server (or Ollama), your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions (prune keeps pinned ones); the list and the `/sessions` picker show one sentence about each, and typing in the picker matches it |
 
-**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/fork [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/unload`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/schedule`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
+**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/fork [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/unload`, `/image`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/schedule`, `/assistant`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
 
 `/export [path]` saves the conversation as Markdown; `/export html [path]` saves it as one self-contained web page you can send to someone (no scripts, nothing loaded from the network; tool calls are one line each, tool output and thinking are left out). `/copy html` copies the last answer as such a page. In quail web and the desktop app, every message has a small Copy button under it, with the time it was said, every answer has a Share menu beside that, and the conversation has one in the chat area's top corner (Copy as Markdown, Download Markdown, Download HTML, and Share… where the system can take a file); the desktop app's File menu has Export as Markdown… and Export as HTML…. Sharing a whole conversation waits for a running answer to finish, and a conversation whose page passes 1 MB can't be sent to the page whole: share one answer, or use `/export html <path>` in the terminal. A small ring beside the message box's Send button fills as the model's context does, green through amber to red, and its tip gives the tokens the last request used out of the window (`[context]` for the conversation's model); a tick marks where quail starts summarising, and it appears after a conversation's first reply.
 
 **Math.** Answers that write math as `$…$`, `$$…$$`, `\(…\)` or `\[…\]` are typeset with KaTeX in quail web and the desktop app (its fonts are served by quail itself, nothing from the network), and drawn as Unicode in the terminal (`x^2` as x², `\frac{a+b}{2}` as (a+b)/2, `\alpha` as α). A dollar amount such as "$5 and $10" stays text; write `\$` for a literal dollar.
+
+**Flowcharts.** A Mermaid flowchart in an answer (a ` ```mermaid ` block that starts with `flowchart` or `graph`) is drawn: as a picture in your light or dark colours in quail web and the desktop app, where a button shows its source and Copy copies it, and with box-drawing characters in the terminal. The terminal shows the source of a chart that is wider than the window, and says so, or that has more than 100 arrows. Other Mermaid diagrams, charts with a mistake and charts in a plan you are asked to approve show as code. Ask for one in your message: quail doesn't tell the model to draw them.
 
 **Citations.** When an answer cites what a web search found as `[1]` or `[1, 3]`, each number links to that page: in quail web and the desktop app it opens in your browser (point at it for the page's title and site), and in the terminal it is a clickable link wherever links are on (`ui.links`).
 
@@ -162,7 +167,7 @@ Until the voice is there, quail reads with macOS `say`. Settings, under `[voice]
 
 ### Code mode and auto mode
 
-Code mode can read, search, edit and write files and run commands. Reading is always allowed. Edits and commands show a diff or the command first and wait for your OK. You can approve each one, approve it for the rest of the session (for a command, only commands like it, such as `npm test`; for edits, every edit), edit a command before it runs (`e`), or decline and tell quail what to do instead. A long diff scrolls inside the dialog (`PgUp`/`PgDn`).
+Code mode can read, search, edit and write files and run commands. Reading is allowed without asking, except for what is private (listed under auto mode). Edits and commands show a diff or the command first and wait for your OK. You can approve each one, approve it for the rest of the session (for a command, only commands like it, such as `npm test`; for edits, every edit), edit a command before it runs (`e`), or decline and tell quail what to do instead. A long diff scrolls inside the dialog (`PgUp`/`PgDn`).
 
 **Auto mode** (`shift+tab`, `/auto` or `--auto`) approves edits and commands automatically. Some things still ask first, even in auto mode:
 - `rm -rf` and `rm -f`, unless every path is a plain name inside the project that `/rewind` can bring back (or a build folder such as `node_modules` or `dist`). Gitignored files, databases and logs, files made or changed since the turn started (quail's own included; a file only touched or saved with the same contents counts as unchanged, one made executable or no longer executable as changed), files in a folder that is or was a git repository of its own, globs, and any delete with `checkpoints = false` still ask. Scratch files in `/tmp` or your temp folder don't ask when each is a single file named in full and nothing earlier on the line moves or makes files (`rm -f /tmp/check.swift`); folders and links there still ask.
@@ -171,11 +176,12 @@ Code mode can read, search, edit and write files and run commands. Reading is al
 - piping `curl` into a shell
 - `kill`, `pkill` and `killall` (`kill -0`, which only checks that a process is running, doesn't ask)
 - system commands such as `launchctl`, `diskutil` and `shutdown` (`launchctl list` and the other launchctl commands that only print don't ask)
-- writes outside the project
+- writes outside the project, and to quail's own `config.toml` wherever it is
+- reading what is private: your messages, mail, browsing data, contacts, calendars, reminders, notes and call history, and quail's own database and records. An allow rule doesn't change that
 - the first call after one that the model wrote as text and that didn't run. A headless `--auto` run stops there; open the conversation with `quail -c` and allow one such call to go on
 - `fetch_url` to this machine or your local network (localhost, private and link-local addresses, `.local` names)
 
-In auto mode, commands quail approves on its own run in a **macOS sandbox** (`sandbox-exec`). They can write only inside the project, temp folders and package caches. Network access stays on so installs work. `sandbox = false` in config.toml runs them without it. If the sandbox blocks a command (it tried to write somewhere else, say `npm install -g`), quail asks whether to run it again without the sandbox: once, or, for a package-manager install with plain package names (`npm install -g node-gyp`, `brew install jq`), for every command starting the same way this session. Deny rules, hooks and the network-after-secrets check still apply, and headless runs never rerun. Command output also carries short hints for common setup snags: npm install scripts that need approving, `npx` refusing to install, pip's externally-managed environment, and a missing tool's Homebrew formula.
+In auto mode, commands quail approves on its own run in a **macOS sandbox** (`sandbox-exec`). They can write only inside the project, temp folders and package caches. Network access stays on so installs work. They can't open what is private (the list above) or write to quail's `config.toml` either, so a script that names none of it doesn't get there. Commands that only read, which run unasked in every mode, are kept from what is private too; when a total or a list (`du`, `git status`) is without it, the model is told to say so. `sandbox = false` in config.toml turns both off. If the sandbox blocks a command (it tried to write somewhere else, say `npm install -g`), quail asks whether to run it again without the sandbox: once, or, for a package-manager install with plain package names (`npm install -g node-gyp`, `brew install jq`), for every command starting the same way this session. When the command was kept from something private, or may have been, the question says so (with the line of its output that quail can't place), a yes holds for that one time, and the conversation counts as having read a secret. The question also says when the command was kept from changing something that quail can't place; that yes holds for one time too. Deny rules, hooks and the network-after-secrets check still apply, and headless runs never rerun. Command output also carries short hints for common setup snags: npm install scripts that need approving, `npx` refusing to install, pip's externally-managed environment, and a missing tool's Homebrew formula.
 
 **Checkpoints.** quail snapshots the project before every code or work turn into a private git repo. Your own `.git` is never touched. `/rewind` restores the files *and* the conversation to before any turn, and deletes files created since then (a file that was already on disk at that checkpoint but not in it, such as one git could not add or an ignore rule covered, is kept and named); it then lists every file it deleted and the first 15 it restored. `/undo` reverts just the last edit, `/retry` rewinds the last turn and runs it again, and `/diff` shows what changed. If a file changed outside quail since (in your editor, by a formatter or git), `/undo` and `/rewind` show a diff of what would be lost and ask: Cancel (the default), Overwrite, or for `/rewind`, rewind but keep those files. `/retry` won't overwrite such changes and points you to `/rewind`. A file you save while a turn is running counts as yours too, even if quail edits it again afterwards: only what quail's own tool calls changed is restored without asking. (A file saved while a command or subagent is running can't be told apart from what the command did, so it counts as quail's.) Files your `.gitignore` covers are left out of snapshots, except ones quail's file tools (`write_file`, `edit_file`) wrote, up to 50 MB each; ignored files a command changes (build output, caches) are never restored. Snapshots are full copies of those files, kept in `~/.local/share/quail/checkpoints/` (readable only by you): a secret file in a snapshot, such as a `.env` your `.gitignore` misses or one quail wrote, stays there after you delete or rotate it in the project, until `checkpointDays` removes that project's checkpoints (30 days without use by default; set `checkpoints = false` to keep none).
 
@@ -284,13 +290,17 @@ command = "npx prettier --write \"$QUAIL_FILE\""
   - **2:** the hook blocks the action. A `PreToolUse` hook stops the call, a `PostToolUse` hook sends its stderr to the model as feedback, and a `Stop` hook makes the model keep going.
   - **Anything else:** quail shows you a warning and carries on.
   - **`failClosed = true`** on a `PreToolUse` hook that guards something (a security check, say): if the hook can't start, times out, is killed or exits with anything but 0 or 2, the call is blocked instead of run, and quail tells you which hook failed. It has no effect on other events.
-- **Network after secrets:** once a conversation has read a secret location or a `.env` file, printed environment variables, or looked at the screen (through a tool, a command, an `@` attachment, a `!` command or a subagent), every call that can send data out asks first, even in auto mode and under an allow rule: network tools, all MCP tools, and commands such as `curl`, `ssh`, `git push`, `npm install`, `open` and `osascript`. Builds, tests and scripts (`swift build`, `make`, `node x.js`, `npm run …`) still run unasked where they would before (auto mode, an allow rule, "don't ask again"), but in the macOS sandbox with the network off (no `open` or `osascript` either; and no localhost when a local model server such as Ollama is configured); a failed run says so and how to allow it. In ask-first mode they ask, saying why. Without the sandbox, they ask and checks are skipped. Deny rules still deny, `quail -p --auto` refuses those calls and prints why, and the conversation stays that way until `/clear` or a new session, including after a resume. An ordinary file outside the project does not do this: only a call that itself reads one and can send it asks, and the system temp folders don't count as outside. A command that goes through a whole folder outside the project (`grep -r`, `cp -R`, a script run there) does count when the folder holds a secret, or when quail can't look through it, such as your home folder. Set `askNetworkAfterSecrets = false` under `[permissions]` in your config to turn it off; a project's `.quail/settings.toml` can't.
+
+- **Network after secrets:** once a conversation has read a secret location (what is private, such as your mail, is one) or a `.env` file, printed environment variables, or looked at the screen (through a tool, a command, an `@` attachment, a `!` command or a subagent), every call that can send data out asks first, even in auto mode and under an allow rule: network tools, all MCP tools, and commands such as `curl`, `ssh`, `git push`, `npm install`, `open` and `osascript`. Builds, tests and scripts (`swift build`, `make`, `node x.js`, `npm run …`) still run unasked where they would before (auto mode, an allow rule, "don't ask again"), but in the macOS sandbox with the network off (no `open` or `osascript` either; and no localhost when a local model server such as Ollama is configured); a failed run says so and how to allow it. In ask-first mode they ask, saying why. Without the sandbox, they ask and checks are skipped. Deny rules still deny, `quail -p --auto` refuses those calls and prints why, and the conversation stays that way until `/clear` or a new session, including after a resume. An ordinary file outside the project does not do this: only a call that itself reads one and can send it asks, and the system temp folders don't count as outside. A command that goes through a whole folder outside the project (`grep -r`, `cp -R`, a script run there) does count when the folder holds a secret, or when quail can't look through it, such as your home folder. Set `askNetworkAfterSecrets = false` under `[permissions]` in your config to turn it off; a project's `.quail/settings.toml` can't. Once quail has looked something up in Reminders or Calendar, those calls ask too, whatever that setting says, and so they do after a briefing with your calendar in it; only a short look-up (a web search, the weather) and an address you typed or a search found still run unasked, and with `calendar = false` under `[share]` they ask as well.
+
+- **What you don't share:** with `calendar = false` under `[share]`, no hosted model gets what quail looks up in Reminders and Calendar. A hosted model is told that it was left out, and today's briefing has your calendar and reminders only on a model on this Mac. A conversation that has looked something up there on a local model sends nothing more once you move it to a hosted one, and says so: go back to a model on this Mac, share your calendar, or `/clear`. Custom commands and subagents with a hosted model run on the conversation's own then, and a hosted heavy or fast model gets none of it, so with a hosted fast model there is no saved summary and nothing is picked up for memory. It asks before it saves a memory or a note, which any later conversation can read, and `/clear` also puts away its mockups and 3D part, which `/resume` brings back.
+
 - **Trust:** a project's `.quail/settings.toml` can run commands, so its hooks, checks and allow rules only apply after you run `/trust` or `quail trust`. Trust belongs to this project directory and the files' exact contents, so changing one means you have to trust it again. Trust also covers the project's own language servers, by their contents, and applies only in the checkout you trusted and its git worktrees. Hooks and checks are trusted as written; the scripts they call aren't checked again when they change. Its deny and ask rules always apply.
 - **Trust at startup:** when you start a chat, code or work session at a terminal in a project that wants any of this, quail lists what it wants and asks: **Not now** (the default; esc picks it) or **Trust this project**, which turns everything on for this session, project instructions and agents included, without a restart. Keys typed before the question appears don't answer it, and Ctrl+C quits. `quail ask`, `quail today` and `-p` runs never ask; `/trust` and `quail trust` work any time.
 
 ### Status line
 
-In fullscreen (the default) the header card at the start of the transcript has a speckled quail egg that spins in 3D while the card is in view; inline mode shows it still. A title bar at the top shows the conversation's title, the folder and the git branch with its count of changed files. The status bar under the input has two rows: the mode and approval badge, the model, thinking, web grounding, how full the context is and the speed; then cache reuse, the last turn's time, tokens used this session, plan progress, background jobs and warnings (`▲ /trust`, `⚿ net asks` after the conversation read a secret).
+In fullscreen (the default) the header card at the start of the transcript has a speckled quail egg that spins in 3D while the card is in view; inline mode shows it still. A title bar at the top shows the conversation's title, the folder and the git branch with its count of changed files. The status bar under the input has two rows: the mode and approval badge, the model, thinking, web grounding, how full the context is and the speed; then cache reuse, the last turn's time, tokens used this session, plan progress, what waits for you in `/assistant` when the assistant is on (`2 waiting`), background jobs and warnings (`▲ /trust`, `⚿ net asks` after the conversation read a secret).
 
 The status line shows:
 - the permission mode (ask first, auto or plan)
@@ -341,6 +351,22 @@ first calendar that can be changed, and never in the past. Calendar doesn't say 
 so quail may list both times and say that one may have been moved. The first time, macOS asks for permission; if you said
 no, turn it on in System Settings → Privacy & Security, under Automation and Calendars. quail web has no Calendar.
 
+With `assistant.on = true`, a new conversation can do more in both apps: tick off a reminder, move an event, add notes to
+either, give an event a place, and use a list or a calendar you name ("put milk on the list Groceries"). quail asks each
+time before it ticks off, moves or writes in a place you named, whatever you allowed before. It doesn't move an event that
+repeats, has guests or is in a calendar you can't change. This is new, so look in the app the first times.
+
+What quail did in Reminders, Calendar and Notes can be taken back, with the assistant off too. In the terminal its line
+ends in `undo: /assistant back 41`; type that, or `quail assistant back 41` in a shell. Undo leaves alone what you have
+changed since. It can't take back a tick on a reminder that repeats, because Reminders has made the next one by then.
+
+With `assistant.on = true` quail can also follow both apps by itself, for the assistant that is still being built: it says
+nothing about them yet. `sources.calendar` has it ask Calendar every 5 minutes for the next 60 days, and `sources.reminders`
+has it ask Reminders for the open ones, for as long as the Quail app or `quail keep` in a terminal is open. The two apps
+may open by themselves for that. What they answer is kept in quail's database on your Mac. The first time, macOS asks for
+the permissions named above. If you have set `location`, quail also gets the weather there every 3 hours, and within 5
+minutes after you change it. That has no switch of its own.
+
 quail remembers lasting things you tell it about yourself (who you are, a standing preference such as "I prefer metric units", a relationship, a routine, a goal, a long-running project) and anything you ask it to remember ("remember that the bins go out on Thursdays"), and brings them into every new chat. It does not remember questions you ask, facts it looks up, the task at hand, or anything it said itself. In code, work and ask mode it saves only what you ask it to remember. It saves as you talk, without asking, and says so in one line ("Remembered 1 thing about you", or "Updated…" when a fact replaced an older one); `/memory undo` takes the last change back, and `/memory undo #12` the last change to memory 12 (in a shell, `quail memory undo 12`). Set `memory.capture = "ask"` under `[memory]` to review them when a chat ends instead, or `"off"`. quail checks new facts against old ones: a duplicate is skipped, and an update replaces the old fact ("moved to Lisbon" replaces "lives in Porto"). Memory recalls by keyword; with `models.embed` set it also searches by meaning.
 
 Each memory has a kind (identity, preference, relationship, routine, goal, project, fact) and the people it mentions. `/memory` lists them by kind; `/memory edit <id> <text>`, `forget <id>`, `history <id>`, `undo`, `people` and `profile` look after them, and `quail memory export` writes the whole journal, which `quail memory import <path>` reads back. quail also keeps a short summary of each longer conversation, so "what did we decide about the trip?" finds it, and a short profile of you that rides with every message. `/memory profile rebuild` rebuilds the profile from what quail remembers; in quail web and the desktop app, the Rebuild button on the Memory page's Profile section does the same. Notes and todos live in the same local SQLite database (`~/.local/share/quail/quail.db`). Write free-form instructions for its personality in `~/.config/quail/persona.md`.
@@ -355,7 +381,7 @@ browser. Try it on the Mac with `quail web --origin http://localhost:4318`; anyw
 
 The page is built on Meta's Astryx design system in quail's own look, Fjord: cool teal-greys, deep in the dark theme, a plum accent and the terminal's pixel quail, with hairlines instead of shadows. The mode adds a color: Send, the message box's edge when you Tab into it, the mode's icon and the line above a later exchange are plum in Chat, orange in Code, green in Work and gold in Ask, and a recent conversation has a dot in its mode's color. Each page has its own color in the sidebar and beside its title. Everything has rounded corners, controls included. Each of quail's turns sits on a faint tint, its tool steps on a timeline with an icon for each kind, each new exchange starts with a divider showing its time, and code blocks number their lines (Copy never takes the numbers). The top bar names a conversation as a path: its project folder, a slash and its title. While quail works, the egg in the busy line speckles in and the sidebar's quail pecks; a turn that ran a tool and took longer than 20 seconds ends with the egg hatching. A pending approval waits on top of the message box, joined to it, until you answer it. It asks a plain question over the command or change, set as code, and a row of buttons answers it: Allow once (⌘↩, Ctrl+Enter off a Mac), Always allow (for this session), Edit first and No (Esc), with More for always allowing in this project and telling Quail what to do instead. Point at a button for the terminal's exact words for what it grants; on a phone a line under the row says what Always allow grants. Reduce Motion stills all of it.
 The home page is a start screen: pick Chat, Code, Work or Ask in the composer (Code and Work also offer a project), type your first message and
-press Enter; the + at the left of the box attaches an image. Press an attached image to open it: you can zoom, highlight, write on, black out and crop it before you send it. What you see is what is sent (a black-out is solid black in the image itself); a photo is saved as a JPEG, and a screenshot too large for a PNG shows its slightly wider black-outs before you send it. Home greets you with a different line each visit, and the quail there chirps when you point at it or press it. Behind it is a pixel meadow, with a sun in the light theme and a moon in the dark; Settings, Appearance, Home background turns it off. Projects shows a card for each project (a cloned repository in the browser, a folder you opened in the desktop app): its own quail egg, git branch, how many files changed, its latest three conversations, and New conversation. Search finds a project by its name, path or branch, or by the title of any conversation in it, and chips show only code or work projects. A card's ⋯ menu opens it in the other mode, lists all its conversations, pins it to the top, and forgets it (in the browser, removes the clone). On a wide window in the browser the sidebar is a rail of icons: New, Conversations, Projects and Extensions, with the account (sign out) and the gear (Settings, Memory and Health) at its foot. Conversations opens your latest conversations over the chat, by day, pinned ones first, with a link to all of them. The Quail app's sidebar is the full one: the same pages named beside their icons, with your latest conversations listed under them. On a phone the menu's drawer lists them, and in the drawer and the Quail app's sidebar a click on the first day label folds the list. Each one's ⋯ menu (shown when you point at it) is the Conversations page's own: rename it in place, pin it, continue it, preview it or delete it. In chat, ask and code, what quail did on the way to an answer (searches, pages read, edits, commands, thoughts) folds into one line such as "Searched the web 3 times, read 2 pages", or "Edited 2 files, ran 1 command" in code, with a chip for each file it changed under the line; open the line to see every step. A step that failed is counted on the line in red. Work conversations show each step on its own row, and fold a run of three or more tool calls into one line. The Conversations page lists every saved conversation under the day it was last active (or, with Group by, under its project), pinned ones first, with a sentence about each. One search box (press / to reach it) searches titles and messages and shows the line it found; mode chips and a project selector narrow the list. A row's ⋯ menu pins it, renames it in place, continues it, previews it in a panel beside the list (↑ and ↓ move, Esc closes) and, last, deletes it; ticking rows (or Select all) deletes several at once. A conversation that is open is not deleted. The browser remembers the filters and the grouping. On a phone, open the
+press Enter; the + at the left of the box attaches an image. Press an attached image to open it: you can zoom, highlight, write on, black out and crop it before you send it. What you see is what is sent (a black-out is solid black in the image itself); a photo is saved as a JPEG, and a screenshot too large for a PNG shows its slightly wider black-outs before you send it. Home greets you with a different line each visit, and the quail there chirps when you point at it or press it. Behind it is a pixel meadow, with a sun in the light theme and a moon in the dark; Settings, Appearance, Home background turns it off. Projects shows a card for each project (a cloned repository in the browser, a folder you opened in the desktop app): its own quail egg, git branch, how many files changed, its latest three conversations, and New conversation. Search finds a project by its name, path or branch, or by the title of any conversation in it, and chips show only code or work projects. A card's ⋯ menu opens it in the other mode, lists all its conversations, pins it to the top, and forgets it (in the browser, removes the clone). Press a card's egg, or Customize egg… in the menu, to choose its shell, markings and pattern, or let Surprise me pick; Use automatic egg goes back to the one quail draws. The app and quail web each keep their own. On a wide window in the browser the sidebar is a rail of icons: New, Conversations, Projects and Extensions, with the account (sign out) and the gear (Settings, Memory and Health) at its foot. Conversations opens your latest conversations over the chat, by day, pinned ones first, with a link to all of them. The Quail app's sidebar is the full one: the same pages named beside their icons, with your latest conversations listed under them. On a phone the menu's drawer lists them, and in the drawer and the Quail app's sidebar a click on the first day label folds the list. Each one's ⋯ menu (shown when you point at it) is the Conversations page's own: rename it in place, pin it, continue it, preview it or delete it. In chat, ask and code, what quail did on the way to an answer (searches, pages read, edits, commands, thoughts) folds into one line such as "Searched the web 3 times, read 2 pages", or "Edited 2 files, ran 1 command" in code, with a chip for each file it changed under the line; open the line to see every step. A step that failed is counted on the line in red. Work conversations show each step on its own row, and fold a run of three or more tool calls into one line. The Conversations page lists every saved conversation under the day it was last active (or, with Group by, under its project), pinned ones first, with a sentence about each. One search box (press / to reach it) searches titles and messages and shows the line it found; mode chips and a project selector narrow the list. A row's ⋯ menu pins it, renames it in place, continues it, previews it in a panel beside the list (↑ and ↓ move, Esc closes) and, last, deletes it; ticking rows (or Select all) deletes several at once. A conversation that is open is not deleted. The browser remembers the filters and the grouping. On a phone, open the
 menu. It follows your device's light or dark setting by default and changes with it; choose Light or Dark under Settings, Appearance, Theme to fix it. The interface and the conversation are set in SF Pro, the system face; Literata for titles and JetBrains Mono for code ship with quail, so nothing is fetched from another site. The choice is kept in that browser and does not change the terminal's `ui.background`. Settings lists its sections beside the form (a selector above it on a phone), has a search box that finds a setting by name, config key or description, and lets you fold a section from its heading; folds are kept in that browser.
 
 To run it on Fly.io with a remote model, follow docs/web/deploy.md: the image keeps everything on one volume, and in
@@ -406,7 +432,7 @@ In `ask` and `chat` modes quail can answer questions about where you are and whe
 | `route` | Distance, travel time and turn-by-turn directions by car, bike or on foot; for a bike ride or a walk, how much you climb and descend | OpenStreetMap routing (OSRM), Open-Meteo |
 | `weather` | Current conditions and up to 7 days of forecast, shown as a weather card (1 day for "what's the weather like", 3 for the next couple of days, 4 for the next few, 7 for next week), or the hours of part of a day ("this morning", "the rest of the day", "tomorrow afternoon") | Open-Meteo |
 
-Your location comes from `location = "Town, State"` in the config if you set it (any address works). Otherwise quail uses an approximate, city-level location from your IP address (ipwho.is). quail web asks which town you mean instead, since its server's address says nothing about where you are. Units follow your system locale (miles and °F for en-US). Travel times assume normal speeds: there is no live traffic or public transit, and there are no ratings.
+Your location comes from `location = "Town, State"` in the config if you set it (any address works). Otherwise quail uses an approximate, city-level location from your IP address (ipwho.is). quail web asks which town you mean instead, since its server's address says nothing about where you are. With `assistant.on = true` quail also sends the `location` you set to OpenStreetMap (Nominatim) and its position to Open-Meteo every 3 hours, for the weather; it never looks up your IP address for that. Units follow your system locale (miles and °F for en-US). Travel times assume normal speeds: there is no live traffic or public transit, and there are no ratings.
 
 Places and routes are drawn on a map in the page (quail web and the desktop app): numbered markers, the route's line, and a legend with each place's distance and direction that opens it in Apple Maps. A turn shows one map: that of its newest search or route. A place found by `places` also shows its kind, address, today's hours (open them for the whole week), phone and website, as far as OpenStreetMap knows them; clicking a marker scrolls to its row. Hours quail can't put in words are shown as OpenStreetMap writes them, and it never says "open now", because the data misses holidays. Pan and zoom by dragging, with two fingers, Ctrl and the wheel, or the arrow and plus/minus keys. OpenStreetMap streets are drawn under it. The engine (quail web's server, or the desktop app) fetches the tiles from tile.openstreetmap.org, sends only signed-in browsers a tile, and keeps each one in `~/.local/share/quail/tiles` for seven days, so the page itself talks to no other site. If the tiles can't load, the places still show on a grid. In the terminal, a place or route result ends with an "Open in Maps" link.
 
@@ -531,7 +557,8 @@ servers and Claude Code plugins. A search box filters all three.
 - **Plugins** are the Claude Code plugins in `~/.claude/plugins` (`installed_plugins.json`). They are off until you
   turn one on here, because a plugin can bring commands and MCP servers that run programs. A turned-on plugin's
   skills, commands (`/<plugin>:<command>`), agents (`<plugin>:<agent>`) and MCP servers (`<plugin>-<server>`) count
-  as your own; its servers never run tools without asking, and a server in your config.toml wins a name clash.
+  as your own; its servers never run tools without asking, and a server in your config.toml wins a name clash (a table
+  there without `command` or `url` only holds settings for the plugin's server, see "MCP servers").
   quail ignores plugin hooks, and skips a plugin MCP server that uses `${VAR}` in its command line or url, a bare
   `$NAME`, or a `${VAR:-default}` form, because quail would expand it differently from Claude Code. The page says
   which and why.
@@ -638,11 +665,19 @@ says how they differ and asks which to keep.
   network: its own scripts run, but fetches, links, forms, nested frames and WebRTC are blocked. Nothing a mockup
   does can pick, keep or write for you; only the pane's own buttons can.
 
-### Images: `generate_image` and MCP pictures
+### Images: `/image`, `generate_image` and MCP pictures
 
-In chat and code mode the model has a `generate_image` tool. Ask for a picture ("draw a diagram of the sync flow",
-"make an icon for this app") and it describes what to draw and calls the tool, which sends the description to an
-OpenRouter image model and saves the result in the project.
+On a Mac, quail draws pictures itself with an uncensored model (Qwen-Image-2.1 Omni). Nothing leaves the Mac, nothing
+filters what you ask for, and it costs nothing. [Pictures](docs/guide/pictures.md) has the set-up and the settings.
+
+- **`/image <what to draw>`** gives the image model your exact words. `--best`, `--portrait` or `--landscape` go before
+  them, and `@photo.png` names a picture to edit; in the app, attach one. The chat model sees neither the words nor the
+  picture.
+- **The Pictures page** in the Quail app draws, edits and keeps every picture made on this Mac.
+- **Ask for one in a conversation** ("draw a diagram of the sync flow", "make an icon for this app") and the model
+  describes it and calls its `generate_image` tool, which saves the picture in the project too.
+
+About the pictures that a conversation makes:
 
 - **Where pictures go.** Each picture is saved as `.quail/images/<date>-<id>.png` in the conversation's folder
   (`.jpg`, `.webp` or `.gif` when that is what its bytes are), and the model is told the path, so it can use the file
@@ -656,9 +691,10 @@ OpenRouter image model and saves the result in the project.
 - **Editing a picture.** Name an image ("make the background of logo.png transparent") and the model passes its path
   as `image`. That file gets the same checks as `read_file`: your deny and ask rules for `read_file` cover it, and a
   secret-looking path always asks.
-- **Cost and approval.** Each call costs money on OpenRouter, so it asks first unless auto mode is on. It needs an
-  OpenRouter key (`OPENROUTER_API_KEY`, or `quail setup openrouter`). `imageModel` picks the model; the default is
-  `google/gemini-3.1-flash-image`.
+- **With OpenRouter.** quail web on a server, and a Mac with `images.local = false`, make pictures with an OpenRouter
+  image model instead. Each one costs money, so it asks first unless auto mode is on. It needs an OpenRouter key
+  (`OPENROUTER_API_KEY`, or `quail setup openrouter`). `imageModel` picks the model; the default is
+  `google/gemini-3.1-flash-image`. With local drawing on, quail never falls back to it.
 - **Pictures from MCP tools.** When an MCP tool returns an image, quail saves it in `.quail/images/` the same way and
   shows it to you. The model gets the image too when it can see images (PNG and JPEG only); otherwise it gets the
   saved path. An image that can't be read, or is over 20 MB, is named in the result and not saved.
@@ -724,6 +760,110 @@ you which model it was.
 A run doesn't see keys that only your shell has: save them with `quail setup`. A schedule runs the quail it was made with,
 so rebuilding a linked checkout changes what the next run executes. `quail doctor` says why one doesn't run.
 
+### What quail does by itself: `quail assistant`
+
+```sh
+quail assistant setup          # say what you want from it, then turn it on
+quail assistant                # what waits for your answer, and what quail did today
+quail assistant yes 12         # show the whole card and ask you; no 12 turns it down, edit 12 changes it first
+quail assistant did            # the last 20 things quail did; did 41 shows one whole
+quail assistant back 41        # undo it
+quail assistant may            # what it may do without asking; may allow reminders, may end 5
+quail assistant pause 1h       # or pause 8:00; pause alone lasts until you type resume
+quail assistant off
+```
+
+The assistant is still being built. So far it follows your calendar, your reminders, your mail and the weather, and starts
+nothing by itself. A card waits for you only after you had quail ask again for something that was not done, with
+`quail assistant again 41`. It works while the Quail app is open, or while `quail keep` runs in a terminal. A Quail app
+that is open already hears that you turned it on when your Mac wakes, when you save a setting in it, or when it next
+starts.
+
+`/assistant` does most of this inside quail, while a turn runs too. `setup`, `on`, `off`, `edit` and `reply` are for the
+shell. In quail web and the Quail app it opens the Assistant page.
+
+**The Assistant page**, in the sidebar after Projects with the number of what waits for you, shows in one place what
+waits for your answer, what is about to go out (with the time left, Stop and Send now), what quail can't tell was done,
+and everything it did, by day, with Undo, Undo all, This was wrong and a search. Pause and Resume are at its top. A long
+mail is folded and can't be sent until you open it, and a button pressed the moment it appears, or a key held down, does
+nothing. From a browser you can answer, stop, undo and pause; a standing yes ("Do it, and from now on", "Let quail do
+this by itself") is given only in Quail on the Mac.
+
+In Quail on the Mac, **Turn on the assistant** at the top of the page sets it up: the model it uses, then two questions,
+each saying what a yes gives (with "Only with the model on this Mac" when the model is hosted). The mail question shows
+the mail form first when no account is set up. **Turn on** comes once nothing is missing. In a browser the page says to
+turn it on in Quail on your Mac. Below, the page says what quail does by itself (each standing yes with its uses and end,
+with **End**, **Keep it** in its last 14 days, **Go on** and **Allow it again**), what it looks at (each source with its
+health and **Look now**), what of yours goes to which model, and what it spent today. Turning on a source or sharing
+from a browser asks for your passkey.
+
+Whatever allows something shows you all of it first and then asks you at the terminal. A script or a pipe can look, say
+no, undo, pause and switch off, but it can't say yes, and it can't end a pause sooner. When quail can't tell whether
+something was done, look there yourself and type `quail assistant settle 41 yes` or `no`. If you stopped it halfway, quail
+first looks itself, some minutes after the longest it could take. While the assistant is off or paused, it does so only
+once you have opened the Quail app again.
+
+When quail asks in a chat before it adds an event, a reminder or a note for you, the card shows all of what it will do
+(the calendar, the time and how long, or the whole text) in place of the tool's arguments, and offers no "always". The
+row after it says what came of it, also when you open the conversation again: in Quail.app and quail web it has **Undo**,
+or **Stop** while it waits for its time, and in the terminal it ends in `undo: /assistant back 41`. A row that was put
+back says so and has no button.
+
+While the assistant is on, the Quail app tells you when something waits for you (`Quail is waiting for you`, at most once
+in ten minutes) and when it is about to do something that you allowed it to do by itself, with **Stop** and **Open**. A
+notification can stop something, never allow it, and if Stop comes too late it says so. In `assistant.quietHours`
+(`22:00-7:30`) only the second kind shows, without a sound. A notification names nothing unless you set
+`assistant.noticeDetails = true`. The menu-bar icon's menu has **Pause the Assistant** (and Resume), and the icon is a dot
+while something records. All of the assistant's interruptions share one limit: at most six in 24 hours, none in quiet
+hours, and none while you are in a meeting. Only something about to go out is always told, silently at night. An act you
+allowed by a trusted standing yes shows in the menu bar instead, as `Going out at 14:32` with **Stop**. `quail keep`
+shows them too, without buttons and naming nothing. What quail has to tell you by itself waits for your next pause
+(unless it can't wait) and comes once; its notification has **Later** (back in two hours, or in the next summary) and
+**Not this kind** (keeps things like it, from that sender when quail can tell who wrote it, for the summary). Mail you
+already read or put away on your phone doesn't interrupt you, and for two minutes after the Mac wakes quail tells you of
+nothing but what is about to go out. An act you allowed waits while your Mac is locked or asleep, and once you are back it waits a
+little longer so you can stop it. `assistant.openAtLogin = true` opens the app in the background when you log in, with
+`~/Library/LaunchAgents/fly.quail.open.plist`; setting it back to false removes that file. For Stop and Open on screen,
+set Quail to Alerts in System Settings, Notifications.
+
+With the assistant on, a new chat also has the tool `assistant`: it says what waits for your answer and what goes out
+soon, stops something held before it goes out, and writes a mail you ask for, shown to you on a card first. A rule that
+denies or asks for `mail` covers the mail it writes too. Whether a chat has it is decided when the chat starts.
+
+### Your mail account: `quail mail`
+
+```sh
+quail mail setup         # connect your account
+quail mail test          # sign in again and say how it went
+quail mail test --send   # and send yourself a mail, after asking
+quail mail remove        # forget the account, its password and the mails quail kept
+```
+
+This is for the assistant that is still being built. Setup knows the servers of Gmail, iCloud and Fastmail by your
+address, and asks for those of any other provider. These three want an app password, not the one you sign in with; setup
+says where to make one. It signs in to read and to send, looks at the senders of your newest mails to see whether your
+server says who a mail is really from, and saves nothing unless both work. It marks, moves and sends nothing.
+
+With `sources.mail = true` and the assistant on, the Quail app or `quail keep` then follows your Inbox and what you send.
+It doesn't tell you about it yet. It begins with the last two weeks, at most 1,000 mails in each of
+the two, and then reads each mail as it comes. It marks, moves and deletes nothing at the server. The mails are kept in
+quail's database: their text goes after 30 days, and all of it when you type `quail mail remove` or set up another
+mailbox. When the server keeps refusing to let quail in, quail stops trying, so that your account isn't locked:
+`quail mail test` says what is wrong, and after `quail mail setup` it goes on.
+
+The assistant can answer a mail, send a new one or leave a draft. In a chat started with the assistant on, ask it
+("answer Ana that Thursday at one works"). Each mail is shown to you
+whole first (who gets it, the subject and all of its text), and nothing is sent before your yes. Who gets a reply comes
+from the mails in your Inbox, never from what the model wrote: a new mail goes to addresses, or to people you have
+written with by name, at most 10. quail looks in Sent before it sends, so a mail goes out once even when the connection
+breaks; if it can't look, it sends nothing. An account with no Sent folder keeps no copy, and then quail can't tell
+afterwards whether a mail went out. A draft that quail leaves can be taken back.
+
+The account goes to `[mail]` in config.toml, and the password to `~/.config/quail/mail-password`, which only you can
+read. quail signs in over an encrypted connection or not at all, except to a server on this Mac. The password is only for
+the address and the servers it was saved with: after changing one of them in config.toml, run `quail mail setup` again.
+An app password still works at the provider after `quail mail remove`, until you delete it there.
+
 ### MCP servers
 
 quail can use tools from [MCP](https://modelcontextprotocol.io) servers, local (stdio) or remote (streamable HTTP). Add them to the config, or from the Extensions page in the Quail app (see "Extensions"):
@@ -737,6 +877,8 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/notes"]
 # trust = true                # run its tools without asking
 # enabled = false             # keep it here but don't start it
 # startup_timeout = 30        # seconds to answer at start (default 10), for a slow first npx download
+# sandbox = false             # let it read quail's own files and your mail; for a server that starts a browser
+# permissions = "quail"       # give it the permissions macOS gave quail, such as your calendar or screen
 
 [mcp.servers.remote]          # a server over streamable HTTP
 url = "https://example.com/mcp"
@@ -749,6 +891,24 @@ Tools the server marks read-only (and not also destructive) run straight away; t
 has `trust = true`. A tool whose name is already taken, by one of quail's own tools or another server's, is skipped
 with a warning; rename the server to use it. `/mcp` lists the servers with their tools, resources and prompts, and
 `quail doctor` checks that each one starts.
+
+**What a local server is kept from.** A server is somebody else's program, so on a Mac quail starts it without the
+permissions macOS gave quail or your terminal, such as your calendar, your screen or Full Disk Access; it has to be given
+its own. When quail can't do that, it doesn't start the server and says so. The server also runs in a sandbox:
+
+- It can't read or change quail's own folders, or those in `~/Library` that hold your messages, mail, browsing, contacts,
+  calendars, reminders, notes and calls.
+- It can read, but not change, what decides which programs quail runs: the Quail app or quail's code, the folders on your
+  PATH, git's and your shell's settings, and the commands and servers of your Claude Code plugins. Nor can it make a
+  folder that is missing above one of these, such as `~/.bun` when `~/.bun/bin` is on your PATH. The
+  `node_modules/.bin` and `.venv/bin` of the project quail runs in stay open, for installs.
+- The rest of your disk is open to it, `~/.ssh` too.
+
+`permissions = "quail"` gives one server quail's permissions. `sandbox = false` starts one outside the sandbox: a server
+that starts a browser needs it, and so does one that lives in a quail folder or installs programs into a PATH folder.
+`quail doctor` lists each server that has it, and quail tells you when a tool seems to have failed for lack of it. For a
+plugin's server, put either key, or `enabled = false`, in a `[mcp.servers.<plugin>-<server>]` table without `command` or
+`url`.
 
 **Resources.** When a server offers resources (documents, records, files), the model gets two more long-tail tools:
 `list_resources` lists each server's resources and URI templates, and `read_resource` reads one by its URI. Listing
@@ -764,17 +924,19 @@ usage, `/github:foo <owner> <repo> [state]`. The prompt's text becomes your mess
 #### Useful servers
 
 These four work with quail as written. The two browser servers overlap, so keep the one you use and set
-`enabled = false` on the other:
+`enabled = false` on the other. Both start a browser, which can't run in the sandbox of MCP servers:
 
 ```toml
 [mcp.servers.playwright]        # drive a browser through its accessibility snapshot (25 tools)
 command = "npx"
 args = ["-y", "@playwright/mcp@latest"]
+sandbox = false                 # it starts a browser
 startup_timeout = 60            # the first run downloads the package
 
 [mcp.servers.chrome]            # Chrome DevTools: pages, console, network, performance traces, Lighthouse (37 tools)
 command = "npx"
 args = ["-y", "chrome-devtools-mcp@latest"]
+sandbox = false
 startup_timeout = 60
 
 [mcp.servers.github]            # GitHub's hosted server: repositories, issues, pull requests, Actions
@@ -906,9 +1068,12 @@ Other settings worth knowing:
 | `local.slotCache` | `true` | Save llama-server's cache of the system prompt and tools, and load it at the start of the next conversation instead of reading them again. Applies to the server quail starts itself, with one slot (`-np 1`); the 4 most recent caches are kept |
 | `prompts.style` | `"auto"` | Code mode's working rules: `"checklist"`, the numbered rules written for small local models, or `"prose"`, a few paragraphs for strong models; `"auto"` gives hosted models prose and local ones the checklist. Chosen once per conversation |
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
-| `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file |
+| `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file, except when it holds something you don't share under `[share]` |
 | `share.toolPictures` | `false` | Let a hosted model see the pictures quail's own tools take: web pages, mockups, 3D views and picture files (see [Pictures that tools take](docs/guide/hosted-tools.md#pictures-that-tools-take)). Only your own config sets it |
-| `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses |
+| `images.local` | `true` | Draw pictures on this Mac ([Pictures](docs/guide/pictures.md)). Off, `generate_image` uses OpenRouter. Applies after a restart |
+| `images.server`, `images.model` | in `~/models-image` | The program that draws and the folder with its model |
+| `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses where pictures aren't drawn on this Mac |
+| `models.assistant`, `[assistant]`, `[sources]`, `[share]`, `[mail]` | off, but `share.calendar` | For an assistant that is still being built, so they do little you can see yet. `quail assistant setup` asks what you want from it and sets what that needs (see [What quail does by itself](#what-quail-does-by-itself-quail-assistant)). `assistant.on` lets new conversations do more in Reminders and Calendar (see [Assistant mode](#assistant-mode)). With it the Quail app, or `quail keep` in a terminal, also follows what you switch on under `[sources]` and the weather for your `location`, and says nothing about them yet; `sources.mail` needs [your mail account](#your-mail-account-quail-mail). `share.calendar` is explained under [Network after secrets and What you don't share](#permissions-checks-and-hooks). `quail mail` keeps your account in `[mail]`. `/settings` says what each is for. A project's settings file can't set them. In quail web a switch turns off at once, and any other change asks for your passkey, once in five minutes; `assistant.on` and `[sources]` can't be turned on there, and `[mail]` can't be changed. While the assistant is on, changing `models.chat` there asks for your passkey too, also with `/model save`. A `[share]` switch that can't be read, or whose name is mistyped, is off |
 
 ### Environment variables
 
@@ -1077,6 +1242,15 @@ size and price per million tokens. Type to filter (`claude sonnet`, `qwen coder`
 come first; the rest are marked *chat only (no tools)* and can't edit files or run commands in code mode. From the
 shell, `quail models openrouter <words>` prints the same list. `/model save` makes the model you're using the
 default for the current mode (it edits just that line of `config.toml`).
+
+**Claude's prompt cache.** A conversation with a Claude model through OpenRouter asks Claude to cache what was sent, for
+5 minutes after each message. If you often pause longer, keep it for an hour. Storing then costs 2 times the input price
+in place of 1.25 times, also for titles and summaries, which nobody reads again:
+
+```toml
+[providers.openrouter]
+body = { cache_control = { type = "ephemeral", ttl = "1h" } }
+```
 
 **Connect NVIDIA NIM** (NVIDIA's hosted models with a free development quota): create a key at
 https://build.nvidia.com/settings/api-keys, then run `quail setup nvidia` or `/connect nvidia`, or
@@ -1273,9 +1447,9 @@ attached; quail reads the files when you send.
 Closing a window never stops its conversation: an approval waits for you, the Dock badge counts the approvals
 waiting in every conversation, and a notification (following `ui.notify` and `ui.notifyAfter`) names the folder,
 never a file, a command or the model's words. ⌘Q asks first while a turn runs. Settings can change the machine
-settings a browser can't (`local.*`, auto-approve, the sandbox, permissions), shows where config.toml is, and shows
-the engine's last output whenever it has stopped unexpectedly. `/say` reads answers aloud, and macOS Dictation types
-for you.
+settings a browser can't (`local.*`, auto-approve, the sandbox, permissions and your mail account), shows where
+config.toml is, and shows the engine's last output whenever it has stopped unexpectedly. `/say` reads answers aloud, and
+macOS Dictation types for you.
 
 **Sidebar.** The sidebar has no logo: its top row holds the window's buttons and a round sidebar button that hides
 it (the same button after the window's buttons brings it back, and Quail remembers which). On macOS 26 and later it is
@@ -1362,6 +1536,8 @@ appears as "iPhone app" under Signed-in devices in quail web's Settings, where y
 - **Links** to other sites, phone numbers and email addresses open in Safari, Phone and Mail when you tap them. The
   app itself never leaves quail's address.
 - **When the server doesn't answer** the app says "Can't reach quail" and keeps your sign-in; press Try again.
+- **What the assistant may do** takes your passkey to change, which the app can't use: open quail in Safari for that.
+  Turning something off works in the app too.
 - **Left out for now:** notifications and an icon badge (they need Apple's paid program), the share sheet, widgets,
   saving files from the page, and iPad.
 

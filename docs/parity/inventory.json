@@ -168,6 +168,19 @@
     }
   },
   {
+    "id": "cli:assistant",
+    "kind": "cli",
+    "label": "assistant",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you."
+    }
+  },
+  {
     "id": "cli:bench",
     "kind": "cli",
     "label": "bench",
@@ -246,6 +259,32 @@
       "status": "native",
       "destination": "/help, and the command list / opens in the composer",
       "test": "test/web-contract.test.ts"
+    }
+  },
+  {
+    "id": "cli:keep",
+    "kind": "cli",
+    "label": "keep",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "It looks after the calendar, mail and messages of the Mac it runs on; a server has none of them."
+    }
+  },
+  {
+    "id": "cli:mail",
+    "kind": "cli",
+    "label": "mail",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "The account and its password stay on the Mac whose assistant reads the mail, never on a server."
     }
   },
   {
@@ -453,6 +492,146 @@
     }
   },
   {
+    "id": "config:assistant.digests",
+    "kind": "config",
+    "label": "assistant.digests",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.initiative",
+    "kind": "config",
+    "label": "assistant.initiative",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.noticeDetails",
+    "kind": "config",
+    "label": "assistant.noticeDetails",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.on",
+    "kind": "config",
+    "label": "assistant.on",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.openAtLogin",
+    "kind": "config",
+    "label": "assistant.openAtLogin",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.phone",
+    "kind": "config",
+    "label": "assistant.phone",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.quietHours",
+    "kind": "config",
+    "label": "assistant.quietHours",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.spendPerDay",
+    "kind": "config",
+    "label": "assistant.spendPerDay",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.travelBy",
+    "kind": "config",
+    "label": "assistant.travelBy",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:assistant.travelFrom",
+    "kind": "config",
+    "label": "assistant.travelFrom",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:assistantName",
     "kind": "config",
     "label": "assistantName",
@@ -579,6 +758,45 @@
     }
   },
   {
+    "id": "config:images.local",
+    "kind": "config",
+    "label": "images.local",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter."
+    }
+  },
+  {
+    "id": "config:images.model",
+    "kind": "config",
+    "label": "images.model",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter."
+    }
+  },
+  {
+    "id": "config:images.server",
+    "kind": "config",
+    "label": "images.server",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter."
+    }
+  },
+  {
     "id": "config:local.models",
     "kind": "config",
     "label": "local.models",
@@ -646,6 +864,76 @@
     }
   },
   {
+    "id": "config:mail.address",
+    "kind": "config",
+    "label": "mail.address",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:mail.imap",
+    "kind": "config",
+    "label": "mail.imap",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:mail.smtp",
+    "kind": "config",
+    "label": "mail.smtp",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:mail.trust",
+    "kind": "config",
+    "label": "mail.trust",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:mail.user",
+    "kind": "config",
+    "label": "mail.user",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:maxSteps",
     "kind": "config",
     "label": "maxSteps",
@@ -691,6 +979,20 @@
     "id": "config:models.ask",
     "kind": "config",
     "label": "models.ask",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:models.assistant",
+    "kind": "config",
+    "label": "models.assistant",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
@@ -813,9 +1115,79 @@
     }
   },
   {
+    "id": "config:share.calendar",
+    "kind": "config",
+    "label": "share.calendar",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:share.mail",
+    "kind": "config",
+    "label": "share.mail",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:share.toolPictures",
     "kind": "config",
     "label": "share.toolPictures",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:sources.calendar",
+    "kind": "config",
+    "label": "sources.calendar",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:sources.mail",
+    "kind": "config",
+    "label": "sources.mail",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:sources.reminders",
+    "kind": "config",
+    "label": "sources.reminders",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
@@ -1058,20 +1430,6 @@
     }
   },
   {
-    "id": "config:voice.bestOf",
-    "kind": "config",
-    "label": "voice.bestOf",
-    "classification": "not-yet-mapped",
-    "destination": "",
-    "scenario": "",
-    "test": "",
-    "web": {
-      "status": "native",
-      "destination": "Settings page, generated from config.fields",
-      "test": "test/web-pages.test.ts"
-    }
-  },
-  {
     "id": "config:voice.engine",
     "kind": "config",
     "label": "voice.engine",
@@ -1138,9 +1496,9 @@
     }
   },
   {
-    "id": "config:voice.tone",
+    "id": "config:voice.speed",
     "kind": "config",
-    "label": "voice.tone",
+    "label": "voice.speed",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
@@ -1552,6 +1910,32 @@
     }
   },
   {
+    "id": "flag:--for-good",
+    "kind": "flag",
+    "label": "--for-good",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you."
+    }
+  },
+  {
+    "id": "flag:--from-now-on",
+    "kind": "flag",
+    "label": "--from-now-on",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you."
+    }
+  },
+  {
     "id": "flag:--help",
     "kind": "flag",
     "label": "--help",
@@ -1893,6 +2277,19 @@
     }
   },
   {
+    "id": "flag:--send",
+    "kind": "flag",
+    "label": "--send",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "The account and its password stay on the Mac whose assistant reads the mail, never on a server."
+    }
+  },
+  {
     "id": "flag:--suggest",
     "kind": "flag",
     "label": "--suggest",
@@ -2092,6 +2489,20 @@
       "status": "native",
       "destination": "Type it in the composer; the hub runs it and shows its output",
       "test": "test/web-contract.test.ts"
+    }
+  },
+  {
+    "id": "slash:/assistant",
+    "kind": "slash",
+    "label": "what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · did · may · pause 1h · resume)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Assistant page: what waits, what goes out and what quail did, each with Undo; /assistant opens it",
+      "test": "test/web-assistant.test.ts"
     }
   },
   {
@@ -2343,6 +2754,19 @@
       "status": "native",
       "destination": "Type it in the composer; the hub runs it and shows its output",
       "test": "test/web-contract.test.ts"
+    }
+  },
+  {
+    "id": "slash:/image",
+    "kind": "slash",
+    "label": "draw a picture on this Mac: /image [--best] [--portrait | --landscape] <what to draw>; @photo.png to edit one",
+    "classification": "native",
+    "destination": "/image draws your words in the conversation, which stays free meanwhile",
+    "scenario": "",
+    "test": "test/slash-image.test.ts",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter."
     }
   },
   {

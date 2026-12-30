@@ -359,8 +359,9 @@ describe('an address with a user name or password in it, which fetch refuses', (
     vi.stubEnv('OPENROUTER_API_KEY', 'k');
     setProviders({ openrouter: { ...DEFAULTS.providers.openrouter, baseUrl: LEAKY } });
     const fetchImpl = vi.fn();
-    const ctx = { cwd: '/', config: DEFAULTS, signal: new AbortController().signal };
-    const refused = await imageGenTool(DEFAULTS, { fetchImpl }).run({ prompt: 'a quail' }, ctx as never);
+    const hosted = { ...DEFAULTS, images: { ...DEFAULTS.images, local: false } };
+    const ctx = { cwd: '/', config: hosted, signal: new AbortController().signal };
+    const refused = await imageGenTool(hosted, { fetchImpl }).run({ prompt: 'a quail' }, ctx as never);
     expect(refused).toMatchObject({ output: signInAddressAdvice({ provider: 'openrouter' }), isError: true });
     expect(fetchImpl).not.toHaveBeenCalled();
   });

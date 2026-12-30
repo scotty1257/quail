@@ -2,14 +2,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import chalk from 'chalk';
+import { labelInChat } from '../autonomy/label';
 import { note, say as sayLine } from '../cli/print';
-import { type Config, isMode, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
+import { type Config, isMode, keepAlive, numCtx, reasoningReplay, requestCtx, sharedKinds } from '../config';
 import { namedTasks } from '../eval';
 import { BackendError } from '../llm/backend';
-import { listModels } from '../llm/client';
-import { isRemote, runsHere } from '../llm/providers';
+import { keptFrom, runsOnThisMac } from '../llm/client';
+import { whyKept } from '../llm/share';
 import { dataDir } from '../paths';
 import { theme } from '../style';
+import { chatCarries } from '../util/llm';
 import { wholeNumber } from '../util/number';
 import { type Fixture, loadFixtures, repoBenchDir, saveFixture, userFixturesDir } from './fixture';
 import { type ReplayOptions, runForced } from './forced';
@@ -70,7 +72,7 @@ function resultsPath(label: string) {
   return join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${label.replace(/[^\w.-]+/g, '_')}.json`);
 }
 
-function fixtures(dir?: string): Fixture[] {
+function allFixtures(dir?: string): Fixture[] {
   if (dir) {
     const found = loadFixtures(resolve(dir));
     if (!found.length) fail(`no fixtures in ${dir}`);
@@ -79,25 +81,30 @@ function fixtures(dir?: string): Fixture[] {
   return [...loadFixtures(join(repoBenchDir(), 'fixtures')), ...loadFixtures(userFixturesDir())];
 }
 
-/** Whether the model is known to run on this Mac, asked of Ollama first when it is one of its models. */
-async function isOnThisMac({ config, model }: BenchRun): Promise<boolean> {
-  if (!isRemote(model)) await listModels(config.host).catch(() => []);
-  return runsHere(config.host, model);
-}
-
 /**
  * The fixtures that may be sent to the model: for one that isn't on this Mac, those of conversations without the owner's
  * money records. Checked here too and not only where requests leave, since `verify` has the server render the prompts.
  */
-async function replayable(run: BenchRun): Promise<Fixture[]> {
-  const all = fixtures(run.a.fixtures);
+async function withoutMoney(all: Fixture[], { config, model }: BenchRun): Promise<Fixture[]> {
   const sendable = all.filter((f) => !f.holdsMoney);
-  if (sendable.length === all.length || (await isOnThisMac(run))) return all;
+  if (sendable.length === all.length || (await runsOnThisMac(config.host, model))) return all;
   const count = all.length - sendable.length;
-  const why = `${count} of ${all.length} fixtures have your money records in them, or don't say, so they stay on this Mac, and ${run.model} doesn't run here.`;
+  const why = `${count} of ${all.length} fixtures have your money records in them, or don't say, so they stay on this Mac, and ${model} doesn't run here.`;
   if (!sendable.length) fail(`${why} Pick a local model with -m.`);
   note(dim(`Left out: ${why}`));
   return sendable;
+}
+
+/** The fixtures to run on this model. A conversation of the owner's that it may not have is left out, and said so. */
+async function fixtures(run: BenchRun): Promise<Fixture[]> {
+  const { config, model, a } = run;
+  const mayHave: Fixture[] = [];
+  for (const f of await withoutMoney(allFixtures(a.fixtures), run)) {
+    const kinds = await keptFrom(config.host, model, chatCarries(config, labelInChat(f.label)));
+    if (kinds.length) say(dim(`left out ${f.id}: this conversation ${whyKept(kinds, model)}`));
+    else mayHave.push(f);
+  }
+  return mayHave;
 }
 
 function tasks(arg?: string) {
@@ -137,6 +144,7 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
     replayThinking,
     numCtx: numCtx(config, model),
     keepAlive: keepAlive(config, model),
+    shared: sharedKinds(config),
     log: say,
   };
 
@@ -159,7 +167,7 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
       return sayLine(BENCH_HELP);
 
     case 'forced': {
-      const fx = await replayable(run);
+      const fx = await fixtures(run);
       if (!fx.length)
         fail('no fixtures — record some with `quail bench record`, or export a session with `quail bench export <id>`');
       say(dim(`forced replay · ${fx.length} fixtures · ${model} · reasoning ${settings.reasoning}`));
@@ -192,7 +200,7 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
     case 'run': {
       // Read before the replay, which takes minutes: a mistyped task must not be found out after it.
       const ts = tasks(a.tasks);
-      const fx = await replayable(run);
+      const fx = await fixtures(run);
       const header = await benchHeader(config, model, a.label ?? 'run', settings);
       let forced: BenchResult['forced'];
       if (fx.length) {
@@ -246,7 +254,8 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
           expert: false,
           browser: false,
         });
-        const f = sessionFixture(s, `session-${row.id.slice(0, 8)}`, `session:${row.id}`);
+        const made = sessionFixture(s, `session-${row.id.slice(0, 8)}`, `session:${row.id}`);
+        const f = row.label ? { ...made, label: row.label } : made;
         say(`${chalk.hex(theme.ok)('✔')} ${row.title ?? row.id} → ${saveFixture(userFixturesDir(), f)}`);
       }
       return;
@@ -295,7 +304,7 @@ export function stoppedTasks(tasks: LiveTaskResult[]): LiveTaskResult[] {
 /** Prefix verification: every request of each fixture must extend the one before it. */
 async function verifyPrefixes(run: BenchRun) {
   const { config, model, settings, replay, replayThinking } = run;
-  const fx = await replayable(run);
+  const fx = await fixtures(run);
   if (!fx.length) fail('no fixtures to verify');
   const { backendFor } = await import('../llm/client');
   const { backend, id } = backendFor(config.host, model);
@@ -374,7 +383,7 @@ async function probeContext(run: BenchRun) {
   if (usable.length < depths.length)
     say(dim(`skipping depths beyond num_ctx ${ctx}: ${depths.filter((d) => !usable.includes(d)).join(', ')}`));
   say(dim(`effective context · ${model} · facts planted early, asked at the end (incl. one two-hop)`));
-  const corpus = fillerCorpus(await isOnThisMac(run));
+  const corpus = fillerCorpus(await runsOnThisMac(config.host, model));
   const results = [];
   for (const d of usable) {
     const r = await probeDepth(config, model, d, corpus, requestCtx(config, model));
@@ -408,7 +417,7 @@ async function probeContext(run: BenchRun) {
 /** What a subagent costs the parent: the resume probe on the three longest fixtures. */
 async function probeResume(run: BenchRun) {
   const { config, model, a, settings, replay } = run;
-  const fx = (await replayable(run))
+  const fx = (await fixtures(run))
     .sort((x, y) => JSON.stringify(y.messages).length - JSON.stringify(x.messages).length)
     .slice(0, 3);
   if (!fx.length) fail('no fixtures');

@@ -101,6 +101,10 @@ describe('a provider that sends keep-alive comments', () => {
       ends: true,
       text: 'For 900s the provider sent nothing but signals that it is still busy, so quail stopped waiting. /retry asks again. Raise watchdog.requestSec in config.toml to wait longer, or switch to another model with /model.',
     });
+    expect(s.serverGaveUp).toBe(true);
+    hosted.responder = undefined;
+    await run(s, 'and now?');
+    expect(s.serverGaveUp).toBe(false); // it is about the last turn
   });
 
   it('is given up at once, with no timer set in the past, when a sleep of the Mac used up the time', () => {
@@ -117,7 +121,14 @@ describe('a provider that sends keep-alive comments', () => {
   it('is waited for by a side request too, as long and no longer', async () => {
     const s = await session();
     const recorder = { recordStandalone: vi.fn(), brokenOff: vi.fn(), trip: vi.fn() } as never;
-    const source = { config: s.config, model: 'fake/m', recorder, stallSec: 300, holdsMoney: false };
+    const source = {
+      config: s.config,
+      model: 'fake/m',
+      recorder,
+      stallSec: 300,
+      carries: undefined,
+      holdsMoney: false,
+    };
     const ask = () => standaloneText(source, [{ role: 'user', content: 'x' }], { maxTokens: 100 });
     waitedFor(800);
     hosted.script = [{ ...comments(4), content: 'advice' }, endless];
@@ -134,9 +145,10 @@ describe('a provider that sends keep-alive comments', () => {
     server.script = [{ ...comments(3), content: 'ok' }];
     const types: string[] = [];
     for await (const ev of chatStream('http://127.0.0.1:1', {
-      holdsMoney: false,
       model,
       messages: [{ role: 'user', content: 'x' }],
+      carries: undefined,
+      holdsMoney: false,
     }))
       types.push(ev.type);
     expect(types.filter((t) => t === 'waiting')).toHaveLength(signs);
@@ -309,7 +321,13 @@ describe('a reply the provider stopped', () => {
 
   it.each(['length', 'error', 'content_filter'])('is no answer to a background job: %s', async (doneReason) => {
     await session();
-    const ask = () => complete('', { holdsMoney: false, model: 'fake/m', messages: [{ role: 'user', content: 'hi' }] });
+    const ask = () =>
+      complete('', {
+        model: 'fake/m',
+        messages: [{ role: 'user', content: 'hi' }],
+        carries: undefined,
+        holdsMoney: false,
+      });
     hosted.script = [{ content: 'rm -rf build', doneReason }, { content: 'rm -rf build/tmp' }];
     expect(await ask()).toBe('');
     expect(await ask()).toBe('rm -rf build/tmp');
@@ -319,7 +337,7 @@ describe('a reply the provider stopped', () => {
     const s = await session();
     const recorder = { recordStandalone: vi.fn(), brokenOff: vi.fn(), trip: vi.fn() } as never;
     hosted.script = [{ content: 'Half a sum', doneReason: 'content_filter' }];
-    const source = { config: s.config, model: 'fake/m', recorder, stallSec: 30, holdsMoney: false };
+    const source = { config: s.config, model: 'fake/m', recorder, stallSec: 30, carries: undefined, holdsMoney: false };
     expect(await standaloneText(source, [{ role: 'user', content: 'x' }], { maxTokens: 100 })).toBeUndefined();
   });
 });

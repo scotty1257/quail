@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":9,"controller":{"kind":"approval.requested","decisionId":"d5","tool":"mail","label":"a","risk":"network","shown":{"title":"Send a mail","rows":[],"html":"<b>hi</b>"},"choices":["yes","no"]}}

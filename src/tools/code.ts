@@ -4,6 +4,7 @@ import { apiIndex } from '../apidocs';
 import { formatEntry } from '../apidocs/apiindex';
 import { lookUp } from '../apidocs/lookup';
 import { docsLeftOut } from '../apidocs/sources';
+import { FILE_TEXT } from '../autonomy/label';
 import { buildProblemsCard, type MatchHit } from '../interaction/card';
 import { lspFor } from '../lsp';
 import type { LspClient } from '../lsp/client';
@@ -394,11 +395,13 @@ const codeNav = defineTool({
   }),
   risk: 'safe',
   traits: traitsFor({ showsPath: 'read', pathIs: 'file-or-project', underReadRules: true, listsMatches: true }),
+  brings: () => FILE_TEXT,
   label: (a) => `${a.action} ${a.symbol ?? ''}${a.path ? ` in ${rel(a.path)}` : ''}`.trim(),
   // outline and the symbol lookups read the file itself, so a secret one asks as read_file does.
   alwaysAsk: (a, ctx) => (a.path ? secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd) : undefined),
   async run(a, ctx) {
     const overrides = ctx.config.lsp;
+    const limits = { isOffline: !!ctx.offline, isSandboxed: ctx.config.sandbox };
     // Asked about a file that isn't there, a language server says nothing until the wait for it runs out.
     const problem = a.path ? await pathProblem(a.path, ctx) : undefined;
     if (problem) return problem;
@@ -420,7 +423,7 @@ const codeNav = defineTool({
       if (!a.path) return { output: 'diagnostics needs a path.', isError: true };
       const abs = resolvePath(ctx.cwd, a.path);
       try {
-        const client = await lspFor(ctx.cwd, abs, overrides);
+        const client = await lspFor(ctx.cwd, abs, overrides, limits);
         const d = await client.diagnostics(abs, 15000);
         if (!d) {
           return {
@@ -477,7 +480,7 @@ const codeNav = defineTool({
 
     let client: LspClient;
     try {
-      client = await lspFor(ctx.cwd, abs, overrides);
+      client = await lspFor(ctx.cwd, abs, overrides, limits);
     } catch (e) {
       // No language server: answer from the repo map / text search, and say so.
       const approximate = `[no language server: ${(e as Error).message}; showing approximate results]`;
@@ -580,6 +583,7 @@ export const apiDocsTool = defineTool({
   }),
   risk: 'safe',
   traits: traitsFor({}),
+  brings: () => FILE_TEXT,
   label: (a) => a.query,
   async run(a, ctx) {
     const idx = apiIndex(ctx.config, ctx.cwd);

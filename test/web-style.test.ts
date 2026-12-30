@@ -760,7 +760,8 @@ describe('the browser stylesheet', () => {
   it('draws nothing as a pill but the sidebar button, the avatar, the dots, and the rings of a lab with no mark, of a tool step and of a running row', () => {
     // --radius-full keeps Astryx's value and quail's rules never read it; the desktop app's sidebar button (a Mac
     // toolbar's round button), the avatar, the dots (a Recent row's mode, an unseen reply, the turn stats' cache
-    // dot, live thinking's three, the dot in a neutral step's ring, the weather and finance cards' dot for now) and the rings (the
+    // dot, live thinking's three, the dot in a neutral step's ring, the weather and finance cards' dot for now, the
+    // Assistant page's red dot while something records) and the rings (the
     // model menu's placeholder mark where a lab's logo would be, a tool step's mark on the timeline, a running
     // conversation's in Recent) are the only things drawn fully round, whichever
     // way a rule writes it.
@@ -782,6 +783,7 @@ describe('the browser stylesheet', () => {
       '.weather-now-dot',
       '.finance-now-dot',
       '.lab-mark-none',
+      '.assistant-recording-dot',
     ]);
   });
 
@@ -1618,6 +1620,18 @@ describe('the surfaces and the one column', () => {
     return paint(glass, theme, `#${level.toString(16).padStart(2, '0').repeat(3)}`);
   };
 
+  it('reads the words and buttons over a picture at 4.5:1, on a white one, at rest and pointed at', () => {
+    const ink = paint('var(--quail-picture-ink)', 'light', '#ffffff');
+    const caption = paint(declaredAtTop('.picture-caption', 'background-color') ?? '', 'light', '#ffffff');
+    expect(contrast(ink, caption)).toBeGreaterThanOrEqual(4.5);
+    for (const state of ['', ':hover']) {
+      const fill = declaredAtTop(`.picture-caption .picture-deed.astryx-button${state}`, 'background-image') ?? '';
+      const [from, to] = args(fill).slice(-2);
+      expect(from).toBe(to);
+      expect(contrast(ink, paint(from, 'light', caption)), state || 'at rest').toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('frosts the sidebar in the Quail app once, as an image', () => {
     // Painted once, as an image: Astryx's nav and its sticky header and foot inherit the background colour, so a
     // translucent colour there was laid down again under each of them, and the header and foot came out darker.
@@ -1642,7 +1656,7 @@ describe('the surfaces and the one column', () => {
   });
 
   describe("the pages' colours in the sidebar", () => {
-    const PAGES = ['home', 'sessions', 'projects', 'money', 'extensions'];
+    const PAGES = ['home', 'sessions', 'projects', 'money', 'assistant', 'pictures', 'extensions'];
     const ROW = '.astryx-side-nav-item[data-page]';
     /** Everything a sidebar row sits on: a browser's fill, the drawer's and the panel's, and the app's glass. */
     const grounds = (theme: Theme): [string, string][] => [
@@ -1850,7 +1864,7 @@ describe('the surfaces and the one column', () => {
   });
 
   it('starts the conversation title as far off the sidebar as a page title', () => {
-    const besideSidebar = '.astryx-app-shell:has(.astryx-app-shell-sidenav)';
+    const besideSidebar = '[role="main"]:is(.astryx-app-shell-sidenav ~ * *)';
     const page = declared(`${besideSidebar} .page-frame`, 'margin-inline-start') ?? '';
     const corner = declared(`${besideSidebar} .chat-corner`, 'padding-inline-start') ?? '';
     expect(lengthPx(corner)).toBe(16);
@@ -1947,6 +1961,9 @@ describe('the surfaces and the one column', () => {
       '.weather-bar',
       // A day of the Money page's calendar on which nothing was spent.
       '.money [data-step="0"]',
+      // A picture's box while there is none in it, and the picture to edit, a control among the box's choices.
+      '.picture-frame',
+      '.picture-source',
     ];
 
     it('paints code and output in the code colour and chips in the muted fill, which differ', () => {
@@ -2396,7 +2413,7 @@ describe('the surfaces and the one column', () => {
 
     it('stands in the middle of an empty conversation under its one line, and floats at the foot once it starts', () => {
       // The layout is a column of the messages and the dock; the messages stop growing, and the two centre together.
-      const empty = '.conversation:has(.empty-conversation) > .astryx-chat-layout';
+      const empty = '.conversation[data-empty] > .astryx-chat-layout';
       expect(declared(empty, 'justify-content')).toBe('center');
       // Only while the welcome shows: the first block takes it away, and the dock is at the foot again.
       expect(declared(`${empty} > :where(div):first-child`, 'flex-grow')).toBe('0');
@@ -2960,7 +2977,7 @@ describe("quail's turns and its answers", () => {
   it("pads a turn's tint less on a phone, so its rows keep their width", () => {
     // On a phone the shell draws no sidebar (Astryx's AppShell below its breakpoint); beside one the tint has room.
     expect(declaredAtTop('.turn-band', 'padding')).toBe('var(--spacing-3)');
-    expect(declaredAtTop('.astryx-app-shell:has(.astryx-app-shell-sidenav) .turn-band', 'padding')).toBe(
+    expect(declaredAtTop('[role="main"]:is(.astryx-app-shell-sidenav ~ * *) .turn-band', 'padding')).toBe(
       'var(--spacing-4)',
     );
   });
@@ -2982,7 +2999,7 @@ describe("quail's turns and its answers", () => {
       const padding = lengthPx(declaredAtTop(band, 'padding-block') ?? '');
       expect(lengthPx(declaredAtTop(line, 'min-block-size') ?? '') + 2 * padding, band).toBeCloseTo(bubble, 5);
       // It wins over the padding of a turn beside the sidebar, wherever that rule sits.
-      const beside = '.astryx-app-shell:has(.astryx-app-shell-sidenav) .turn-band';
+      const beside = '[role="main"]:is(.astryx-app-shell-sidenav ~ * *) .turn-band';
       expect(compareSpecificity(specificity(band), specificity(beside)), band).toBeGreaterThan(0);
     }
   });
@@ -3125,13 +3142,13 @@ describe("a turn's timeline", () => {
   });
 
   describe("a step on a phone, where the result outranks the time (the shell's narrow layout)", () => {
-    const PHONE = '.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))';
+    const PHONE = '[role="main"]:not(.astryx-app-shell-sidenav ~ * *)';
     const ROW = `${PHONE} .tool[data-kind="tool"] .tool-row`;
     const at = (selector: string, property: string) => declaredAtTop(selector, property) ?? '';
 
     // A step's mark slot on a phone, in each shape of row: plain, one that opens, and one in a fold, a middle step.
-    const phone = { classes: ['astryx-app-shell'], holds: [':not(:has(.astryx-app-shell-sidenav))'] };
-    const wide = { classes: ['astryx-app-shell'], holds: [':has(.astryx-app-shell-sidenav)'] };
+    const phone = { classes: [], attrs: { role: 'main' }, holds: [':not(.astryx-app-shell-sidenav ~ * *)'] };
+    const wide = { classes: [], attrs: { role: 'main' }, holds: [':is(.astryx-app-shell-sidenav ~ * *)'] };
     const step = {
       classes: ['tool', 'tool-done'],
       attrs: { 'data-kind': 'tool' },

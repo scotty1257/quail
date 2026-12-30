@@ -1,8 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { DEFAULTS } from '../src/config';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULTS, digestTimes, quietAt, readConfig, sharedKinds } from '../src/config';
 import { validateConfig } from '../src/config/check';
 import { CONFIG_FIELDS } from '../src/config/fields';
 import { RANGES } from '../src/config/ranges';
+import { configChecks } from '../src/doctor/setup';
+import { configPath } from '../src/paths';
+import { loadSettings, projectProblem, trustProject } from '../src/settings';
+import { realTempDir } from './helpers';
 
 const check = (raw: Record<string, unknown>) => {
   const copy = structuredClone(raw);
@@ -220,9 +226,8 @@ describe('validateConfig', () => {
       { compaction: { trigger: 0.98, target: 0.98765 } },
       'must be below compaction.trigger (0.78 by default); using the defaults',
     ],
-    [{ voice: { engine: 'caramel', name: 'fake' } }, 'is not a Caramel-2 voice: use one of '],
-    [{ voice: { engine: 'caramel', tone: 'fake' } }, 'is not a Caramel-2 tone: use one of '],
-    [{ voice: { bestOf: 98 } }, 'should be a whole number from 1 to 4; using the default (1)'],
+    [{ voice: { engine: 'fake' } }, 'must be one of "qwen", "say"; using "qwen"'],
+    [{ voice: { speed: 98765 } }, 'should be a number from 0.8 to 1.3; using the default (1.06)'],
     [{ voice: { engine: 'say', rate: 9.8765 } }, 'is too slow: with engine = "say", rate is words per minute'],
   ])('says what may stand there, and not what does: %j', (raw, message) => {
     const { issues } = check(raw);
@@ -413,9 +418,11 @@ describe('parseConfigText', () => {
     },
   );
   it('takes a server’s setting in capitals for the setting, not for a variable', () => {
-    const { skipped } = parseConfigText('[mcp.servers.gh]\nCOMMAND = "gh-mcp"\nENABLED = false\nTRUST = true\n');
+    const { skipped } = parseConfigText(
+      '[mcp.servers.gh]\nCOMMAND = "gh-mcp"\nENABLED = false\nTRUST = true\nPERMISSIONS = "quail"\nSANDBOX = false\n',
+    );
     expect(skipped).toEqual(
-      ['command', 'enabled', 'trust'].map((key) => ({
+      ['command', 'enabled', 'trust', 'permissions', 'sandbox'].map((key) => ({
         path: `mcp.servers.gh.${key.toUpperCase()}`,
         message: `unknown setting — did you mean \`mcp.servers.gh.${key}\`?`,
       })),
@@ -497,5 +504,191 @@ describe('validateConfig hook match', () => {
   it('accepts normal regexes', () => {
     expect(matchIssues('write_file|edit_file')).toEqual([]);
     expect(matchIssues('mcp_.*')).toEqual([]);
+  });
+});
+
+describe("the assistant's settings", () => {
+  const HOURS = 'should be two different times from 0:00 to 23:59, such as "22:00-7:30", or empty for none';
+  const TIMES = 'should be times from 0:00 to 23:59, such as "8:00, 18:00", or empty for none';
+
+  it.each(['22:00-7:30', ' 8:05 - 9:00 ', '22:00–7:30', '0:00-23:59', ''])('takes quiet hours of %j', (quietHours) => {
+    expect(check({ assistant: { quietHours } })).toEqual({ issues: [], cleaned: { assistant: { quietHours } } });
+  });
+  it.each(['22:00', '22:00-24:00', '22-7', '10pm-7am', '7:30-7:30', '22:00-7:30-8:00', 'daily 22:00-7:30', '-'])(
+    'reports quiet hours of %j, and the default holds',
+    (quietHours) => {
+      const { issues, cleaned } = check({ assistant: { on: true, quietHours } });
+      expect(issues).toEqual([{ path: 'assistant.quietHours', message: `${HOURS}; using the default ("22:00-7:30")` }]);
+      expect(cleaned).toEqual({ assistant: { on: true } });
+    },
+  );
+  it.each(['8:00, 18:00', '08:00,18:00', '12:00', ''])('takes summaries at %j', (digests) => {
+    expect(check({ assistant: { digests } }).issues).toEqual([]);
+  });
+  it.each(['8:00 18:00', '8:00,', '25:00', 'noon', 'hourly', '8:00, weekdays 18:00'])(
+    'reports summaries at %j, and the default holds',
+    (digests) => {
+      const { issues, cleaned } = check({ assistant: { digests } });
+      expect(issues).toEqual([{ path: 'assistant.digests', message: `${TIMES}; using the default ("8:00, 18:00")` }]);
+      expect(cleaned).toEqual({ assistant: {} });
+    },
+  );
+  it('reports a way to travel it does not know, and money outside the limits', () => {
+    const { issues, cleaned } = check({ assistant: { travelBy: 'train', spendPerDay: -1 } });
+    expect(issues.map((i) => i.path)).toEqual(['assistant.travelBy', 'assistant.spendPerDay']);
+    expect(issues[0].message).toBe('must be one of "off", "car", "bike", "foot"; using "off"');
+    expect(cleaned).toEqual({ assistant: {} });
+  });
+
+  it('are in `quail doctor` when they cannot be read', () => {
+    mkdirSync(dirname(configPath()), { recursive: true });
+    writeFileSync(configPath(), '[assistant]\nquietHours = "at night"\ndigests = "noon"\n');
+    const config = readConfig(configPath());
+    expect(config.assistant).toEqual(DEFAULTS.assistant);
+    const [shown] = configChecks(config, 'terminal');
+    expect(shown.status).toBe('warn');
+    expect(shown.detail).toContain(`assistant.quietHours ${HOURS}`);
+    expect(shown.detail).toContain(`assistant.digests ${TIMES}`);
+  });
+
+  it('share nothing where a switch cannot be read, though the calendar is shared by default', () => {
+    for (const calendar of ['off', 0, []]) {
+      const { issues, cleaned } = check({ share: { calendar } });
+      expect(issues).toEqual([{ path: 'share.calendar', message: 'should be true or false; using false' }]);
+      expect(cleaned).toEqual({ share: { calendar: false } });
+    }
+    const { issues, cleaned } = check({ share: false });
+    expect(issues).toEqual([{ path: 'share', message: 'should be a table, [share]; nothing is shared' }]);
+    expect(cleaned).toEqual({ share: { calendar: false, mail: false, toolPictures: false } });
+  });
+
+  /** What a hosted model may be sent when this is config.toml, and what quail says of the file. */
+  const sharedBy = (text: string) => {
+    mkdirSync(dirname(configPath()), { recursive: true });
+    writeFileSync(configPath(), text);
+    const config = readConfig(configPath());
+    return { kinds: sharedKinds(config), said: (config.configIssues ?? []).map((i) => `${i.path} ${i.message}`) };
+  };
+
+  it.each(['Calendar = false', 'calender = false', 'CALENDAR = "off"', 'CALENDER = "off"', 'Calendar = true'])(
+    'share no calendar where the name of its switch is mistyped: %s',
+    (line) => {
+      const { kinds, said } = sharedBy(`[share]\n${line}\n`);
+      expect(kinds).toEqual(['memory']);
+      expect(said).toEqual([
+        `share.${line.split(' ')[0]} unknown setting — did you mean \`share.calendar\`? Off until that is fixed: share.calendar`,
+      ]);
+    },
+  );
+  it.each(['[Share]\ncalendar = false', '[shares]\ncalendar = false', 'SHARE = "off"'])(
+    'share nothing where the name of the table is mistyped: %j',
+    (text) => {
+      const { kinds, said } = sharedBy(`${text}\n`);
+      expect(kinds).toEqual(['memory']);
+      expect(said).toEqual([
+        `${/\w+/.exec(text)} unknown setting — did you mean \`share\`? Off until that is fixed: share.calendar, share.mail, share.toolPictures`,
+      ]);
+    },
+  );
+  it('share what a switch with its right name says, whatever stands beside it', () => {
+    const both = sharedBy('[share]\nCalendar = false\ncalendar = true\n');
+    expect(both.kinds).toEqual(['calendar', 'memory']);
+    expect(both.said).toEqual(['share.Calendar unknown setting — did you mean `share.calendar`?']);
+    for (const text of ['[share]\nmail = true\n[Share]\ncalendar = false\n', '[Share]\n[share]\nmail = true\n']) {
+      const { kinds, said } = sharedBy(text);
+      expect(kinds, text).toEqual(['mail', 'memory']);
+      expect(said).toEqual([
+        'Share unknown setting — did you mean `share`? Off until that is fixed: share.calendar, share.toolPictures',
+      ]);
+    }
+    // Whichever comes first, a `share` that can't be read shares nothing.
+    for (const text of ['share = "off"\n[Share]\ncalendar = true\n', 'Share = true\nshare = "off"\n'])
+      expect(sharedBy(text).kinds, text).toEqual(['memory']);
+  });
+  it('leave sharing as it is for a name that is near none of its switches, or in another table', () => {
+    for (const text of ['[share]\nmessages = true\n', '[sources]\nCalendar = false\n'])
+      expect(sharedBy(text).kinds, text).toEqual(['calendar', 'memory']);
+  });
+
+  it("are the owner's alone: a project's file sets none of them, and is told so", () => {
+    const cwd = realTempDir('assistant-project');
+    mkdirSync(join(cwd, '.quail'));
+    const text =
+      '[assistant]\non = true\n[sources]\nmail = true\n[share]\nmail = true\n[mail]\nsmtp = "smtp.example.com:465"\n[models]\nassistant = "openrouter/x/y"\n';
+    writeFileSync(join(cwd, '.quail', 'settings.toml'), text);
+    trustProject(cwd);
+    const config = structuredClone(DEFAULTS);
+    const settings = loadSettings(config, cwd);
+    expect(settings.projectFile).toBeDefined();
+    expect(config).toEqual(DEFAULTS);
+    expect(projectProblem(settings)).toMatch(/assistant \(line 1\).*only in your own config\.toml/);
+  });
+});
+
+describe('sharedKinds', () => {
+  const shared = (share: Record<string, unknown>) =>
+    sharedKinds({ ...DEFAULTS, share: { ...DEFAULTS.share, ...share } });
+
+  it('has the switches that are on, and always memory', () => {
+    expect(sharedKinds(DEFAULTS)).toEqual(['calendar', 'memory']);
+    expect(shared({ calendar: false })).toEqual(['memory']);
+    expect(shared({ mail: true })).toEqual(['calendar', 'mail', 'memory']);
+  });
+  it('leaves out a kind that has no switch yet, whatever config.toml says, and one that is not exactly on', () => {
+    expect(shared({ messages: true, other: true, files: true })).toEqual(['calendar', 'memory']);
+    expect(shared({ mail: 'yes', memory: false })).toEqual(['calendar', 'memory']);
+  });
+});
+
+describe('quietAt', () => {
+  const quiet = (quietHours: string, at: Date) =>
+    quietAt({ ...DEFAULTS, assistant: { ...DEFAULTS.assistant, quietHours } }, at.getTime());
+  const on = (hour: number, minute = 0) => new Date(2026, 11, 28, hour, minute);
+
+  it('is true from the first minute to the one before the last, over midnight', () => {
+    const times = [on(21, 59), on(22), on(23, 59), on(0), on(7, 29), on(7, 30), on(12)];
+    expect(times.map((at) => quiet('22:00-7:30', at))).toEqual([false, true, true, true, true, false, false]);
+  });
+  it('is true between two times of one day', () => {
+    const times = [on(12, 59), on(13), on(14, 29), on(14, 30), on(0)];
+    expect(times.map((at) => quiet('13:00-14:30', at))).toEqual([false, true, true, false, false]);
+  });
+  it('is never true when they are empty, and goes by the default when they cannot be read', () => {
+    for (let hour = 0; hour < 24; hour++) expect(quiet('', on(hour)), `${hour}`).toBe(false);
+    expect([on(21), on(23)].map((at) => quiet('at night', at))).toEqual([false, true]);
+  });
+
+  describe('on a day the clocks change', () => {
+    beforeEach(() => vi.stubEnv('TZ', 'Europe/Stockholm'));
+    afterEach(() => vi.unstubAllEnvs());
+    const utc = (text: string) => new Date(`${text}:00Z`);
+
+    it('ends when the clock says so, not after so many hours', () => {
+      // 2026-03-29: 2:00 becomes 3:00. 2026-10-25: 3:00 becomes 2:00.
+      expect(quiet('22:00-7:30', utc('2026-03-28T21:00'))).toBe(true);
+      expect(quiet('22:00-7:30', utc('2026-03-29T05:29'))).toBe(true);
+      expect(quiet('22:00-7:30', utc('2026-03-29T05:30'))).toBe(false);
+      expect(quiet('22:00-7:30', utc('2026-10-24T20:00'))).toBe(true);
+      expect(quiet('22:00-7:30', utc('2026-10-25T06:29'))).toBe(true);
+      expect(quiet('22:00-7:30', utc('2026-10-25T06:30'))).toBe(false);
+    });
+    it('is over when their end is in the hour that is left out', () => {
+      expect(quiet('23:00-2:30', utc('2026-03-29T00:59'))).toBe(true);
+      expect(quiet('23:00-2:30', utc('2026-03-29T01:00'))).toBe(false);
+    });
+  });
+});
+
+describe('digestTimes', () => {
+  const times = (digests: string) => digestTimes({ ...DEFAULTS, assistant: { ...DEFAULTS.assistant, digests } });
+
+  it('has each time once, in the order of the day, written one way', () => {
+    expect(digestTimes(DEFAULTS)).toEqual(['8:00', '18:00']);
+    expect(times(' 18:05 ,08:00,8:00, 0:00')).toEqual(['0:00', '8:00', '18:05']);
+  });
+  it('is empty for none, and the default when it cannot be read', () => {
+    expect(times('')).toEqual([]);
+    expect(times('  ')).toEqual([]);
+    expect(times('noon')).toEqual(['8:00', '18:00']);
   });
 });

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { parse, TomlError } from 'smol-toml';
 import { missingProfileAdvice } from '../advice';
+import { DATA_KINDS, type DataKind } from '../autonomy/label';
 import { DEFAULT_LOCAL_PORT, DEFAULT_PROVIDERS, localProvider, type Provider, setProviders } from '../llm/providers';
 import { remoteContextLength } from '../llm/remotecontext';
 import type { ThinkLevel } from '../llm/thinklevels';
@@ -9,7 +10,7 @@ import { localContextWindow, tunedContextWindow } from '../models/local';
 import { loadProfile, profilePath } from '../models/profile';
 import { configPath, personaPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
-import { type ConfigIssue, validateConfig } from './check';
+import { type ConfigIssue, readHours, readTimes, validateConfig } from './check';
 import { checkServerVariables, exportAdvice, headerAdvice, serverEnvAdvice } from './envvars';
 import { checkHookMatches } from './hookmatch';
 import { knownTools } from './namedtools';
@@ -37,7 +38,10 @@ export interface Config {
   host: string;
   userName: string;
   assistantName: string;
-  /** `agent` runs subagents (empty = the session's current model, so nothing has to swap in). */
+  /**
+   * `agent` runs subagents (empty = the session's current model, so nothing has to swap in). `assistant` does the
+   * assistant's own work, outside any chat (empty = the chat model).
+   */
   models: {
     ask: string;
     chat: string;
@@ -48,6 +52,7 @@ export interface Config {
     fast: string;
     embed: string;
     agent: string;
+    assistant: string;
   };
   think: Record<Mode, boolean>;
   /** "router": think on the first step after a user message and after failures, not when carrying on after a successful tool call. "fixed": always as `think` says. */
@@ -73,7 +78,7 @@ export interface Config {
   /** Network tools (web_search, fetch_url) run without asking. */
   autoApproveNetwork: boolean;
   maxSteps: number;
-  /** The OpenRouter model generate_image draws with. */
+  /** The OpenRouter model generate_image draws with where pictures aren't drawn here (`images`). */
   imageModel: string;
   /** Hand a struggling turn to the heavy model after this many failures (0 = never). */
   escalateAfter: number;
@@ -96,7 +101,14 @@ export interface Config {
    * Only the user's config sets this: project settings never read it, so a repo can't choose what quail runs.
    */
   local: LocalServer;
-  /** Run auto-approved shell commands in a macOS sandbox that only allows writes inside the project. */
+  /**
+   * Pictures drawn on this Mac by stable-diffusion.cpp (src/images). local: draw here and never through OpenRouter;
+   * other systems always use OpenRouter (`imageModel`). server: the `sd-server` program; model: the folder of the
+   * model's files. `~` is the home folder in both. The model isn't in `~/models`, whose files are all offered as chat
+   * models. Only the user's config sets this, as it says what quail runs.
+   */
+  images: { local: boolean; server: string; model: string };
+  /** Run auto-approved shell commands and language servers in a macOS sandbox that only allows writes inside the project. */
   sandbox: boolean;
   /** Load the model in the background at startup. */
   warmup: boolean;
@@ -145,23 +157,22 @@ export interface Config {
     preserveScrollback: boolean;
   };
   /**
-   * Read answers aloud (toggle with /say). engine: caramel (the Caramel-2 voice, made on this machine with MLX from
-   * the repo in ttsModel, empty = caramel-2 in the voice folder) or say (macOS `say`, also the fallback when Caramel-2
-   * isn't installed). With caramel, name is a Caramel-2 voice (caramel-2-female), tone a delivery tone (normal), and
-   * bestOf how many takes to make and keep the cleanest of (1–4); with say, name is a `say -v` voice and rate words
-   * per minute (below 50 = the system rate). Voice input (ctrl+t in the prompt) records with sox or ffmpeg and
+   * Read answers aloud (toggle with /say). engine: qwen (Qwen3-TTS, made on this machine with MLX from the model in
+   * ttsModel, empty = qwen3-tts/model in the voice folder) or say (macOS `say`, also the fallback while qwen isn't set
+   * up). With qwen, name is a voice clip (a WAV with its transcript in a .txt beside it, empty = quail's own) and speed
+   * the tempo (0.8–1.3); with say, name is a `say -v` voice and rate words per minute (below 50 = the system rate).
+   * Voice input (ctrl+t in the prompt) records with sox or ffmpeg and
    * transcribes locally with whisper.cpp: input turns it off, whisper names the binary (empty = whisper-cli or
    * whisper-cpp on PATH), model is a ggml file (empty = ggml-base.en.bin in the data folder), and recording stops
    * itself after maxSeconds.
    */
   voice: {
     speak: boolean;
-    engine: 'caramel' | 'say';
+    engine: 'qwen' | 'say';
     name: string;
     rate: number;
+    speed: number;
     ttsModel: string;
-    tone: string;
-    bestOf: number;
     input: boolean;
     recorder: 'auto' | 'sox' | 'ffmpeg';
     whisper: string;
@@ -171,7 +182,8 @@ export interface Config {
   };
   /**
    * MCP servers: [mcp.servers.<name>] with command, args, env (stdio) or url, headers (HTTP), and enabled, trust,
-   * startup_timeout.
+   * startup_timeout. On a Mac, one with a command also takes permissions and sandbox, for what quail keeps it away
+   * from; those two and `enabled = false` work for a plugin's server too, in a table of its name without a command.
    */
   mcp: { servers: Record<string, McpServerConfig> };
   /** Saved permission rules like "run_command(npm test*)" or "edit_file(src/**)". deny > ask > allow. */
@@ -220,11 +232,52 @@ export interface Config {
     remote: string;
   };
   /**
-   * What may go to a model that isn't on this Mac. Only the user's config sets it: a project file that could would let a
-   * repository decide what leaves. toolPictures: the pictures quail's tools take of pages, mockups, 3D views and picture
-   * files (src/agent/sharedpicture.ts).
+   * The assistant: what quail does by itself, off until the owner turns it on. Only the user's config sets it, and
+   * `sources`, `share` and `mail`: a project file that could would let a repository decide what quail does unasked. The
+   * numbers the owner needn't choose are in src/autonomy/numbers.ts.
    */
-  share: { toolPictures: boolean };
+  assistant: {
+    /** The main switch. Without it nothing else here does anything. */
+    on: boolean;
+    /** Tells the owner things and prepares them unasked. Off, it only does what was asked for. */
+    initiative: boolean;
+    /** When it keeps quiet, as `22:00-7:30`; empty for never (quietAt). */
+    quietHours: string;
+    /** When the summaries come, as `8:00, 18:00`; empty for none (digestTimes). */
+    digests: string;
+    /** The most dollars a day its work on hosted models may cost. */
+    spendPerDay: number;
+    /** Notifications name what they are about. Off by default: a notification shows on a locked screen. */
+    noticeDetails: boolean;
+    /** Shows what waits for the owner on the phone, through quail on the web. */
+    phone: boolean;
+    /** Opens Quail.app at login, so the assistant runs without the owner opening it. */
+    openAtLogin: boolean;
+    /** How the owner gets around, for when to leave. off: quail says when a thing starts, not when to leave. */
+    travelBy: 'off' | 'car' | 'bike' | 'foot';
+    /** The address the owner leaves from. Empty: `location`, if that is an address. */
+    travelFrom: string;
+  };
+  /** What the assistant may look at by itself. */
+  sources: { calendar: boolean; reminders: boolean; mail: boolean };
+  /**
+   * What may go to a model that isn't on this Mac, and the calendar also into the words of a web search (sharedKinds).
+   * toolPictures: the pictures quail's tools take of pages, mockups, 3D views and picture files
+   * (src/agent/sharedpicture.ts).
+   */
+  share: { calendar: boolean; mail: boolean; toolPictures: boolean };
+  /** The owner's mail account, written by `quail mail setup`. The password is never here. */
+  mail: {
+    address: string;
+    /** What to sign in with, where it isn't the address. */
+    user: string;
+    /** The server that receives, as host:port. */
+    imap: string;
+    /** The server that sends, as host:port. */
+    smtp: string;
+    /** The server whose word on who sent a mail counts: the name it signs its Authentication-Results with. */
+    trust: string;
+  };
   /** Models whose context is pinned by the active profile (num_ctx is then never sent). Set by loadConfig. */
   pinned?: string[];
   /** The config file didn't parse (only set for `quail doctor`, which carries on with the defaults). */
@@ -322,6 +375,7 @@ export const DEFAULTS: Config = {
     // Semantic memory is off until an embedding model is set (keyword recall still works).
     embed: '',
     agent: '',
+    assistant: '',
   },
   // work thinks like code: it edits files with exact old_string copies, where a step of reasoning pays.
   think: { ask: false, chat: false, code: true, work: true },
@@ -355,6 +409,11 @@ export const DEFAULTS: Config = {
     ctxSize: {},
     batchSize: {},
   },
+  images: {
+    local: true,
+    server: '~/models-image/stable-diffusion.cpp/app/sd-server',
+    model: '~/models-image/qwen-image-2.1-omni',
+  },
   warmup: true,
   telemetry: true,
   telemetryDays: 90,
@@ -375,12 +434,11 @@ export const DEFAULTS: Config = {
   },
   voice: {
     speak: false,
-    engine: 'caramel',
-    name: 'caramel-2-female',
+    engine: 'qwen',
+    name: '',
     rate: 1,
+    speed: 1.06,
     ttsModel: '',
-    tone: 'normal',
-    bestOf: 1,
     input: true,
     recorder: 'auto',
     whisper: '',
@@ -411,7 +469,21 @@ export const DEFAULTS: Config = {
   profile: '',
   aliases: {},
   memory: { capture: 'auto', remote: '' },
-  share: { toolPictures: false },
+  assistant: {
+    on: false,
+    initiative: false,
+    quietHours: '22:00-7:30',
+    digests: '8:00, 18:00',
+    spendPerDay: 3,
+    noticeDetails: false,
+    phone: false,
+    openAtLogin: false,
+    travelBy: 'off',
+    travelFrom: '',
+  },
+  sources: { calendar: false, reminders: false, mail: false },
+  share: { calendar: true, mail: false, toolPictures: false },
+  mail: { address: '', user: '', imap: '', smtp: '', trust: '' },
   providers: DEFAULT_PROVIDERS,
 };
 
@@ -685,6 +757,34 @@ export const reasoningReplay = (c: Config, model: string): 'preserve' | 'drop' =
 export const keepAlive = (c: Config, model: string) =>
   c.keepAlive[model] ?? c.keepAlive.default ?? DEFAULTS.keepAlive.default;
 
+/**
+ * The private data a model that isn't on this Mac may be sent: the `[share]` switches that are on, and always 'memory',
+ * which every chat sends. A kind that has no switch is off: config.toml keeps a line quail doesn't know, such as
+ * `messages = true`, and that is no yes to something the owner was never asked.
+ */
+export function sharedKinds(c: Config): DataKind[] {
+  const switches: Partial<Record<DataKind, boolean>> = c.share;
+  const isOn = (kind: DataKind) => Object.hasOwn(DEFAULTS.share, kind) && switches[kind] === true;
+  return DATA_KINDS.filter((kind) => kind === 'memory' || isOn(kind));
+}
+
+/**
+ * Whether `now` is in the assistant's quiet hours, by this Mac's clock. So on the night the clocks change they still end
+ * at the time that is written there.
+ */
+export function quietAt(c: Config, now: number): boolean {
+  const hours = readHours(c.assistant.quietHours) ?? readHours(DEFAULTS.assistant.quietHours);
+  if (!hours) return false;
+  const at = new Date(now);
+  const minute = at.getHours() * 60 + at.getMinutes();
+  const { from, until } = hours;
+  return from <= until ? minute >= from && minute < until : minute >= from || minute < until;
+}
+
+/** When the summaries come: each time of the day once, in order, written as `8:00`. */
+export const digestTimes = (c: Config): readonly string[] =>
+  readTimes(c.assistant.digests) ?? readTimes(DEFAULTS.assistant.digests) ?? [];
+
 export const CONFIG_TEMPLATE = `# quail configuration — every key is optional; defaults shown.
 
 # host = "http://127.0.0.1:11434"
@@ -693,7 +793,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # autoApprove = false      # start code and work mode in auto mode (shift+tab toggles)
 # autoApproveNetwork = true
 # maxSteps = 30
-# imageModel = "google/gemini-3.1-flash-image"   # the OpenRouter model generate_image draws with (needs OPENROUTER_API_KEY)
+# imageModel = "google/gemini-3.1-flash-image"   # the OpenRouter model for pictures not drawn here, see [images] (needs OPENROUTER_API_KEY)
 # escalateAfter = 3        # failures before a turn turns to the heavy model (0 = never)
 # escalation = "consult"   # consult (ask the heavy model for advice, then carry on) | handover (it takes the turn)
 # grounding = "auto"       # off | auto (the model searches when it needs to) | always (search before every answer)
@@ -717,6 +817,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # fast  = "local/ornith-35b-gguf"  # summaries, memories, grounding, ?? (a chat on another local model uses its own)
 # embed = ""                  # semantic memory, off when empty (e.g. "embeddinggemma" after ollama pull embeddinggemma)
 # agent = ""                  # subagents (empty = current model, avoids swapping models)
+# assistant = ""              # the assistant's own work (empty = the chat model)
 
 [local]                       # quail's own llama-server for local/… models (only this file can set it)
 # models = "~/models"         # the GGUF folder: local/<name> is a file's name without .gguf, or its folder's name
@@ -730,6 +831,11 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [local.batchSize]             # prompt tokens a model reads at a time: more is faster and takes more memory (64 to 2048)
 # "ornith-35b-gguf" = 1024
+
+[images]                      # pictures drawn on this Mac with stable-diffusion.cpp (only this file can set it)
+# local = true                # false = draw through OpenRouter with imageModel; other systems always do
+# server = "~/models-image/stable-diffusion.cpp/app/sd-server"
+# model = "~/models-image/qwen-image-2.1-omni"   # the folder with the model's files (docs/guide/pictures.md)
 
 [think]
 # ask = false
@@ -792,8 +898,34 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # capture = "auto"    # auto (remember facts about you as you talk; /memory undo) | ask (review when a chat ends) | off
 # remote = ""         # your quail web address; set by quail remote login, and memory syncs with it
 
+[assistant]                    # what quail does by itself (only this file can set it, and the three tables below)
+# on = false                   # the main switch
+# initiative = false           # tell you things and prepare them unasked
+# quietHours = "22:00-7:30"    # when it keeps quiet (empty = never)
+# digests = "8:00, 18:00"      # when the summaries come (empty = none)
+# spendPerDay = 3.0            # dollars a day for its work on hosted models (0 to 100)
+# noticeDetails = false        # notifications say what they are about
+# phone = false                # show what waits for you on your phone, through quail on the web
+# openAtLogin = false          # open Quail when you log in
+# travelBy = "off"             # car, bike or foot: say when to leave, not only when a thing starts
+# travelFrom = ""              # the address you leave from (empty = location, if that is an address)
+
+[sources]                      # what the assistant may look at by itself
+# calendar = false
+# reminders = false
+# mail = false
+
 [share]                        # what may go to a model that isn't on this Mac
-# toolPictures = false # pictures of web pages, mockups, 3D views and picture files (the screen tool's never go)
+# calendar = true              # also into the words of a web search
+# mail = false
+# toolPictures = false        # pictures of web pages, mockups, 3D views and picture files (the screen tool's never go)
+
+[mail]                         # your mail account, written by quail mail setup; the password is not here
+# address = ""
+# user = ""                    # what to sign in with (empty = the address)
+# imap = ""                    # the server that receives, as host:port
+# smtp = ""                    # the server that sends, as host:port
+# trust = ""                   # the server whose word on who sent a mail counts
 
 [ui]
 # fullscreen = true   # take over the whole terminal (alternate screen); false = inline, transcript in scrollback
@@ -807,12 +939,11 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [voice]                        # read answers aloud (/say toggles it)
 # speak = false
-# engine = "caramel"  # caramel (the Caramel-2 voice, made on this machine with MLX) | say (macOS say; also the fallback)
-# name = "caramel-2-female" # caramel: caramel-2-female | caramel-2-male | say: say -v '?'
-# tone = "normal"     # caramel: normal | thinking | happy | excited | serious | shout
-# bestOf = 1          # caramel: takes to make and keep the cleanest of, 1–4 (1 is one take, about twice as fast)
+# engine = "qwen"     # qwen (Qwen3-TTS, made on this machine with MLX) | say (macOS say; also the fallback)
+# name = ""           # qwen: a voice clip, with its transcript in a .txt beside it (empty = quail's own) | say: say -v '?'
+# speed = 1.06        # qwen: how fast the voice talks, 0.8–1.3
 # rate = 1            # say: words per minute (below 50 = the system rate)
-# ttsModel = ""       # Caramel-2 repo folder (empty = ~/.local/share/quail/voice/caramel-2)
+# ttsModel = ""       # Qwen3-TTS model folder (empty = ~/.local/share/quail/voice/qwen3-tts/model)
 #                      # voice input: ctrl+t in the prompt records, ctrl+t or enter transcribes (brew install sox whisper-cpp)
 # input = true         # false turns ctrl+t off
 # recorder = "auto"    # auto | sox (rec) | ffmpeg
@@ -831,6 +962,8 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # env = { }
 # trust = false
 # startup_timeout = 10         # seconds to answer the start-up handshake (raise it for a slow first npx download)
+# sandbox = false              # Mac: let it read quail's own files and your mail; needed to start a browser
+# permissions = "quail"        # Mac: give it the permissions macOS gave quail, such as your calendar or screen
 # [mcp.servers.remote]         # or a streamable-HTTP server
 # url = "https://example.com/mcp"
 # headers = { Authorization = "Bearer $REMOTE_MCP_TOKEN" }   # $NAME is read from the environment

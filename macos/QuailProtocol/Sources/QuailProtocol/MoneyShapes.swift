@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Money page's shapes (1.33, for the desktop app alone), mirroring moneyMethodSchemas in
+/// The Money page's shapes (1.36, for the desktop app alone), mirroring moneyMethodSchemas in
 /// src/engine/protocol/intents.ts and the lists in src/money/types.ts. Amounts are whole cents, negative for money out
 /// and for what is owed.
 enum MoneyShapes {

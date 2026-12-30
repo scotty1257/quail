@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import type { Config } from '../config';
 import { updateCalibration } from '../llm/calibration';
 import { chatStream } from '../llm/client';
+import { GATED_IN_CHATS } from '../llm/share';
 import { charsPerToken } from '../llm/tokens';
-import { loadFixtures, quailRoot, repoBenchDir, userFixturesDir } from './fixture';
+import { fixtureHolds, loadFixtures, quailRoot, repoBenchDir, userFixturesDir } from './fixture';
 
 /**
  * Effective context: how deep into a long prompt the model still finds things. Facts are planted early in a
@@ -66,13 +67,16 @@ export interface Corpus {
 }
 
 /**
- * Real filler: recorded sessions (tool output, code, reasoning) and quail's own source. `withMoney` lets in the sessions
+ * Real filler: recorded sessions (tool output, code, reasoning) and quail's own source. A session that read the owner's
+ * mail or the like is no filler, so what is made of this may go to any model, unless `withMoney` lets in the sessions
  * that hold money records, for a model on this Mac.
  */
 export function fillerCorpus(withMoney: boolean): Corpus {
   const parts: string[] = [];
   const recorded = [...loadFixtures(join(repoBenchDir(), 'fixtures')), ...loadFixtures(userFixturesDir())];
-  const used = recorded.filter((f) => withMoney || !f.holdsMoney);
+  const used = recorded.filter(
+    (f) => (withMoney || !f.holdsMoney) && !fixtureHolds(f).some((k) => GATED_IN_CHATS.includes(k)),
+  );
   for (const f of used) for (const m of f.messages) if (m.content.length > 200) parts.push(m.content);
   const walk = (dir: string) => {
     for (const e of readdirSync(dir)) {
@@ -129,6 +133,7 @@ export async function probeDepth(
       { role: 'system', content: 'You read long project material carefully and answer questions about it exactly.' },
       { role: 'user', content: `<material>\n${text}\n</material>\n\n${question}` },
     ],
+    carries: undefined, // made-up facts among what fillerCorpus takes
     think: false,
     format: SCHEMA,
     temperature: 0,

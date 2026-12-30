@@ -99,10 +99,13 @@ export function neighbours<T>(row: T, rows: readonly T[]): T[] {
   return at < 0 ? [...rows] : [...rows.slice(at + 1), ...rows.slice(0, at).reverse()];
 }
 
-/** The controls in `place` that can be seen: a closed dialog or panel keeps its own in the page, hidden. */
+/**
+ * The controls in `place` that can be seen, since a closed dialog or panel keeps its own in the page, hidden. Those
+ * marked `data-aside` (a card's egg) are left out: the focus goes past them to what a card is for.
+ */
 const controlsIn = (place: ParentNode) =>
-  [...place.querySelectorAll<HTMLElement>('a[href], button, input, textarea, summary')].filter((control) =>
-    control.checkVisibility({ visibilityProperty: true }),
+  [...place.querySelectorAll<HTMLElement>('a[href], button:not([data-aside]), input, textarea, summary')].filter(
+    (control) => control.checkVisibility({ visibilityProperty: true }),
   );
 
 /**
@@ -132,7 +135,7 @@ export function useFirstLoaded(retry: Part): Next {
  * For a row of a list: when it is removed holding the focus, the first button of its nearest neighbour takes it, so
  * the keyboard stays where the work is and the next Enter opens or edits something, and never removes a second row.
  * The page's rows of one kind, across its lists, carry the same `data-row`; `last`, when given, takes the focus once
- * none is left. `under` is what the row has open beneath it (a form), in an element of its own.
+ * none is left. A button marked `data-aside` (a card's egg) stands before the row's own and is passed over. `under` is what the row has open beneath it (a form), in an element of its own.
  */
 export function useFocusAfterRow(row: Part, last: Next = () => null, under?: Part): void {
   const latest = useRef(last);
@@ -144,7 +147,8 @@ export function useFocusAfterRow(row: Part, last: Next = () => null, under?: Par
       if (!gone || !held) return;
       const rows = document.querySelectorAll<HTMLElement>(`[data-row="${gone.dataset.row}"]`);
       const others = neighbours(gone, [...rows]);
-      const button = (r: HTMLElement) => (r.isConnected ? r.querySelector<HTMLElement>('button') : null);
+      const button = (r: HTMLElement) =>
+        r.isConnected ? r.querySelector<HTMLElement>('button:not([data-aside])') : null;
       handOn(held, () => others.map(button).find((b) => b) ?? latest.current());
     },
     [row, under],

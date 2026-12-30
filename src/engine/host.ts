@@ -15,13 +15,16 @@ import {
 import type { Steering } from '../agent/steer';
 import { namedAsRan } from '../agent/storedcall';
 import { pipedAlone, typedWords } from '../attachments';
+import type { Surface } from '../autonomy/desk';
+import type { EffectShown, FileShown } from '../autonomy/effect';
+import { isKeptRow } from '../autonomy/glance';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { type Expansion, expandCommand, loadCommands, parseSlash } from '../custom/commands';
 import { ownCommands, ownHelp } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, scanSkills } from '../custom/skills';
 import { approvalArgs } from '../interaction/approvalargs';
-import { acceptedAnswers, keepsRunning } from '../interaction/approvals';
+import { acceptedAnswers, type ChoiceAnswer, keepsRunning } from '../interaction/approvals';
 import { shownPreview } from '../interaction/changepreview';
 import { type Changes, fitPatch, readChanges } from '../interaction/changes';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
@@ -54,12 +57,12 @@ import { imageIds } from '../store/images';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { briefingPrompt } from '../today';
 import type { ToolDef, ToolResult } from '../tools/registry';
-import { nameInOneLine, writtenOut } from '../util/text';
+import { inOneLine, nameInOneLine, writtenOut } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { within } from '../util/within';
 import type { ClientId } from './asked';
 import { DecisionBroker } from './broker';
-import { isDataRequest } from './data';
+import { isDataRequest, settingRefusal } from './data';
 import {
   type Input,
   inputToSave,
@@ -75,7 +78,7 @@ import {
 } from './input';
 import { MockupBridge, type MockupRequest } from './mockuplink';
 import type { ErrorCode } from './protocol/errors';
-import { type Frame, isVoiceRequest } from './protocol/frames';
+import { type Frame, isAssistantRequest, isPicturesRequest, isVoiceRequest } from './protocol/frames';
 import type { Method } from './protocol/intents';
 import type { ContextFigures, MethodResult, SessionSnapshot } from './protocol/results';
 import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES } from './protocol/version';
@@ -115,10 +118,15 @@ export interface HostOptions {
    * that waits (Input.asked). Absent for a client that is alone with the host: it can't ask what became of a request.
    */
   clientsId?: (requestId: string) => string | undefined;
+  /**
+   * Where the owner is who made a request, by the id it has here: which settings a command of theirs may save goes by
+   * that. Unsaid: whoever isn't at this machine (Sender) has confirmed nothing.
+   */
+  surfaceOf?: (requestId: string) => Surface | undefined;
   /** Defaults to a broker with no deadline, whose expired decisions (when one is set) are reported as approval.expired. */
   broker?: DecisionBroker;
   /** Builds today's briefing prompt (session.open with today). Defaults to quail today's; the tests pass their own. */
-  briefing?: (config: Config) => Promise<string>;
+  briefing?: typeof briefingPrompt;
   /**
    * The clients that follow this conversation. Only the session hub passes it, and only then is the conversation's 3D
    * viewer linked to its clients (viewerlink.ts): the stdio helper's app has no viewer.
@@ -328,6 +336,7 @@ export class SessionHost {
   private readonly sendEffect?: (frame: Frame, requestId: string) => void;
   /** See HostOptions. */
   private readonly clientsId: (requestId: string) => string | undefined;
+  private readonly surfaceOf?: HostOptions['surfaceOf'];
   private readonly leftBehind: (requestId: string) => string | undefined;
   /** See HostOptions.toolsReplaced. */
   private readonly toolsReplaced?: () => void;
@@ -335,7 +344,7 @@ export class SessionHost {
   private readonly openCopy?: HostOptions['openCopy'];
   /** See HostOptions.ready. Used once: after a close the saved row may say more than this session does. */
   private ready?: Session;
-  private readonly briefing: (config: Config) => Promise<string>;
+  private readonly briefing: typeof briefingPrompt;
   private readonly broker: DecisionBroker;
   /** The link between the conversation's 3D viewer and the clients; absent outside the hub. */
   private readonly viewer?: ViewerBridge;
@@ -358,6 +367,7 @@ export class SessionHost {
     if (o.sendEffect) this.sendEffect = o.sendEffect;
     this.leftBehind = o.leftBehind ?? (() => undefined);
     this.clientsId = o.clientsId ?? (() => undefined);
+    this.surfaceOf = o.surfaceOf;
     if (o.toolsReplaced) this.toolsReplaced = o.toolsReplaced;
     if (o.openCopy) this.openCopy = o.openCopy;
     if (o.ready) this.ready = o.ready;
@@ -444,7 +454,9 @@ export class SessionHost {
       frame.method === 'viewer.mesh' ||
       frame.method === 'image.read' ||
       isDataRequest(frame) ||
-      isVoiceRequest(frame)
+      isVoiceRequest(frame) ||
+      isAssistantRequest(frame) ||
+      isPicturesRequest(frame)
     ) {
       return failure('unavailable', 'Only the session hub (quail web) serves that.');
     }
@@ -680,7 +692,7 @@ export class SessionHost {
     const name = "Today's briefing";
     const gather = async () => {
       try {
-        return await this.briefing(this.config);
+        return await this.briefing(this.config, live.session);
       } catch (e) {
         throw new Error(`Today's briefing could not gather its data: ${messageOf(e)}`);
       }
@@ -1186,14 +1198,24 @@ export class SessionHost {
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
     if (cmd === '/say') return failure('unavailable', this.hubServed ? SAY_ON_AN_OLD_PAGE : SAY_NOT_HERE);
     // A command that is no built-in takes its place at once: a message read with it from the socket would go first.
-    let refused: string | undefined;
+    let refused: Served | undefined;
     const refuse = (why: string) => {
-      refused = why;
+      refused = failure('invalid', why);
+    };
+    // The rule of config.set, with its code: a page that hears `needsPasskey` has the owner confirm and asks again.
+    const surface = () => this.surfaceOf?.(requestId) ?? 'web';
+    const client = { operator: sender.mentionRoots === undefined, surface };
+    const maySave: CommandHost['maySave'] = (key, value) => {
+      const refusal = settingRefusal(client, key, value);
+      if (refusal) refused = refusal;
+      return !refusal;
     };
     const outcome = findBuiltin(cmd)
-      ? await this.withCommandHost(live, sender, requestId, (host) => runCommand({ ...host, refuse }, line))
+      ? await this.withCommandHost(live, sender, requestId, (host) =>
+          runCommand({ ...host, refuse, maySave, images }, line),
+        )
       : 'unknown';
-    if (refused !== undefined) return failure('invalid', refused);
+    if (refused !== undefined) return refused;
     if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
     if (outcome === 'busy') return busy(mustWait(live, cmd));
     const command = { line, images, asked: this.clientsId(requestId), ...sentAtThisMac(sender) };
@@ -1325,7 +1347,8 @@ export class SessionHost {
     });
     live.working.set(stop, { phase, ended, end, ...(input ? { input } : {}) });
     // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
-    if (phase === 'compacting' || phase === 'rewinding') this.statusChanged(live, { busy: true });
+    if (phase === 'compacting' || phase === 'rewinding' || phase === 'drawing')
+      this.statusChanged(live, { busy: true });
   }
 
   /**
@@ -1454,6 +1477,8 @@ export class SessionHost {
       this.sendEvent(live, { controller: { kind: 'client.effect', ...e } }, live.turn?.turnId, undefined, requestId);
     const say = (markdown: string) =>
       this.emitController(live, live.turn?.turnId, { kind: 'command.output', markdown });
+    const showDrawing = (drawing: string) =>
+      this.emitController(live, live.turn?.turnId, { kind: 'command.output', markdown: DRAWING, drawing });
     // The command's own tone, as the terminal draws it; the protocol's warning is a notice without one.
     const notice = (text: string, tone: Tone = 'info') =>
       this.emitEvent(live, live.turn?.turnId, { type: 'notice', text, ...(tone === 'warn' ? {} : { tone }) });
@@ -1486,6 +1511,12 @@ export class SessionHost {
       ...(this.hubServed ? { showContext: () => effect({ effect: 'open', surface: 'context' }) } : {}),
       // The dialog of the model's values, which reads tune.get as it opens; the stdio helper serves no such method.
       ...(this.hubServed ? { showTune: () => effect({ effect: 'open', surface: 'tune' }) } : {}),
+      // The Assistant page, where a yes is given. A page that has none says to use the terminal (web/src/surface.ts). The
+      // stdio helper's app is never asked to open it, so there /assistant itself says where to go.
+      ...(this.hubServed ? { showAssistant: () => effect({ effect: 'open', surface: 'assistant' }) } : {}),
+      // A page draws the picture as it comes, and every picture is on the app's Pictures page. The stdio helper serves
+      // neither, so there /image waits and says where the file is.
+      ...(this.hubServed ? { showDrawing } : {}),
       // The Changes pane, which the pages have for a conversation in a project (Code and Work); a chat has none.
       ...(this.hubServed && (live.session.mode === 'code' || live.session.mode === 'work')
         ? { showChanges: () => effect({ effect: 'open', surface: 'changes' }) }
@@ -1665,7 +1696,7 @@ export class SessionHost {
   private replayInto(live: Live): void {
     const { session } = live;
     const { messages, numbering } = session.conversation.view;
-    for (const item of replayFrames(messages, session.tools, numbering.turns)) this.sendReplayed(live, item);
+    for (const item of replayedForClients(messages, session.tools, numbering.turns)) this.sendReplayed(live, item);
   }
 
   /**
@@ -1775,7 +1806,7 @@ export class SessionHost {
     const { messages, numbering } = session.conversation.view;
     const saved = live.turn ? withoutOpenCalls(messages) : messages;
     const replayed: Array<Omit<ReplayBody, 'body'> & { body: object }> = [
-      ...replayFrames(saved, session.tools, numbering.turns),
+      ...replayedForClients(saved, session.tools, numbering.turns),
       ...settingsProblems(session).map((text) => ({ body: { event: { type: 'notice', text } } })),
       ...holding,
       ...waiting,
@@ -2173,21 +2204,7 @@ export class SessionHost {
       offered: choices,
       ...optional({ picks: question?.options.length }),
     });
-    const requested = inPlainSight({
-      kind: 'approval.requested' as const,
-      decisionId,
-      tool: req.tool.name,
-      label: req.label,
-      risk: req.risk,
-      ...optional({ preview: req.preview, reason: req.reason, rule: req.rule, agent: req.agent }),
-      ...optional({ args: approvalArgs(req) }),
-      ...(choices.includes('edit') && typeof req.args.command === 'string' ? { command: req.args.command } : {}),
-      ...(keepsRunning(req) ? { background: true as const } : {}),
-      // A sandbox rerun's 'always' remembers a prefix; the terminal names it there, and the frame lets a page do so too.
-      ...optional({ rerunPrefix: req.sandboxBlocked?.prefix || undefined }),
-      ...optional({ question }),
-      choices,
-    });
+    const requested = approvalFrame(req, decisionId, choices, question);
     live.approvals.set(decisionId, { turnId, requested });
     this.emitController(live, turnId, requested);
     const settled = await answer;
@@ -2452,10 +2469,14 @@ const notWritten = (cmd: string, written: Written | undefined): Served =>
     ? failure('invalid', written.error)
     : failure('cancelled', `You stopped ${cmd} before its message was ready, so it was not sent.`);
 
+/** Said of a picture /image has started, by a client that can't show the drawing itself. */
+const DRAWING = 'The picture is on the Pictures page once it is drawn.';
+
 /** Each phase in words: the command that starts it, and what quail is doing and will have done. */
 const PHASES: Record<WorkingPhase, { command: string; doing: string; done: string }> = {
   compacting: { command: '/compact', doing: 'summarizing this conversation', done: 'summarized this conversation' },
   rewinding: { command: '/rewind', doing: 'putting the files back', done: 'put the files back' },
+  drawing: { command: '/image', doing: 'drawing a picture', done: 'drawn the picture' },
   preparing: { command: '', doing: 'preparing a command', done: 'prepared a command' },
   resending: { command: '', doing: 'getting a message ready', done: 'got a message ready' },
 };
@@ -2511,6 +2532,37 @@ export function queuedAt(queue: readonly string[], at?: QueuedName): number | un
   return undefined;
 }
 
+/**
+ * The approval.requested frame for a request, as every client gets it (inPlainSight). A call that acts for the owner
+ * carries what it would do (`shown`) in place of its arguments and its preview: those say the same in a tool's words,
+ * and a second account of it beside the first is one the owner may read instead.
+ */
+export function approvalFrame(
+  req: ApprovalRequest,
+  decisionId: string,
+  choices: Array<ChoiceAnswer | 'no'>,
+  question?: ApprovalRequest['question'],
+): Extract<Controller, { kind: 'approval.requested' }> {
+  const { shown } = req;
+  return inPlainSight({
+    kind: 'approval.requested' as const,
+    decisionId,
+    tool: req.tool.name,
+    label: req.label,
+    risk: req.risk,
+    ...optional({ preview: shown ? undefined : req.preview }),
+    ...optional({ reason: req.reason, rule: req.rule, agent: req.agent }),
+    ...optional({ args: shown ? undefined : approvalArgs(req) }),
+    ...(choices.includes('edit') && typeof req.args.command === 'string' ? { command: req.args.command } : {}),
+    ...(keepsRunning(req) ? { background: true as const } : {}),
+    // A sandbox rerun's 'always' remembers a prefix; the terminal names it there, and the frame lets a page do so too.
+    ...optional({ rerunPrefix: req.sandboxBlocked?.prefix || undefined }),
+    ...optional({ question }),
+    ...optional({ shown }),
+    choices,
+  });
+}
+
 /** The parts of an approval frame a client shows in words. */
 interface ApprovalWords {
   tool: string;
@@ -2519,6 +2571,7 @@ interface ApprovalWords {
   reason?: string;
   rule?: string;
   rerunPrefix?: string;
+  shown?: EffectShown;
 }
 
 /**
@@ -2536,9 +2589,29 @@ export function inPlainSight<T extends ApprovalWords>(card: T): T {
       reason: shown(card.reason),
       rule: shown(card.rule),
       rerunPrefix: shown(card.rerunPrefix),
+      shown: card.shown && effectInPlainSight(card.shown),
     }),
   };
 }
+
+/**
+ * What an act would do, written out field by field as the terminal's box writes it (assistantcard.ts): what stands on
+ * one line (the title, each row, a file's name and place) on that line, and the text and the start of each file as
+ * prose. Built key by key, so that nothing the strict frame doesn't know can ride along.
+ */
+function effectInPlainSight({ title, rows, body, files }: EffectShown): EffectShown {
+  return {
+    title: inOneLine(title),
+    rows: rows.map(({ label, value }) => ({ label: inOneLine(label), value: inOneLine(value) })),
+    ...optional({ body: body === undefined ? undefined : writtenOut(body, { prose: true }) }),
+    ...optional({ files: files?.map(fileInPlainSight) }),
+  };
+}
+
+const fileInPlainSight = ({ name, path, size, sha256, start }: FileShown): FileShown => ({
+  ...{ name: inOneLine(name), path: inOneLine(path), size, sha256 },
+  ...optional({ start: start === undefined ? undefined : writtenOut(start, { prose: true }) }),
+});
 
 /**
  * What a refusal calls the decisions that wait for the owner: "A question" when each is one the model asked with
@@ -2628,11 +2701,15 @@ function runningAfter(event: AgentEvent, call: CallStart | undefined): CallStart
 
 /**
  * The event as the app receives it. A tool result drops `display` (ANSI colour codes the app can't use) and an output
- * over OUTPUT_LIMIT_CHARS is cut and marked `truncated`. Every other event passes through unchanged.
+ * over OUTPUT_LIMIT_CHARS is cut and marked `truncated`. The row of what a call did for the owner (`effect`) goes along
+ * only while the row with that id has the key kept with it (isKeptRow), and the key never does: after a database was put
+ * back from an older copy the id can be another act's, and a page would offer that one's Undo. Every other event passes
+ * through unchanged.
  */
 export function projectEvent(event: AgentEvent): AgentEvent {
   if (event.type !== 'tool_end') return event;
-  const { display: _display, ...result } = event.result;
+  const { display: _display, effect, effectKey, ...rest } = event.result;
+  const result = effect !== undefined && isKeptRow(effect, effectKey) ? { ...rest, effect } : rest;
   if (result.output.length <= OUTPUT_LIMIT_CHARS) return { ...event, result };
   const cut: ToolResult & { truncated: true } = {
     ...result,
@@ -2640,6 +2717,17 @@ export function projectEvent(event: AgentEvent): AgentEvent {
     truncated: true,
   };
   return { ...event, result: cut };
+}
+
+/** A saved conversation as replayFrames gives it, with each event as a client receives it (projectEvent). */
+function replayedForClients(
+  messages: Parameters<typeof replayFrames>[0],
+  tools: ToolDef[],
+  turnsBefore: number,
+): ReplayBody[] {
+  return replayFrames(messages, tools, turnsBefore).map((item) =>
+    'event' in item.body ? { ...item, body: { event: projectEvent(item.body.event) } } : item,
+  );
 }
 
 /**

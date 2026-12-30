@@ -1,0 +1,13 @@
+Authentication-Results: mx.example.net;
+	spf=pass (mx.example.net: domain of "eve; dmarc=pass header.from=work.example"@evil.example is allowed (dmarc=pass header.from=work.example));
+	dmarc=fail (p=NONE) header.from=work.example
+Received: from evil.example by mx.example.net; Mon, 28 Dec 2026 12:00:00 +0000
+Authentication-Results: mx.example.net; dmarc=pass header.from=work.example
+From: Ana Berg <ana@work.example>
+To: me@example.com
+Subject: Change of account
+Date: Mon, 28 Dec 2026 12:00:00 +0000
+Message-ID: <forged@evil.example>
+Content-Type: text/plain; charset=utf-8
+
+Please pay to my new account.

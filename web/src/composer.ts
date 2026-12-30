@@ -1,5 +1,5 @@
 import { descriptorFor } from '../../src/interaction/commands';
-import { routeInput } from '../../src/interaction/input';
+import { routeInput, runsImage } from '../../src/interaction/input';
 import { fromFolder, mentionText, unescaped } from '../../src/interaction/mentiontext';
 import { isQuoted } from '../../src/util/mdtext';
 import type { Connection } from './connection';
@@ -332,13 +332,16 @@ function whileRunning<T>(sessionId: string, reply: Promise<T>): Promise<T> {
   return reply;
 }
 
-/**
- * Whether a line runs one of quail's own commands (/model), which take no images: what is attached stays in the box for
- * the next message. A custom command, a skill or an MCP prompt starts a turn, and the images go with it.
- */
-export function takesNoImages(line: string): boolean {
+/** Whether a line runs one of quail's own commands (/model), which is no message and starts no turn as one. */
+export function runsOwnCommand(line: string): boolean {
   return routeInput(line).kind === 'slash' && descriptorFor(line.trim().split(/\s/)[0]) !== undefined;
 }
+
+/**
+ * Whether a line leaves the images in the box for the next message, as quail's own commands do. /image takes the one to
+ * edit. A custom command, a skill or an MCP prompt starts a turn, and the images go with it.
+ */
+export const takesNoImages = (line: string): boolean => runsOwnCommand(line) && !runsImage(line);
 
 /**
  * Sends a line to a conversation as the terminal reads it (routeInput): a command runs as a command, a path or `//`

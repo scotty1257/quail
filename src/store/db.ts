@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, openSync, renameSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, realpathSync, renameSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { dirname } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
+import { asEggLook, type EggLook } from '../art/egglook';
 import { rankActions } from '../interaction/actionsearch';
 import { DESCRIPTION_READ_CHARS, describeConversation } from '../interaction/describe';
 import { searchableText, searchableToolText } from '../interaction/strip';
@@ -14,9 +15,11 @@ import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 import { alive } from '../util/alive';
 import { displayText, splitsPair } from '../util/text';
+import { ASSISTANT_SCHEMA } from './assistant-schema';
 import { IMAGES_SCHEMA, restoreImages, saveImages, withoutImages } from './images';
 import { literally, matchedPart, patternsFor, type SoughtForm, searchedWords, writtenForms } from './match';
 import * as journal from './memory';
+import { INITIATIVE_SCHEMA } from './nudges-schema';
 import { allowReclaim, reclaimSoon } from './reclaim';
 
 // node:sqlite prints an ExperimentalWarning on some Node versions; keep the TUI clean.
@@ -63,7 +66,6 @@ const SCHEMA = `
     cwd TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
     messages TEXT NOT NULL DEFAULT '[]'
   );
-  CREATE INDEX IF NOT EXISTS sessions_updated ON sessions(mode, updated DESC);
   CREATE TABLE IF NOT EXISTS memories (id INTEGER PRIMARY KEY, text TEXT NOT NULL, created INTEGER NOT NULL);
   CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, content='memories', content_rowid='id');
   CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
@@ -93,6 +95,27 @@ const SCHEMA = `
 
 /** A conversation that something was said in, also when compaction left only its summary. */
 const SAID = "(messages <> '[]' OR summary IS NOT NULL)";
+
+/**
+ * A conversation of the owner's, and not one that quail had with itself in the background (docs/superpowers/specs/
+ * 2026-12-27-assistant/01-core.md, 9.2). In every query that finds conversations for them: lists, search, `quail -c`.
+ * What such a run read may be a stranger's mail, so it isn't shown among what they said.
+ */
+const OWNERS = 'purpose IS NULL';
+
+/**
+ * The owner's conversations by when they went on: of each mode, of all, and of a folder, for its card on the Projects
+ * page (sessionsIn) and the newest of them for `quail -c`. The mode is in the last so that lastUseIn reads the index
+ * alone. They hold no other conversation, so that a list, a count and lastUseIn need no look at the rows to leave those
+ * out.
+ */
+const OWNERS_INDEXES = `
+  CREATE INDEX IF NOT EXISTS sessions_mode_owners ON sessions(mode, updated DESC) WHERE ${OWNERS};
+  CREATE INDEX IF NOT EXISTS sessions_updated_owners ON sessions(updated DESC) WHERE ${OWNERS};
+  CREATE INDEX IF NOT EXISTS sessions_cwd_owners ON sessions(cwd, updated DESC, mode) WHERE ${OWNERS};
+  DROP INDEX IF EXISTS sessions_updated;
+  DROP INDEX IF EXISTS sessions_cwd;
+`;
 
 /** Gives a row that has none a `uid` and a `rev` (SavedAt). */
 const NAMED = 'uid = coalesce(uid, lower(hex(randomblob(16)))), rev = coalesce(rev, lower(hex(randomblob(16))))';
@@ -139,6 +162,8 @@ function initSchema(handle: DB): void {
   try {
     handle.exec(SCHEMA);
     handle.exec(IMAGES_SCHEMA);
+    handle.exec(ASSISTANT_SCHEMA);
+    handle.exec(INITIATIVE_SCHEMA);
     addColumn(handle, 'memories', 'embedding', 'BLOB');
     // The egress guard's taint; NULL for sessions saved before it was kept.
     addColumn(handle, 'sessions', 'egress', 'TEXT');
@@ -197,11 +222,20 @@ function initSchema(handle: DB): void {
     // Indexed as the pin is, and for the same reason.
     addColumn(handle, 'sessions', 'unseen_at', 'INTEGER');
     handle.exec('CREATE INDEX IF NOT EXISTS sessions_unseen ON sessions(unseen_at) WHERE unseen_at IS NOT NULL');
-    // A folder's conversations, for its card on the Projects page (sessionsIn), and the newest of them for `quail -c`.
-    // The mode is in it so that lastUseIn reads the index alone.
-    handle.exec('CREATE INDEX IF NOT EXISTS sessions_cwd ON sessions(cwd, updated DESC, mode)');
+    // Whose words the conversation holds and what private things it read (JSON, read by labelInChat in
+    // src/autonomy/label.ts; NULL for rows from before). And what a background run made it for (Purpose); NULL for a
+    // chat.
+    addColumn(handle, 'sessions', 'label', 'TEXT');
+    addColumn(handle, 'sessions', 'purpose', 'TEXT');
+    handle.exec(OWNERS_INDEXES);
+    // Whose words a to-do holds (as above), and the row of `effects` that added it. NULL for rows from before: nobody
+    // knows who wrote those.
+    addColumn(handle, 'todos', 'label', 'TEXT');
+    addColumn(handle, 'todos', 'effect', 'INTEGER');
     // The clones pinned to the top of quail web's Projects page, and when (ms since the epoch).
     handle.exec('CREATE TABLE IF NOT EXISTS pinned_projects (name TEXT PRIMARY KEY, pinned_at INTEGER NOT NULL)');
+    // The eggs their owner chose for clones on that page, each an EggLook as JSON.
+    handle.exec('CREATE TABLE IF NOT EXISTS project_eggs (name TEXT PRIMARY KEY, look TEXT NOT NULL)');
     // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
     journal.migrateMemorySchema(handle, addColumn);
     handle.exec('COMMIT');
@@ -222,8 +256,9 @@ const QUEUED_COUNT = 'CASE WHEN json_valid(queued) THEN json_array_length(queued
  * place: a failed open (another process held the lock too long) is closed, and the next call tries again. A
  * file SQLite says is not a database, or is malformed, is set aside as `quail.db.corrupt-<time>` (with its -wal and
  * -shm) and a fresh one is made, so a damaged file costs its contents but never every later session; takeDbRecovery
- * holds the notice. Writes use WAL with synchronous=NORMAL, SQLite's default: a power cut can lose the last
- * transactions, never corrupt the file. `busyMs` replaces both waits for another process's lock, for a test.
+ * holds the notice. Writes use WAL with synchronous=FULL, SQLite's default: each commit is synced, so a crash loses none.
+ * A power cut can lose the last ones, which macOS may still hold in the drive's own cache, and never corrupts the file.
+ * `busyMs` replaces both waits for another process's lock, for a test.
  */
 export function getDb(path = dbPath(), busyMs?: number): DB {
   if (db) return db;
@@ -266,6 +301,8 @@ function openWithSchema(path: string, busyMs?: number): DB {
     handle.function(SEARCHABLE, { deterministic: true, directOnly: true }, searchableMessageText);
     handle.function(AROUND, { deterministic: true, directOnly: true }, textAroundWords);
     allowReclaim(handle); // before the log, whose first write settles it
+    // What is deleted is overwritten too: a text message or a mail quail let go of can't be read from the file later.
+    handle.exec('PRAGMA secure_delete = ON');
     turnOnWal(handle, openMs);
     initSchema(handle);
     handle.exec(`PRAGMA busy_timeout = ${busyMs ?? BUSY_TIMEOUT_MS}`);
@@ -287,11 +324,16 @@ function isCorrupt(e: unknown): boolean {
   );
 }
 
-/** Rename the database and its WAL files to `<path>.corrupt-<time>`; returns the new database path. */
+/**
+ * Rename the database and its WAL files to `<path>.corrupt-<time>`; returns the new database path. Where `path` is a
+ * link, that is the file it leads to, which has the WAL files beside it: the link stays, for the new database, and what
+ * is set aside keeps a name that counts as private (ownPrivatePaths).
+ */
 function setAside(path: string): string {
-  const backup = `${path}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-  for (const suffix of ['-wal', '-shm']) if (existsSync(path + suffix)) renameSync(path + suffix, backup + suffix);
-  renameSync(path, backup);
+  const file = lstatSync(path).isSymbolicLink() ? realpathSync(path) : path;
+  const backup = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  for (const suffix of ['-wal', '-shm']) if (existsSync(file + suffix)) renameSync(file + suffix, backup + suffix);
+  renameSync(file, backup);
   return backup;
 }
 
@@ -357,6 +399,8 @@ export interface SavedAbout {
   egress: string;
   /** Session.holdsMoney. Only a yes is written: what was saved with one keeps it. */
   holdsMoney?: boolean;
+  /** Whose words it has read and which private data, as LabelGuard.toSave wrote it; undefined leaves the saved one. */
+  label?: string;
   /** Undefined leaves the saved ones: a session that takes no checkpoints keeps those of one that did. */
   checkpoints?: SavedCheckpoint[];
   /**
@@ -370,6 +414,8 @@ export interface SavedAbout {
   textHeldBack?: number;
   /** What /web set in the conversation (Session.webChoice); undefined, when it follows the config, keeps the saved one. */
   grounding?: WebChoice;
+  /** What quail had the conversation with itself for (Purpose), '' in a chat of the owner's; undefined keeps the saved one. */
+  purpose?: string;
 }
 
 const ABOUT = [
@@ -377,12 +423,14 @@ const ABOUT = [
   'model',
   'title',
   'egress',
+  'label',
   'checkpoints',
   'view3d',
   'mockups',
   'text_held_back',
   'grounding',
   'holds_money',
+  'purpose',
 ] as const;
 
 /** SavedAbout as the row's text; null leaves a column as it is. */
@@ -396,14 +444,23 @@ export function aboutColumns(a: SavedAbout): AboutColumns {
     model: a.model,
     title: a.title,
     egress: a.egress,
+    label: a.label ?? null,
     checkpoints: json(a.checkpoints),
     view3d: json(a.view3d),
     mockups: json(a.mockups),
     text_held_back: a.textHeldBack === undefined ? '' : String(a.textHeldBack),
     grounding: a.grounding ?? null,
     holds_money: a.holdsMoney ? '1' : null,
+    purpose: a.purpose ?? null,
   };
 }
+
+/**
+ * How a column of ABOUT takes the value bound to it. The row of a chat has no purpose at all, which OWNERS finds it by,
+ * so there the '' that clears one is NULL.
+ */
+const written = (column: (typeof ABOUT)[number], value: string): string =>
+  column === 'purpose' ? `NULLIF(${value}, '')` : value;
 
 /** What was said, and what compaction carried forward of it (the pinned facts and the summary rendered from them). */
 export interface SavedWords extends Pick<SavedKept, 'pinned' | 'summary' | 'compacted' | 'promptTokens'> {
@@ -448,7 +505,7 @@ function insertRow(at: { id: string; cwd: string }, about: AboutColumns, words: 
     .prepare(
       `INSERT INTO sessions
        (id, cwd, created, updated, uid, rev, ${ABOUT.join(', ')}, messages, pinned, summary, compacted, prompt_tokens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ${ABOUT.map((c) => written(c, '?')).join(', ')}, ?, ?, ?, ?, ?)`,
     )
     .run(at.id, at.cwd, now, now, uid, rev, ...ABOUT.map((c) => about[c]), ...wordsColumns(words));
   saveImages(getDb(), at.id, words.messages);
@@ -472,8 +529,9 @@ function updateWords(id: string, words: SavedWords): string {
 
 /** Updates what is saved about a conversation, and neither its revision nor its date. */
 function updateAbout(id: string, about: AboutColumns): void {
+  const kept = ABOUT.map((c) => `${c} = ${written(c, `COALESCE(?, ${c})`)}`);
   getDb()
-    .prepare(`UPDATE sessions SET ${ABOUT.map((c) => `${c} = COALESCE(?, ${c})`).join(', ')} WHERE id = ?`)
+    .prepare(`UPDATE sessions SET ${kept.join(', ')} WHERE id = ?`)
     .run(...ABOUT.map((c) => about[c]), id);
 }
 
@@ -786,23 +844,27 @@ export function listSessions(mode?: string, limit = 15, paths?: string[]): Sessi
 }
 
 /**
- * The WHERE that holds a list to the sessions of one mode and to those saved in one folder, each only when it is given,
- * after the tests in `also`; and what it binds. `paths` are the names the folder goes by (as it was opened, and its
- * real path), each matched whole: a conversation in a folder below it is not its own.
+ * The WHERE that holds a list to the owner's conversations (OWNERS), and to the sessions of one mode and to those saved
+ * in one folder, each only when it is given, after the tests in `also`; and what it binds. `paths` are the names the
+ * folder goes by (as it was opened, and its real path), each matched whole: a conversation in a folder below it is not
+ * its own.
  */
 function heldTo(mode?: string, paths?: string[], also: string[] = []): { where: string; values: string[] } {
-  const tests = [...also];
+  const tests = [OWNERS, ...also];
   if (mode) tests.push('mode = ?');
   if (paths) tests.push(`cwd IN (${paths.map(() => '?').join(', ')})`);
   return {
-    where: tests.length ? `WHERE ${tests.join(' AND ')}` : '',
+    where: `WHERE ${tests.join(' AND ')}`,
     values: [...(mode ? [mode] : []), ...(paths ?? [])],
   };
 }
 
-/** The row listSessions would give the session saved under exactly this id, however old, or undefined for none. */
+/**
+ * The row listSessions would give the session saved under exactly this id, however old. Undefined for none, and for one
+ * it never lists.
+ */
 export function sessionRow(id: string): SessionRow | undefined {
-  const sql = 'SELECT id, mode, model, title, cwd, created, updated FROM sessions WHERE id = ?';
+  const sql = `SELECT id, mode, model, title, cwd, created, updated FROM sessions WHERE id = ? AND ${OWNERS}`;
   const row = getDb().prepare(sql).get(id) as unknown as SessionRow | undefined;
   // Compared again here, as hasSession does.
   return row?.id === id ? row : undefined;
@@ -838,14 +900,16 @@ export function lastUseIn(paths: string[]): { used?: number; mode?: 'code' | 'wo
 
 /**
  * Matches ids that start with the bound text, taken literally. LIKE would read `%` and `_` in what the user typed
- * as wildcards, so `quail sessions rm %%%%` would delete every session. Bind the prefix twice.
+ * as wildcards, so `quail sessions rm %%%%` would delete every session. A conversation that no list shows (OWNERS) is
+ * only meant by its whole id: whoever types the start of one has it from a list.
  */
-const ID_PREFIX = 'substr(id, 1, length(?)) = ?';
+const ID_PREFIX = `substr(id, 1, length(?1)) = ?1 AND (${OWNERS} OR id = ?1)`;
 
 /** A row of the sessions table as it is stored: the messages are still text. */
 type StoredSession = SessionRow & {
   messages: string;
   egress?: string | null;
+  label?: string | null;
   pinned?: string | null;
   summary?: string | null;
   compacted?: string | null;
@@ -868,6 +932,8 @@ export type LoadedSession = SessionRow &
   SavedKept & {
     messages: Message[];
     egress: string | null;
+    /** What it had read, as saved (LabelGuard.toSave); null when it was saved before quail kept that. */
+    label: string | null;
     /** The 3D viewer's scene as saved (JSON text, unchecked: Viewer3d.restoreSaved checks it); null for none. */
     view3d: string | null;
     /** The mockups as saved (JSON text, unchecked: Mockups.restoreSaved checks it); null for none. */
@@ -983,6 +1049,7 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     ...row,
     messages,
     egress: row.egress ?? null,
+    label: row.label ?? null,
     pinned: parsePinnedJson(row.pinned),
     summary: row.summary ?? undefined,
     compacted: parseCompacted(row.compacted),
@@ -1013,8 +1080,8 @@ function named(id: string): Pick<SavedAt, 'uid' | 'rev'> {
  */
 export function sessionIdFor(idPrefix: string): string | undefined {
   const row = getDb()
-    .prepare(`SELECT id FROM sessions WHERE ${ID_PREFIX} ORDER BY id = ? DESC, updated DESC LIMIT 1`)
-    .get(idPrefix, idPrefix, idPrefix) as { id: string } | undefined;
+    .prepare(`SELECT id FROM sessions WHERE ${ID_PREFIX} ORDER BY id = ?1 DESC, updated DESC LIMIT 1`)
+    .get(idPrefix) as { id: string } | undefined;
   return row?.id;
 }
 
@@ -1153,7 +1220,7 @@ export function pinSession(id: string, pinned: boolean): boolean {
 /**
  * The pinned sessions, in `mode` or in any, and of one folder when its `paths` are given (heldTo), most recently pinned
  * first. They are found through the partial index sessions_pinned, which holds only the pinned rows, or the folder's
- * index sessions_cwd; no conversation's messages are read.
+ * index sessions_cwd_owners; no conversation's messages are read.
  */
 export function pinnedSessions(mode?: string, paths?: string[]): PinnedSession[] {
   const { where, values } = heldTo(mode, paths, ['pinned_at IS NOT NULL']);
@@ -1178,6 +1245,32 @@ export function pinProject(name: string, pinned: boolean): void {
 export function pinnedProjects(): Map<string, number> {
   const rows = getDb().prepare('SELECT name, pinned_at AS pinnedAt FROM pinned_projects').all();
   return new Map((rows as { name: string; pinnedAt: number }[]).map((row) => [row.name, row.pinnedAt]));
+}
+
+/** Gives the clone called `name` this egg, or without one the egg of its name. As with pinProject, any name is taken. */
+export function setProjectEgg(name: string, egg: EggLook | undefined): void {
+  if (egg)
+    getDb().prepare('INSERT OR REPLACE INTO project_eggs (name, look) VALUES (?, ?)').run(name, JSON.stringify(egg));
+  else getDb().prepare('DELETE FROM project_eggs WHERE name = ?').run(name);
+}
+
+/** The eggs chosen for clones, by the clone's name. One that can't be read is left out, so its clone has its own. */
+export function projectEggs(): Map<string, EggLook> {
+  const rows = getDb().prepare('SELECT name, look FROM project_eggs').all() as { name: string; look: string }[];
+  return new Map(
+    rows.flatMap(({ name, look }) => {
+      const egg = savedLook(look);
+      return egg ? [[name, egg] as const] : [];
+    }),
+  );
+}
+
+function savedLook(json: string): EggLook | undefined {
+  try {
+    return asEggLook(JSON.parse(json));
+  } catch {
+    return undefined;
+  }
 }
 
 /** A saved conversation with a reply its owner has not seen, as much of it as a list or a menu names it by. */
@@ -1269,7 +1362,7 @@ export function deleteSessions(prefixes: string[]): {
   const missing: string[] = [];
   for (const prefix of prefixes) {
     const long = prefix.length >= MIN_ID_PREFIX;
-    const ids = long ? (find.all(prefix, prefix) as { id: string }[]).map((r) => r.id) : [];
+    const ids = long ? (find.all(prefix) as { id: string }[]).map((r) => r.id) : [];
     if (ids.length > 1) ambiguous.push({ prefix, ids });
     else if (ids.length === 1) found.add(ids[0]);
     else missing.push(prefix);
@@ -1300,12 +1393,13 @@ export function deleteSessionsById(ids: string[]): number {
 }
 
 /**
- * Deletes the sessions not touched for `days` days, for `quail sessions prune`, but not a pinned one: a pin says keep
- * it, however old. Returns how many went, and how many as old the pin kept, so the command can say so.
+ * Deletes the owner's conversations not touched for `days` days, for `quail sessions prune`, but not a pinned one: a
+ * pin says keep it, however old. Returns how many went, and how many as old the pin kept, so the command can say so.
+ * Those quail had with itself go by a rule of their own (deleteOldRuns in src/keeper/daily.ts).
  */
 export function pruneSessions(days: number): { deleted: number; keptPinned: number } {
   const old = getDb()
-    .prepare('SELECT id, pinned_at IS NOT NULL AS pinned FROM sessions WHERE updated < ?')
+    .prepare(`SELECT id, pinned_at IS NOT NULL AS pinned FROM sessions WHERE updated < ? AND ${OWNERS}`)
     .all(Date.now() - days * 86_400_000) as { id: string; pinned: number }[];
   const kept = old.filter((row) => row.pinned);
   return {
@@ -1324,9 +1418,9 @@ export function savedQueues(): { id: string; uid: string | null; queued: string 
   return rows as { id: string; uid: string | null; queued: string }[];
 }
 
-/** How many sessions there are, and the database size in bytes. */
+/** How many conversations of the owner's there are. */
 export function sessionStats(): { count: number } {
-  return getDb().prepare(`SELECT COUNT(*) AS count FROM sessions`).get() as { count: number };
+  return getDb().prepare(`SELECT COUNT(*) AS count FROM sessions WHERE ${OWNERS}`).get() as { count: number };
 }
 
 /** A search's hit: the row, and for one found in its messages rather than its title, the text around the words. */
@@ -1655,19 +1749,17 @@ export function lineUnder(row: SearchHit & { description?: string }): string | u
 }
 
 /**
- * The newest session saved in `cwd`, in `mode`, or in any mode when it is undefined. One with nothing said, kept only
- * for the messages that wait in it, is none to carry on with: a terminal would show it blank. Throws DamagedSession
- * when that session's saved messages cannot be read: an older session is never returned in its place, since the caller
- * asked to carry on with the newest. The error's message then names the session first, since the caller did not.
+ * The newest conversation of the owner's saved in `cwd`, in `mode`, or in any mode when it is undefined. One with
+ * nothing said, kept only for the messages that wait in it, is none to carry on with: a terminal would show it blank.
+ * Throws DamagedSession when that session's saved messages cannot be read: an older session is never returned in its
+ * place, since the caller asked to carry on with the newest. The error's message then names the session first, since the
+ * caller did not.
  */
 export function latestSession(mode: string | undefined, cwd: string): LoadedSession | undefined {
-  const row = (
-    mode
-      ? getDb()
-          .prepare(`SELECT * FROM sessions WHERE mode = ? AND cwd = ? AND ${SAID} ORDER BY updated DESC LIMIT 1`)
-          .get(mode, cwd)
-      : getDb().prepare(`SELECT * FROM sessions WHERE cwd = ? AND ${SAID} ORDER BY updated DESC LIMIT 1`).get(cwd)
-  ) as StoredSession | undefined;
+  const { where, values } = heldTo(mode, [cwd], [SAID]);
+  const row = getDb()
+    .prepare(`SELECT * FROM sessions ${where} ORDER BY updated DESC LIMIT 1`)
+    .get(...values) as StoredSession | undefined;
   return loaded(row, (found) => newestLead(found, mode));
 }
 
@@ -1783,21 +1875,25 @@ export interface Todo {
   due: string | null;
   done: number;
   created: number;
+  /** Whose words it holds (JSON, src/autonomy/label.ts), and the effect quail added it by; null for any other. */
+  label: string | null;
+  effect: number | null;
 }
 
 /**
  * Adds a todo and returns its id, one no todo has had before. SQLite would give a new row the id of the last one
  * deleted, and a card in an old conversation, which knows a todo by its id alone, would then tick the wrong todo.
+ * `label` is what the conversation that adds it has read (Todo.label).
  */
-export function addTodo(text: string, due?: string): number {
+export function addTodo(text: string, due?: string, label?: string): number {
   return Number(
     getDb()
       .prepare(
-        `INSERT INTO todos (id, text, due, created)
+        `INSERT INTO todos (id, text, due, created, label)
          SELECT 1 + max(coalesce((SELECT max(id) FROM todos), 0), coalesce((SELECT max(id) FROM deleted_todos), 0)),
-           ?, ?, ?`,
+           ?, ?, ?, ?`,
       )
-      .run(text.trim(), due ?? null, Date.now()).lastInsertRowid,
+      .run(text.trim(), due ?? null, Date.now(), label ?? null).lastInsertRowid,
   );
 }
 

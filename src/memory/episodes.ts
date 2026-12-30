@@ -2,10 +2,11 @@ import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
 import type { StoredMessage } from '../agent/request';
 import { splitInput, stripContext, typedWords } from '../attachments';
+import { labelInChat } from '../autonomy/label';
 import type { Config } from '../config';
 import { jsonObjectIn } from '../llm/nearjson';
 import { ftsQuery, getDb } from '../store/db';
-import { completeFast } from '../util/llm';
+import { chatCarries, completeFast } from '../util/llm';
 import { looksSecret } from './secret';
 
 /** What one conversation was about: one row per session, replaced as the session grows. */
@@ -17,6 +18,8 @@ export interface Episode {
   mode: string;
   cwd: string;
   at: number;
+  /** What the conversation had read (LabelGuard.toSave), which its summary is made from; null when nothing says so. */
+  label?: string | null;
 }
 
 /** Fewer user turns than this is a quick question, not a conversation worth recalling. */
@@ -35,6 +38,8 @@ interface EpisodeSource {
   mode: string;
   cwd: string;
   messages: readonly Message[];
+  /** What it has read (Episode.label). */
+  label?: string;
   /** The session's model now (SessionJob.inUse). */
   model?: string;
   /** Whether the conversation holds money records (CaptureSource). */
@@ -65,6 +70,8 @@ const userTurns = (messages: readonly Message[]) =>
  */
 export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Episode | undefined> {
   if (s.holdsMoney || userTurns(s.messages) < MIN_USER_TURNS) return;
+  // Taken with the messages: a /clear while the model writes starts another conversation.
+  const { label } = s;
   const transcript = s.messages
     .filter((m) => (m.role === 'user' && !isHarnessMessage(m)) || (m.role === 'assistant' && m.content))
     .map((m) =>
@@ -90,7 +97,9 @@ export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Epi
   };
   let raw: unknown;
   try {
-    raw = await completeFast(c, request, { inUse: s.model, holdsMoney: s.holdsMoney });
+    // The replies can repeat all that the conversation read.
+    const carries = chatCarries(c, labelInChat(label));
+    raw = await completeFast(c, { ...request, carries }, { inUse: s.model, holdsMoney: s.holdsMoney });
   } catch {
     return;
   }
@@ -102,6 +111,7 @@ export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Epi
     mode: s.mode,
     cwd: s.cwd,
     at: nextEpisodeTime(s.id, Date.now()),
+    label,
     ...parsed,
   };
   storeEpisode(episode);
@@ -131,8 +141,9 @@ export function nextEpisodeTime(sessionId: string, now: number): number {
 
 /**
  * Store an episode, replacing the session's earlier one, never a later one: sync sends and pulls episodes both ways,
- * and an old copy coming back must not undo a newer summary made on the other side. Sync applies remote episodes
- * through here too.
+ * and an old copy coming back must not undo a newer summary made on the other side. Nor one of the same time, which is
+ * the same episode, and has lost its label when a quail that doesn't know labels kept it meanwhile. Sync applies remote
+ * episodes through here too.
  */
 export function storeEpisode(e: Episode): void {
   const db = getDb();
@@ -141,15 +152,15 @@ export function storeEpisode(e: Episode): void {
     const held = db.prepare('SELECT at FROM episodes WHERE session_id = ?').get(e.sessionId) as
       | { at: number }
       | undefined;
-    if (held && held.at > e.at) {
+    if (held && held.at >= e.at) {
       db.exec('RELEASE episode');
       return;
     }
     db.prepare('DELETE FROM episodes WHERE session_id = ?').run(e.sessionId);
     db.prepare('DELETE FROM episodes_fts WHERE session_id = ?').run(e.sessionId);
     db.prepare(
-      'INSERT INTO episodes (session_id, title, summary, topics, mode, cwd, at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).run(e.sessionId, e.title, e.summary, JSON.stringify(e.topics), e.mode, e.cwd, e.at);
+      'INSERT INTO episodes (session_id, title, summary, topics, mode, cwd, at, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(e.sessionId, e.title, e.summary, JSON.stringify(e.topics), e.mode, e.cwd, e.at, e.label ?? null);
     db.prepare('INSERT INTO episodes_fts (session_id, title, summary, topics) VALUES (?, ?, ?, ?)').run(
       e.sessionId,
       e.title,
@@ -171,6 +182,7 @@ interface EpisodeRow {
   mode: string;
   cwd: string;
   at: number;
+  label: string | null;
 }
 
 const toEpisode = (r: EpisodeRow): Episode => ({
@@ -181,6 +193,7 @@ const toEpisode = (r: EpisodeRow): Episode => ({
   mode: r.mode,
   cwd: r.cwd,
   at: r.at,
+  label: r.label,
 });
 
 /** Episodes matching free text in their title, summary or topics, best first. */

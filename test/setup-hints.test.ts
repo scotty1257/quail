@@ -4,18 +4,28 @@ import { DEFAULTS } from '../src/config';
 import type { ToolResult } from '../src/tools/registry';
 import { cdHint, serverHint, setupHints } from '../src/tools/setuphints';
 import { runCommandTool } from '../src/tools/shell';
-import { realTempDir } from './helpers';
+import { HOLDS_NOTHING, realTempDir } from './helpers';
 
 describe('run_command', () => {
   it('appends the hint to the output, whatever the exit code', async () => {
-    const ctx = { cwd: realTempDir('hints'), config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const ctx = {
+      cwd: realTempDir('hints'),
+      config: structuredClone(DEFAULTS),
+      signal: new AbortController().signal,
+      ...HOLDS_NOTHING,
+    };
     const line = 'npm error npx canceled due to missing packages and no YES option: ["cowsay@1.6.0"]';
     const r = (await runCommandTool.run({ command: `echo '${line}'` }, ctx)) as ToolResult;
     expect(r.output).toContain('[hint: Use `npx --yes cowsay` or add it as a dev dependency.]\n[exit 0]');
   });
 
   it('tells the model to background a server that a foreground run timed out on', async () => {
-    const ctx = { cwd: realTempDir('server'), config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const ctx = {
+      cwd: realTempDir('server'),
+      config: structuredClone(DEFAULTS),
+      signal: new AbortController().signal,
+      ...HOLDS_NOTHING,
+    };
     const command = `node -e "console.log('Listening on http://localhost:3000'); setInterval(() => {}, 1000)"`;
     const r = (await runCommandTool.run({ command, timeout_sec: 2 }, ctx)) as ToolResult;
     expect(r.output).toContain('background=true');
@@ -23,7 +33,12 @@ describe('run_command', () => {
   }, 15_000);
 
   it('does not suggest background=true for a timed-out command that prints no server line', async () => {
-    const ctx = { cwd: realTempDir('quiet'), config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const ctx = {
+      cwd: realTempDir('quiet'),
+      config: structuredClone(DEFAULTS),
+      signal: new AbortController().signal,
+      ...HOLDS_NOTHING,
+    };
     const r = (await runCommandTool.run(
       { command: `node -e "setInterval(() => {}, 1000)"`, timeout_sec: 2 },
       ctx,
@@ -36,7 +51,7 @@ describe('run_command with a lone cd', () => {
   it('says the folder change does not carry over when the cd succeeds', async () => {
     const cwd = realTempDir('cd-ok');
     mkdirSync(`${cwd}/src`);
-    const ctx = { cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const ctx = { cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal, ...HOLDS_NOTHING };
     const r = (await runCommandTool.run({ command: 'cd src' }, ctx)) as ToolResult;
     expect(r.output).toContain("doesn't carry over");
     expect(r.output).toContain('cd src && ');
@@ -47,6 +62,7 @@ describe('run_command with a lone cd', () => {
       cwd: realTempDir('cd-missing'),
       config: structuredClone(DEFAULTS),
       signal: new AbortController().signal,
+      ...HOLDS_NOTHING,
     };
     const r = (await runCommandTool.run({ command: 'cd missing' }, ctx)) as ToolResult;
     expect(r.output).not.toContain("doesn't carry over");
@@ -55,7 +71,7 @@ describe('run_command with a lone cd', () => {
   it('gives no cd hint when the cd is followed by another command', async () => {
     const cwd = realTempDir('cd-and');
     mkdirSync(`${cwd}/src`);
-    const ctx = { cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const ctx = { cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal, ...HOLDS_NOTHING };
     const r = (await runCommandTool.run({ command: 'cd src && ls' }, ctx)) as ToolResult;
     expect(r.output).not.toContain("doesn't carry over");
   });

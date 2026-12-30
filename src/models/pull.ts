@@ -248,9 +248,11 @@ function defaultRouterDeps(local: LocalServer): RouterDeps {
           timeout: 5000,
           stdio: ['ignore', 'pipe', 'ignore'],
         };
-        const pid = Number(execFileSync('lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'], opts).split('\n')[0]);
+        const pid = Number(
+          execFileSync('/usr/sbin/lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'], opts).split('\n')[0],
+        );
         if (!Number.isInteger(pid) || pid <= 0) return undefined;
-        return { pid, command: execFileSync('ps', ['-o', 'command=', '-p', String(pid)], opts).trim() };
+        return { pid, command: execFileSync('/bin/ps', ['-o', 'command=', '-p', String(pid)], opts).trim() };
       } catch {
         return undefined;
       }

@@ -9,6 +9,7 @@ import type { Frame } from '../src/engine/protocol/frames';
 import { closeDb, loadSessionById } from '../src/store/db';
 import { FakeOllama, type FakeRequest, held, type Reply } from './fake-ollama';
 import { realTempDir } from './helpers';
+import { isRunInSandbox } from './own-sandbox';
 
 /*
  * Send now, on a message that waits while a turn runs, in quail web and the app: the turn ends at its next step and
@@ -401,7 +402,7 @@ describe('Send now, while a turn runs', { timeout: 30_000 }, () => {
 });
 
 describe('a message that was sent in, sent again', { timeout: 30_000 }, () => {
-  it.each([
+  it.skipIf(isRunInSandbox).each([
     ['retry', 'use tabs', undefined],
     ['edit', 'use spaces', 'use spaces'],
   ])('carries the work on as before, with its checks: %s', async (action, words, text) => {

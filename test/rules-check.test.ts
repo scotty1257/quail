@@ -446,7 +446,7 @@ describe('the hooks of config.toml', () => {
     'f_.+',
     'f\\d_read',
     'fs(?=x).*',
-    '(?!fs|[a-z]+_).*x',
+    '(?!fs|[a-z]+_).*xq', // .*x would fit inbox
     '(?<!f)s_.*',
     'fs(?<=Fs)_.*',
   ])('say so of a pattern that fits no tool of the MCP servers there are either: %s', (match) => {

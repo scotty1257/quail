@@ -14,8 +14,8 @@ export interface CapOptions {
   tool: string;
   maxTokens: number;
   model?: string;
-  /** Where full outputs are kept (default: <data>/scratch/<session>). */
-  scratchDir: string;
+  /** Where full outputs are kept (<data>/scratch/<session>). Undefined for one that may not be: the rest of it is cut. */
+  scratchDir: string | undefined;
   /** How to get at the omitted part, phrased for the model. */
   hint?: string;
 }
@@ -133,11 +133,12 @@ function nextNumber(dir: string): number {
   return highest + 1;
 }
 
-function save(text: string, o: CapOptions): string | undefined {
+function save(text: string, { scratchDir, tool: name }: CapOptions): string | undefined {
+  if (scratchDir === undefined) return undefined;
   try {
-    ensurePrivateDir(o.scratchDir);
-    const tool = o.tool.replace(/[^\w.-]+/g, '_');
-    const file = join(o.scratchDir, `${String(nextNumber(o.scratchDir)).padStart(3, '0')}-${tool}.txt`);
+    ensurePrivateDir(scratchDir);
+    const tool = name.replace(/[^\w.-]+/g, '_');
+    const file = join(scratchDir, `${String(nextNumber(scratchDir)).padStart(3, '0')}-${tool}.txt`);
     writePrivateFile(file, text);
     return file;
   } catch {

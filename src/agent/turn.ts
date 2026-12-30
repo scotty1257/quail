@@ -116,19 +116,25 @@ export const brokenOffNotice = (e: unknown): string =>
     ? `${e.message.replace(/\.$/, '')} — trying again`
     : 'The reply was cut off — trying again';
 
-/** The notice under an answer that the provider stopped before its end (`why`): whose doing it was, and what to do. */
-export function stoppedAnswerNotice(model: string, why: ProviderStop): string {
+/**
+ * The notice under an answer that the provider stopped before its end (`why`): whose doing it was, and what to do.
+ * `inChat`: somebody is there who can type a command.
+ */
+export function stoppedAnswerNotice(model: string, why: ProviderStop, inChat: boolean): string {
   const provider = remoteModel(model)?.provider ?? 'The provider';
   const what =
     why === 'content_filter'
       ? `${provider}'s content filter stopped this answer`
       : `${provider} stopped this answer because of an error on its side`;
-  return `${what}, so it may be cut off. /retry asks for it again.`;
+  return `${what}, so it may be cut off.${inChat ? ' /retry asks for it again.' : ''}`;
 }
 
-/** The notice for a request given up after `sec` seconds in which the provider only signalled that it is alive. */
-export const waitedNotice = (sec: number) =>
-  `For ${sec}s the provider sent nothing but signals that it is still busy, so quail stopped waiting. /retry asks again. Raise watchdog.requestSec in config.toml to wait longer, or switch to another model with /model.`;
+/**
+ * The notice for a request given up after `sec` seconds in which the provider only signalled that it is alive. `inChat`
+ * as for stoppedAnswerNotice.
+ */
+export const waitedNotice = (sec: number, inChat: boolean) =>
+  `For ${sec}s the provider sent nothing but signals that it is still busy, so quail stopped waiting.${inChat ? ' /retry asks again.' : ''} Raise watchdog.requestSec in config.toml to wait longer, or switch to another model with /model.`;
 
 /** Waits `ms`, or less when `signal` aborts (the step then sees the abort as usual). */
 export function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {

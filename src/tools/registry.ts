@@ -1,5 +1,8 @@
 import type { Tool } from 'ollama';
 import { z } from 'zod';
+import type { BackgroundHost } from '../autonomy/background';
+import type { EffectDraft } from '../autonomy/effect';
+import { type DataKind, kindsIn, type Label } from '../autonomy/label';
 import type { Config } from '../config';
 import type { FileSide } from '../git/fileside';
 import type { CardDisplay } from '../interaction/card';
@@ -9,6 +12,7 @@ import type { MapDisplay } from '../interaction/map';
 import type { SpentOn } from '../interaction/turnstats';
 import type { WeatherDisplay } from '../interaction/weather';
 import { type Doubt, doubtAbout, doubtIn, readArguments, strongerDoubt } from '../llm/nearjson';
+import type { Carried } from '../llm/share';
 import { ARGUMENT_KEYS, renameAliases } from '../llm/toolnames';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
@@ -49,13 +53,18 @@ export interface ToolContext {
   model?: string;
   /** The conversation the call belongs to (a subagent's is its parent's): whose /undo can revert what it writes. */
   conversation?: string;
-  /** Run shell commands inside the OS sandbox (set for auto-approved commands). */
-  sandbox?: boolean;
   /**
-   * Set once the conversation is tainted (src/agent/egress.ts): a sandboxed command runs with the network off, and a
-   * failed one gets the note saying why and how to let it out.
+   * Run shell commands inside the OS sandbox: set for those that run without a question. `'reads'` is for one that only
+   * reads, in every mode and in any folder: the project is closed to its writes as well (sandbox.ts readingProfile).
+   */
+  sandbox?: boolean | 'reads';
+  /**
+   * Set once the conversation is tainted (src/agent/egress.ts): a command in either sandbox runs with the network off,
+   * and a failed one that does more than read gets the note saying why and how to let it out.
    */
   offline?: Offline;
+  /** The session is in plan mode, which refuses every command that may write: what a tool advises must not be one. */
+  planMode?: boolean;
   /** The file as it was when the owner was asked about this call (fileAskedAbout). Unset when nobody was asked. */
   askedAbout?: AskedAbout;
   /** What the project's environment files hold as this call starts, for a background command's output (see Job). */
@@ -107,8 +116,19 @@ export interface ToolContext {
    * one in this call without a yes (EgressPolicy.signedInRead).
    */
   signedInRead?: readonly string[];
-  /** Set for a turn nobody watches: the addresses it may open, which its searches add to. */
+  /**
+   * The addresses the owner typed and those a search gave, which the web tools add to. A turn nobody watches opens no
+   * other, and a chat that has read the owner's calendar asks before another (EgressPolicy).
+   */
   openable?: Openable;
+  /** What the conversation has read by now (LabelGuard): what the model writes down is made from it. */
+  hasRead?: Label;
+  /** Set in a session that works in the background: its run. There an act is proposed (ToolDef.effect). */
+  background?: BackgroundHost;
+  /** What a request that takes the conversation along would hold, for the door to a model (src/llm/share.ts). */
+  carries(): Carried;
+  /** Whether the session's model may be shown this kind of the owner's data, for a tool that would bring it. */
+  mayRead(kind: DataKind): boolean;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
   progress?: (text: string) => void;
   /**
@@ -147,6 +167,10 @@ export interface ToolContext {
   /** The conversation's mockups (the sets the mockup tool shows); kept across /code and /chat. */
   mockups?: Mockups;
 }
+
+/** The kinds of the owner's data in something with this label that the session's model may not have. */
+export const keptOf = (label: Label, ctx: Pick<ToolContext, 'mayRead'>): DataKind[] =>
+  kindsIn(label).filter((kind) => !ctx.mayRead(kind));
 
 /** What a call would send out, as the question to the owner showed it (ToolDef.sendShown). */
 export interface ShownSend {
@@ -255,6 +279,21 @@ export interface ToolResult {
    * repeated-call guard tells an edit that made something new from one that undoes another. It stays with the guard.
    */
   wrote?: WroteFile;
+  /**
+   * What this result brings into the conversation, for a tool that knows it only afterwards. It wins over
+   * ToolDef.brings, and stays with the guard as that does.
+   */
+  brings?: Label;
+  /**
+   * The row of `effects` the call wrote (src/autonomy/actions.ts), so a transcript can offer to take it back. The tool
+   * runner sets it, and the model never sees it.
+   */
+  effect?: number;
+  /**
+   * The key of that row, kept beside the stored result. `effect` is shown only while the row with that id has this key:
+   * a database put back from an older copy gives the id to another row. Neither a model nor a client ever gets it.
+   */
+  effectKey?: string;
   /** The file that the picture in `images` shows, as it was opened. It stays with the rule for hosted models (isShareable). */
   pictureOf?: FilePlace;
   /** What the owner is told about the call, beside its row: quail didn't do what they allowed. The model never sees it. */
@@ -262,10 +301,17 @@ export interface ToolResult {
   /** Don't show this result in the transcript. */
   hidden?: boolean;
   /**
-   * run_command: quail's sandbox blocked a write (and where, when the output said). The session offers to run the
-   * command again outside the sandbox; the model never sees this field, only the hint in `output`.
+   * run_command: quail's sandbox stopped a write or the opening of something private (SandboxBlock). The session offers
+   * to run the command again outside the sandbox; the model never sees this field, only the hint in `output`.
    */
-  sandboxBlocked?: { path?: string; launch?: string };
+  sandboxBlocked?: {
+    path?: string;
+    also?: string[];
+    changed?: string;
+    unclear?: string;
+    launch?: string;
+    disks?: boolean;
+  };
   /**
    * run_command: the whole result when `output` holds a summary of it (a long failing test run). The session saves it
    * to the scratch file the result then names, and drops it; the model sees only `output`.
@@ -356,11 +402,18 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   preview?: (args: z.infer<S>, ctx: ToolContext) => Promise<string | undefined>;
   /**
    * What this call reads that must not leave the machine, for the egress guard (a phrase after "this conversation",
-   * as callTaint returns): it counts as a secret (Reads). For a tool that reads files by its own rules rather than by a
-   * `path` (skill). The arguments are raw: the egress guard also scans calls in a saved conversation that never passed
-   * validation.
+   * as callTaint returns). For a tool that reads files by its own rules rather than by a `path` (skill). It counts as a
+   * secret (Reads), but for a tool that leaves out an ordinary file outside the project when it is asked for
+   * `secretsOnly` (readsOf). The arguments are raw: the egress guard also scans calls in a saved conversation that never
+   * passed validation.
    */
-  readTaint?: (args: Record<string, unknown>, cwd: string) => string | undefined;
+  readTaint?: (args: Record<string, unknown>, cwd: string, secretsOnly?: boolean) => string | undefined;
+  /**
+   * What a call brings into the conversation: whose words, and which of the owner's private data (LabelGuard). By it
+   * quail decides what may leave the conversation afterwards. Never sent to a model. A tool that says nothing here, nor
+   * in its result, brings UNLABELLED.
+   */
+  brings?: (args: z.infer<S>) => Label;
   /**
    * The site a call sends something to, for the egress guard: `true` when that can't be told, undefined for a call that
    * sends nothing. For a tool that sends to one site at a time (browser): going on in a site whose page the
@@ -388,6 +441,14 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * then judge the call as if it had that `path`, so a deny or ask rule on the file covers it as it covers read_file.
    */
   ruleTarget?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
+  /**
+   * What this call would leave behind, or undefined for one that only looks. Works from the arguments and quail's own
+   * database alone: no network, no model, no clock. A value that steers (who, which list) is looked up here from a row
+   * where there is one. `problem`: why there can't be such an act, for the model to correct its call. It may name what
+   * was looked up: the conversation has then read what `brings` says. In the background, and in a chat for a kind with
+   * `inChats`, the act is done by src/autonomy/run.ts and run() is not called. No part of the tool's schema.
+   */
+  effect?: (args: z.infer<S>, ctx: ToolContext) => EffectDraft | { problem: string } | undefined;
   /**
    * The answer to a call that can't go ahead as it stands, found without changing anything. It is asked for before the
    * owner is, so nobody reads a diff and approves it only to see it refused. run() has to check again: what the call
@@ -427,9 +488,25 @@ export function defineTool<S extends z.ZodObject>(def: ToolDef<S>): ToolDef {
   return tool;
 }
 
-/** A tool from outside quail (an MCP server's): never registered, so its name can't borrow a built-in's traits. */
-export function defineExternalTool<S extends z.ZodObject>(def: ToolDef<S>): ToolDef {
-  return def as unknown as ToolDef;
+/**
+ * What a call to the MCP server of this name brings: its words, and quail can't tell what of the owner's is in them. A
+ * saved writer has no spaces in it (parseLabel).
+ */
+export const labelOfServer = (server: string): Label => ({
+  writers: [`mcp:${server.replace(/\s+/g, '_')}`],
+  holds: { other: [] },
+});
+
+/**
+ * A tool from outside quail (an MCP server's): never registered, so its name can't borrow a built-in's traits. What it
+ * gives is the words of `server`.
+ */
+export function defineExternalTool<S extends z.ZodObject>({
+  server,
+  ...def
+}: ToolDef<S> & { server?: string }): ToolDef {
+  const label = server ? labelOfServer(server) : undefined;
+  return { ...def, ...(label && { brings: () => label }) } as unknown as ToolDef;
 }
 
 function clean(schema: unknown): unknown {

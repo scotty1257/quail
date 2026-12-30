@@ -1,10 +1,11 @@
 import type { Message, ToolCall } from 'ollama';
-import { refusalIn } from '../interaction/refusals';
+import { proposalIn, refusalIn } from '../interaction/refusals';
 import { resolveToolName } from '../llm/toolnames';
+import { effectTool } from '../tools/assistant/effecttools';
 import { CALL_TOOL } from '../tools/meta';
 import { registeredTools } from '../tools/traits';
-import { asSent, canonicalArguments, unwrapCall } from './request';
-import { asAnswered, wasInterrupted } from './toolcall';
+import { asSent, canonicalArguments, unwrapCall } from './callargs';
+import { asAnswered, wasInterrupted, withoutEditedNote } from './toolcall';
 
 /**
  * Reading a call back from history, which keeps what the model wrote: `Write` for a call that ran write_file. Whoever
@@ -73,6 +74,15 @@ export function refusedAs(call: ToolCall, result: string): string | undefined {
   if (!refusal?.tool) return refusal?.summary;
   const written = unwrapCall(call.function.name, call.function.arguments).name || call.function.name;
   return resolveToolName(written, new Set([refusal.tool])).name === refusal.tool ? refusal.summary : undefined;
+}
+
+/**
+ * What the row of a stored call said when it was an act that waits for the owner, goes out later, or was proposed
+ * before. Undefined for any other result, and for a tool that leaves nothing behind: a page or a file can hold the
+ * same words.
+ */
+export function proposedAs(call: ToolCall, result: string): ReturnType<typeof proposalIn> {
+  return effectTool(ranTool(call, result))?.effect && proposalIn(withoutEditedNote(asAnswered(result)).said);
 }
 
 /**

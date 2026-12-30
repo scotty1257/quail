@@ -29,7 +29,7 @@ RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NAT
   && strip build/bin/whisper-cli
 
 # The voice model, checked against its SHA-256: whisper's English base model (speech to text). Text to speech is
-# Caramel-2, which runs only on Apple Silicon (MLX), so the Linux container transcribes but does not speak: the voice
+# Qwen3-TTS through MLX, which runs only on Apple Silicon, so the Linux container transcribes but does not speak: the voice
 # capability needs both, so it is off here.
 FROM node:22-slim AS voice
 ARG WHISPER_MODEL_SHA256=a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002
@@ -59,7 +59,7 @@ RUN npm ci --omit=dev --ignore-scripts && rm -rf node_modules/node-pty && npm ca
 COPY --from=build /src/dist ./dist
 COPY scripts/cloud-entry.mjs ./scripts/cloud-entry.mjs
 # Voice: audio arrives from the browser as WAV, so there is no recorder (sox, ffmpeg) here. The container transcribes
-# with whisper-cli; it does not speak, because Caramel-2 runs only on Apple Silicon (MLX), so the voice capability is off.
+# with whisper-cli; it does not speak, because Qwen3-TTS runs only on Apple Silicon (MLX), so the voice capability is off.
 COPY --from=whisper /whisper.cpp/build/bin/whisper-cli /usr/local/bin/whisper-cli
 COPY --from=voice /voice /app/voice
 

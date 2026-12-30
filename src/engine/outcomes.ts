@@ -78,6 +78,11 @@ export class RequestMemory {
     return asked;
   }
 
+  /** The request that came under this id before, when it is still remembered. */
+  known(sessionId: string, requestId: string): Asked | undefined {
+    return this.asked.get(placeOf(sessionId, requestId));
+  }
+
   /** Follows the host at work on a request until it is done with it. */
   async serve(asked: Asked, served: Promise<void>): Promise<void> {
     asked.served = served;
@@ -108,7 +113,7 @@ export class RequestMemory {
     waiting: () => RequestOutcome | undefined = () => undefined,
   ): Promise<RequestOutcome | null> {
     const place = placeOf(sessionId, requestId);
-    const asked = this.asked.get(place);
+    const asked = this.known(sessionId, requestId);
     if (asked) {
       await asked.served;
       const { reply, toldIfLost } = asked;

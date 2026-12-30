@@ -506,12 +506,18 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   4. [x] Browser client: mic button, player, Talk mode, Read answers aloud, CSP (hidden until the engine offers `voice`).
   5. [x] Quail app: microphone permission and entitlement (prompt not yet seen in a packaged app).
   6. [x] Fly image: whisper-cli and both models baked in (not yet built: no Docker on the Mac; check on deploy).
-  7. [ ] Tried for real: the mic and Talk in Quail.app (the microphone prompt; whisper-cli and the Caramel-2 helper
+  7. [ ] Tried for real: the mic and Talk in Quail.app (the microphone prompt; whisper-cli and the voice helper
      found by the packaged engine). quail.fly has no voice (item 8).
   8. [x] **Caramel-2 replaces Kokoro** (2026-12-20, owner request). Answers are read with naklecha/caramel-2, a 1.1B
      MLX model run as a persistent Python subprocess (src/voice/quail_tts.py) that streams 48 kHz audio back; two
      voices, six tones, `bestOf` takes. `[voice] engine = "caramel"` is the default; `say` stays the fallback. The
      Fly container no longer speaks (Caramel-2 is Apple-Silicon-only), so the voice capability is off there.
+  9. [x] **A designed Qwen3-TTS voice replaces Caramel-2** (2026-12-29, owner request: Caramel-2 sounded bad and was
+     silent until each sentence was made). Qwen3-TTS 1.7B Base copies a reference clip designed with VoiceDesign
+     (assets/voice/refined.wav), streamed through sox for tempo 1.06, a 0.35 s pause cap and a light polish, at 24 kHz;
+     the terminal plays it as it comes. Chosen by ear from a bake-off. Spec and plan:
+     docs/superpowers/specs/2026-12-29-qwen3-voice-design.md, docs/superpowers/plans/2026-12-29-qwen3-voice.md.
+     Not yet tried with the real model in Talk or Quail.app.
 - [ ] **A built-in terminal in Quail.app** (2026-12-14, owner request). Ghostty's terminal core (ghostty-web, the
   WASM build of libghostty-vt) in a pane beside the transcript, a login shell from node-pty in the main process, app
   only. Attach to message puts its screen in the composer; the agent never types in it. Spec:
@@ -553,6 +559,10 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   Design and plan: docs/superpowers/specs/2026-12-27-projects-page-design.md,
   docs/superpowers/plans/2026-12-27-projects-page.md.
 
+- [x] **Eggs you choose for your projects** (2026-12-29, owner request, outside the 1.0 list below). Ten shells, six marking
+  colours, five patterns and Surprise me, in a dialog on the Projects page (protocol 1.33). Design and plan:
+  docs/superpowers/specs/2026-12-29-project-eggs-design.md, docs/superpowers/plans/2026-12-29-project-eggs.md.
+
 - [x] **Small improvements** (2026-12-27, owner request, outside the 1.0 list below). Thirteen small things for quail web,
   Quail.app and the terminal, picked from a proposal: menus, keys, a reading bar, a dot for new replies, Quote, Unload
   (protocol 1.30). Design and plan: docs/superpowers/specs/2026-12-27-small-improvements-design.md,
@@ -572,6 +582,22 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   6. [ ] Tried for real, which only tests have done so far: the Calendar app and its permission question, a paid
      OpenRouter request, steering on Ornith-35B, Fork and Send now in a browser and in Quail.app, and a schedule that
      launchd starts, also after the Mac slept and with another model loaded.
+
+- [ ] **An assistant that acts** (2026-12-27, owner request, outside the 1.0 list below). quail notices things and
+  speaks first, earns the right to act by itself one kind of action at a time, works on missions over days, remembers
+  what was on the screen, learns a task from being shown it once, and talks live. One kernel decides (`src/autonomy/`),
+  one keeper watches, and every act is a row before it happens. Built on the branch `jarvis`, everything off until it
+  is switched on. The contract and the six specs are in docs/superpowers/specs/2026-12-27-assistant/, the items and
+  their waves in docs/superpowers/plans/2026-12-27-assistant.md.
+  1. [ ] The kernel, the keeper, mail, Undo, the Assistant page, summaries, the phone (waves 1 to 16). Waves 1 to 10 are on `main` (2026-12-29):
+     the groundwork, the chat tool, cards and Undo on all three surfaces, notifications and Pause in the app, sending
+     mail, the Assistant page with its setup, one gate for interruptions, and speaking at the right moment. Next:
+     wave 11.
+  2. [ ] Missions (waves 17 to 25).
+  3. [ ] Recall (waves 26 to 33).
+  4. [ ] Watch me once (waves 34 to 39).
+  5. [ ] Live voice (waves 40 to 46).
+  6. [ ] What only the owner can try: section 5 of the plan.
 
 - [x] **Tune each local model** (2026-12-26, owner request, outside the 1.0 list below). `/tune` in the terminal, quail
   web and Quail.app sets a local model's sampling, context window and prompt batch size, beside what its GGUF suggests

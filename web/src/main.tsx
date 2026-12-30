@@ -1,5 +1,4 @@
 import { Card } from '@astryxdesign/core/Card';
-import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Text } from '@astryxdesign/core/Text';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
@@ -33,29 +32,34 @@ import { leave } from './foot';
 import { watchSidebarGlass } from './glass';
 import { rememberHomeStart } from './homestart';
 import { appBridge, tellAppSignedOut } from './iosapp';
+import { lastList } from './lastlist';
 import { type Activities, liveActivity } from './live';
-import { morphPage, pageTurn, settled } from './morph';
+import { endMorph, morphPage, type PageContent, pageTurn } from './morph';
 import { tabHistory } from './pagehistory';
+import { PicturesStore } from './pictures';
 import { portSocket } from './portsocket';
 import { nothingFocused } from './questionfocus';
 import { canQuoteAt, quoteInMessage } from './quote';
 import { neighbours, openTitle, RECENT_LIMIT, recentItems, withActivity } from './recent';
+import { followAssistive } from './resting';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
 import { watchSeen } from './seen';
 import { askShortcuts } from './shortcuts';
-import { getCollapsed, setCollapsed, useCollapsible } from './sidebar';
+import { getCollapsed, noteAssistant, setCollapsed, useCollapsible } from './sidebar';
 import { stopOf } from './stop';
 import { Conversations, isWorking } from './store';
 import { pageName, TabTitle } from './tabtitle';
 import { homeFolder, noteReported, subscribeHomeFolder } from './terminal/home';
 import { browserStorage, startTheme } from './theme';
 import { forgetUnsentOnSignOut } from './unsent';
+import { usePicturesOffered } from './usepictures';
 import { trackViewport } from './viewport';
 import { ActionSearch, dialogHolds } from './views/ActionSearch';
 import { Announcements } from './views/Announcements';
 import { ApprovePage } from './views/Approve';
 import { AppSignInPage } from './views/AppSignIn';
+import { AssistantPage } from './views/Assistant';
 import { Conversation } from './views/Conversation';
 import { DocumentPage } from './views/Document';
 import { ExtensionsPage } from './views/Extensions';
@@ -64,8 +68,9 @@ import { HealthPage } from './views/Health';
 import { type Handover, HomePage, type StartOptions, startConversation } from './views/Home';
 import { MemoryPage } from './views/Memory';
 import { MoneyPage } from './views/Money';
+import { PicturesRoute } from './views/PicturesRoute';
 import { LocalProjectsPage, ProjectsPage } from './views/Projects';
-import { Page } from './views/page';
+import { NoPage } from './views/page';
 import { useRecentMenu } from './views/RecentMenu';
 import { Root } from './views/Root';
 import { SessionsPage } from './views/Sessions';
@@ -100,6 +105,10 @@ const request = connection.request.bind(connection) as Connection['request'];
 /** The saved conversations, which the sidebar's Recent list and the Conversations page both show and change. */
 const saved = savedStore(request);
 connection.onSaved(() => saved.changedElsewhere());
+/** The sidebar's list as it last was, drawn while the app's engine starts; a browser keeps none (lastlist.ts). */
+const lastRows = bridge
+  ? lastList({ storage: browserStorage(), saved, onSaved: (fn) => connection.onSaved(fn) })
+  : () => [];
 /** Which conversations run, wait for an answer or have a new reply, for the marks in the lists. */
 const live = liveActivity(connection);
 /** Says which conversation its owner sees, so that its reply is marked as new nowhere. */
@@ -112,6 +121,9 @@ const seen = watchSeen({
     void connection.request('sessions.seen', { sessionId, ...(turnId ? { turnId } : {}) }).catch(() => {}),
 });
 document.addEventListener('visibilitychange', seen.check);
+/** The pictures drawn on this Mac, which only the app has. The terminal adds to them, so coming back reads them again. */
+const pictures = bridge && new PicturesStore(connection);
+if (pictures) addEventListener('focus', pictures.refresh);
 /** Tells a screen reader what happens in the conversation on screen, and when the page is offline. */
 const announcer = new Announcer(conversations);
 
@@ -154,9 +166,10 @@ function askToNotify(): void {
 
 /**
  * What a page turn waits for before the new page fades in: a conversation's transcript, and the first message when
- * home handed it one, so neither pops in halfway through the move. Any other page comes in as it is drawn.
+ * home handed it one, so neither pops in halfway through the move. A conversation in memory has it already, so going to
+ * it from another one takes no time (morphPage). Any other page comes in as it is drawn.
  */
-function contentOf(route: Route): (() => Promise<void>) | undefined {
+function contentOf(route: Route): PageContent | undefined {
   if (route.page !== 'conversation') return undefined;
   const { id } = route;
   // Asked now: the composer takes the message as soon as the conversation is drawn.
@@ -165,7 +178,7 @@ function contentOf(route: Route): (() => Promise<void>) | undefined {
     const state = conversations.get(id);
     return state?.caughtUp === true && (!awaitsMessage || state.transcript.blocks.length > 0);
   };
-  return () => settled(here, (fn) => conversations.subscribe(fn));
+  return { here, subscribe: (fn) => conversations.subscribe(fn) };
 }
 
 const STATE_TEXT: Record<ConnectionState, string> = {
@@ -191,7 +204,7 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? conversations.get(openId)?.status.title : undefined),
   );
-  const savedRows = useSaved(saved, RECENT_LIMIT).rows ?? [];
+  const savedRows = useSaved(saved, RECENT_LIMIT).rows ?? lastRows();
   // Until the engine has said what an opened address holds, the tab must not call it untitled.
   const conversation = openId ? openTitle(savedRows, { id: openId, title: liveTitle }) : undefined;
   const title = openId ? (conversation ?? 'Untitled conversation') : undefined;
@@ -255,8 +268,10 @@ function App() {
   const show = useCallback(async (next: Route, move?: PopStateEvent) => {
     const morph = pageTurn(shown.current, next, move);
     shown.current = next;
-    if (morph) await morphPage(morph, () => flushSync(() => setRoute(next)), contentOf(next));
-    else setRoute(next);
+    if (morph) return morphPage(morph, () => flushSync(() => setRoute(next)), contentOf(next));
+    // Safari's swipe back shows the page already. A search typed into its page leaves that page's fade alone.
+    if (move?.hasUAVisualTransition) endMorph();
+    setRoute(next);
   }, []);
 
   const go = useCallback(
@@ -347,6 +362,7 @@ function App() {
     return neighbours(recent, current.page === 'conversation' ? current.id : undefined, Date.now());
   };
   const menu = useDesktopWindow({ route, go, open, fail: setError, beside });
+  const drawsPictures = usePicturesOffered(connection) === true;
   const signedIn = () => {
     connection.connect();
     go(appChallenge.current ? { page: 'app-signin' } : { page: 'home' });
@@ -385,6 +401,7 @@ function App() {
       working={working}
       title={title}
       client={bridge ? 'desktop' : 'browser'}
+      pictures={drawsPictures}
       onSignOut={signOutAndLeave}
     >
       <Body
@@ -593,6 +610,7 @@ function OpenConversation({ sessionId, onGo }: { sessionId: string; onGo: (route
       stopped={stopped}
       unsure={unsure}
       onGo={onGo}
+      pictures={pictures}
     />
   );
 }
@@ -641,6 +659,8 @@ function Body({
       );
     case 'money':
       return <MoneyPage request={request} connection={connection} route={route} onGo={go} onReplace={search} />;
+    case 'pictures':
+      return <PicturesRoute store={pictures} connection={connection} route={route} bridge={bridge} />;
     case 'memory':
       return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;
     case 'settings':
@@ -653,6 +673,8 @@ function Body({
           section={route.section}
         />
       );
+    case 'assistant':
+      return <AssistantPage request={request} connection={connection} atTheMac={bridge !== undefined} />;
     case 'extensions':
       return <ExtensionsPage request={request} connection={connection} />;
     case 'health':
@@ -664,11 +686,7 @@ function Body({
     // A document opens only as its own window's first page (the root render), never inside the app's shell.
     case 'document':
     case 'notFound':
-      return (
-        <Page title="Not found">
-          <EmptyState title="There is no page here." headingLevel={2} />
-        </Page>
-      );
+      return <NoPage />;
     default:
       return (
         <HomePage
@@ -687,11 +705,14 @@ const startRoute = routeFor(location.pathname + location.search);
 const documentPath = bridge && startRoute.page === 'document' ? startRoute.path : undefined;
 
 if (documentPath === undefined) connection.connect();
+// The sidebar's number beside Assistant, on every page: what an assistant frame says waits.
+connection.onAssistant((frame) => noteAssistant(frame.rev, frame.waiting));
 trackViewport();
 keepHeldEnter(window);
 catchDroppedFiles(window, { app: bridge !== undefined, holds: dialogHolds });
 startTheme();
 markTitleBar(document.documentElement, bridge);
+followAssistive(document.documentElement, bridge);
 // The window draws Liquid Glass behind the sidebar: tell it where the sidebar is (glass.ts).
 if (bridge?.liquidGlass && bridge.glass && documentPath === undefined) watchSidebarGlass(document, bridge.glass);
 const root = document.getElementById('root');

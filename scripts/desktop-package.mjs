@@ -32,9 +32,10 @@ export const APP_ICON = 'dist/Quail.icns';
 
 /**
  * What the app runs from dist/: the main process, the preload, the engine, the sidebar's Liquid Glass add-on, the
- * engine's worker threads, the screen helper's Swift source (the engine compiles it on first use), the Caramel-2
- * voice's Python helper (the engine runs it beside its bundle) and the web client. Nothing else from the checkout
- * goes in: not the sources, the tests, macos/, the CLI bundles or the source maps.
+ * engine's worker threads, the screen helper's Swift source (the engine compiles it on first use), the Qwen3-TTS
+ * voice's Python helper (the engine runs it beside its bundle), what starts an MCP server without the app's
+ * permissions (signed with the app's other native code) and the web client. Nothing else from the checkout goes in:
+ * not the sources, the tests, macos/, the CLI bundles or the source maps.
  */
 const APP_FILES = [
   MAIN,
@@ -44,6 +45,9 @@ const APP_FILES = [
   ...WORKERS.map(({ file }) => `dist/${file}`),
   'dist/screen-helper.swift',
   'dist/quail_tts.py',
+  'dist/voice/refined.wav',
+  'dist/voice/refined.txt',
+  'dist/quail-disclaim',
   'dist/web',
 ];
 
@@ -64,9 +68,11 @@ const CALENDARS_USAGE = 'Quail reads your calendars when you ask what is on, and
  * the rank is Alternate so Quail is offered for folders but never becomes their default app. Markdown is a document
  * type Quail edits, ranked Default so Launch Services offers it first; `npm run desktop:default-markdown` makes it
  * the default. The Markdown type is imported too, by its usual identifier and extensions, so a Mac that has no app
- * declaring it still files .md under it.
+ * declaring it still files .md under it. The assistant's notifications are alerts, which stay until they are answered:
+ * macOS shows the buttons of a notification (Stop, Open) only then.
  */
 const INFO = {
+  NSUserNotificationAlertStyle: 'alert',
   NSAppleEventsUsageDescription:
     'Quail uses Reminders, Calendar and Notes when you ask it to add a reminder, event or note, or read your reminders and events.',
   NSCalendarsFullAccessUsageDescription: CALENDARS_USAGE,

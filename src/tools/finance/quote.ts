@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fromSite } from '../../autonomy/label';
 import {
   buildQuoteDisplay,
   FINANCE_MAX_NAME,
@@ -229,6 +230,7 @@ export const quoteTool = defineTool({
   }),
   risk: 'network',
   traits: traitsFor({ readsOnly: () => true }),
+  brings: () => fromSite('finance.yahoo.com'),
   label: (a) => `${a.symbols}${a.range && a.range !== '1d' ? ` · ${a.range}` : ''}`,
   async run({ symbols, range = '1d' }, ctx) {
     const asked = namesIn(symbols);

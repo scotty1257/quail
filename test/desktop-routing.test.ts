@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { LOOK_MS } from '../electron/assistive';
 import { IPC } from '../electron/ipc';
 
 /* A fake of Electron just big enough to run electron/main.ts: windows, IPC, the menu, Quit and the engine process. */
@@ -18,6 +19,8 @@ const fake = await vi.hoisted(async () => {
     /* What brought the app or a window of it forward, and what was opened outside it. */
     forward: [] as unknown[],
     outside: [] as string[],
+    /* Chromium's accessibility mode, as Electron lists it. */
+    features: [] as string[],
   };
   const listeners = new Map<string, (...a: any[]) => void>();
   class Contents extends EventEmitter {
@@ -85,6 +88,7 @@ const fake = await vi.hoisted(async () => {
     requestSingleInstanceLock: () => true,
     whenReady: () => Promise.resolve(),
     addRecentDocument() {},
+    getAccessibilitySupportFeatures: () => state.features,
     setBadgeCount() {},
     focus: (o?: { steal?: boolean }) => state.forward.push(o?.steal ? 'the app, over another' : 'the app'),
     exit() {},
@@ -324,5 +328,50 @@ describe('menu commands while a Markdown document window is in front', () => {
     menuItem('New Conversation').click();
     expect(fake.windows.length).toBe(before + 1);
     expect(commandsTo(doc)).toEqual([]);
+  });
+});
+
+describe('whether a screen reader is on', () => {
+  const COMPLETE = ['nativeAPIs', 'webContents', 'inlineTextBoxes', 'extendedProperties'];
+  const told = (win: any) =>
+    win.webContents.sent.filter((s: unknown[]) => s[0] === IPC.assistive).map((s: any) => s[1]);
+  const lookedAgain = () => new Promise((r) => setTimeout(r, LOOK_MS + 100));
+
+  it('is told to a page that asks, and to every window at Electron’s event', async () => {
+    const home = await launchApp();
+    const doc = focusedDocument();
+    fake.state.features = ['nativeAPIs', 'webContents'];
+    fake.app.emit('accessibility-support-changed', {}, false);
+    home.webContents.sent.length = 0;
+    fromPage(home, IPC.assistive);
+    expect(told(home)).toEqual([false]);
+    fake.state.features = COMPLETE;
+    fake.app.emit('accessibility-support-changed', {}, true);
+    expect(told(home)).toEqual([false, true]);
+    expect(told(doc).at(-1)).toBe(true);
+  });
+
+  it('is told without an event, and to a page that asked while it was off for less than a look', async () => {
+    const home = await launchApp();
+    fake.state.features = COMPLETE;
+    await lookedAgain();
+    expect(told(home).at(-1)).toBe(true);
+    fake.state.features = [];
+    fromPage(home, IPC.assistive);
+    expect(told(home).at(-1)).toBe(false);
+    fake.state.features = COMPLETE;
+    await lookedAgain();
+    expect(told(home).at(-1)).toBe(true);
+  });
+
+  it('is not told to a frame in a page or to another site', async () => {
+    const home = await launchApp();
+    home.webContents.sent.length = 0;
+    for (const senderFrame of [
+      { parent: {}, url: home.webContents.url },
+      { parent: null, url: 'https://evil.example/' },
+    ])
+      fake.listeners.get(IPC.assistive)?.({ sender: home.webContents, senderFrame });
+    expect(told(home)).toEqual([]);
   });
 });

@@ -1,11 +1,12 @@
 import { join } from 'node:path';
 import type { Message } from 'ollama';
-import type { Config } from '../config';
+import { type Config, sharedKinds } from '../config';
 import type { Viewer3d } from '../model3d/viewer';
 import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import type { Settings } from '../settings';
+import type { Openable } from '../tools/openable';
 import { scratchRoot } from '../tools/output';
-import type { Destination, ToolDef } from '../tools/registry';
+import { type Destination, type ToolDef, traitsOf } from '../tools/registry';
 import type { Reads } from '../tools/sensitive';
 import {
   callReads,
@@ -17,6 +18,7 @@ import {
   readsBeforeRun,
   type TaintContext,
 } from './egress';
+import { ANYWHERE, type LabelGuard, type Outgoing, privateTaint } from './labels';
 
 /** What the egress policy reads from its session, live: config and settings change on reload. */
 export interface EgressHost {
@@ -28,6 +30,10 @@ export interface EgressHost {
   /** The message a turn is starting with, until it is in the conversation: what it attaches counts already. */
   readonly arriving?: Message;
   readonly egress: EgressGuard;
+  /** Whose words the conversation has read, and which of the owner's private data. */
+  readonly labels: LabelGuard;
+  /** The addresses the owner typed or a search gave. Without the list, none is known. */
+  readonly openable?: Openable;
   readonly viewer3d?: Viewer3d;
   /** Nobody is there to answer (SessionInit.unattended). */
   readonly unattended?: boolean;
@@ -42,25 +48,52 @@ export class EgressPolicy {
   constructor(private s: EgressHost) {}
 
   /**
-   * What a call is judged under: the secret the conversation read, or a page where the owner may be signed in, or else
-   * what this call reads itself (`curl -d @../x`). An ordinary file outside the project counts for the call that reads
-   * it and no other. A picture of the screen asks nothing, also in a line that sends something: `open` on a local page
-   * or an install before `screencapture` is everyday work. It only keeps later picture files here (isShareable).
-   * `reads` is what the call reads, for a caller that has looked.
+   * What a call is judged under: the secret the conversation read, or a page where the owner may be signed in, or the
+   * owner's private data where this call would send it out, or else what this call reads itself (`curl -d @../x`). An
+   * ordinary file outside the project counts for the call that reads it and no other. A picture of the screen asks
+   * nothing, also in a line that sends something: `open` on a local page or an install before `screencapture` is
+   * everyday work. It only keeps later picture files here (isShareable). `reads` is what the call reads, for a caller
+   * that has looked.
    *
    * For a call that sends to one site only, the signed-in pages of that site are left out, and all of them once the
    * owner said yes to the site; until then the question is one for the site (Egress.covers).
+   *
+   * The private data counts with `askNetworkAfterSecrets` off too: that setting is about secrets and files.
+   * `isJudged`: decide() is asked about the call too, which knows who would get it and which of the owner's data they
+   * have seen. So the private data alone doesn't count for such a call, but a secret or a file does.
    */
-  callEgress(t: ToolDef, args: Record<string, unknown>, reads?: Reads): Egress | undefined {
+  callEgress(t: ToolDef, args: Record<string, unknown>, reads?: Reads, isJudged = false): Egress | undefined {
+    const known = this.knownEgress(t, args);
+    if (known) return known;
+    const shared = isJudged ? undefined : this.privateTaint(this.outgoing(t, args));
+    if (shared) return { read: shared };
+    if (!this.guardOn()) return undefined;
+    const { secret, outside } = reads ?? this.readsOfCall(t, args);
+    if (secret) return { read: secret };
+    return outside ? { read: outside, thisCall: true } : undefined;
+  }
+
+  /** What the conversation read that a call to where `t` sends asks about: a secret, or a page signed in to a site. */
+  private knownEgress(t: ToolDef, args: Record<string, unknown>): Egress | undefined {
     if (!this.guardOn()) return undefined;
     const to = t.sendsTo?.(args);
     const known = this.egressTaint(to);
     // Where there is no secret, and somebody to ask, a page is what it is about.
     const isPage = typeof to === 'object' && !this.s.egress.secret && !this.s.unattended;
-    if (known) return { read: known, ...(isPage && { covers: to.site }) };
-    const { secret, outside } = reads ?? this.readsOfCall(t, args);
-    if (secret) return { read: secret };
-    return outside ? { read: outside, thisCall: true } : undefined;
+    return known ? { read: known, ...(isPage && { covers: to.site }) } : undefined;
+  }
+
+  /** What in this conversation makes a call that sends `out` ask first: a secret or a file it read, or private data. */
+  outTaint(out: Outgoing): string | undefined {
+    return this.egressTaint() ?? this.privateTaint(out);
+  }
+
+  /**
+   * The same for the owner's private data alone (see labels.ts), which no setting answers for: `askNetworkAfterSecrets`
+   * is about secrets and files. In a turn nobody watches too, where a call that asks is refused (needsAnswer).
+   */
+  privateTaint(out: Outgoing): string | undefined {
+    return privateTaint(this.s.labels.label, out, sharedKinds(this.s.config));
   }
 
   /**
@@ -89,6 +122,13 @@ export class EgressPolicy {
     return this.guardOn() && !this.s.egress.secret ? this.s.egress.signedIn : [];
   }
 
+  /** A call as privateTaint judges it. A tool that doesn't say what it sends, and where, is never known. */
+  private outgoing(t: ToolDef, args: Record<string, unknown>): Outgoing {
+    const { sendsOut, runsCommand, opensAddress } = traitsOf(t);
+    const isGiven = !opensAddress || this.s.openable?.has(opensAddress(args)) === true;
+    return { known: !sendsOut && !runsCommand && isGiven, words: JSON.stringify(args) };
+  }
+
   /**
    * Where callTaint looks: the project, this session's own scratch folder, the tool, the files it wrote, and the 3D
    * part open in the conversation's viewer.
@@ -105,14 +145,20 @@ export class EgressPolicy {
 
   /**
    * How a command that runs unasked is cut off from the network: under what it was judged by (callEgress), or once the
-   * conversation has read a secret.
+   * conversation has read a secret or the owner's private data.
    */
   offline(egress = this.conversationEgress()): Offline | undefined {
-    return egress ? { note: offlineNote(egress), localPorts: localServicePorts(this.s.config) } : undefined;
+    if (!egress) return undefined;
+    return { note: offlineNote(egress, this.endsBySetting()), localPorts: localServicePorts(this.s.config) };
+  }
+
+  /** `askNetworkAfterSecrets = false` would let a command out: the owner's private data doesn't hold it as well. */
+  private endsBySetting(): boolean {
+    return this.privateTaint(ANYWHERE) === undefined;
   }
 
   private conversationEgress(): Egress | undefined {
-    const read = this.egressTaint();
+    const read = this.outTaint(ANYWHERE);
     return read ? { read } : undefined;
   }
 
@@ -135,12 +181,15 @@ export class EgressPolicy {
    * the sandbox can't do that it is skipped, never run online.
    */
   checkRun(command: string, sandboxed: boolean): { sandbox: boolean; offline?: Offline; skip?: string } {
-    const offline = this.offline();
-    if (!offline) return { sandbox: sandboxed };
-    if (this.canRunOffline()) return { sandbox: true, offline };
+    const taint = this.outTaint(ANYWHERE);
+    if (!taint) return { sandbox: sandboxed };
+    if (this.canRunOffline()) return { sandbox: true, offline: this.offline({ read: taint }) };
+    const remedy = this.endsBySetting()
+      ? 'Run it yourself, start over with /clear, or set [permissions] askNetworkAfterSecrets = false.'
+      : 'Run it yourself, or start over with /clear.';
     return {
       sandbox: false,
-      skip: `Skipped the check \`${command}\`: this conversation ${this.egressTaint()}, and the sandbox can't cut the check off from the network here. Run it yourself, start over with /clear, or set [permissions] askNetworkAfterSecrets = false.`,
+      skip: `Skipped the check \`${command}\`: this conversation ${taint}, and the sandbox can't cut the check off from the network here. ${remedy}`,
     };
   }
 

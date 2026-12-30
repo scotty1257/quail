@@ -1,11 +1,10 @@
-import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Checkpoints, FilesChanged, RestoreError } from '../src/git/checkpoints';
 import { MAX_DIFF_BYTES } from '../src/git/fileside';
 import { conflictPatch } from '../src/ui/conflict';
-import { tempDir } from './helpers';
+import { gitThrough, tempDir } from './helpers';
 
 // The longest test here makes some forty rewinds: 3 s on a quiet Mac, and past vitest's 5 s limit on a busy one.
 vi.setConfig({ testTimeout: 60_000 });
@@ -164,19 +163,16 @@ describe('/rewind when one of its git commands fails', () => {
    */
   function countingGit() {
     const dir = tempDir('rewind-git');
-    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
     const [count, fail] = [join(dir, 'count'), join(dir, 'fail')];
-    const script = [
-      '#!/bin/sh',
-      `if [ -f '${count}' ]; then`,
-      `  n=$(($(cat '${count}') + 1)); echo $n > '${count}'`,
-      `  if [ "$n" = "$(cat '${fail}')" ]; then echo 'fatal: No space left on device' >&2; exit 128; fi`,
-      'fi',
-      `exec '${real}' "$@"`,
-    ];
-    writeFileSync(join(dir, 'git'), `${script.join('\n')}\n`);
-    chmodSync(join(dir, 'git'), 0o755);
-    vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH}`);
+    gitThrough((real) =>
+      [
+        `if [ -f '${count}' ]; then`,
+        `  n=$(($(cat '${count}') + 1)); echo $n > '${count}'`,
+        `  if [ "$n" = "$(cat '${fail}')" ]; then echo 'fatal: No space left on device' >&2; exit 128; fi`,
+        'fi',
+        `exec ${real} "$@"`,
+      ].join('\n'),
+    );
     return {
       /** Run `f` with git run number `n` failing (0 for none); answers how many git runs it made. */
       async failing(n: number, f: () => Promise<void>) {

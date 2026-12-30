@@ -353,7 +353,10 @@ export function mcpStatus(): McpStatus[] {
       tools: c.tools.length,
       resources: c.resources.length + c.resourceTemplates.length,
       prompts: c.prompts.length,
-      warnings: [...new Set([...c.warnings, ...[...skipped].filter((w) => w.startsWith(own))])],
+      warnings: [
+        ...new Set([...c.warnings, ...[...skipped].filter((w) => w.startsWith(own))]),
+        ...(c.advice ? [c.advice] : []),
+      ],
       ...(server ? { server } : {}),
     };
   });
@@ -399,6 +402,7 @@ export function mcpReport(): string {
         : `- ✗ **${c.name}** — ${c.error ?? 'not running'}`,
     );
     if (!c.alive) continue;
+    if (c.advice) lines.push(`  - ⚠ ${c.advice}`);
     for (const t of c.tools.slice(0, REPORT_LIMIT))
       lines.push(
         `  - \`${mcpToolName(c.name, t.name)}\`${t.annotations?.readOnlyHint ? ' (read-only)' : ''} — ${aboutLine(t.description, t.title, t.annotations?.title).slice(0, 90)}`,

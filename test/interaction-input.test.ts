@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editRefusal, expandPastes, pasteChip, routeInput } from '../src/interaction/input';
+import { editRefusal, expandPastes, pasteChip, routeInput, runsImage } from '../src/interaction/input';
 
 describe('routeInput', () => {
   it.each([
@@ -21,6 +21,12 @@ describe('routeInput', () => {
   ])('routes %j', (input, route) => {
     expect(routeInput(input)).toEqual(route);
   });
+});
+
+it('knows /image from a line that only looks like it', () => {
+  for (const line of ['/image', '  /image an owl', '/image\nan owl']) expect(runsImage(line), line).toBe(true);
+  for (const line of ['/images', '/image/a.png', 'say /image', '//image an owl', '/imagine'])
+    expect(runsImage(line), line).toBe(false);
 });
 
 describe('editRefusal', () => {

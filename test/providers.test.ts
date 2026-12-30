@@ -238,6 +238,7 @@ describe('chatStream with a hosted model', () => {
       },
     ];
     for await (const ev of chatStream('http://unused', {
+      carries: undefined,
       holdsMoney: false,
       model: 'nous/Hermes-4-70B',
       messages: [{ role: 'user', content: 'go' }],
@@ -276,6 +277,7 @@ describe('chatStream with a hosted model', () => {
     );
     const events: StreamEvent[] = [];
     for await (const ev of chatStream('http://unused', {
+      carries: undefined,
       holdsMoney: false,
       model: 'nous/Hermes-4-70B',
       messages: [{ role: 'user', content: 'go' }],
@@ -299,7 +301,13 @@ describe('chatStream with a hosted model', () => {
       ),
     );
     const run = async () => {
-      for await (const _ of chatStream('h', { holdsMoney: false, model: 'nvidia/x/y', messages: [], numCtx: 1 }));
+      for await (const _ of chatStream('h', {
+        model: 'nvidia/x/y',
+        messages: [],
+        carries: undefined,
+        holdsMoney: false,
+        numCtx: 1,
+      }));
     };
     await expect(run()).rejects.toThrow(
       /nvidia 403: Authorization failed — check your nvidia key \(quail setup nvidia/,
@@ -313,7 +321,13 @@ describe('chatStream with a hosted model', () => {
       vi.fn(async () => new Response(JSON.stringify({ detail: [{ loc: ['body'], msg: 'bad' }] }), { status: 422 })),
     );
     const run = async () => {
-      for await (const _ of chatStream('h', { holdsMoney: false, model: 'nvidia/x/y', messages: [], numCtx: 1 }));
+      for await (const _ of chatStream('h', {
+        model: 'nvidia/x/y',
+        messages: [],
+        carries: undefined,
+        holdsMoney: false,
+        numCtx: 1,
+      }));
     };
     await expect(run()).rejects.toThrow(/^nvidia 422: \{"detail"/);
   });
@@ -322,7 +336,13 @@ describe('chatStream with a hosted model', () => {
     vi.stubEnv('OPENROUTER_API_KEY', '');
     vi.stubEnv('QUAIL_CONFIG_DIR', '/nonexistent-quail-config'); // never a key saved on this machine
     const run = async () => {
-      for await (const _ of chatStream('h', { holdsMoney: false, model: 'openrouter/x/y', messages: [], numCtx: 1 }));
+      for await (const _ of chatStream('h', {
+        model: 'openrouter/x/y',
+        messages: [],
+        carries: undefined,
+        holdsMoney: false,
+        numCtx: 1,
+      }));
     };
     await expect(run()).rejects.toThrow(/quail setup openrouter \(or export OPENROUTER_API_KEY/);
   });
@@ -352,6 +372,7 @@ describe('a provider on this machine', () => {
       const run = async () => {
         let text = '';
         for await (const ev of chatStream('h', {
+          carries: undefined,
           holdsMoney: false,
           model: 'mlx/m',
           messages: [{ role: 'user', content: 'hi' }],

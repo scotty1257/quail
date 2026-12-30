@@ -1,8 +1,5 @@
-import { execFile } from 'node:child_process';
 import { isAbsolute } from 'node:path';
-import { promisify } from 'node:util';
-
-const run = promisify(execFile);
+import { askGit } from './ask';
 
 /** What git says of a folder in one look. */
 export interface GitGlance {
@@ -21,10 +18,6 @@ const GLANCE_MS = 2000;
 const ANSWER_MS = 4000;
 /** Room for the status of a repository with some 100,000 changed files. */
 const MAX_OUTPUT = 50_000_000;
-/** Room for the names of a config's settings, a few KB in all. Making something of 10 MB held quail up for seconds. */
-const MAX_CONFIG = 1_000_000;
-/** More filters than anyone sets up. Handing git some 50,000 of them back held quail up for half a second. */
-const MAX_FILTERS = 200;
 
 /**
  * The branch of the repository `folder` is in, and how many files in the folder are not as they were committed. What
@@ -36,12 +29,14 @@ const MAX_FILTERS = 200;
  * alone would: it starts the fsmonitor, the filters and, once it has written the index, the hook that .git/config names,
  * and fetches what a partial clone left out. Here git starts no program at all. The owner's own config still says which
  * files are ignored, but their filters are off too: git-lfs goes by the repository's config for where it writes hooks
- * and objects. So a file of git-lfs's whose date changed since git last looked at it counts as changed.
+ * and objects. So a file of git-lfs's counts as changed when git compares it: when its date changed since git last did,
+ * and when it was written in the same second as the index, as after a clone or a switch of branches.
  *
  * Three things are left. git reads the config again for the status, so a filter that something writes to it in the
- * milliseconds after the listing does run. For a split or a sparse index git keeps house whatever it is asked: it sets
- * the date of the first one's shared file, and may store the trees that the second one leaves out. And a `.git` that
- * leads to another repository, as a linked worktree's does, has that one's branch.
+ * milliseconds after the listing does run, on a Mac in a sandbox (src/git/ask.ts). For a split or a sparse index git
+ * keeps house whatever it is asked: it sets the date of the first one's shared file, and may store the trees that the
+ * second one leaves out, both not where that sandbox is. And a `.git` that leads to another repository, as a linked
+ * worktree's does, has that one's branch.
  *
  * Who asks about a folder that is being looked at, or waits to be, shares that look.
  */
@@ -109,12 +104,11 @@ function startLook(folder: string, withinMs: number): Look {
 async function lookAt(folder: string, withinMs: number, end: AbortController): Promise<GitGlance | undefined> {
   const timer = setTimeout(() => end.abort(), withinMs);
   try {
-    const settings = [NO_FSMONITOR, ...withoutFilters(await configKeys(folder, end.signal))];
-    const ask = async (...args: string[]) => (await git(folder, args, settings, end.signal)).toString();
-    const [inside, ...prefix] = (await ask('rev-parse', '--is-inside-work-tree', '--show-prefix')).split('\n');
-    // core.worktree can put the repository's files anywhere, and the status would be of those.
-    if (inside !== 'true') return undefined;
+    const ask = (...args: string[]) => askGit(folder, args, { signal: end.signal, maxBuffer: MAX_OUTPUT });
     const status = (await ask(...STATUS)).split('\0');
+    const [inside, ...prefix] = (await ask('rev-parse', '--is-inside-work-tree', '--show-prefix')).split('\n');
+    // core.worktree can put the repository's files anywhere, and the status is of those.
+    if (inside !== 'true') return undefined;
     const isTop = prefix.join('') === '';
     return isTop || hasTracked(status) || (await ask('ls-files', '-z', '--', '.')) ? glanceOf(status) : undefined;
   } catch {
@@ -133,98 +127,6 @@ const STATUS = [
   ...['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '-z'],
   ...['--no-renames', '--ignore-submodules=all', '--', '.'],
 ];
-
-/** A setting for one run of git, which wins over every config file. */
-type Setting = [key: string, value: string];
-
-const NO_FSMONITOR: Setting = ['core.fsmonitor', 'false'];
-
-/**
- * The variables of quail's own environment that git gets: where the owner's config and git itself are, and how far up to
- * look for a repository. Any other GIT_ variable is about another repository or run (quail started from a git hook has
- * GIT_DIR and GIT_INDEX_FILE set, which would answer for that one whatever the folder).
- */
-const KEPT_VARIABLES = new Set([
-  ...['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM', 'GIT_EXEC_PATH'],
-  ...['GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM'],
-]);
-
-/** What a read-only git prints in `folder`. It rejects when git fails or says too much, and when `end` stops it. */
-async function git(
-  folder: string,
-  args: string[],
-  settings: Setting[],
-  end: AbortSignal,
-  maxBuffer = MAX_OUTPUT,
-): Promise<Buffer> {
-  // execFile would start git and then stop it. A look that ended before its turn gives its place on at once this way.
-  end.throwIfAborted();
-  // `-C`, not `cwd`: it is git, which can be stopped, that waits for a folder on a disk that doesn't answer.
-  const running = run('git', ['--no-optional-locks', '-C', folder, ...args], {
-    env: gitEnv(settings),
-    encoding: 'buffer',
-    maxBuffer,
-    signal: end,
-  });
-  // The signal alone sends SIGTERM (execFile leaves out `killSignal`), which a git can put off. This one can't be, and
-  // a git that writes nothing and has started nothing leaves nothing half done.
-  end.addEventListener('abort', () => running.child.kill('SIGKILL'), { once: true });
-  return (await running).stdout;
-}
-
-/**
- * The settings go in the environment, as `-c` splits at the first `=` and a filter's name may hold one.
- */
-function gitEnv(settings: Setting[]): NodeJS.ProcessEnv {
-  const own = Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') || KEPT_VARIABLES.has(name));
-  const pairs = settings.flatMap(([key, value], i) => [
-    [`GIT_CONFIG_KEY_${i}`, key],
-    [`GIT_CONFIG_VALUE_${i}`, value],
-  ]);
-  return {
-    ...Object.fromEntries([...own, ...pairs]),
-    GIT_CONFIG_COUNT: String(settings.length),
-    // A partial clone's missing objects: getting one runs the remote's programs (ssh, a helper, `uploadpack`). An older
-    // git, as the server's may be, doesn't know the first of these. The second allows no way to reach a remote at all.
-    GIT_NO_LAZY_FETCH: '1',
-    GIT_ALLOW_PROTOCOL: '',
-    GIT_TERMINAL_PROMPT: '0',
-  };
-}
-
-/**
- * The keys that are set in the owner's config and the repository's, with the files they include. A name in one can be any
- * bytes, and quail can give git back only what is text: read as anything else, `[filter "\xff"]` would be emptied under
- * another name and run. So a listing that is not UTF-8 throws. git cuts a name at a NUL both here and for the status, and
- * allows no newline.
- */
-async function configKeys(folder: string, end: AbortSignal): Promise<string[]> {
-  const listed = await git(folder, ['config', '--list', '--name-only', '-z'], [], end, MAX_CONFIG);
-  const keys = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(listed).split('\0');
-  // The last one ends in a NUL too.
-  if (keys.pop() !== '') throw new Error('git listed its config in another form.');
-  return keys;
-}
-
-/**
- * Settings that leave git with none of the filters `keys` name, whoever set them. For git an empty command is no filter
- * (convert.c apply_filter), and the file is taken as it is; a filter that is still `required` would then be a failure.
- *
- * A name is all there is between the first dot and the last, as git reads it. It can be empty and hold any character,
- * so it is cut out by place: a pattern's `.` passes over U+2028, and the filter of that name ran.
- */
-function withoutFilters(keys: string[]): Setting[] {
-  const filters = new Set(
-    // git writes `filter` in small letters.
-    keys.filter((key) => key.startsWith('filter.')).map((key) => key.slice(0, key.lastIndexOf('.'))),
-  );
-  if (filters.size > MAX_FILTERS) throw new Error('The config has more filters than quail hands back to git.');
-  return [...filters].flatMap((filter): Setting[] => [
-    [`${filter}.clean`, ''],
-    [`${filter}.process`, ''],
-    [`${filter}.required`, 'false'],
-  ]);
-}
 
 /**
  * Whether the status names a file that the repository keeps. It names none of a folder that has no changes, which looks

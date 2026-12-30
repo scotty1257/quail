@@ -67,11 +67,19 @@ export class RefusedStreak {
   }
 }
 
-/** What the owner reads when such steps end the turn. In a headless run nobody can answer, so it says to run it again. */
-export function refusedStepsNotice({ steps, calls }: RefusedSteps, o: { interactive?: boolean }): string {
+/**
+ * What the owner reads when such steps end the turn. In a headless run nobody can answer, so it says to run it again,
+ * which the owner can't do with what quail started itself (`unasked`).
+ */
+export function refusedStepsNotice(
+  { steps, calls }: RefusedSteps,
+  o: { interactive?: boolean; unasked?: boolean },
+): string {
   const next = o.interactive
     ? 'Send a message that says what to do differently, or try another model with /model.'
-    : 'Run it again with different instructions or another model.';
+    : o.unasked
+      ? 'Switch to another model with /model.'
+      : 'Run it again with different instructions or another model.';
   return `Stopped the turn: the model's last ${steps} steps made no call that could run. What kept failing: ${calls.join(', ')}. ${next}`;
 }
 

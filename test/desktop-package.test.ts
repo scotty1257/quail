@@ -78,6 +78,10 @@ describe('packagerOptions', () => {
     expect(Object.keys(info)).not.toContain('NSSpeechRecognitionUsageDescription');
   });
 
+  it("shows the assistant's notifications as alerts, so macOS gives them their Stop and Open buttons", () => {
+    expect(options(LOCAL_IDENTITY).extendInfo.NSUserNotificationAlertStyle).toBe('alert');
+  });
+
   it('gives the app and its plain helpers JIT and the microphone, and no camera, Bluetooth or location', () => {
     const { optionsForFile } = options(LOCAL_IDENTITY).osxSign;
     for (const file of [
@@ -183,6 +187,9 @@ describe('packagerOptions', () => {
       '/dist/office-worker.js',
       '/dist/screen-helper.swift',
       '/dist/quail_tts.py',
+      '/dist/voice/refined.wav',
+      '/dist/voice/refined.txt',
+      '/dist/quail-disclaim',
       '/dist/web',
       '/dist/web/index.html',
       '/dist/web/app.js',
@@ -201,6 +208,7 @@ describe('packagerOptions', () => {
       '/test/desktop-package.test.ts',
       '/src',
       '/electron',
+      '/native',
       '/scripts',
       '/docs',
       '/package-lock.json',
@@ -219,6 +227,7 @@ describe('packagerOptions', () => {
       '/dist/Quail.app',
       '/dist/Quail-darwin-arm64',
       '/dist/helper',
+      '/dist/quail-disclaim.4711',
     ])
       expect(ignore(dropped), dropped).toBe(true);
   });

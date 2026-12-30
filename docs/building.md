@@ -7,6 +7,8 @@ details live in the page each section links to.
 
 - Node 22.13 or later, and `npm ci` once after cloning or pulling (`npm run build:all` runs it for you when
   `node_modules` is older than `package-lock.json`).
+- On a Mac, the Command Line Tools (`xcode-select --install`): the build compiles `dist/quail-disclaim`, which starts MCP
+  servers without quail's permissions, with their `cc`.
 - For the desktop app: macOS. The Electron download is cached in `~/Library/Caches/electron` the first time.
 - For the SwiftUI app only: a full Xcode in `/Applications` (the Command Line Tools lack SwiftUI's macro plugin).
 - For deploying: `flyctl` (`brew install flyctl`) signed in with `fly auth login`. Docker is not needed: the image is
@@ -66,9 +68,13 @@ It ends by listing what it built, with sizes. Off macOS it builds the CLI and sa
 
 ## Checking a change
 
-`npm run check` must be green before a commit lands on `main` (CLAUDE.md, "Definition of done"). Close any running
-quail session first: the test run fails if anything under `~/.config/quail` or `~/.local/share/quail` changed while it
-ran, and a session in another terminal writes there.
+`npm run check` must be green before a commit lands on `main` (CLAUDE.md, "Definition of done"). Quail and the app can
+stay open meanwhile: on a Mac, `npm test` and `npm run check` run the tests in a sandbox that can't write to your real
+quail folders (`scripts/run-tests.mjs`). `npm test -- test/paths.test.ts` runs one file that way.
+
+Vitest started by hand (`npm run test:watch`, `npx vitest`, `npm run parity`), a run inside another sandbox and a run on
+Linux compare the folders before and after instead. Close quail for those: they fail when its settings or history
+change while they run.
 
 CI (`.github/workflows/ci.yml`) runs on every push: Biome, `tsc`, vitest and the build on Linux; the Fly image
 build from a clean checkout; and `quail bench verify` against llama-server on macOS, which checks the cache prefix

@@ -29,7 +29,11 @@ import * as store from '../src/store/db';
 import { activeRecords, addRecord } from '../src/store/memory';
 import { FakeOllama, held } from './fake-ollama';
 import { FakeViewer } from './fake-viewer';
+import { noStandIns, standIn } from './fakes/performers';
 import { NO_LOCAL_SERVER } from './helpers';
+import { isRunInSandbox } from './own-sandbox';
+
+vi.mock('../src/autonomy/perform', async (real) => (await import('./fakes/performers')).withStandIns(await real()));
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
@@ -134,7 +138,7 @@ function scriptApprovalTurn(cwd: string): void {
 }
 
 describe('the session hub', () => {
-  it('refuses the voice methods when this machine has no whisper model or Caramel-2 voice (protocol 1.5)', async () => {
+  it('refuses the voice methods when this machine has no whisper model or Qwen3-TTS voice (protocol 1.5)', async () => {
     const r = await client().call('voice.transcribe.start', {});
     expect(r.ok === false && r.error.code).toBe('unavailable');
   });
@@ -242,7 +246,7 @@ describe('the session hub', () => {
 
   // quail web and the desktop app hold their conversations here, so this covers both: the hub's run_command is judged
   // by the terminal's own classifier (src/tools/classify.ts), whichever shell $SHELL is.
-  it.each([
+  it.skipIf(isRunInSandbox).each([
     ['hidden behind zsh syntax', 'true &!find a.txt -delete', 'recursive/forced delete'],
     ["under Homebrew's name for it", 'gfind a.txt -delete', 'recursive/forced delete'],
     // In the test's own home: a line that doesn't ask is run here.
@@ -946,6 +950,19 @@ describe('the session hub', () => {
     await expect(b.result('session.context', { sessionId })).rejects.toThrow();
   });
 
+  it('/assistant opens the page, and gives no yes from a line of text', async () => {
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    for (const line of ['/assistant', '/assistant yes 1', '/assistant may']) {
+      const before = a.events().length;
+      expect(await a.result('command.invoke', { sessionId, line }), line).toEqual({ ran: true });
+      const told = a.events().slice(before);
+      expect(controllerOf(told, 'client.effect'), line).toMatchObject({ effect: 'open', surface: 'assistant' });
+      for (const kind of ['prompt.requested', 'command.output'] as const)
+        expect(controllerOf(told, kind), line).toBeUndefined();
+    }
+  });
+
   it('/export html asks the client to save a page, with the name and type to save it as', async () => {
     fake.script = [slowReply()];
     const a = client();
@@ -1469,6 +1486,19 @@ describe('what became of a request whose reply was lost (request.outcome, protoc
       reply: { ok: true, result: { notice: expect.stringContaining('Has a dog.') } },
     });
     expect(facts()).toEqual(['Likes tea.']);
+  });
+
+  it('undoes once for one id, however often that comes', async () => {
+    for (const text of ['Rows on Sundays.', 'Has a boat.']) addRecord({ text, source: 'user' });
+    const a = client('laptop');
+    const undo = { kind: 'request', requestId: 'page-1', method: 'memory.undo', params: {} } as const;
+    await a.conn.handle(undo);
+    await a.conn.handle(undo);
+    const facts = activeRecords().map((r) => r.text);
+    expect([facts.includes('Rows on Sundays.'), facts.includes('Has a boat.')]).toEqual([true, false]);
+    const replies = a.frames.filter((f) => f.kind === 'reply');
+    expect(replies).toHaveLength(2);
+    expect(replies[1]).toEqual(replies[0]);
   });
 
   it('refuses an undo that arrives after its page was told it never came', async () => {
@@ -2115,5 +2145,72 @@ describe('todos.set (protocol 1.24)', () => {
     early.set(`{"id":${id},"done":true}`);
     await vi.waitFor(() => expect(early.replies).toMatchObject([{ ok: false, error: { code: 'invalid' } }]));
     expect(doneOf(id)).toBe(0);
+  });
+});
+
+describe('an act for the owner in a chat, through the hub', () => {
+  /** The assistant's reminders tool is the Mac's alone, and CI runs on Linux. */
+  const realPlatform = process.platform;
+  const pretendPlatform = (platform: NodeJS.Platform) =>
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  afterEach(() => {
+    pretendPlatform(realPlatform);
+    noStandIns();
+  });
+
+  it('asks with the card of what it would do, and the row after it names that act, until the id is another one’s', async () => {
+    pretendPlatform('darwin');
+    const act = standIn('event.add');
+    const config = testConfig();
+    const freshHub = async () => {
+      await hub.closeAll();
+      hub = new SessionHub({ config: { ...config, assistant: { ...config.assistant, on: true } }, roots: [root] });
+    };
+    await freshHub();
+    const when = `${new Date().getFullYear() + 1}-06-01 10:00`;
+    fake.script = [
+      { tool_calls: [{ function: { name: 'reminders', arguments: { action: 'add_event', title: 'Dentist', when } } }] },
+      { content: 'Added.' },
+    ];
+    const a = client();
+    const cwd = projectDir();
+    const { sessionId } = (await a.result('session.open', { cwd, mode: 'chat' })) as { sessionId: string };
+    await a.result('turn.submit', { sessionId, text: 'put the dentist in for June' });
+    const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'the approval');
+    expect(asked.shown).toMatchObject({ title: 'Add an event: Dentist' });
+    // The card takes the place of the tool's own preview and of the call's arguments.
+    expect(asked).not.toHaveProperty('preview');
+    expect(asked).not.toHaveProperty('args');
+    await a.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'yes' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    expect(act.did).toHaveLength(1);
+    const ended = a.events().find((f) => f.event?.type === 'tool_end')?.event as { result: Record<string, unknown> };
+    expect(ended.result.effect).toBe(act.did[0].id);
+    expect(ended.result).not.toHaveProperty('effectKey');
+    for (const f of a.frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
+    const { receipts } = (await a.result('assistant.receipts', { ids: [act.did[0].id] })) as {
+      receipts: Array<{ id: number; state: string; can: string[] }>;
+    };
+    expect(receipts).toMatchObject([{ id: act.did[0].id, state: 'done' }]);
+
+    // Opened again it names the same row; once the database holds another row by that id, it names none.
+    const effectOf = async (c: ReturnType<typeof client>) => {
+      await c.result('session.open', { cwd, mode: 'chat', resume: sessionId });
+      const replayed = await waitFor(() => c.events().find((f) => f.event?.type === 'tool_end'), 'the replayed row');
+      return (replayed.event as { result: Record<string, unknown> }).result.effect;
+    };
+    await freshHub();
+    expect(await effectOf(client())).toBe(act.did[0].id);
+    await freshHub();
+    // The rows are frozen once written, so the conversation's key is the one changed: the two no longer agree, as after
+    // a put-back copy that gave the id to another act.
+    const saved = store.loadSessionById(sessionId);
+    if (!saved) throw new Error('the conversation was not saved');
+    const elsewhere = saved.messages.map((m) =>
+      'effectKey' in m ? { ...m, effectKey: 'an act of the older copy' } : m,
+    );
+    expect(elsewhere).not.toEqual(saved.messages);
+    store.saveSession({ id: sessionId, mode: 'chat', model: saved.model, title: saved.title, cwd }, elsewhere);
+    expect(await effectOf(client())).toBeUndefined();
   });
 });

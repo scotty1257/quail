@@ -5,12 +5,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { type Config, DEFAULTS } from '../src/config';
 import { chatStream } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
-import { forgetUses, holdModel, processStart } from '../src/models/inuse';
+import { beforeModelUse, forgetUses, type HeldModel, holdModel, processStart, restModel } from '../src/models/inuse';
 import * as llamastart from '../src/models/llamastart';
 import { loadLocalModel } from '../src/models/local';
 import { createSession } from '../src/modes';
 import { dataDir } from '../src/paths';
-import { modelInTheWay } from '../src/schedule/room';
+import { inRoom, modelInTheWay, type Patience, withOneModel } from '../src/schedule/room';
 import { fireSchedule, type RunParts } from '../src/schedule/run';
 import { closeDb, listSessions } from '../src/store/db';
 import { addSchedule, scheduleById } from '../src/store/schedules';
@@ -403,7 +403,7 @@ describe('what a quail notes of the models it uses', () => {
     };
     config();
     const messages = [{ role: 'user', content: 'hi' }];
-    for await (const _ of chatStream('', { holdsMoney: false, model: 'local/magpie', messages }));
+    for await (const _ of chatStream('', { model: 'local/magpie', messages, carries: undefined, holdsMoney: false }));
     expect(seen).toEqual([[{ model: 'local/magpie', running: true }]]);
     expect(noted()).toEqual([{ model: 'local/magpie', ...lately }]);
   });
@@ -440,5 +440,130 @@ describe('what a quail notes of the models it uses', () => {
     expect(asked).toBeGreaterThan(1);
     session.close();
     expect(noted()).toBeUndefined();
+  });
+});
+
+describe('a run that quail starts itself, beside the owner’s own chats', () => {
+  const LONG: Patience = { waitMs: 60_000, lookMs: 30_000 };
+  const SHORT: Patience = { waitMs: 300, lookMs: 10 };
+  const soon = () => new Promise((resolve) => setTimeout(resolve, 60));
+  const never = () => new Promise<void>(() => {});
+  let gaveUp: HeldModel[];
+  const run = <T>(work: () => Promise<T>, patience = SHORT, signal = new AbortController().signal) => {
+    const log = (line: string) => logged.push(line);
+    return inRoom(config(), patience, { signal, log, gaveUp: (held) => gaveUp.push(held) }, work);
+  };
+  beforeEach(() => {
+    forgetUses();
+    gaveUp = [];
+  });
+
+  it('is the only one, and the next begins when it has ended, however it did', async () => {
+    const steps: string[] = [];
+    let fail = () => {};
+    const first = run(() => {
+      steps.push('first');
+      return new Promise((_, reject) => (fail = () => reject(new Error('broken'))));
+    });
+    const second = run(async () => steps.push('second'));
+    await soon();
+    expect(steps).toEqual(['first']);
+    fail();
+    await expect(first).rejects.toThrow('broken');
+    await second;
+    expect(steps).toEqual(['first', 'second']);
+  });
+
+  it('that is stopped before its turn never begins, and lets nobody past the one that runs', async () => {
+    const steps: string[] = [];
+    let end = () => {};
+    const first = run(() => new Promise<void>((resolve) => (end = resolve)));
+    const stop = new AbortController();
+    const second = run(async () => steps.push('second'), SHORT, stop.signal);
+    const third = run(async () => steps.push('third'));
+    stop.abort();
+    await expect(second).rejects.toThrow(/abort/i);
+    await soon();
+    expect(steps).toEqual([]);
+    end();
+    await Promise.all([first, third]);
+    expect(steps).toEqual(['third']);
+  });
+
+  it('begins when the answer the owner waits for is written', async () => {
+    const chat = {};
+    holdModel(chat, 'local/ornith');
+    let isBegun = false;
+    const begun = run(async () => (isBegun = true));
+    await soon();
+    expect(isBegun).toBe(false);
+    restModel(chat);
+    await begun;
+    expect(isBegun).toBe(true);
+  });
+
+  it('begins when an answer in another quail is written, on the same model too', async () => {
+    const end = another('local/ornith');
+    let isBegun = false;
+    const begun = run(async () => (isBegun = true));
+    await soon();
+    expect(isBegun).toBe(false);
+    end();
+    await begun;
+  });
+
+  it('waits no longer than it has patience for', async () => {
+    holdModel({}, 'local/ornith');
+    await expect(run(async () => 'begun', { waitMs: 30, lookMs: 10 })).resolves.toBe('begun');
+  });
+
+  it('ends at once when it is stopped while it waits for an answer', async () => {
+    holdModel({}, 'local/ornith');
+    const stop = new AbortController();
+    const waits = run(never, LONG, stop.signal);
+    setTimeout(() => stop.abort(), 20);
+    await expect(waits).rejects.toThrow(/abort/i);
+  });
+
+  it('waits for the memory another quail’s model is in, and the owner’s chats here do not', async () => {
+    load('magpie');
+    another('local/magpie', minutesAgo(1));
+    let end = () => {};
+    const asked: string[] = [];
+    const doing = run(async () => {
+      await new Promise<void>((resolve) => (end = resolve));
+      await beforeModelUse('local/ornith').catch((e) => asked.push((e as Error).message));
+    });
+    await soon();
+    await expect(beforeModelUse('local/ornith')).resolves.toBeUndefined(); // a chat’s, while the run goes on
+    expect(gaveUp).toEqual([]);
+    end();
+    await doing;
+    expect(asked).toEqual(['Another quail used local/magpie less than 15 minutes ago']);
+    expect(gaveUp).toEqual([{ model: 'local/magpie', used: 'lately' }]);
+    await expect(beforeModelUse('local/ornith')).resolves.toBeUndefined(); // nothing is left of it afterwards
+  });
+
+  it('ends at once when it is stopped while it waits for memory', async () => {
+    load('magpie');
+    another('local/magpie', minutesAgo(1));
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 50);
+    await expect(run(() => beforeModelUse('local/ornith', stop.signal), LONG, stop.signal)).rejects.toThrow();
+  });
+});
+
+describe('withOneModel', () => {
+  it('gives every local role but a hosted or an empty one the model of the run', () => {
+    const c = config();
+    Object.assign(c.models, { fast: 'local/magpie', heavy: '', agent: 'openrouter/x/y', assistant: 'local/magpie' });
+    expect(withOneModel(c, 'local/ornith').models).toMatchObject({
+      fast: 'local/ornith',
+      heavy: '',
+      agent: 'openrouter/x/y',
+      assistant: 'local/ornith',
+    });
+    // An empty one is the chat model, whichever that is.
+    expect(withOneModel({ ...c, models: { ...c.models, assistant: '' } }, 'local/ornith').models.assistant).toBe('');
   });
 });

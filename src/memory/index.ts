@@ -2,16 +2,18 @@ import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
 import type { StoredMessage } from '../agent/request';
 import { typedWords } from '../attachments';
+import { REMEMBERED } from '../autonomy/label';
 import type { Config } from '../config';
 import { embed, listModels } from '../llm/client';
 import { jsonObjectIn } from '../llm/nearjson';
 import { remoteModel } from '../llm/providers';
+import { type Carried, KeptBack } from '../llm/share';
 import { mustStayHere } from '../llm/stayshere';
 import * as store from '../store/db';
 import { folded } from '../store/match';
 import type { MemoryRecord, MemorySource } from '../store/memory';
 import * as journal from '../store/memory';
-import { completeFast, type SessionJob } from '../util/llm';
+import { type CarryingJob, chatCarries, completeFast } from '../util/llm';
 import { classifyFact, linkEntities } from './classify';
 import { dropSubject, sameWording, topicMatch } from './similar';
 import { NEVER_SAID, REVIEW_FACTS, soundsOneOff, WORTH_SAVING, worthReading } from './worth';
@@ -54,12 +56,26 @@ async function noteEmbedResult(c: Config, ok: boolean) {
   else embedState.retryAt = Date.now() + EMBED_RETRY_MS;
 }
 
-/** The embedding of a text; `holdsMoney` says that it comes from a conversation with the owner's money records. */
-async function embedOne(c: Config, text: string, holdsMoney = false): Promise<number[] | undefined> {
+/**
+ * The vector of `text`, or undefined when there is no embedding model to ask, or none that may have the text.
+ * `holdsMoney` says that it comes from a conversation with the owner's money records.
+ */
+async function embedOne(
+  c: Config,
+  text: string,
+  carries: Carried | undefined,
+  holdsMoney = false,
+): Promise<number[] | undefined> {
   if (!c.models.embed || embedPaused()) return; // no embedding model set: keyword recall only
   // Known before it is asked: a refusal says nothing of the model, which other conversations go on using.
   if (mustStayHere(c.host, c.models.embed, holdsMoney)) return;
-  const v = await embed(c.host, c.models.embed, [text], holdsMoney);
+  let v: number[][] | undefined;
+  try {
+    v = await embed(c.host, c.models.embed, [text], carries, holdsMoney);
+  } catch (e) {
+    if (e instanceof KeptBack) return; // nothing is wrong with the model, so the next text is embedded as ever
+    throw e;
+  }
   await noteEmbedResult(c, !!v);
   return v?.[0];
 }
@@ -132,13 +148,13 @@ async function findDuplicate(
   c: Config,
   text: string,
   vec: number[] | undefined,
-  job: SessionJob,
+  job: CarryingJob,
 ): Promise<{ memory: store.Memory; relation: 'duplicate' | 'update' } | undefined> {
   const all = store.memoriesWithEmbeddings();
   const same = all.find((m) => sameFact(text, m.text, c.userName));
   if (same) return { memory: same, relation: 'duplicate' };
 
-  const candidates = shortlist(c, all, text, vec ?? (await embedOne(c, text, job.holdsMoney)));
+  const candidates = shortlist(c, all, text, vec ?? (await embedOne(c, text, job.carries, job.holdsMoney)));
   if (!candidates.length) return;
 
   const request = {
@@ -170,7 +186,7 @@ async function findDuplicate(
       },
     ],
   };
-  const raw = await completeFast(c, request, job).catch(() => '');
+  const raw = await completeFast(c, { ...request, carries: job.carries }, job).catch(() => '');
   const j = jsonObjectIn(raw);
   if (j?.relation !== 'duplicate' && j?.relation !== 'update') return;
   // Small models often get the index wrong. A wrong guess on "update" deletes an unrelated fact, while keeping a
@@ -181,11 +197,17 @@ async function findDuplicate(
   return { memory, relation: j.relation };
 }
 
-/** Where a fact comes from, and the session whose job it is to compare and sort it (none when unset). */
-export type RememberOptions = SessionJob & {
+/**
+ * Where a fact comes from, and the session whose job it is to compare and sort it (none when unset). `carries` is what
+ * that session holds: it is undefined, written out, for the owner's own words.
+ */
+export type RememberOptions = CarryingJob & {
   source?: MemorySource;
   sessionId?: string;
 };
+
+/** A fact the owner wrote themselves. */
+const BY_THE_OWNER: RememberOptions = { source: 'user', carries: undefined };
 
 /** What saving a fact did: a new memory, one that replaced an older memory, or nothing because it was known. */
 export interface Remembered {
@@ -201,8 +223,8 @@ export interface Remembered {
  * one stays in history). A new fact is classified (kind, sensitivity, who it names) before it is saved. This is the
  * one place a fact is compared with what is remembered, so each fact costs at most one call to the judge.
  */
-export async function rememberFact(c: Config, text: string, opts: RememberOptions = {}): Promise<Remembered> {
-  const v = await embedOne(c, text, opts.holdsMoney);
+export async function rememberFact(c: Config, text: string, opts: RememberOptions = BY_THE_OWNER): Promise<Remembered> {
+  const v = await embedOne(c, text, opts.carries, opts.holdsMoney);
   const found = await findDuplicate(c, text, v, opts);
   if (found?.relation === 'duplicate') {
     const existing = journal.recordById(found.memory.id);
@@ -224,7 +246,7 @@ export async function rememberFact(c: Config, text: string, opts: RememberOption
 }
 
 /** Save a fact (rememberFact) and return the memory that now says it. */
-export async function saveMemory(c: Config, text: string, opts: RememberOptions = {}): Promise<MemoryRecord> {
+export async function saveMemory(c: Config, text: string, opts = BY_THE_OWNER): Promise<MemoryRecord> {
   return (await rememberFact(c, text, opts)).record;
 }
 
@@ -236,6 +258,7 @@ export async function backfillEmbeddings(c: Config) {
     c.host,
     c.models.embed,
     missing.map((m) => m.text),
+    chatCarries(c, REMEMBERED),
     false, // memories, which belong to no conversation
   );
   await noteEmbedResult(c, !!vecs);
@@ -246,19 +269,26 @@ export async function backfillEmbeddings(c: Config) {
 
 /**
  * Hybrid recall: semantic similarity when an embedding model is available, merged with
- * keyword (FTS) hits so exact names still match.
+ * keyword (FTS) hits so exact names still match. `query` is what the owner typed.
  */
 export async function recall(c: Config, query: string, k = 8, holdsMoney = false): Promise<store.Memory[]> {
-  return (await matching(c, query, k, holdsMoney)).slice(0, k);
+  return (await matching(c, query, k, undefined, holdsMoney)).slice(0, k);
 }
 
 /**
- * Every memory that matches, best first, for a caller that says how many there are. `k` is how many it will show, and
- * `holdsMoney` says that the query comes from a conversation with the owner's money records.
+ * Every memory that matches, best first, for a caller that says how many there are. `k` is how many it will show. A
+ * query that a model wrote can hold what its conversation does: `carries` says what, and `holdsMoney` that the query
+ * comes from one with the owner's money records.
  */
-export async function matching(c: Config, query: string, k: number, holdsMoney = false): Promise<store.Memory[]> {
+export async function matching(
+  c: Config,
+  query: string,
+  k: number,
+  carries: Carried | undefined,
+  holdsMoney = false,
+): Promise<store.Memory[]> {
   const scored = new Map<number, { m: store.Memory; score: number }>();
-  const q = query.trim() ? await embedOne(c, query, holdsMoney) : undefined;
+  const q = query.trim() ? await embedOne(c, query, carries, holdsMoney) : undefined;
   if (q) {
     for (const m of store.memoriesWithEmbeddings()) {
       if (!m.embedding) continue;
@@ -350,12 +380,13 @@ function saidAboutSelf(messages: readonly Message[], mode: string): string[] {
  * `memory.capture = "ask"` the owner approves them at exit. `mode` is the session's (chat when left out) and decides
  * how much is read; `limit` is the most facts to return. Nothing worth reading means no model call and nothing
  * proposed. A fact already remembered in the same words is left out here; whether a rewording repeats a memory is
- * judged once, when the fact is saved (rememberFact).
+ * judged once, when the fact is saved (rememberFact). `carries` is what the conversation holds: it throws KeptBack when
+ * the fast model may not have that, though what it reads are the owner's own words, which can repeat a mail.
  */
 export async function suggestMemories(
   c: Config,
   messages: readonly Message[],
-  opts: SessionJob & { mode?: string; limit?: number } = {},
+  opts: CarryingJob & { mode?: string; limit?: number },
 ): Promise<string[]> {
   const limit = opts.limit ?? REVIEW_FACTS;
   const said = saidAboutSelf(messages, opts.mode ?? 'chat');
@@ -385,7 +416,7 @@ export async function suggestMemories(
       { role: 'user', content: transcript },
     ],
   };
-  const raw = await completeFast(c, request, opts);
+  const raw = await completeFast(c, { ...request, carries: opts.carries }, opts);
   const facts = jsonObjectIn(raw)?.facts;
   if (!Array.isArray(facts)) return [];
   const out: string[] = [];

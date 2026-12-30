@@ -1,4 +1,4 @@
-/** How often a run may call one tool that asks the web. */
+/** How often a run may call one tool that asks the web, unless it was given a number of its own. */
 export const MOST_CALLS = 10;
 
 /**
@@ -14,12 +14,17 @@ export const MOST_CALLS = 10;
  */
 export class Openable {
   private known = new Set<string>();
+  /** Where opening one of them led. */
+  private led = new Set<string>();
   private calls = new Map<string, number>();
+
+  /** `most`: how often a run may call one tool that asks the web, by what the run is for. */
+  constructor(readonly most: number = MOST_CALLS) {}
 
   /** Counts a call of `tool`. False when the run has had all of them. */
   spend(tool: string): boolean {
     const calls = this.calls.get(tool) ?? 0;
-    if (calls >= MOST_CALLS) return false;
+    if (calls >= this.most) return false;
     this.calls.set(tool, calls + 1);
     return true;
   }
@@ -31,10 +36,25 @@ export class Openable {
     }
   }
 
-  /** Whether `address` is one of them, to the letter. One that can't be read is not. */
+  /**
+   * An address that was opened turned out to be at `address`. It counts for mayOpen alone: a chat opens any address, so
+   * there it can be one the model made up, and a row of those opened early would spell out what it reads later.
+   */
+  addLed(address: string): void {
+    const key = keyOf(address);
+    if (key) this.led.add(key);
+  }
+
+  /** Whether `address` was there before the model, to the letter. One that can't be read was not. */
   has(address: string): boolean {
     const key = keyOf(address);
     return key !== undefined && this.known.has(key);
+  }
+
+  /** Whether a turn nobody watches may open it: one of those, or where one of them led. */
+  mayOpen(address: string): boolean {
+    const key = keyOf(address);
+    return this.has(address) || (key !== undefined && this.led.has(key));
   }
 }
 
@@ -59,10 +79,33 @@ const BARE = new RegExp(
   'giu',
 );
 /** What may end the sentence and not the address. */
-const ENDS_SENTENCE = /[?!:*_\])}.,;]+$/;
+const ENDS_SENTENCE = '?!:*_])}.,;';
+
+/** `address` without those at its end. A pattern for them would try again from each sign of a long row of dots. */
+function withoutEnd(address: string): string {
+  let end = address.length;
+  while (end > 0 && ENDS_SENTENCE.includes(address[end - 1])) end--;
+  return address.slice(0, end);
+}
 
 const found = (text: string, what: RegExp) =>
-  (text.match(what) ?? []).flatMap((address) => [address, address.replace(ENDS_SENTENCE, '')]);
+  (text.match(what) ?? []).flatMap((address) => [address, withoutEnd(address)]);
 
 /** The addresses in a person's text, also those written without `https://`. */
 export const namedIn = (text: string): string[] => [...found(text, WITH_SCHEME), ...found(text, BARE)];
+
+/** What makes a word an address: `https:evil`, `ftp://evil`, `evil.example`, `203.0.113.9`, `[2001:db8::1]`. */
+const OPENS = /https?:\S|[\p{L}\p{N}]:[/\\]|[^\s.]\.\p{L}{2}|(?:\d+\.){3}\d|\[[\da-f]*:[\da-f.]*:/iu;
+const MAIL_ADDRESS = /^[("'<[]*[\w.+-]+@[\w.-]+[)"'>\],;:!?]*$/;
+
+/**
+ * Whether a text has a web address in it, for one that must have none. namedIn() can miss one: it looks for what the
+ * owner typed, and what it doesn't find stays closed. Here a miss lets a stranger's link through, so this takes
+ * `Dr.Smith` for one rather than miss `evil。example`, which a browser opens as well. A mail address alone is none.
+ */
+export const holdsAddress = (text: string): boolean =>
+  text
+    .normalize('NFKC')
+    .replace(/。|%2e/gi, '.')
+    .split(/\s+/)
+    .some((word) => !MAIL_ADDRESS.test(word) && OPENS.test(word));

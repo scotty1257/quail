@@ -99,6 +99,8 @@ export interface ShellLine {
   overlaps: boolean;
   /** The variables a `for`, `select`, `foreach` or `coproc` on the line sets, with any word read as one of them. */
   loopVariables: string[];
+  /** The words with a wildcard outside quotes (`u*`, not `'u*'`): the shell can fill in several names for one. */
+  wildcards: string[];
   /** What rules and danger patterns are matched against: the whole line, then each command as written and as words. */
   texts: string[];
 }
@@ -146,6 +148,7 @@ export function parseShellLine(line: string): ShellLine {
       functions: [...literal.found.functions, ...aware.found.functions.map((f) => functionLater(f, invocations))],
       overlaps: literal.found.overlaps || aware.found.overlaps,
       loopVariables: [...literal.found.loopVariables, ...aware.found.loopVariables],
+      wildcards: [...literal.found.wildcards, ...aware.found.wildcards],
     },
   });
   return { ...both, secondReading: invocations };
@@ -201,6 +204,7 @@ function readLine(line: string, literal: boolean): Reading {
     functions: [],
     overlaps: false,
     loopVariables: [],
+    wildcards: [],
     looped: false,
     backgrounded: false,
     wordsLeft: LISTED_WORDS + 10 * line.length,
@@ -224,8 +228,8 @@ function readLine(line: string, literal: boolean): Reading {
 function shellLine(line: string, { found, ...reading }: Reading): ShellLine {
   const texts = new Set([line.trim()]);
   for (const c of found.commands) texts.add(c.raw).add(c.argv.join(' '));
-  const { commands, redirects, feedsInput, globRunsCode, functions, overlaps, loopVariables } = found;
-  const seen = { commands, redirects, feedsInput, globRunsCode, functions, overlaps, loopVariables };
+  const { commands, redirects, feedsInput, globRunsCode, functions, overlaps, loopVariables, wildcards } = found;
+  const seen = { commands, redirects, feedsInput, globRunsCode, functions, overlaps, loopVariables, wildcards };
   return { ...reading, ...seen, texts: [...texts] };
 }
 
@@ -245,6 +249,7 @@ interface Found {
   functions: FunctionDefinition[];
   overlaps: boolean;
   loopVariables: string[];
+  wildcards: string[];
   /** A loop has started (see Command.repeats). */
   looped: boolean;
   /** A command has been sent to the background, so the next one runs beside it. */
@@ -743,6 +748,7 @@ class Reader {
     this.argv.push(w.text);
     this.atProgram &&= ASSIGNMENT.test(w.text) || w.text === 'time';
     if (w.expands) this.unresolved = true;
+    if (w.glob) this.found.wildcards.push(w.text);
     if (w.text === ']]' && !w.quoted) this.testEnd ??= w.end;
   }
 

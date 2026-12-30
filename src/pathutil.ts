@@ -109,6 +109,58 @@ function followLinks(abs: string, hops: number): string | undefined {
   }
 }
 
+/** Where `abs` itself is, by the real path of its folder: for a link not where it leads. */
+export const placeOf = (abs: string): string => join(realTarget(dirname(abs)) ?? dirname(abs), basename(abs));
+
+/** Where a link leads as it is written, or undefined for anything else. */
+function linkText(abs: string): string | undefined {
+  try {
+    return lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink() ? readlinkSync(abs) : undefined;
+  } catch {
+    return;
+  }
+}
+
+/**
+ * What decides where `abs` leads, besides the folders above it: each link it goes through, by its place (placeOf), since
+ * a link may lead to another and so may the folder it is in, and each folder that a `..` in the text of a link leaves
+ * again. Another link or folder in the place of any of them leads elsewhere, so a rule for a file has to hold for them.
+ */
+export function onTheWay(abs: string): { links: string[]; folders: string[] } {
+  const links = new Set<string>();
+  const folders = new Set<string>();
+  const rest = abs.split(sep);
+  let at: string = sep;
+  // As the kernel does, up to its limit: one name at a time, with the text of a link put in its place.
+  for (let hops = 0; rest.length && hops <= 40; ) {
+    const name = rest.shift() ?? '';
+    const next = join(at, name);
+    const text = linkText(next);
+    if (text === undefined) {
+      if (name === '..') folders.add(realTarget(at) ?? at);
+      at = next;
+      continue;
+    }
+    hops++;
+    links.add(placeOf(next));
+    rest.unshift(...text.split(sep));
+    if (isAbsolute(text)) at = sep;
+  }
+  return { links: [...links], folders: [...folders] };
+}
+
+/**
+ * Why quail writes nothing at `path`, an absolute one without links in it as far as quail knew: a sentence for the owner
+ * that names the link which is there now, or on the way there. Undefined when there is none.
+ */
+export function linkProblem(path: string): string | undefined {
+  if (realTarget(path) === path) return undefined;
+  const [link] = onTheWay(path).links;
+  // A loop, or a folder that is closed to quail.
+  if (!link) return `quail can't tell where ${path} is`;
+  return `${link} is a link. quail writes nothing through one, as a command may have put it there: put a real file or folder in its place`;
+}
+
 /** The project root's real path (temp dirs on macOS are under /var, a symlink to /private/var). */
 export const realRoot = (cwd: string) => realTarget(resolve(cwd)) ?? resolve(cwd);
 

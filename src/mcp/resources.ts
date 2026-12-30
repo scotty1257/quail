@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { defineTool, type Risk, type ToolDef, type ToolResult, traitsFor } from '../tools/registry';
+import { joinTwo, type Label, QUAIL_SAID } from '../autonomy/label';
+import { defineTool, labelOfServer, type Risk, type ToolDef, type ToolResult, traitsFor } from '../tools/registry';
 import { aboutLine } from './about';
 import type { McpClient, McpResource, McpResourceTemplate } from './client';
 import { LIST_RESOURCES, READ_RESOURCE, readsFiles } from './tools';
@@ -78,6 +79,13 @@ function pick(servers: ResourceServer[], name: string | undefined): ResourceServ
   };
 }
 
+/** What the servers a call names say, as a call of one of their tools brings it. A name there isn't reads nothing. */
+function broughtFrom(servers: ResourceServer[], name: string | undefined): Label {
+  const chosen = pick(servers, name);
+  if (!Array.isArray(chosen)) return QUAIL_SAID;
+  return chosen.map((s) => labelOfServer(s.name)).reduce(joinTwo);
+}
+
 /**
  * The resource tools for these servers, or none when no server declared resources. Both send their arguments to the
  * server (ToolTraits.sendsOut), and a read counts as a taint for the egress guard when it names a file (resourceReadTaint).
@@ -102,6 +110,7 @@ export function resourceTools(
     schema: z.object({ server: z.string().optional().describe('Only this MCP server') }),
     risk: 'safe',
     traits: traitsFor({ sendsOut: true }),
+    brings: ({ server }) => broughtFrom(servers, server),
     tier: 'extra',
     // A file server's list shows its file names, as list_dir outside the project would.
     readTaint: (args) => {
@@ -136,6 +145,7 @@ export function resourceTools(
       return fileUri(uri) || readsFiles(name, '') ? 'exec' : 'safe';
     },
     traits: traitsFor({ sendsOut: true, planMode: 'hidden' }),
+    brings: ({ server }) => broughtFrom(servers, server),
     tier: 'extra',
     readTaint: (args) => resourceReadTaint(args),
     label: (a) => a.uri,

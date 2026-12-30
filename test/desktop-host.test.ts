@@ -9,7 +9,7 @@ import { SPOKEN_CONTEXT } from '../src/agent/spoken';
 import { type Config, DEFAULTS } from '../src/config';
 import { diffReply, projectEvent, queuedAt, SessionHost } from '../src/engine/host';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
-import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
+import { HELPER_CAPABILITIES, MAX_FRAME_BYTES } from '../src/engine/protocol/version';
 import { FrameTransport } from '../src/engine/transport';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
@@ -681,6 +681,24 @@ describe('session host', () => {
     expect(store.listTodos().map((t) => t.id)).toContain(id);
   });
 
+  it('has no assistant: only the session hub serves that', async () => {
+    expect(HELPER_CAPABILITIES).not.toContain('assistant');
+    const give = request('assistant.allow', { starter: 'calendar.create:own' });
+    for (const asked of [request('assistant.get', {}), give]) {
+      await host.handle(asked);
+      expect(replyFor(asked.requestId)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    }
+  });
+
+  it('has no pictures: only the session hub serves those', async () => {
+    expect(HELPER_CAPABILITIES).not.toContain('pictures');
+    const draw = request('pictures.draw', { prompt: 'an owl', shape: 'square', quality: 'quick' });
+    for (const asked of [request('pictures.list', {}), draw]) {
+      await host.handle(asked);
+      expect(replyFor(asked.requestId)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    }
+  });
+
   it('queues a message sent with queue while a turn runs, runs it next, and recall takes the newest back', async () => {
     const cwd = projectDir();
     const { sessionId } = await openSession(cwd, { mode: 'chat' });
@@ -761,6 +779,15 @@ describe('session host', () => {
       expect(sent.endsWith('\n\nwhat time is it')).toBe(true);
       expect(stripContext(sent)).toBe('what time is it');
       expect(controllers('turn.started').at(-1)).toMatchObject({ input: 'what time is it' });
+    });
+
+    it('caps the length of a spoken answer, since the owner has to sit through all of it', async () => {
+      fake.script = [{ content: 'Yes, it opens at nine.' }];
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      await say(sessionId, 'when does it open', true);
+      const sent = lastUser(fake.requests[0] as Sent);
+      expect(sent).toContain('one or two short sentences, at most about 40 words');
+      expect(sent).toContain('Go longer only when they ask');
     });
 
     it('gives a message without a <context> block one of its own (code mode)', async () => {

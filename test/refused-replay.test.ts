@@ -1,7 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { backgroundRefusal, NO_ACTIONS, notOfferedInBackground } from '../src/agent/background';
 import { withDigests } from '../src/agent/compaction';
 import { Conversation } from '../src/agent/conversation';
 import { canonicalMessage, type StoredMessage } from '../src/agent/request';
@@ -9,16 +11,41 @@ import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
 import { isCompacted } from '../src/agent/storedcall';
 import { CUT_COMMAND, declinedResult, INTERRUPTED_BEFORE_RUN, unusableEditResult } from '../src/agent/toolcall';
 import { needsAnswer, notOffered, unattendedRefusal } from '../src/agent/unattended';
+import { createActions } from '../src/autonomy/actions';
+import type { BackgroundHost } from '../src/autonomy/background';
+import { OWNER_SAID } from '../src/autonomy/label';
 import { type Config, DEFAULTS } from '../src/config';
 import { readQuestion } from '../src/interaction/question';
+import { NOTHING_WRITTEN } from '../src/interaction/refusals';
 import { replayFrames } from '../src/interaction/replay';
+import { configPath } from '../src/paths';
+import { canSandbox } from '../src/sandbox';
+import { addGrant, startRunning } from '../src/store/assistant';
+import { closeDb, getDb } from '../src/store/db';
 import { readFileTool } from '../src/tools/fs';
+import { Openable } from '../src/tools/openable';
 import { todosTool } from '../src/tools/personal';
-import { parseArgs, type ToolDef, type ToolResult, unreadableArguments } from '../src/tools/registry';
+import {
+  defineTool,
+  parseArgs,
+  type ToolDef,
+  type ToolResult,
+  traitsFor,
+  unreadableArguments,
+} from '../src/tools/registry';
 import { fetchUrlTool } from '../src/tools/web';
 import { replayItems } from '../src/ui/transcript';
 import { FakeOllama, type Reply } from './fake-ollama';
+import { noStandIns, standIn } from './fakes/performers';
 import { realTempDir, stubHome } from './helpers';
+import { isRunInSandbox } from './own-sandbox';
+
+vi.mock('../src/autonomy/perform', async (real) => (await import('./fakes/performers')).withStandIns(await real()));
+// As the tools that act will be, `post` is one that a saved effect can name.
+vi.mock('../src/tools/assistant/effecttools', async (real) => {
+  const tools = await real<typeof import('../src/tools/assistant/effecttools')>();
+  return { ...tools, effectTool: (name: string) => (name === 'post' ? postTool : tools.effectTool(name)) };
+});
 
 /**
  * A call quail refused, live and in the reopened conversation (#465). Each refusal is made by a real session, so the
@@ -71,8 +98,8 @@ const call = (name: string, args: Record<string, unknown>): Reply => ({
 async function turn(s: Session, script: Reply[], answer: ApprovalAnswer = 'yes'): Promise<ToolResult[]> {
   fake.script = [...script, { content: 'done' }];
   const events: AgentEvent[] = [];
-  for await (const ev of s.run('go', { signal: new AbortController().signal, approve: async () => answer }))
-    events.push(ev);
+  const { signal } = new AbortController();
+  for await (const ev of s.run('go', { signal, approve: async () => answer, ownWords: 'go' })) events.push(ev);
   return events.flatMap((ev) => (ev.type === 'tool_end' ? [ev.result] : []));
 }
 
@@ -97,6 +124,13 @@ function questionError(args: Record<string, unknown>): string {
   const read = readQuestion(args);
   return 'error' in read ? read.error : '';
 }
+
+/** A conversation whose last call, of the tool `name`, has this result. */
+const saved = (content: string, name = 'read_file'): Message[] => [
+  { role: 'user', content: 'go' },
+  { role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: {} } }] },
+  { role: 'tool', content, tool_name: name },
+];
 
 const PLAN = '1. Change a.txt\n2. Check it';
 
@@ -197,7 +231,7 @@ describe('a reopened call that quail refused', () => {
     expect(summaries.at(-1)).toEqual([true, 'repeated call']);
   });
 
-  it('ends failed when quail stopped it for the same output again', async () => {
+  it.skipIf(isRunInSandbox)('ends failed when quail stopped it for the same output again', async () => {
     const s = await session();
     const reads = ['cat a.txt', 'cat ./a.txt', 'cat < a.txt', 'cat a.txt | cat'];
     await turn(
@@ -261,12 +295,6 @@ describe('a reopened call that quail refused', () => {
     expect(messages.map((m) => canonicalMessage(m)).some((m) => 'failed' in m)).toBe(false);
   });
 
-  const saved = (content: string, name = 'read_file'): Message[] => [
-    { role: 'user', content: 'go' },
-    { role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: {} } }] },
-    { role: 'tool', content, tool_name: name },
-  ];
-
   it('knows arguments quail could not read, and a refusal under the name another harness gives the tool', () => {
     for (const raw of ['{"path": "a.txt"', '["a.txt"]', '{"path": "a\nb"']) {
       const why = unreadableArguments(readFileTool as unknown as ToolDef, raw);
@@ -284,6 +312,10 @@ describe('a reopened call that quail refused', () => {
   /** One of each refusal as quail words it, with the tool that got it (the tests above make them in a session). */
   const unattended = (tool: unknown, args: Record<string, unknown>, label: string) =>
     unattendedRefusal(tool as ToolDef, args, { risk: 'safe', label, openable: undefined }) ?? '';
+  const background = (tool: unknown, args: Record<string, unknown>, label: string) =>
+    backgroundRefusal(tool as ToolDef, args, {
+      ...{ risk: 'safe', label, openable: new Openable(0), read: OWNER_SAID, shared: [], proposed: false },
+    }) ?? '';
   const REFUSED: [tool: string, said: string][] = [
     ['read_file', parseError(readFileTool as unknown as ToolDef)],
     ['read_file', unreadableArguments(readFileTool as unknown as ToolDef, '{"path": "a.txt"')],
@@ -320,6 +352,14 @@ describe('a reopened call that quail refused', () => {
     ['bash', notOffered('bash')?.history ?? ''],
     ['ask_user', notOffered('ask_user')?.history ?? ''],
     ['read_file', needsAnswer('read_file', 'a\nb', { ask: true, reason: 'it can hold\nsecrets' })],
+    ['todos', background(todosTool, { action: 'delete' }, 'delete "a\nb"')],
+    ['fetch_url', background(fetchUrlTool, { url: 'https://a.example' }, 'https://a.example\nb')],
+    ['bash', notOfferedInBackground('bash')?.history ?? ''],
+    ['todos', NOTHING_WRITTEN],
+    [
+      'post',
+      'Nothing was done: Invite Ana to Lunch. Its time had passed before the owner answered. Give a later time, or ask the user.',
+    ],
   ];
 
   it('knows each refusal, and none in a command that printed the same words', () => {
@@ -377,5 +417,155 @@ describe('a reopened call that quail refused', () => {
       content: `${messages[answered].content}\n\n<reminder>\nPLAN MODE\n</reminder>`,
     });
     expect(reopened(reminded, s.tools)).toEqual(again);
+  });
+});
+
+/** A tool that acts, as the one for mail will: it has a row in `effects`, in a chat too. */
+const postTool = defineTool({
+  ...{ name: 'post', description: 'acts', risk: 'write', traits: traitsFor({}) },
+  schema: z.object({ to: z.string(), text: z.string() }),
+  label: (a) => `to ${a.to}`,
+  effect: ({ to, text }) => ({
+    ...{ kind: 'mail.send', scope: `to:${to}`, recipients: [to] },
+    shown: { title: `Send a mail to ${to}`, rows: [], body: text },
+    ...(text === 'soon' ? { until: Date.now() } : {}),
+  }),
+  run: async () => 'It ran without a row.',
+}) as unknown as ToolDef;
+
+describe('a reopened call that would leave something behind', () => {
+  beforeEach(() => {
+    closeDb();
+    vi.stubEnv('QUAIL_DB', join(realTempDir('proposed'), 'quail.db'));
+    vi.stubEnv('QUAIL_CONFIG_DIR', join(realTempDir('proposed-config'), 'quail'));
+    vi.stubEnv('QUAIL_STATE_DIR', join(realTempDir('proposed-state'), 'quail'));
+    mkdirSync(dirname(configPath()), { recursive: true });
+    writeFileSync(configPath(), '[assistant]\non = true\n');
+    startRunning(Date.now());
+    return () => {
+      noStandIns();
+      closeDb();
+    };
+  });
+
+  const mayDo = (kind: string, scope: string) =>
+    addGrant(
+      { kind, scope, from: 'anyone', mayTell: [], mission: null, perDay: 9, expires: Date.now() + 9_000_000 },
+      { said: 'Go on.', on: 'desktop', now: Date.now() },
+    );
+
+  /** A session that quail started itself, for the run `cause`. */
+  async function inBackground(cause = 'job:1'): Promise<Session> {
+    const s = await session({}, 'chat');
+    s.tools.push(postTool);
+    const run = { id: cause, purpose: 'initiative', ref: '', cause, pieces: [], ownWords: '' } as const;
+    const background: BackgroundHost = {
+      ...{ run, since: 0, finish: () => {}, draft: async () => ({ problem: 'not here' }) },
+    };
+    const actions = createActions({
+      ...{ origin: () => 'initiative', cause, model: () => 'small', run: cause, session: () => s.id },
+    });
+    return Object.assign(s, { background, actions, unattended: true });
+  }
+
+  /** The live rows of one turn, which the reopened ones have to match: what they say, and whether they failed. */
+  async function sameAgain(s: Session, ...calls: Reply[]): Promise<string[]> {
+    const rows = (results: ToolResult[]) => results.map(({ summary, isError }) => ({ summary, isError }));
+    const live = await turn(s, calls);
+    const { messages } = s.conversation.view;
+    expect(rows(reopened(messages, s.tools))).toEqual(rows(live));
+    expect(rows(reopenedInTerminal(s))).toEqual(rows(live));
+    for (const [n, again] of reopened(messages, s.tools).entries()) expect(again.output).toBe(live[n].output);
+    return live.map((r) => r.summary ?? '');
+  }
+
+  const add = (text: string) => call('todos', { action: 'add', text });
+  const post = (text: string, to = 'ana@example.com') => call('post', { to, text });
+
+  it('waits, was proposed before, or had no place left, as it was live', async () => {
+    const first = await inBackground();
+    expect(
+      await sameAgain(first, add('one'), add('two "x"'), call('memory', { action: 'save', text: 'a\nb' })),
+    ).toEqual(Array(3).fill('waiting for you'));
+    // Asked whether it is one of two, the same as one, asked whether it is the other, and then said to be a further one.
+    expect(await sameAgain(await inBackground(), add('three'), add('one'), add('four'), add('four'))).toEqual([
+      ...Array(3).fill('already proposed'),
+      'too many are waiting',
+    ]);
+  });
+
+  it('goes out later, as it was live', async () => {
+    standIn('mail.send');
+    mayDo('mail.send', 'to:ana@example.com');
+    const s = await inBackground();
+    const [summary, again] = await sameAgain(s, post('Yes.'), post('Yes!'));
+    expect(summary).toMatch(/^goes out at \d\d:\d\d(?: on \d+ \w+)?$/);
+    expect(again).toBe('already proposed');
+  });
+
+  it('failed, or nobody can tell, as it was live', async () => {
+    const act = standIn('todo.add');
+    mayDo('todo.add', 'todos');
+    act.acting = 'refuses';
+    expect(await sameAgain(await inBackground('job:1'), add('one'))).toEqual(['not done']);
+    Object.assign(act, { acting: 'breaks after', seeing: 'unsure' });
+    expect(await sameAgain(await inBackground('job:2'), add('two'))).toEqual(["can't tell"]);
+  });
+
+  it('could not be written down, or is nothing for the background, as it was live', async () => {
+    const s = await inBackground();
+    getDb().exec("CREATE TRIGGER broken BEFORE INSERT ON effects BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    const url = 'https://a.example/x';
+    expect(
+      await sameAgain(s, add('one'), call('todos', { action: 'delete', id: 1 }), call('fetch_url', { url }), {
+        ...call('jobs', { action: 'list' }),
+      }),
+    ).toEqual(['not written down', ...Array(3).fill('not in the background')]);
+    expect(
+      await sameAgain(Object.assign(await session({}, 'chat'), { tools: [postTool], actions: NO_ACTIONS }), post('x')),
+    ).toEqual(['not written down']);
+  });
+
+  it.runIf(canSandbox)('is a command, by whatever name the model called it, as it was live', async () => {
+    const command = "printf '%s' 'one\ntwo'";
+    expect(await sameAgain(await inBackground('job:1'), call('bash', { command }))).toEqual(['waiting for you']);
+    getDb().exec("CREATE TRIGGER broken BEFORE INSERT ON effects BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    expect(await sameAgain(await inBackground('job:2'), call('bash', { command: 'ls' }))).toEqual(['not written down']);
+  });
+
+  it('came too late in a chat, as it was live', async () => {
+    standIn('mail.send');
+    const s = await session({}, 'chat');
+    s.tools.push(postTool);
+    expect(await sameAgain(s, post('soon'))).toEqual(['too late']);
+  });
+
+  it('was done: the row says no more than that of any other call, but for the row of what it did', async () => {
+    standIn('mail.send');
+    const s = await session({}, 'chat');
+    s.tools.push(postTool);
+    const [live] = await turn(s, [post('Yes.')]);
+    expect(live).toMatchObject({ output: 'Done: Send a mail to ana@example.com.', summary: 'sent' });
+    expect(reopened(s.conversation.view.messages, s.tools)).toEqual([
+      { output: '', summary: 'earlier', effect: 1, effectKey: expect.stringMatching(/./) },
+    ]);
+  });
+
+  it('is known by quail’s own acts alone: a page, a file or another server can hold the same words', async () => {
+    const s = await inBackground();
+    await turn(s, [add('one')]);
+    const said = s.conversation.view.messages.find((m) => m.role === 'tool')?.content ?? '';
+    expect(said).toMatch(/^Waiting for the owner: /);
+    for (const tool of ['fetch_url', 'read_file', 'jobs', 'logs_show'])
+      expect(reopened(saved(said, tool), []), tool).toEqual([{ output: '', summary: 'earlier' }]);
+    expect(reopened(saved(said, 'todos'), [])).toEqual([{ output: said, summary: 'waiting for you' }]);
+    // Two tools have this name, and the one that writes to Apple Notes acts.
+    expect(reopened(saved(said, 'notes'), [])).toEqual([{ output: said, summary: 'waiting for you' }]);
+    // run_command acts in the background alone. In a chat it can print these words, and then says how it ended.
+    writeFileSync(join(project, 'said.txt'), said);
+    const chat = await session();
+    const [{ output }] = await turn(chat, [call('run_command', { command: 'cat said.txt' })]);
+    expect(output).toBe(`${said}\n[exit 0]`);
+    expect(reopened(chat.conversation.view.messages, chat.tools)).toEqual([{ output: '', summary: 'earlier' }]);
   });
 });

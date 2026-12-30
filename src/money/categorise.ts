@@ -66,7 +66,8 @@ async function answerFor(
   inUse: string | undefined,
 ): Promise<Record<string, unknown> | undefined> {
   try {
-    return jsonObjectIn(await completeFast(c, { ...requestFor(batch), signal }, { inUse, holdsMoney: true }));
+    const request = { ...requestFor(batch), carries: undefined, signal };
+    return jsonObjectIn(await completeFast(c, request, { inUse, holdsMoney: true }));
   } catch {
     return undefined;
   }

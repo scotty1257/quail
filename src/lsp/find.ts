@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { askGitSync } from '../git/ask';
 import { smallFileText } from '../util/smallfile';
 
 /**
@@ -70,12 +70,7 @@ function projectRoots(cwd: string): string[] {
   if (r) return r;
   r = [realPath(cwd), resolve(cwd)];
   try {
-    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 2000,
-    }).trim();
+    const top = askGitSync(cwd, ['rev-parse', '--show-toplevel'], { timeoutMs: 2000 }).trim();
     if (top) r.push(realPath(top));
   } catch {}
   roots.set(cwd, r);

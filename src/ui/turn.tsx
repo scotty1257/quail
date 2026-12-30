@@ -5,6 +5,7 @@ import { lookBefore, printedTaint } from '../agent/egress';
 import type { NoticeTone } from '../agent/events';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
 import { shellRunMessages } from '../attachments';
+import { UNLABELLED } from '../autonomy/label';
 import { type Source, sourcesForItems } from '../interaction/citations';
 import { codeSpans } from '../interaction/codespans';
 import type { FollowupSteering } from '../interaction/followups';
@@ -23,6 +24,7 @@ import { displayText, lastLine, shownOutput } from '../util/text';
 import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
 import { drawSoon, LIVE_DRAW_MS } from './drawsoon';
+import { flowchartsReady, loadFlowchartsFor } from './flowchart';
 import { truncateEnd } from './graphemes';
 import { useKeyState } from './keyinput';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
@@ -32,7 +34,15 @@ import type { Transcript } from './transcript';
 import { rowsNear } from './viewport';
 
 /** What the running turn is doing, for the spinner's label. */
-export type Phase = 'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'rewinding' | 'remembering';
+export type Phase =
+  | 'waiting'
+  | 'thinking'
+  | 'streaming'
+  | 'tool'
+  | 'compacting'
+  | 'rewinding'
+  | 'drawing'
+  | 'remembering';
 
 /** The tool call in progress, shown as a live line with its latest output. */
 export interface RunningTool {
@@ -90,13 +100,17 @@ export function toolRisk(tools: Session['tools'], name: string, finished: boolea
   return finished && !traitsOf(tool ?? builtin).runsCommand ? 'safe' : 'exec';
 }
 
-/** The spinner's label: what the phase is, or the turn's verb while the server reads the prompt. */
-export function spinnerLabel(phase: Phase, verb: string): string {
+/**
+ * The spinner's label: what the phase is, or the turn's verb while the server reads the prompt. `words` is how far a
+ * drawing is.
+ */
+export function spinnerLabel(phase: Phase, verb: string, words?: string): string {
   if (phase === 'thinking') return 'Thinking';
   if (phase === 'tool') return 'Working';
   if (phase === 'streaming') return 'Writing';
   if (phase === 'compacting') return 'Summarizing earlier conversation';
   if (phase === 'rewinding') return 'Putting the files back';
+  if (phase === 'drawing') return words ?? 'Drawing';
   if (phase === 'remembering') return 'Looking for things worth remembering';
   return verb;
 }
@@ -219,6 +233,12 @@ export function useTurn({
     setBusy(on);
   }
 
+  /** What a command that is working does (CommandHost.working), and how far it is. */
+  function showPhase(next: Phase, words?: string) {
+    setPhase(next);
+    setVerbNote(words);
+  }
+
   /** Before anything is added to the conversation: takes in and draws what another window added to it. */
   async function showNews(s: Session) {
     const news = s.catchUp();
@@ -308,7 +328,7 @@ export function useTurn({
     };
     const live = drawSoon(
       () => {
-        if (lineEnded) commitText(false);
+        if (lineEnded && flowchartsReady(text$)) commitText(false);
         else setLiveText(text$);
         setLiveThinking(thoughtCommitted ? '' : thinking$);
         const tokens = Math.round(outChars / 4);
@@ -316,8 +336,12 @@ export function useTurn({
       },
       () => redrawPause(text$.length),
     );
-    /** Close off what was streamed: the next text or thinking starts a block of its own. */
-    const endBlock = () => {
+    /**
+     * Close off what was streamed: the next text or thinking starts a block of its own. A chart in it waits for Mermaid
+     * (a moment, once), since what is committed is printed for good.
+     */
+    const endBlock = async () => {
+      await loadFlowchartsFor([text$]);
       commitThought();
       commitText(true);
       live.now();
@@ -365,7 +389,7 @@ export function useTurn({
             break;
           case 'assistant':
             if (ev.message.content.trim()) spoken = ev.message.content;
-            endBlock();
+            await endBlock();
             turnStats = addRequest(turnStats, ev.stats);
             tps = ev.stats.tokensPerSec;
             model = s.model;
@@ -434,7 +458,7 @@ export function useTurn({
               setVerbNote(undefined);
             }
             // The step is redone, and the retry starts its own block.
-            if (ev.discard) endBlock();
+            if (ev.discard) await endBlock();
             // A chip is news quail handled on its own: its short label is enough here.
             notice(ev.chip ?? ev.text, noticeTone(ev));
             break;
@@ -447,6 +471,7 @@ export function useTurn({
         push({ kind: 'stats', model, stats: turnStats, wallMs: wall * 1000 });
       if (!cutShort) finished((Date.now() - workBegan) / 1000, spoken, isAsked ? undefined : refused);
     } catch (e) {
+      await loadFlowchartsFor([text$]);
       commitThought();
       if (text$.trim()) commitText(true);
       const err = e as Error;
@@ -518,6 +543,7 @@ export function useTurn({
         },
       });
       const judged = before && s.egress.noteLater(printedTaint('run_command', out, s.cwd, undefined, before));
+      s.labels.note(UNLABELLED); // a command prints anything
       s.conversation.apply({ kind: 'append', messages: shellRunMessages(cmd, out, r.code) });
       // Saved before the output is judged, which can take half a second: quail may be closed meanwhile.
       s.save();
@@ -541,7 +567,7 @@ export function useTurn({
     isBusy,
     setBusy: setWorking,
     phase,
-    setPhase,
+    setPhase: showPhase,
     approval,
     setApproval,
     abortRef,
@@ -690,7 +716,10 @@ export interface TurnStatusState {
   phase: Phase;
   /** Where the turn's bird words start along VERBS: picked at random when the turn starts (see verbAt). */
   verbSeed: number;
-  /** A fixed word that stands in for the bird words for the rest of the turn (the big model being called in). */
+  /**
+   * Fixed words that stand in for the bird words for the rest of the turn (the big model being called in), or how far a
+   * drawing is.
+   */
   verbNote?: string;
   /** How far the model has read a long prompt: the line says that in place of the bird word. */
   reading?: Reading;
@@ -735,7 +764,7 @@ export function TurnStatus({
       {busy && !waiting ? (
         <BusyLine
           frame={frame}
-          label={progress ? READING_LABEL : spinnerLabel(status.phase, verb)}
+          label={progress ? READING_LABEL : spinnerLabel(status.phase, verb, status.verbNote)}
           detail={progress?.detail ?? detail}
           progress={progress}
         />

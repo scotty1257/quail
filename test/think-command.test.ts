@@ -189,6 +189,7 @@ describe('the status bar badge', () => {
       perf: { requests: 0, promptTokens: 0, decodeTokens: 0 },
       settings: {},
       egress: {},
+      privateTaint: () => undefined,
       config: structuredClone(DEFAULTS),
     } as unknown as Session;
     const state = barState(s, { ctxPct: 0, modelReady: true, frame: 0, header: true });

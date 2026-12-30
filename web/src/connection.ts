@@ -5,12 +5,16 @@ import type { Method, methodSchemas } from '../../src/engine/protocol/intents';
 import type { MethodResult, RequestOutcome } from '../../src/engine/protocol/results';
 import { ONCE_METHODS, PROTOCOL } from '../../src/engine/protocol/version';
 import { heldBackText, holdsWork, isLate, LATE, type Press, pressOf, tooLateText } from './late';
+import { confirmWithPasskey } from './webauthn';
 
 export type EventFrame = Extract<Frame, { kind: 'event' }>;
 /** Whether a conversation runs or waits for its owner; every client gets it, whatever it follows. */
 export type LiveFrame = Extract<Frame, { kind: 'live' }>;
 /** The saved conversations changed, and which of them are gone; every client gets it. */
 export type SavedFrame = Extract<Frame, { kind: 'saved' }>;
+/** Something about the assistant changed: numbers alone, for the page to ask for the rest. Every client gets it. */
+export type AssistantFrame = Extract<Frame, { kind: 'assistant' }>;
+export type PicturesFrame = Extract<Frame, { kind: 'pictures' }>;
 export type MethodParams<M extends Method> = z.input<(typeof methodSchemas)[M]>;
 export type { MethodResult };
 export type ConnectionState = 'connecting' | 'ready' | 'offline' | 'signedOut';
@@ -64,12 +68,19 @@ export function mayHaveArrived(e: unknown): boolean {
   return connectionDropped(e) && (e as { sent?: unknown }).sent === true;
 }
 
+/** Whether the engine would do it once the owner confirmed with their passkey that it is them. */
+const needsPasskey = (e: unknown): e is RequestError => e instanceof RequestError && e.code === 'needsPasskey';
+
 /** What the page says when it can't find out what became of a request (Connection.outcomeOf). */
 const CANNOT_TELL = 'Quail can’t tell whether that went through. Look in the conversation before you do it again.';
 const CANNOT_TELL_MESSAGE =
   'Quail can’t tell whether your last message arrived. Look for it in the conversation before you send it again.';
 const CANNOT_TELL_LISTED =
   'Quail can’t tell whether that went through. Look for it in the list before you do it again.';
+const CANNOT_TELL_ASSISTANT =
+  'Quail can’t tell whether that went through. Look at the Assistant page before you do it again.';
+const CANNOT_TELL_PICTURES =
+  'Quail can’t tell whether that went through. Look at the Pictures page before you do it again.';
 const CANNOT_TELL_UNDO = 'Quail can’t tell whether that went through. Look at your facts before you do it again.';
 
 /** The requests whose effect the list they were made from shows. */
@@ -85,6 +96,8 @@ const IN_A_LIST: ReadonlySet<Method> = new Set([
 function cannotTell(method: Method): string {
   if (method === 'turn.submit') return CANNOT_TELL_MESSAGE;
   if (method === 'memory.undo') return CANNOT_TELL_UNDO;
+  if (method.startsWith('assistant.')) return CANNOT_TELL_ASSISTANT;
+  if (method.startsWith('pictures.')) return CANNOT_TELL_PICTURES;
   return IN_A_LIST.has(method) ? CANNOT_TELL_LISTED : CANNOT_TELL;
 }
 
@@ -146,6 +159,11 @@ export interface ConnectionOptions {
    * no answer, and the socket is tried.
    */
   probeSignedIn?: () => Promise<boolean>;
+  /**
+   * Has the owner confirm that it is them, when the engine asks for that (`needsPasskey`). Their passkey by default.
+   * Throws an Error with a sentence to show, or a DOMException when they gave up.
+   */
+  confirm?: () => Promise<void>;
   /** setTimeout by default; the tests run the retries at once and record the delays. */
   schedule?: (ms: number, fn: () => void) => void;
 }
@@ -271,6 +289,10 @@ export class Connection {
   private readonly eventListeners = new Set<(frame: EventFrame) => void>();
   private readonly liveListeners = new Set<(frame: LiveFrame) => void>();
   private readonly savedListeners = new Set<(frame: SavedFrame) => void>();
+  private readonly assistantListeners = new Set<(frame: AssistantFrame) => void>();
+  private readonly picturesListeners = new Set<(frame: PicturesFrame) => void>();
+  /** The passkey check that is on the screen now: what needs one meanwhile waits for the same. */
+  private confirming?: Promise<void>;
   private readonly stateListeners = new Set<(state: ConnectionState) => void>();
   private readonly followers = new Map<string, Follower>();
 
@@ -331,8 +353,44 @@ export class Connection {
    * A request that must not be made twice (ONCE_METHODS) waits for its reply over a dropped connection: what became of
    * it is asked on the next socket. It fails as dropped when the engine never heard of it, and when nobody can tell
    * (mayHaveArrived), which its message then says.
+   *
+   * One that the engine wants the owner's passkey for has them confirm, and is made once more. It did nothing the first
+   * time, so that is another request, with an id of its own.
    */
   request<M extends Method>(method: M, params: MethodParams<M>): Promise<MethodResult<M>> {
+    // The result is the method's: the engine's handler for it is checked against MethodResult<M>.
+    return this.requested(method, params, { mayConfirm: true }) as Promise<unknown> as Promise<MethodResult<M>>;
+  }
+
+  /** What `again` gives once the owner confirmed, for a request that failed with `e` because they hadn't. */
+  private async onceConfirmed<T>(e: unknown, again: () => Promise<T>): Promise<T> {
+    if (!needsPasskey(e)) throw e;
+    const { epoch } = this;
+    await this.confirmed(e);
+    // Signed out meanwhile: this was for the one who was signed in.
+    if (epoch !== this.epoch) throw new RequestError('signedOut', SIGNED_OUT);
+    return again();
+  }
+
+  /** Waits until the owner confirmed. Throws `why` when they didn't, or what stood in the way in its own words. */
+  private async confirmed(why: RequestError): Promise<void> {
+    this.confirming ??= (this.o.confirm ?? confirmWithPasskey)().finally(() => {
+      this.confirming = undefined;
+    });
+    try {
+      await this.confirming;
+    } catch (e) {
+      // The browser's own error is for whoever wrote the page: "The operation either timed out or was not allowed."
+      throw e instanceof DOMException || !(e instanceof Error) ? why : new RequestError(why.code, e.message);
+    }
+  }
+
+  /** `mayConfirm`: not for the one that is made after that, or a page could ask the owner for ever. */
+  private requested(
+    method: Method,
+    params: unknown,
+    { mayConfirm }: { mayConfirm: boolean },
+  ): Promise<Record<string, unknown>> {
     const requestId = this.newRequestId();
     const { sessionId } = sessionOf(params);
     const reply = new Promise<Record<string, unknown>>((resolve, reject) => {
@@ -345,15 +403,16 @@ export class Connection {
       this.ask(requestId, method, params);
     });
     const { epoch } = this;
-    const heard = ONCE_METHODS.has(method)
+    const answered = ONCE_METHODS.has(method)
       ? reply.catch((e) => this.outcomeOf(e, { method, sessionId, asked: requestId, epoch }))
       : reply;
+    const again = () => this.requested(method, params, { mayConfirm: false });
+    const heard = mayConfirm ? answered.catch((e) => this.onceConfirmed(e, again)) : answered;
     if (SAID_WHILE_UNSURE.has(method) && sessionId !== undefined) {
       const known = () => this.setUnsure(sessionId, requestId, undefined);
       heard.then(known, known);
     }
-    // The result is the method's: the engine's handler for it is checked against MethodResult<M>.
-    return heard as Promise<unknown> as Promise<MethodResult<M>>;
+    return heard;
   }
 
   /**
@@ -512,6 +571,18 @@ export class Connection {
     return () => this.savedListeners.delete(fn);
   }
 
+  /** Calls `fn` when something about the assistant changed. The page asks for the rest when `rev` is new to it. */
+  onAssistant(fn: (frame: AssistantFrame) => void): () => void {
+    this.assistantListeners.add(fn);
+    return () => this.assistantListeners.delete(fn);
+  }
+
+  /** Calls `fn` with every drawing there is each time one of them changed. Only the app's own windows hear it. */
+  onPictures(fn: (frame: PicturesFrame) => void): () => void {
+    this.picturesListeners.add(fn);
+    return () => this.picturesListeners.delete(fn);
+  }
+
   onState(fn: (state: ConnectionState) => void): () => void {
     this.stateListeners.add(fn);
     fn(this.state);
@@ -607,6 +678,8 @@ export class Connection {
     if (frame.kind === 'event') for (const fn of this.eventListeners) fn(frame);
     if (frame.kind === 'live') for (const fn of this.liveListeners) fn(frame);
     if (frame.kind === 'saved') for (const fn of this.savedListeners) fn(frame);
+    if (frame.kind === 'assistant') for (const fn of this.assistantListeners) fn(frame);
+    if (frame.kind === 'pictures') for (const fn of this.picturesListeners) fn(frame);
     if (frame.kind === 'reject') {
       this.stopped = true;
       this.setState('offline');

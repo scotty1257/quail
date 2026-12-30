@@ -1,5 +1,6 @@
 import { parseSlash } from '../../custom/commands';
 import { COMMAND_DESCRIPTORS, type CommandDescriptor } from '../commands';
+import { cmdAssistant } from './assistant';
 import {
   cmdAgents,
   cmdAuto,
@@ -22,6 +23,7 @@ import {
 } from './general';
 import { cmdCompact, cmdDelete, cmdDiff, cmdEdit, cmdFork, cmdRetry, cmdRewind, cmdUndo } from './history';
 import type { CommandHandler, CommandHost } from './host';
+import { cmdImage } from './image';
 import { cmdMockup } from './mockup';
 import { cmdConnect, cmdHeavy, cmdModel } from './model';
 import { cmdSchedule } from './schedule';
@@ -74,11 +76,13 @@ const HANDLERS: Record<string, CommandHandler> = {
   '/memory': cmdMemory,
   '/todos': cmdTodos,
   '/schedule': cmdSchedule,
+  '/assistant': cmdAssistant,
   '/config': cmdConfig,
   '/settings': (c) => c.host.open('settings'),
   '/doctor': cmdDoctor,
   '/view3d': cmdView3d,
   '/mockup': cmdMockup,
+  '/image': cmdImage,
   '/exit': cmdExit,
 };
 

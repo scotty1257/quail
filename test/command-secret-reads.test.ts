@@ -140,6 +140,15 @@ describe('a wildcard that matches a secret file counts as reading it', () => {
     },
   );
 
+  it('and so is a wildcard in the place of the pattern, which the shell can fill in with several names', () => {
+    expect(commandReadTaint('grep .e* a.txt', secret)).toMatch(/\.env/);
+    expect(commandReadTaint("grep '.e*' a.txt", secret)).toBeUndefined();
+  });
+
+  it('and a file that patterns come from is read', () => {
+    expect(commandReadTaint('grep -nf ../plain/a.txt a.txt', secret)).toMatch(/outside the project/);
+  });
+
   it.each(["find . -name '.*'", "find src -type f -name '.?'"])('nor is a name that find looks for: %s', (command) => {
     expect(commandReadTaint(command, plain)).toBeUndefined();
   });
@@ -153,7 +162,10 @@ describe('a wildcard that matches a secret file counts as reading it', () => {
     writeFileSync(join(home, '.env'), 'WORD=invented\n');
     for (const command of ['cat .*/.env', 'cat src/.*/.*/.env', 'cat .?/.env', 'cat ..*/.env'])
       expect(classifyCommand(command, plain).danger, command).toMatch(/outside the project|secret location/);
-    expect(commandReadTaint('grep -r KEY .*', plain)).toMatch(/reads ~ \(a folder/);
+    expect(commandReadTaint('grep -r KEY .*', plain)).toMatch(/reads secrets \(~ contains ~\/\.ssh/);
+    const deeper = join(home, 'code/app');
+    mkdirSync(deeper, { recursive: true });
+    expect(commandReadTaint('grep -r KEY .*', deeper)).toMatch(/reads ~\/code \(a folder outside the project\)/);
     expect(classifyCommand('cat .*/a.txt', plain).danger).toBeUndefined();
     expect(classifyCommand('cat .[!.]*/.env', plain).danger).toBeUndefined();
   });

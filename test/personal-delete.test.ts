@@ -12,11 +12,11 @@ vi.stubEnv('QUAIL_CONFIG_DIR', join(data, 'config'));
 vi.stubEnv('QUAIL_DB', join(data, 'quail.db'));
 
 const { approvalFor } = await import('../src/agent/session');
-const { DEFAULTS } = await import('../src/config');
 const store = await import('../src/store/db');
 const { memoryTool, notesTool, todosTool } = await import('../src/tools/personal');
+const { toolCtx } = await import('./helpers');
 
-const ctx = { cwd: data, config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+const ctx = toolCtx(data);
 const decide = (tool: Parameters<typeof approvalFor>[0], args: object) =>
   approvalFor(tool, args as Record<string, unknown>, 'safe', {
     rules: { allow: [tool.name], deny: [], ask: [] },

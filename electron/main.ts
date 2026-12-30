@@ -47,14 +47,17 @@ import {
   utilityProcess,
   type WebContents,
 } from 'electron';
+import { asEggLook } from '../src/art/egglook';
 import { Attention } from '../src/interaction/attention';
 import { configPath } from '../src/paths';
+import { appBundleOf, setOpenAtLogin } from '../src/util/openatlogin';
 import { nameInOneLine } from '../src/util/text';
 import { QUAIL_VERSION, REPOSITORY_URL } from '../src/version';
 import { TileSource } from '../src/web/tiles';
 import type { DesktopCommand, EngineInfo, KeySaved, TerminalOpened, WindowState } from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
 import { storedTheme, themeStep, windowBackground } from './appearance';
+import { AssistiveWatch, LOOK_MS } from './assistive';
 import {
   closeQuestion,
   conversationHidden,
@@ -79,12 +82,25 @@ import { IPC } from './ipc';
 import { engineEnvWith, type KeyChange, keySaved, StoredKeys } from './keys';
 import { droppedFolder, linkAction } from './links';
 import { type DockCommand, dockFolders, dockMenu, isForDocuments, type MenuCommand, menuTemplate } from './menu';
-import { DEFAULT_NOTIFY, type EngineToMain, NO_CONVERSATIONS } from './messages';
+import {
+  type AssistantSaid,
+  DEFAULT_NOTIFY,
+  type EngineToMain,
+  NO_ASSISTANT,
+  NO_CONVERSATIONS,
+  type NoticeSaid,
+} from './messages';
 import { allowPermission, microphoneCheck, microphoneGrant } from './permissions';
 import {
+  type AssistantNotification,
+  assistantItem,
+  assistantNotification,
   type DoneEvent,
   doneStep,
   menuStatus,
+  noticePressed,
+  OwnerWhereabouts,
+  STOP_FAILED,
   suspendNote,
   type TrayCommand,
   type TrayMenuState,
@@ -92,7 +108,7 @@ import {
   trayState,
   wakeLockStep,
 } from './presence';
-import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder, withPinned } from './recent';
+import { asOpenedFolder, folderCommand, recentFrom, withEgg, withOpened, withoutFolder, withPinned } from './recent';
 import {
   APP_ORIGIN,
   APP_SECURITY_HEADERS,
@@ -164,7 +180,14 @@ app.setAppLogsPath(SMOKE ? join(homedir(), 'Library', 'Logs', 'Quail') : undefin
 
 // Standard, so the client's history routes (/c/<id>) and same-origin module scripts work; secure, so the page is a
 // secure context (clipboard). Must happen before `ready`.
-protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true } }]);
+//
+// codeCache keeps V8's compiled form of the page's 3.4 MB script between launches (in userData, `Code Cache`), as
+// Chromium does for a site. It writes one the second time it runs a script, if that is within 72 hours of the first,
+// and uses it from then on. app.js keeps its name across builds, and that is safe: for a scheme like this one Chromium
+// matches the cache against a hash of the script's text, so a rebuilt one, even of the same length, is compiled afresh.
+protocol.registerSchemesAsPrivileged([
+  { scheme: SCHEME, privileges: { standard: true, secure: true, codeCache: true } },
+]);
 
 const windowsFile = () => join(app.getPath('userData'), 'windows.json');
 const recentFile = () => join(app.getPath('userData'), 'recent.json');
@@ -211,6 +234,12 @@ let replyReady = false;
 
 /** The conversations that wait, run or have a new reply, as the engine last said, for the menu-bar icon's menu. */
 let conversations: TrayMenuState['conversations'] = NO_CONVERSATIONS;
+
+/** How the assistant stands, as the engine last said: Pause or Resume in the menu, and the glyph while it records. */
+let assistantSaid: Readonly<AssistantSaid> = NO_ASSISTANT;
+
+/** Where the owner is, as the engine was last told: nothing while the assistant is off, which needs none. */
+const whereabouts = new OwnerWhereabouts();
 
 /** Gives the menu-bar icon its menu when what it says changed: an open menu closes when another takes its place. */
 const showTrayMenu = onlyChanges((state: TrayMenuState) =>
@@ -347,10 +376,14 @@ if (SMOKE) {
     if (launched) openHandedFolder(path);
     else handedFolders.push(path);
   });
+  // The login shell takes half a second or more, and the engine waits for it, so it is read while Electron comes up.
+  const reading = readShellEnv();
+  // launch awaits it, and the catch below says why it failed. Until then it must not count as one nobody handles.
+  reading.catch(() => {});
   // Not a top-level await: Electron fires `ready` only after an ES-module main script finishes evaluating.
   app
     .whenReady()
-    .then(launch)
+    .then(() => launch(reading))
     .catch((e: unknown) => {
       dialog.showErrorBox('Quail could not start', e instanceof Error ? e.message : String(e));
       app.exit(1);
@@ -376,7 +409,18 @@ function quitOnSignal(): void {
   lastSignalAt = Date.now();
 }
 
-async function launch(): Promise<void> {
+/** The login shell's environment, for the engine and the terminals. It needs only Node, so not Electron's `ready`. */
+function readShellEnv(): ReturnType<typeof loginShellEnv> {
+  return loginShellEnv({
+    shell: process.env.SHELL,
+    execPath: process.execPath,
+    home: homedir(),
+    base: process.env,
+  });
+}
+
+/** Opens the app once Electron is ready. The engine starts when `reading`, begun before that, has the environment. */
+async function launch(reading: ReturnType<typeof readShellEnv>): Promise<void> {
   // Not before `ready`: while Electron comes up it puts its own handler for these in place of any set earlier. That
   // one quits as ⌘Q does, question and all, and lets the next signal kill the app.
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, quitOnSignal);
@@ -409,6 +453,7 @@ async function launch(): Promise<void> {
     markReply({ kind: 'focus' });
   });
   app.on('browser-window-blur', updateMenu);
+  watchAssistive();
   // A file or folder opened from Finder to launch the app gets its own window, so no empty Home window is added.
   restoreWindows(handedFolders.length > 0);
   launched = true;
@@ -419,14 +464,10 @@ async function launch(): Promise<void> {
   app.on('second-instance', bringForward);
   createTray();
   watchPower();
+  watchPresence();
   registerGlobalShortcuts();
 
-  const shellEnv = await loginShellEnv({
-    shell: process.env.SHELL,
-    execPath: process.execPath,
-    home: homedir(),
-    base: process.env,
-  });
+  const shellEnv = await reading;
   if (shellEnv.source === 'fallback') {
     appendEngineLog(
       `--- ${new Date().toISOString()} The login shell's environment could not be read, so the engine has the ` +
@@ -876,6 +917,16 @@ function listenToPages(): void {
     writeJson(recentFile(), changed);
     updateMenu();
   });
+  answer(IPC.setFolderEgg, (_event, path, value): boolean => {
+    const egg = asEggLook(value);
+    // null is the automatic egg; anything else that is no egg changes nothing.
+    if (typeof path !== 'string' || (!egg && value !== null)) return false;
+    const list = recentFolders();
+    const changed = withEgg(list, path, egg);
+    if (changed === list) return false;
+    writeJson(recentFile(), changed);
+    return true;
+  });
   answer(IPC.terminalOpen, (event, value): TerminalOpened => {
     const request = asTerminalOpenRequest(value);
     if (!request) return { ok: false, error: 'The terminal was asked to open without a folder and a size.' };
@@ -914,6 +965,7 @@ function listenToPages(): void {
     GLASS.setGlass(win.getNativeWindowHandle(), panel);
   });
   listen(IPC.theme, (_event, choice) => setTheme(choice));
+  listen(IPC.assistive, (event) => event.sender.send(IPC.assistive, assistive.answer()));
   answer(IPC.engineInfo, (): EngineInfo => ({ appVersion: QUAIL_VERSION, configPath: configPath(), ...engine.info() }));
   answer(IPC.keys, () => storedKeys.statuses(engineEnv));
   answer(IPC.setKey, (_event, name, value) => changeKey(storedKeys.set(name, value)));
@@ -1013,9 +1065,92 @@ function tellWindowsPortsClosed(): void {
  * passes on only messages asEngineToMain has read field by field, so nothing here can throw on a malformed one.
  */
 function engineSaid(msg: EngineToMain): void {
-  if (msg.type === 'ready') notifySettings = msg.notify;
+  if (msg.type === 'ready') engineReady(msg);
   if (msg.type === 'attention') attention.onFrame({ sessionId: msg.sessionId, controller: msg.controller }, msg.cwd);
   if (msg.type === 'conversations') listConversations(msg);
+  if (msg.type === 'assistant') assistantChanged(msg);
+  if (msg.type === 'notice') presentNotice(msg);
+  if (msg.type === 'stopFailed') presentNotice(STOP_FAILED);
+}
+
+/**
+ * A new engine takes the owner for locked until it is told where they are. What an earlier engine was told may be old
+ * by now, so this one gets a fresh reading, at the next look.
+ */
+function engineReady(msg: Extract<EngineToMain, { type: 'ready' }>): void {
+  notifySettings = msg.notify;
+  openAtLogin(msg.openAtLogin === true);
+  whereabouts.forget(Date.now());
+}
+
+/** The menu bar shows how the assistant stands; where the owner is matters to it only while it is on. */
+function assistantChanged({ type: _, ...said }: Extract<EngineToMain, { type: 'assistant' }>): void {
+  assistantSaid = said;
+  openAtLogin(said.openAtLogin);
+  updateTray();
+}
+
+/**
+ * Writes or takes away the launch agent that opens the app at login, when that changed. Only the installed app does:
+ * a run from the checkout has no bundle to open. One that can't be written is a line in engine.log.
+ */
+const openAtLogin = onlyChanges((on: boolean) => {
+  const bundle = app.isPackaged ? appBundleOf(app.getPath('exe')) : undefined;
+  if (!bundle) return;
+  try {
+    setOpenAtLogin(on, bundle);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    appendEngineLog(`--- ${new Date().toISOString()} Quail could not change whether it opens at login: ${why}\n`);
+  }
+});
+
+/**
+ * Shows a notification of the assistant's, with its buttons (core 16.7). Stop takes back the one act it names, Later
+ * and Not this kind quieten the one nudge it names, Open and a click bring Quail forward: none of them allows anything.
+ * A nudge's has a name of its own, so the one that comes back after Later takes its place. macOS shows the buttons
+ * because Info.plist asks for alerts (scripts/desktop-package.mjs). The engine is told whether macOS showed one of the
+ * gate's (`show`, `failed`): one it didn't was no interruption. ui.notify = false turns these off as it does the
+ * others.
+ */
+function presentNotice(said: NoticeSaid | AssistantNotification): void {
+  const shown = 'notice' in said ? assistantNotification(said) : said;
+  const noticed = (ok: boolean) => {
+    if (shown.row !== undefined) engine.tell({ type: 'noticed', row: shown.row, ok });
+  };
+  if (!Notification.isSupported() || (shown.row !== undefined && !notifySettings.on)) {
+    noticed(false);
+    return;
+  }
+  const notification = new Notification({
+    ...(shown.id && { id: shown.id }),
+    title: shown.title,
+    body: shown.body,
+    silent: shown.silent,
+    actions: shown.buttons.map((text) => ({ type: 'button' as const, text })),
+  });
+  notifications.add(notification);
+  const pressed = (button: number | 'click') => {
+    notifications.delete(notification);
+    answerNotice(shown, button);
+  };
+  notification.on('click', () => pressed('click'));
+  notification.on('action', (_event, index) => pressed(index));
+  notification.on('close', () => notifications.delete(notification));
+  notification.on('show', () => noticed(true));
+  notification.on('failed', () => noticed(false));
+  notification.show();
+}
+
+/**
+ * Carries out a press on an assistant notification (noticePressed). A Stop no engine was there to hear stopped
+ * nothing, and the owner is told so. Later and Not this kind wait for an engine that is starting
+ * (EngineSupervisor.tell).
+ */
+function answerNotice(shown: AssistantNotification, button: number | 'click'): void {
+  const answer = noticePressed(shown, button);
+  if (answer === 'open') runTrayCommand('show');
+  else if (answer && !engine.tell(answer.tell) && answer.tell.do === 'takeBack') presentNotice(STOP_FAILED);
 }
 
 /** Lists the conversations in the menu-bar icon's menu. */
@@ -1031,6 +1166,8 @@ function listConversations({ waiting, running, unseen }: TrayMenuState['conversa
  */
 function engineStopped(stopped: EngineStopped): void {
   attention.reset();
+  assistantSaid = NO_ASSISTANT;
+  whereabouts.forget(Date.now());
   listConversations(NO_CONVERSATIONS);
   tellWindowsPortsClosed();
   engineNotice?.close();
@@ -1075,18 +1212,27 @@ function updateDock(counts: { waiting: number; running: number }): void {
 
 /** The menu-bar icon, created once at launch. A Mac with no room in the menu bar still gets one; it just isn't seen. */
 function createTray(): void {
-  tray = new Tray(trayImage(trayState(dockCounts, replyReady).glyph));
+  tray = new Tray(trayImage(trayState(dockCounts, replyReady, isRecording()).glyph));
   updateTray();
 }
+
+/** Whether the assistant records anything now, which the menu-bar icon shows above all. */
+const isRecording = (): boolean => assistantSaid.recording.length > 0;
 
 /** Sets the menu-bar icon's glyph, count, tooltip and menu from the counts, a reply being ready and the lists. */
 function updateTray(): void {
   if (!tray) return;
-  const state = trayState(dockCounts, replyReady);
+  const state = trayState(dockCounts, replyReady, isRecording());
   tray.setImage(trayImage(state.glyph));
   tray.setTitle(state.title);
   tray.setToolTip(state.tooltip);
-  showTrayMenu({ status: menuStatus(state.status, conversations), conversations });
+  const assistant = assistantItem(assistantSaid.state);
+  const { going } = assistantSaid;
+  showTrayMenu({
+    ...{ status: menuStatus(state.status, conversations), conversations },
+    ...(assistant && { assistant }),
+    ...(going.length && { going }),
+  });
 }
 
 /**
@@ -1127,6 +1273,16 @@ function runTrayCommand(command: TrayCommand): void {
     app.quit();
     return;
   }
+  // The engine says when it has paused or resumed, and the menu changes then; nothing comes to the front for it.
+  if (command === 'pauseAssistant' || command === 'resumeAssistant') {
+    engine.tell({ type: 'assistant', do: command === 'pauseAssistant' ? 'pause' : 'resume' });
+    return;
+  }
+  // As Stop in a notification: a Stop no engine was there to hear stopped nothing, and the owner is told so.
+  if (typeof command === 'object' && command.kind === 'stopHeld') {
+    if (!engine.tell({ type: 'assistant', do: 'takeBack', id: command.effect })) presentNotice(STOP_FAILED);
+    return;
+  }
   app.focus({ steal: true });
   if (typeof command === 'object') {
     showConversation(command.sessionId);
@@ -1161,6 +1317,20 @@ function summon(command: ShortcutCommand): void {
   inbox.send((front ?? createWindow('/')).webContents.id, { kind: command });
 }
 
+/** Whether a screen reader is on, told to every window as it changes; a page asks for it as it starts. */
+const assistive = new AssistiveWatch(
+  () => app.getAccessibilitySupportFeatures(),
+  (isOn) => {
+    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(IPC.assistive, isOn);
+  },
+);
+
+/** Looks for a screen reader on Electron's event and, since VoiceOver comes without one, every second. */
+function watchAssistive(): void {
+  app.on('accessibility-support-changed', () => assistive.look());
+  setInterval(() => assistive.look(), LOOK_MS);
+}
+
 /** The theme theme.json remembers, in force before the first window opens. */
 function applyStoredTheme(): void {
   nativeTheme.themeSource = storedTheme(readJson(themeFile()));
@@ -1193,10 +1363,43 @@ function watchPower(): void {
     app.quit();
   });
   powerMonitor.on('suspend', () => {
+    tellPresence(whereabouts.locked(isAssistantOn(), Date.now()));
     const note = suspendNote(attention.counts().running, new Date());
     if (note) appendEngineLog(note);
   });
-  powerMonitor.on('resume', () => engine.tell({ type: 'resumed' }));
+  // Where the owner is first: the keeper looks at once when it hears that the Mac woke.
+  powerMonitor.on('resume', () => {
+    lookWhereOwnerIs();
+    engine.tell({ type: 'resumed' });
+  });
+}
+
+/**
+ * Tells the engine where the owner is, each time that changed, by how long no key or mouse was used and whether the
+ * screen is locked: a hold of the assistant's runs out only while they could stop it. Looked at every second while the
+ * assistant is on, and not at all while it is off. The screen locking is told at once, not at the next look.
+ */
+function watchPresence(): void {
+  setInterval(lookWhereOwnerIs, LOOK_MS);
+  powerMonitor.on('lock-screen', () => tellPresence(whereabouts.locked(isAssistantOn(), Date.now())));
+  powerMonitor.on('unlock-screen', lookWhereOwnerIs);
+}
+
+const isAssistantOn = (): boolean => assistantSaid.state !== 'off';
+
+/** Reads where the owner is, and tells it when that changed. While the assistant is off macOS isn't asked. */
+function lookWhereOwnerIs(): void {
+  if (!isAssistantOn()) {
+    whereabouts.forget(Date.now());
+    return;
+  }
+  const reading = { state: powerMonitor.getSystemIdleState(1), seconds: powerMonitor.getSystemIdleTime() };
+  tellPresence(whereabouts.look(true, reading, Date.now()));
+}
+
+/** Tells a ready engine where the owner is. One that isn't ready keeps them locked, and hears a fresh reading. */
+function tellPresence(presence: ReturnType<OwnerWhereabouts['look']>): void {
+  if (presence && !engine.tell({ type: 'presence', ...presence })) whereabouts.forget(Date.now());
 }
 
 /** Brings forward a window showing the conversation (the focused one first), or opens one on it. */
@@ -1454,12 +1657,7 @@ function startSmokeRun(): void {
  * engine is shut down as Quit does before the terminal step.
  */
 async function runSmoke(): Promise<SmokeResult> {
-  const shellEnv = await loginShellEnv({
-    shell: process.env.SHELL,
-    execPath: process.execPath,
-    home: homedir(),
-    base: process.env,
-  });
+  const shellEnv = await readShellEnv();
   if (shellEnv.source === 'fallback') return { ok: false, reason: "the login shell's environment could not be read" };
   let stopped: (stop: EngineStopped) => void = () => {};
   const engineStops = new Promise<SmokeResult>((resolve) => {

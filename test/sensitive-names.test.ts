@@ -79,7 +79,7 @@ describe('the saved conversations are secret', () => {
       vi.stubEnv('QUAIL_DB', undefined);
       const file = join(data, `quail.db${end}`);
       for (const path of [file, join(data, 'quail.db')]) writeFileSync(path, 'x');
-      expect(secretPathReason(file, '/work')).toContain('your saved conversations');
+      expect(secretPathReason(file, '/work')).toContain('your conversations');
       expect(searchSecretReason(data, '/work')).toContain('quail.db');
       expect(classifyCommand(`cat ${file}`, '/work').safe).toBe(false);
     },

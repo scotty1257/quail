@@ -22,10 +22,11 @@ import { llamaLogPath, mustLoad } from './llamalog';
  *
  * With `-np 1` the server has one slot, and a restore replaces whatever it held, so only a new conversation's first
  * request restores: never a resumed one (the slot may still hold all of it), never a subagent (it shares its parent's
- * slot), and only on quail's own server with one slot. The router
- * needs the model named in the body (`{ model, filename }`); without it the answer is 400 "model name is missing".
- * A restore of a model that isn't loaded loads it, as a chat request would. Nothing here ever reaches the user: a
- * failure costs only the prefill it would have saved, and is written to llama-server.log.
+ * slot), never what quail started itself (its short prompt would push out the file of one of the owner's modes, and the
+ * file holds the first exchange too, which can be a stranger's mail), and only on quail's own server with one slot. The
+ * router needs the model named in the body (`{ model, filename }`); without it the answer is 400 "model name is
+ * missing". A restore of a model that isn't loaded loads it, as a chat request would. Nothing here ever reaches the
+ * user: a failure costs only the prefill it would have saved, and is written to llama-server.log.
  */
 
 /** How many slot files are kept, newest used first: one per mode's prompt and model in use, each up to a few GB. */

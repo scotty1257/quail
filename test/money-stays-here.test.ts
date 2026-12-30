@@ -401,7 +401,7 @@ describe('what goes on beside the main model', () => {
 });
 
 describe('where requests leave', () => {
-  const request = { messages: [{ role: 'user', content: 'x' }], holdsMoney: true };
+  const request = { messages: [{ role: 'user', content: 'x' }], carries: undefined, holdsMoney: true };
   const send = async (model: string, o: Omit<ChatOptions, 'model'> = request) => {
     for await (const _ of chatStream(ollama.host, { ...o, model }));
   };
@@ -409,7 +409,7 @@ describe('where requests leave', () => {
   it("refuses a request with money for a model that isn't known to run here", async () => {
     for (const model of ['hosted/m', 'openrouter/acme/big', 'never-heard-of-it', 'x:cloud'])
       await expect(send(model)).rejects.toThrow(STAYS);
-    expect(await embed(ollama.host, 'hosted/embed', ['x'], true)).toBeUndefined();
+    expect(await embed(ollama.host, 'hosted/embed', ['x'], undefined, true)).toBeUndefined();
     expect(sentOut).toEqual([]);
     expect(ollama.requests).toEqual([]);
   });

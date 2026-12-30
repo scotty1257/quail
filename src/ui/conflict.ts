@@ -5,8 +5,11 @@ import { canAnswerApproval } from './typeahead';
 
 export { conflictPatch };
 
-/** What the user chose in the conflict dialog. Cancel is first and the default: nothing is written without a choice. */
-export type ConflictChoice = 'cancel' | 'skip' | 'overwrite';
+/**
+ * What the user chose in the dialog: the value of an option. The first one is the default, which Enter and Esc take, so it
+ * always changes nothing: `cancel` of /undo and /rewind, and Not now of /assistant.
+ */
+export type ConflictChoice = string;
 
 export interface ConflictOption {
   label: string;
@@ -15,11 +18,15 @@ export interface ConflictOption {
 
 /**
  * The question /undo or /rewind asks before overwriting changes made outside quail: a title, the coloured diff of
- * what would be lost, and the choices. `onChoose` gets 'cancel' for esc and ctrl+c too.
+ * what would be lost, and the choices. /assistant asks in the same box, with the text of a card. `onChoose` gets the
+ * first option for esc, and 'cancel' for ctrl+c.
  */
 export interface ConflictPrompt {
   title: string;
+  /** Made safe to draw by whoever asks: renderDiff's colours have to stay. */
   preview: string;
+  /** The preview is a diff, so the line that says what its colours mean stands over it. */
+  isDiff?: boolean;
   options: ConflictOption[];
   onChoose: (c: ConflictChoice) => void;
 }
@@ -31,7 +38,7 @@ export interface ConflictPrompt {
 export function conflictOptions(o: { cancel?: string; skip?: string; overwrite: string }): ConflictOption[] {
   return [
     { label: o.cancel ?? 'Cancel — change nothing', value: 'cancel' },
-    ...(o.skip ? [{ label: o.skip, value: 'skip' as const }] : []),
+    ...(o.skip ? [{ label: o.skip, value: 'skip' }] : []),
     { label: o.overwrite, value: 'overwrite' },
   ];
 }

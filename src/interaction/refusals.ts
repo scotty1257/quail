@@ -11,6 +11,20 @@ export const UNUSABLE_EDIT = "can't run as you changed it";
 /** The summary of a call that an unattended run didn't make (src/agent/unattended.ts). */
 export const NOT_ALLOWED_UNATTENDED = 'nobody here to allow it';
 
+/** The summary of a call that a session quail started itself didn't make (src/agent/background.ts). */
+export const NOT_ALLOWED_IN_BACKGROUND = 'not in the background';
+
+/** The answer to an act that got no row in `effects`, and so was not done, and its summary. */
+export const NOTHING_WRITTEN =
+  'Nothing was done: quail could not write down what it was about to do. Say so in your answer.';
+export const NOT_WRITTEN_DOWN = 'not written down';
+
+/** The summary of an act the owner allowed when it was no use any more. */
+export const TOO_LATE = 'too late';
+
+/** The summary of an act that was tried and not done. */
+export const NOT_DONE = 'not done';
+
 /**
  * Quail's refusals of a call (admitCall, ToolRunner.run and cutOff, readQuestion), the owner's (declinedResult,
  * exitPlanCall) and that of a call that can't run as the owner changed it (unusableEditResult), each with the summary
@@ -63,6 +77,14 @@ const REFUSALS: readonly RefusalText[] = [
     NOT_ALLOWED_UNATTENDED,
   ],
   [/^Nobody is here to answer: ask_user was not asked\. [^\n]* and why\.$/, NOT_ALLOWED_UNATTENDED, 'ask_user'],
+  [
+    /^Quail works in the background here: (\S+)(?: [\s\S]*)? was not run, because it neither [^\n]* Go on without it\.$/,
+    NOT_ALLOWED_IN_BACKGROUND,
+  ],
+  [
+    /^Not looked up: (\S+)(?: [\s\S]*)? was not run, because [^\n]* what you could not look up\.$/,
+    NOT_ALLOWED_IN_BACKGROUND,
+  ],
   [/^The user declined this (\S+) call\.(?: The user said: [\s\S]*)? Do not retry it unchanged\.$/, 'declined'],
   [
     /^The user changed this (\S+) call before allowing it, but it can't run as changed \([\s\S]*\nThis is not a no: [^\n]*, or ask them\.$/,
@@ -91,5 +113,70 @@ export function refusalIn(said: string): { summary: string; tool?: string } | un
   }
 }
 
-/** The summaries of the calls that never ran: the refusals', and that of a call the owner stopped. */
-export const UNRUN_SUMMARIES: ReadonlySet<string> = new Set(['interrupted', ...REFUSALS.map(([, summary]) => summary)]);
+/**
+ * The summaries of the calls that never ran: the refusals', that of a call the owner stopped, and those of an act that
+ * came to nothing. What an act says is no refusal (proposalIn).
+ */
+export const UNRUN_SUMMARIES: ReadonlySet<string> = new Set([
+  ...['interrupted', NOT_WRITTEN_DOWN, TOO_LATE, NOT_DONE],
+  ...REFUSALS.map(([, summary]) => summary),
+]);
+
+/** What quail says of an act that it wrote down, or found written down already (src/autonomy/told.ts). */
+export const WAITS_FOR_YOU = 'waiting for you';
+export const PROPOSED_ALREADY = 'already proposed';
+export const TOO_MANY_WAIT = 'too many are waiting';
+export const CANT_TELL = "can't tell";
+export const goesOutAt = (time: string): string => `goes out at ${time}`;
+
+/** One of those answers: whole, its summary, or how it comes from what the first group holds. */
+type ProposalText = readonly [whole: RegExp, summary: string | ((held: string) => string), isError?: true];
+
+const PROPOSALS: readonly ProposalText[] = [
+  [
+    /^Waiting for the owner: [^\n]* has not run\. They will answer later, so this is not a no\. [^\n]* that it waits for them\.$/,
+    WAITS_FOR_YOU,
+  ],
+  [
+    /^Held until (\d\d:\d\d(?: on \d\d? [A-Z][a-z]+)?): [^\n]* goes out then unless the owner stops it\. [^\n]* that it goes out at \1\.$/,
+    goesOutAt,
+  ],
+  [/^This was already proposed at \d\d:\d\d[^\n]*\. Do not make the call again\.$/, PROPOSED_ALREADY],
+  [
+    /^An earlier try of this run already proposed one of these at \d\d:\d\d[^\n]* If yours is another one, make the call again\.$/,
+    PROPOSED_ALREADY,
+  ],
+  [
+    /^There are already \d+ actions waiting for the owner: [^\n]* was not run and not added\. [^\n]* what you would have done\.$/,
+    TOO_MANY_WAIT,
+  ],
+  [
+    /^Quail can't tell whether this was done: [^\n]* since it could then happen twice\. Say so in your answer\.$/,
+    CANT_TELL,
+    true,
+  ],
+  [/^Not done: [^\n]*\.$/, NOT_DONE, true],
+  [
+    /^Nothing was done: quail could not write down what it was about to do\. Say so in your answer\.$/,
+    NOT_WRITTEN_DOWN,
+    true,
+  ],
+  [
+    /^Nothing was done: [^\n]*\. Its time had passed before the owner answered\. Give a later time, or ask the user\.$/,
+    TOO_LATE,
+    true,
+  ],
+];
+
+/**
+ * What a saved answer of an act had on its row, for one that didn't simply happen. Undefined for anything else. These
+ * words name no tool, so whoever asks makes sure that it was one that acts (proposedAs in src/agent/storedcall.ts), and
+ * they are not among the refusals: by those the egress guard knows that a call read nothing (uncountedServerRead).
+ */
+export function proposalIn(said: string): { summary: string; isError?: true } | undefined {
+  for (const [whole, summary, isError] of PROPOSALS) {
+    const match = whole.exec(said);
+    if (!match) continue;
+    return { summary: typeof summary === 'string' ? summary : summary(match[1]), ...(isError ? { isError } : {}) };
+  }
+}

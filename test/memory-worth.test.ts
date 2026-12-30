@@ -170,7 +170,7 @@ describe('the rule each saving path gives its model', () => {
   });
 
   it('is in the extraction prompt with two examples of what not to save, and stays short', async () => {
-    await memory.suggestMemories(config, [typedMessage('I am vegetarian.')]);
+    await memory.suggestMemories(config, [typedMessage('I am vegetarian.')], { carries: undefined });
     const system = extractions()[0].messages[0].content;
     expect(system).toContain(WORTH_SAVING);
     expect(system).toContain(`Never save ${NEVER_SAID}.`);
@@ -416,7 +416,7 @@ describe('automatic capture', () => {
 
   it('keeps at most five facts from one capture, and offers at most eight for review at exit', async () => {
     const ten: Message[] = [typedMessage('I want to tell you ten things about me.')];
-    expect(await memory.suggestMemories(config, ten)).toHaveLength(8);
+    expect(await memory.suggestMemories(config, ten, { carries: undefined })).toHaveLength(8);
     expect(extractions().at(-1)?.messages[0].content).toMatch(/At most 8\./);
     expect(
       await captureFromSession(config, { holdsMoney: false, id: 'many', mode: 'chat', cwd: tmpdir(), messages: ten }),

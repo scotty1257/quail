@@ -1,6 +1,7 @@
 import { Box, Text } from 'ink';
 import { useMemo } from 'react';
 import wrapAnsi from 'wrap-ansi';
+import { wrapped } from '../interaction/assistantcard';
 import { nameInOneLine, writtenOut } from '../util/text';
 import { PREVIEW_LEAST, PREVIEW_PADDING, scrollLine } from './approvalbox';
 import { type ConflictChoice, type ConflictPrompt, type ConflictState, conflictKey } from './conflict';
@@ -15,6 +16,7 @@ const KEYS = '↑↓ select · enter confirm · esc cancel';
 /**
  * Asks before /undo or /rewind overwrites changes made outside quail: the diff of what would be lost (red is on disk
  * now, green is what would be written), scrolled like the approval dialog's preview, and the choices, Cancel first.
+ * /assistant asks in it too, with the whole text of a card in place of the diff.
  */
 export function ConflictDialog({
   prompt,
@@ -35,20 +37,22 @@ export function ConflictDialog({
   const shownFor = useShownFor(prompt);
   useAnswerKeys();
   const inner = Math.max(1, width - PANEL_EDGE - PREVIEW_PADDING);
-  const rows = useMemo(
-    () => wrapAnsi(detab(prompt.preview), inner, { hard: true, trim: false }).split('\n'),
-    [prompt, inner],
-  );
-  const title = nameInOneLine(prompt.title);
+  const rows = useMemo(() => {
+    const preview = detab(prompt.preview);
+    const drawn = prompt.isDiff ? wrapAnsi(preview, inner, { hard: true, trim: false }) : wrapped(preview, inner);
+    return drawn.split('\n');
+  }, [prompt, inner]);
+  const title = wrapped(nameInOneLine(prompt.title), width - PANEL_EDGE);
+  const legend = prompt.isDiff ? [LEGEND] : [];
   const labels = prompt.options.map((o, k) => `${k + 1}. ${writtenOut(o.label)}`);
   const { rows: room, spaced } = listFit({
     rows: maxRows,
-    around: textRows([title, LEGEND, ...labels.map((label) => `❯ ${label}`), KEYS], width - PANEL_EDGE),
+    around: textRows([title, ...legend, ...labels.map((label) => `❯ ${label}`), KEYS], width - PANEL_EDGE),
     blanks: 4,
     want: rows.length,
     least: PREVIEW_LEAST,
   });
-  // One row of the diff and the line that says there is more, however short the screen.
+  // One row of the preview and the line that says there is more, however short the screen.
   const fit = Math.max(2, room);
   const gap = spaced ? 1 : 0;
   const scrolls = rows.length > fit;
@@ -83,7 +87,11 @@ export function ConflictDialog({
       <Text bold color={theme.warn}>
         {title}
       </Text>
-      <Text color={theme.muted}>{LEGEND}</Text>
+      {legend.map((line) => (
+        <Text key={line} color={theme.muted}>
+          {line}
+        </Text>
+      ))}
       <Box marginY={gap} flexDirection="column" backgroundColor={theme.panel2} paddingX={1}>
         <Text>{shownRows.join('\n')}</Text>
         {scrolls ? (

@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { profilesDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
+import { trustedProgram } from '../sandbox';
 import { holdsSignIn, shownAddress, withShownAddresses } from '../util/http';
 
 /**
@@ -131,10 +132,13 @@ export interface Check {
 /** Environment of the running `ollama serve` (and its runner's flags), when the OS lets us read them. */
 export function ollamaServerProcess(): { env: Record<string, string>; runnerArgs?: string[] } | undefined {
   try {
-    const pids = execFileSync('pgrep', ['-f', 'ollama serve'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
+    const pids = execFileSync('/usr/bin/pgrep', ['-f', 'ollama serve'], { encoding: 'utf8' })
+      .trim()
+      .split('\n')
+      .filter(Boolean);
     const env: Record<string, string> = {};
     for (const pid of pids) {
-      const cmd = execFileSync('ps', ['eww', '-o', 'command=', '-p', pid], { encoding: 'utf8' });
+      const cmd = execFileSync('/bin/ps', ['eww', '-o', 'command=', '-p', pid], { encoding: 'utf8' });
       for (const tok of cmd.split(/\s+/)) {
         const m = tok.match(/^(OLLAMA_[A-Z_]+)=(.*)$/);
         if (m) env[m[1]] = m[2];
@@ -142,7 +146,7 @@ export function ollamaServerProcess(): { env: Record<string, string>; runnerArgs
     }
     let runnerArgs: string[] | undefined;
     try {
-      const runner = execFileSync('pgrep', ['-fl', 'ollama.*(llama-server|runner)'], { encoding: 'utf8' })
+      const runner = execFileSync('/usr/bin/pgrep', ['-fl', 'ollama.*(llama-server|runner)'], { encoding: 'utf8' })
         .trim()
         .split('\n')[0];
       if (runner) runnerArgs = runner.split(/\s+/).slice(1);
@@ -433,7 +437,7 @@ async function checkLlamaServer(p: LlamaServerProfile): Promise<Check[]> {
 
 function llamaServerHelp(): string | undefined {
   try {
-    return execFileSync('llama-server', ['--help'], {
+    return execFileSync(trustedProgram('llama-server', process.cwd()), ['--help'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 10000,

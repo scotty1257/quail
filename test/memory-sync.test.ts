@@ -240,6 +240,18 @@ describe('one memory, synced', () => {
       expect(recentEpisodes()[0].summary).toBe('Booked Lisbon for May.');
     });
 
+    it('goes along with what the conversation had read, which a copy without it does not undo', async () => {
+      const label = JSON.stringify({ writers: ['mail:ana@example.com'], holds: { mail: [] } });
+      storeEpisode({ ...episode('Ana sent the code.', 1000), label });
+      await syncMemory(config);
+      expect(onServer(() => recentEpisodes())[0].label).toBe(label);
+      // A server from before labels has kept it without, and sends it back.
+      onServer(() => store.getDb().exec('UPDATE episodes SET label = NULL'));
+      store.getDb().exec('UPDATE memory_sync SET episodes_pulled = 0');
+      await syncMemory(config);
+      expect(recentEpisodes()[0].label).toBe(label);
+    });
+
     it('keeps the newer summary when an older one arrives for the same conversation', () => {
       storeEpisode(episode('Newer.', 2000));
       storeEpisode(episode('Older.', 1000));

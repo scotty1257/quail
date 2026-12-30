@@ -29,6 +29,7 @@ const VIEWS = `
   import { ImageViewer } from './web/src/views/ImageViewer';
   import { Transcript } from './web/src/views/Transcript';
   export { followEnd } from './web/src/follow';
+  export { setTheme } from './web/src/theme';
   const VIEWS = { ApprovalCard, CardView, DiffBody, ServerForm, ImageViewer, Markdown, Transcript };
   const roots = new WeakMap();
   export function redraw(box, name, props) {
@@ -88,12 +89,12 @@ const HELPERS = `
   };
 `;
 
-/** Runs `script` in a page that can draw quail's views (VIEWS), with HELPERS; returns what it returns. */
-export function inView(script: string, size?: { width: number; height: number }): Promise<any> {
+/** Runs `script` in a page that can draw quail's views (VIEWS), with HELPERS; returns what it returns. `body` is the page's own. */
+export function inView(script: string, size?: { width: number; height: number }, body = ''): Promise<any> {
   return inPage({
     // The stylesheets are STYLES; what a view imports of its own (KaTeX's fonts) has no part in a test.
     entry: { stdin: { contents: VIEWS, resolveDir: process.cwd(), loader: 'tsx' }, loader: { '.css': 'empty' } },
-    body: '',
+    body,
     css: STYLES,
     size,
     script: `${HELPERS}\n${script}`,

@@ -1,4 +1,5 @@
 import type { ToolCall } from 'ollama';
+import type { Answered } from '../autonomy/actions';
 import { refusalIn } from '../interaction/refusals';
 import { withoutReminder } from '../interaction/strip';
 import { doubtIn } from '../llm/nearjson';
@@ -17,14 +18,17 @@ import {
 } from '../tools/registry';
 import { inOneLine } from '../util/text';
 import type { Approval } from './approval';
+import { unwrapCall } from './callargs';
 import type { AgentEvent } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
 import { firstIssue } from './refused';
 import { RepeatedCalls } from './repeats';
-import { unwrapCall } from './request';
 
 /** What a stored tool result keeps beside its text and pictures (see StoredMessage): never sent to the model. */
-export type ShownBeside = Pick<ToolResult, 'map' | 'sources' | 'shownImages' | 'weather' | 'finance' | 'card'> & {
+export type ShownBeside = Pick<
+  ToolResult,
+  'map' | 'sources' | 'shownImages' | 'weather' | 'finance' | 'card' | 'effect' | 'effectKey'
+> & {
   failed?: boolean;
   shareable?: boolean;
 };
@@ -378,12 +382,30 @@ export class CallAnswer {
     return { type: 'tool_start', id: this.id, name: this.name, label: this.label, risk: this.risk };
   }
 
+  /**
+   * A call that was handed over (Actions.propose): done, or waiting for its time or for the owner. None of that is a
+   * refusal, so nothing counts it as one, and only one that failed ends as an error.
+   */
+  defer({ output, summary, isError, effect, effectKey }: Answered, ms = 0): AgentEvent {
+    this.outcome({ ok: !isError, output, summary });
+    const row = effect === undefined ? {} : { effect, effectKey };
+    this.answer(output, undefined, { ...(isError && { failed: true }), ...row });
+    const failed = isError ? { isError } : {};
+    return this.end({ output, summary, ...failed, ...row }, ms);
+  }
+
   /** A call turned down before it ran (permissions, a hook, plan mode, the user): the model reads `history`. */
   refuse(history: string, summary: string, output = history, refused: Refused = 'denied'): AgentEvent {
     this.outcome({ ok: false, refused });
     this.answer(history, undefined, { failed: true });
     return this.end({ output, isError: true, summary });
   }
+}
+
+/** What a call answers whose tool threw this. */
+export function errorResult(e: unknown): ToolResult {
+  const msg = (e as Error)?.message ?? String(e);
+  return { output: `Error: ${msg}`, isError: true, summary: msg.slice(0, 80) };
 }
 
 /**
@@ -426,8 +448,7 @@ export async function* runWithProgress(
   const done = settled as { r?: ToolResult | string; e?: unknown };
   if ('e' in done) {
     if (signal.aborted) throw done.e;
-    const msg = (done.e as Error)?.message ?? String(done.e);
-    return { output: `Error: ${msg}`, isError: true, summary: msg.slice(0, 80) };
+    return errorResult(done.e);
   }
   return typeof done.r === 'string' ? { output: done.r } : done.r!;
 }

@@ -38,9 +38,10 @@ afterEach(() => forgetThinkMarks());
 
 async function ask(model: string, think: Think | undefined) {
   for await (const _ of chatStream('http://unused', {
-    holdsMoney: false,
     model,
     messages: [{ role: 'user', content: 'hi' }],
+    carries: undefined,
+    holdsMoney: false,
     think,
   }));
 }

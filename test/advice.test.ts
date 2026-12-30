@@ -174,7 +174,13 @@ describe('the messages take them where they are read', () => {
       (e: Error) => e.message,
     );
   const ask = async (model: string) => {
-    for await (const _ of chatStream('http://127.0.0.1:9', { holdsMoney: false, model, messages: [], numCtx: 1 }));
+    for await (const _ of chatStream('http://127.0.0.1:9', {
+      model,
+      messages: [],
+      carries: undefined,
+      holdsMoney: false,
+      numCtx: 1,
+    }));
   };
 
   it('a model whose provider has no key, or a refused one', async () => {
@@ -229,7 +235,13 @@ describe('the messages take them where they are read', () => {
     const run = (host: string) =>
       failure(
         (async () => {
-          for await (const _ of chatStream(host, { holdsMoney: false, model: 'small', messages: [], numCtx: 1 }));
+          for await (const _ of chatStream(host, {
+            model: 'small',
+            messages: [],
+            carries: undefined,
+            holdsMoney: false,
+            numCtx: 1,
+          }));
         })(),
       );
     expect(await run('http://127.0.0.1:1')).toBe(
@@ -247,7 +259,8 @@ describe('the messages take them where they are read', () => {
 
   it('a picture asked for without a key', async () => {
     on('app');
-    const result = await imageGenTool(structuredClone(DEFAULTS)).run({ prompt: 'an egg' }, toolCtx(tempDir('advice')));
+    const hosted = { ...structuredClone(DEFAULTS), images: { ...DEFAULTS.images, local: false } };
+    const result = await imageGenTool(hosted).run({ prompt: 'an egg' }, toolCtx(tempDir('advice')));
     expect(result).toMatchObject({
       output: expect.stringContaining('No OpenRouter key. Set OPENROUTER_API_KEY in Settings ▸ Keys, then ask again.'),
     });

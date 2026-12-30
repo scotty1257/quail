@@ -203,7 +203,7 @@ interface ProcessRow {
  */
 function ps(by: '-p' | '-t', these: string): ProcessRow[] | undefined {
   const columns = 'pid=,ppid=,pgid=,tty=,stat=,command=';
-  const { status, stdout, error } = spawnSync('ps', ['-ww', '-o', columns, by, these], {
+  const { status, stdout, error } = spawnSync('/bin/ps', ['-ww', '-o', columns, by, these], {
     encoding: 'utf8',
     timeout: 2000,
     // SIGTERM can be ignored, and the app would wait for it with every window frozen.

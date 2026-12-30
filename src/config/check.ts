@@ -1,4 +1,4 @@
-import { CARAMEL_TONES, CARAMEL_VOICES, DEFAULT_CARAMEL_VOICE } from '../voice/tts';
+import { parseTiming } from '../schedule/when';
 import { exportAdvice, isPastedKey, isPastedVariable } from './envvars';
 import { fits, limitsOf, RANGES, wantedNumber } from './ranges';
 
@@ -40,7 +40,8 @@ const ENUMS: Record<string, string[]> = {
   'ui.links': ['auto', 'on', 'off'],
   'ui.background': ['auto', 'dark', 'light'],
   'voice.recorder': ['auto', 'sox', 'ffmpeg'],
-  'voice.engine': ['caramel', 'say'],
+  'voice.engine': ['qwen', 'say'],
+  'assistant.travelBy': ['off', 'car', 'bike', 'foot'],
   'reasoning.replay.*': ['preserve', 'drop'],
   'thinking.models.*': ['off', 'low', 'medium', 'high'],
   'hooks.event': ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'],
@@ -69,6 +70,58 @@ function nearestDays(path: string, days: number): number {
   const [min, max] = RANGES[path];
   return Math.min(max, Math.max(min, Math.ceil(days)));
 }
+
+/** A span of the day, in minutes after midnight. It goes over midnight when `until` is before `from`. */
+export interface Hours {
+  from: number;
+  until: number;
+}
+
+/** The minute of the day for a time as a schedule takes it (`7:30`), or undefined when it is none. */
+function minuteOf(time: string): number | undefined {
+  const at = parseTiming(`daily ${time}`)?.at;
+  return at && at.hour * 60 + at.minute;
+}
+
+/**
+ * What `22:00-7:30` says, or undefined when it can't be read. Empty text is a span without a minute in it. The same time
+ * twice is not read, as it could mean the whole day or none of it.
+ */
+export function readHours(text: string): Hours | undefined {
+  if (!text.trim()) return { from: 0, until: 0 };
+  // A span is often printed with a dash, and pasted as it was.
+  const minutes = text.split(/[-–]/).map(minuteOf);
+  const [from, until] = minutes;
+  if (minutes.length !== 2 || from === undefined || until === undefined || from === until) return undefined;
+  return { from, until };
+}
+
+/** The times in `8:00, 18:00`, in the order of the day and each once; undefined when one of them can't be read. */
+export function readTimes(text: string): string[] | undefined {
+  if (!text.trim()) return [];
+  const minutes = text.split(',').map(minuteOf);
+  if (!minutes.every((minute) => minute !== undefined)) return undefined;
+  const inOrder = [...new Set(minutes)].sort((a, b) => a - b);
+  return inOrder.map((minute) => `${Math.floor(minute / 60)}:${String(minute % 60).padStart(2, '0')}`);
+}
+
+/** The texts that say when something is, each with what reads it and what may stand there. */
+const WHEN_TEXTS: Record<string, { read: (text: string) => unknown; wanted: string }> = {
+  'assistant.quietHours': {
+    read: readHours,
+    wanted: 'two different times from 0:00 to 23:59, such as "22:00-7:30", or empty for none',
+  },
+  'assistant.digests': {
+    read: readTimes,
+    wanted: 'times from 0:00 to 23:59, such as "8:00, 18:00", or empty for none',
+  },
+};
+
+/**
+ * Whether a setting lets something of the owner's leave this Mac. One that can't be read is off, whatever its default:
+ * `calendar = "off"` was meant to keep the calendar here, and so was `Calendar = false`.
+ */
+const isSharing = (path: string) => path === 'share' || path.startsWith('share.');
 
 /** Lists that become command-line arguments, so every item must be a string. */
 const STRING_LISTS = new Set(['local.args']);
@@ -163,6 +216,23 @@ export function hookIssues(h: unknown, i: number): ConfigIssue[] {
   return issues;
 }
 
+/**
+ * Turns off a sharing switch, or all of `[share]`, and gives the paths of what it turned off. What the file sets under
+ * its right name stays as it is.
+ */
+function turnOff(obj: Record<string, unknown>, key: string, d: unknown, path: string): string[] {
+  if (!isObj(d)) {
+    if (Object.hasOwn(obj, key)) return [];
+    obj[key] = false;
+    return [path];
+  }
+  obj[key] ??= {};
+  const table = obj[key];
+  // Something else than a table is keepHere's to replace.
+  if (!isObj(table)) return [];
+  return Object.entries(d).flatMap(([name, value]) => turnOff(table, name, value, `${path}.${name}`));
+}
+
 const kind = (v: unknown) => (Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v);
 const isObj = (v: unknown): v is Record<string, unknown> => kind(v) === 'object';
 
@@ -185,15 +255,15 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       const v = obj[key];
       if (!(key in def)) {
         const near = nearest(key, Object.keys(def));
+        const meant = near && (prefix ? `${prefix}.${near}` : near);
+        const off = meant && isSharing(meant) ? turnOff(obj, near, def[near], meant) : undefined;
         // `DENY` under [permissions] is that setting in capitals: exporting it would lose the rule.
-        if (isPastedVariable(key, v) && near?.toLowerCase() !== key.toLowerCase()) {
+        if (isPastedVariable(key, v) && near?.toLowerCase() !== key.toLowerCase() && !off) {
           dropVariable(obj, key, path);
           continue;
         }
-        issues.push({
-          path,
-          message: `unknown setting${near ? ` — did you mean \`${prefix ? `${prefix}.` : ''}${near}\`?` : ''}`,
-        });
+        const turnedOff = off?.length ? ` Off until that is fixed: ${off.join(', ')}` : '';
+        issues.push({ path, message: `unknown setting${meant ? ` — did you mean \`${meant}\`?` : ''}${turnedOff}` });
         continue;
       }
       checkValue(obj, key, v, def[key], path);
@@ -244,6 +314,7 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       return;
     }
     const want = kind(d);
+    if (want !== kind(v) && isSharing(path)) return keepHere(obj, key, path, d);
     if (want !== kind(v))
       return drop(obj, key, path, want === 'object' ? 'a table' : want === 'array' ? 'a list' : `a ${want}`, v);
     if (want === 'object') return walk(v as Record<string, unknown>, d as Record<string, unknown>, path);
@@ -255,6 +326,12 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
         path,
         message: `must be one of ${allowed.map((a) => `"${a}"`).join(', ')}; using "${d}"`,
       });
+      delete obj[key];
+      return;
+    }
+    const when = Object.hasOwn(WHEN_TEXTS, path) ? WHEN_TEXTS[path] : undefined;
+    if (when && !when.read(v as string)) {
+      issues.push({ path, message: `should be ${when.wanted}; using the default ("${d}")` });
       delete obj[key];
       return;
     }
@@ -273,6 +350,15 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
     const was = kind(got) === 'string' ? 'text' : kind(got);
     issues.push({ path, message: `should be ${want}, not ${was}; using the default` });
     delete obj[key];
+  };
+  /** Turns off what `[share]`, or one switch in it, would let out (isSharing). */
+  const keepHere = (obj: Record<string, unknown>, key: string, path: string, d: unknown) => {
+    issues.push({
+      path,
+      message: isObj(d) ? 'should be a table, [share]; nothing is shared' : 'should be true or false; using false',
+    });
+    delete obj[key];
+    turnOff(obj, key, d, path);
   };
   /** Takes out an API key or another variable pasted among the settings, where it would be read (and shown) as one. */
   const dropVariable = (obj: Record<string, unknown>, name: string, path: string) => {
@@ -319,38 +405,16 @@ function checkCompactionThresholds(
 }
 
 /**
- * `[voice] name`, `tone` and `bestOf` mean different things for each engine, so they are checked after the walk,
- * against the effective engine. With caramel, name must be a Caramel-2 voice, tone a Caramel-2 tone and bestOf a
- * whole number 1–4; with say, name is any say voice and rate is words per minute, where a value below 50 is taken as
- * "the system rate" (so the Caramel-2 default of 1 works too), but one that looks meant as words per minute and is
- * far too slow is reported.
+ * `[voice] rate` means words per minute to say alone, so it is checked after the walk, against the effective engine: a
+ * value below 50 is taken as "the system rate" (so the default of 1 works too), but one that looks meant as words per
+ * minute and is far too slow is reported. `name` is left to whoever speaks: with qwen resolveSpeech reads the clip.
  */
 function checkVoiceOutput(raw: Record<string, unknown>, defaults: Record<string, unknown>, issues: ConfigIssue[]) {
   const user = raw.voice;
   if (!isObj(user)) return;
-  const def = defaults.voice as { engine: string; rate: number; name: string };
-  const engine = (user.engine ?? def.engine) as string;
+  const engine = (user.engine ?? (defaults.voice as { engine: string }).engine) as string;
   const rate = user.rate as number | undefined;
-  if (engine === 'caramel') {
-    const name = user.name as string | undefined;
-    if (name && !CARAMEL_VOICES.includes(name)) {
-      issues.push({
-        path: 'voice.name',
-        message: `is not a Caramel-2 voice: use one of ${CARAMEL_VOICES.join(', ')}, or engine = "say" for a macOS voice; using "${DEFAULT_CARAMEL_VOICE}"`,
-      });
-      delete user.name;
-    }
-    const tone = user.tone as string | undefined;
-    if (tone && !CARAMEL_TONES.includes(tone)) {
-      issues.push({
-        path: 'voice.tone',
-        message: `is not a Caramel-2 tone: use one of ${CARAMEL_TONES.join(', ')}; using "normal"`,
-      });
-      delete user.tone;
-    }
-    return;
-  }
-  if (rate !== undefined && rate > 2 && rate < 50) {
+  if (engine === 'say' && rate !== undefined && rate > 2 && rate < 50) {
     issues.push({
       path: 'voice.rate',
       message: `is too slow: with engine = "say", rate is words per minute (try 180), or below 2 for the system rate; using the system rate`,

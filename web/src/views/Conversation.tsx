@@ -35,8 +35,10 @@ import { AppWindow, Cube, GitCompare, Terminal as TerminalIcon } from '../icons'
 import { CallLabel } from '../inorder';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown, stopWorks } from '../phase';
 import { shownMode, showsProject } from '../pickers';
+import type { PicturesStore } from '../pictures';
 import { bringBack, isPutAway, newestMockup, partOpened, putAway, subscribePutAway } from '../putaway';
 import { noteAnswer, useFocusAfterQuestion, useJustReplaced } from '../questionfocus';
+import { effectIdsIn, useReceipts } from '../receipts';
 import type { Route } from '../router';
 import { imagesShown } from '../sent';
 import { sentMessages } from '../senthistory';
@@ -81,6 +83,7 @@ import { copyText, downloadFile, ShareMenu } from './ShareMenu';
 import { SideRow } from './SideRow';
 import { StatusBar } from './StatusBar';
 import { TerminalPane } from './Terminal';
+import { ThemeButton } from './ThemeButton';
 import { type Answer, type MessageBlock, Transcript } from './Transcript';
 import { TuneDialog, type Tuned } from './Tune';
 import { useViewerSource, Viewer } from './Viewer';
@@ -109,6 +112,8 @@ interface ConversationProps {
   unsure?: readonly Unsure[];
   /** A command asked for another page: /settings, or /exit for home. */
   onGo?: (route: Route) => void;
+  /** The pictures drawn on this Mac, which only the app has. */
+  pictures?: PicturesStore;
 }
 
 /** What a message or a command for a conversation that could not be opened gets; the line above says why it could not. */
@@ -124,6 +129,7 @@ function ConversationView({
   stopped,
   unsure = [],
   onGo,
+  pictures,
 }: ConversationProps): ReactNode {
   // Steady while an answer streams: only LiveTranscript draws its words.
   const steady = useRef<ConversationState>(undefined);
@@ -367,8 +373,13 @@ function ConversationView({
     [connection, conversations, sessionId, setError],
   );
   const readImage = useCallback((path: string) => readToolImage(connection, sessionId, path), [connection, sessionId]);
+  const askEngine = useCallback<Connection['request']>(
+    (method, params) => connection.request(method, params),
+    [connection],
+  );
   const onTick = useMemo(() => tickTodo(connection), [connection]);
   const readSent = useCallback((id: string) => readSentImage(connection, sessionId, id), [connection, sessionId]);
+  const drawings = useMemo(() => pictures && onGo && { store: pictures, go: onGo }, [pictures, onGo]);
   // An answer is shared under the conversation's title and model, as /copy html writes them.
   const title = state?.status.title;
   const model = state?.status.model || undefined;
@@ -455,6 +466,8 @@ function ConversationView({
   const tail = busyLine || (hatch && <HatchHold key={hatch.key} seconds={hatch.seconds} onDone={dropHatch} />);
   const showOutput = outputAt !== undefined && outputAt === state.transcript.turnId;
   const empty = onPage.length === 0 && !showOutput;
+  /** A reopened conversation's history is on its way until it has caught up: no welcome card meanwhile. */
+  const welcomes = empty && !firstOnItsWay && state.caughtUp;
 
   const heading = conversationHeading(state.status);
   // Only a conversation in a project folder has changes to show (code and work mode).
@@ -530,6 +543,7 @@ function ConversationView({
             onClick={() => void toggleTerminal(sessionId)}
           />
         )}
+        <ThemeButton />
         {!gone && blocks.some((b) => b.kind !== 'output') && (
           <ShareMenu
             what="conversation"
@@ -543,6 +557,8 @@ function ConversationView({
       <div
         className="conversation"
         data-mode={shownMode(state.status.mode)}
+        // On the element rather than read with :has(), which would have every change on the page restyle all of it.
+        data-empty={welcomes ? '' : undefined}
         ref={fadeUnderTopBar}
         inert={comparing !== undefined}
       >
@@ -676,8 +692,7 @@ function ConversationView({
           }
           emptyState={
             <>
-              {/* A reopened conversation's history is on its way until it has caught up: no welcome card meanwhile. */}
-              {!firstOnItsWay && state.caughtUp && <EmptyConversation mode={state.status.mode} />}
+              {welcomes && <EmptyConversation mode={state.status.mode} />}
               {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
               {tail}
             </>
@@ -687,6 +702,7 @@ function ConversationView({
             <Followed attach={follow.attach}>
               <LiveTranscript
                 conversations={conversations}
+                request={askEngine}
                 docked={dock.ids}
                 onAnswer={answer}
                 folder={state.status.cwd}
@@ -703,6 +719,7 @@ function ConversationView({
                 readImage={readImage}
                 onTick={onTick}
                 readSent={readSent}
+                pictures={drawings}
                 // Nothing a replay or a rebuild brings moves into place: only what arrives once the page has caught up.
                 session={sessionId}
                 caughtUp={state.caughtUp}
@@ -802,10 +819,13 @@ function ConversationView({
 function LiveTranscript({
   conversations,
   session,
+  request,
   ...rest
-}: Omit<ComponentProps<typeof Transcript>, 'blocks' | 'sentImages'> & {
+}: Omit<ComponentProps<typeof Transcript>, 'blocks' | 'sentImages' | 'receipts'> & {
   conversations: Conversations;
   session: string;
+  /** What asks the engine what came of the acts the conversation's calls did (useReceipts). */
+  request?: Connection['request'];
 }): ReactNode {
   const now = () => {
     const state = conversations.get(session);
@@ -813,7 +833,8 @@ function LiveTranscript({
   };
   const shown = useSyncExternalStore((fn) => conversations.subscribe(fn), now, now) ?? [];
   const images = imagesShown(session, conversations.get(session)?.transcript.blocks ?? [], shown);
-  return <Transcript {...rest} session={session} blocks={shown} sentImages={images} />;
+  const receipts = useReceipts(request, effectIdsIn(shown), session);
+  return <Transcript {...rest} session={session} blocks={shown} sentImages={images} receipts={receipts} />;
 }
 
 /**

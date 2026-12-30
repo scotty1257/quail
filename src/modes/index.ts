@@ -5,6 +5,7 @@ import { detectBuild, detectTest } from '../agent/checks';
 import type { PinnedFacts } from '../agent/compaction';
 import type { Conversation } from '../agent/conversation';
 import { type FileHistory, forwardFileHistory, openFileHistory } from '../agent/filehistory';
+import type { Outgoing } from '../agent/labels';
 import type { SavedCopy } from '../agent/savedcopy';
 import type { AgentEvent, TurnWords } from '../agent/session';
 import { Session } from '../agent/session';
@@ -13,12 +14,16 @@ import { apiIndex, hasApiDocs } from '../apidocs';
 import { relatedDocs } from '../apidocs/lookup';
 import { docsLeftOut } from '../apidocs/sources';
 import { remindersTool } from '../apple';
+import { createActions } from '../autonomy/actions';
+import type { BackgroundHost } from '../autonomy/background';
+import { FILE_TEXT, REMEMBERED } from '../autonomy/label';
 import { Browser } from '../browser';
 import { nowString, todayString } from '../clock';
 import type { Config, Mode } from '../config';
 import { isProjectMode, readPersona } from '../config';
 import { type AgentDef, loadAgents, taskTool } from '../custom/agents';
 import { loadSkills } from '../custom/skills';
+import { gitSnapshot } from '../git/snapshot';
 import { keptOn } from '../interaction/turnpins';
 import { isHosted } from '../llm/providers';
 import { thinkAsAsked } from '../llm/thinklevels';
@@ -26,13 +31,16 @@ import { mcpTools } from '../mcp';
 import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
 import { hasMoney } from '../money/db';
-import { isGone, listProjectFiles, projectFiles, sh } from '../repo/project';
+import { insideGitWorkTree, isGone, listProjectFiles, projectFiles } from '../repo/project';
 import { prepareRepoIndex, repoMapText } from '../repo/repomap';
 import type { Listing } from '../repo/tree';
 import { noSchedulesHere } from '../schedule/manage';
 import { decide, type Instructions, type Rules, trustedInstructions } from '../settings';
-import { allMemories, listTodos } from '../store/db';
+import { todosCounted, todosForChat } from '../store/assistant';
+import { allMemories } from '../store/db';
 import { ASK_USER, askUserTool } from '../tools/ask';
+import { ASSISTANT_TOOL, assistantTool } from '../tools/assistant/assistant';
+import { assistantRemindersTool } from '../tools/assistant/reminders';
 import { BROWSER_TOOL, browserTool } from '../tools/browser';
 import { calculateTool } from '../tools/calc';
 import { apiDocsTool, codeNavTool } from '../tools/code';
@@ -44,7 +52,7 @@ import { imageGenTool } from '../tools/imagegen';
 import { locationTools } from '../tools/location';
 import { MOCKUP_TOOL, mockupTool } from '../tools/mockup';
 import { MONEY_TOOL, moneyTool } from '../tools/money';
-import { macNotesTool, memoryTool, notesTool, nowTool, todosTool } from '../tools/personal';
+import { memoryTool, notesHere, nowTool, todoLabel, todoLine, todosTool } from '../tools/personal';
 import { exitPlanTool, planTool } from '../tools/plan';
 import type { ToolDef } from '../tools/registry';
 import { SCREEN_TOOL, screenTool } from '../tools/screen';
@@ -65,6 +73,7 @@ import type { CompactedCount, Memory, SavedAt } from '../store/db';
 import type { Paid } from '../util/cost';
 import { firstLines } from '../util/count';
 import { headText, nameInOneLine } from '../util/text';
+import { backgroundConfig, backgroundContext, openableFor, sourceOf, specFor } from './background';
 import { groundTurn } from './grounding';
 
 const extra = (t: ToolDef): ToolDef => ({ ...t, tier: 'extra' });
@@ -77,13 +86,15 @@ function webTools(c: Config): ToolDef[] {
  * What tainted the conversation, when automatic search must not run: grounding builds its query from the recent
  * messages, and a fast model can copy part of a secret the conversation read into that query, which then leaves the
  * machine without the human being asked (the web tools would ask, see egress.ts). Scans the messages added since the
- * last look, and honours `[permissions] askNetworkAfterSecrets = false` the same way the approvals do.
+ * last look, and honours `[permissions] askNetworkAfterSecrets = false` the same way the approvals do. The owner's
+ * private data stops it as it stops a look-up by the model; `typed` stands in for the query, which is made from it.
  */
-function groundingTaint(s: Session): string | undefined {
-  if (s.config.permissions.askNetworkAfterSecrets === false) return undefined;
+function groundingTaint(s: Session, typed: string): string | undefined {
+  const search: Outgoing = { known: true, words: typed };
+  if (s.config.permissions.askNetworkAfterSecrets === false) return s.privateTaint(search);
   s.egress.scan(s.conversation.view.messages, s.cwd);
   // With nobody there to ask, whatever it read counts (EgressPolicy.egressTaint).
-  return s.unattended ? s.egress.anyRead : s.egress.taint;
+  return (s.unattended ? s.egress.anyRead : s.egress.taint) ?? s.privateTaint(search);
 }
 
 /**
@@ -131,9 +142,11 @@ export function toolsFor(
       const builtins = [
         nowTool,
         memoryTool,
-        process.platform === 'darwin' ? macNotesTool : notesTool,
+        notesHere(),
         todosTool,
-        ...(process.platform === 'darwin' ? [remindersTool] : []),
+        // Chosen once, as the conversation is made: its tools stay the same bytes when the assistant is switched on.
+        ...(process.platform === 'darwin' ? [c.assistant.on ? assistantRemindersTool : remindersTool] : []),
+        ...(c.assistant.on ? [assistantTool] : []),
         ...webTools(c),
         ...locationTools,
         ...financeTools,
@@ -309,7 +322,7 @@ export const MOCKUP_GUIDE = [
   '  5. When the user points at an element, change that element.',
 ].join('\n');
 
-/** The prompt's line for generate_image: it costs money, so the model is told to make a picture only when asked. */
+/** The prompt's line for generate_image: it takes minutes or costs money, so only when the user asked for a picture. */
 export const IMAGEGEN_GUIDE =
   '- generate_image: make a picture when the user asks for one, then tell them the saved path.';
 
@@ -406,6 +419,12 @@ const MONEY_GUIDE =
 
 const hasMoneyTool = (s: Session) => s.tools.some((t) => t.name === MONEY_TOOL);
 
+/** Chat's line for the assistant tool, in a conversation that was made with the assistant on. Fixed text. */
+export const ASSISTANT_LINE =
+  '- assistant: what quail does for the user by itself. Use it when they ask what waits for their answer, what quail did, or to stop something it is about to send, and to write a mail they asked for: they see it on a card first.';
+
+const hasAssistant = (s: Session) => s.tools.some((t) => t.name === ASSISTANT_TOOL);
+
 function chatPrompt(s: Session): string {
   const c = s.config;
   const persona = readPersona();
@@ -422,6 +441,7 @@ function chatPrompt(s: Session): string {
     process.platform === 'darwin'
       ? '- reminders: Apple Reminders with a notification at a time ("remind me at 5pm to…"). Use todos for plain lists, reminders when a time matters. It also reads and adds Calendar events ("what\'s on Thursday?").'
       : '',
+    hasAssistant(s) ? ASSISTANT_LINE : '',
     `- ${webLine(s)}`,
     "- location, places, route, weather: anything about where the user is or is going — where they are, what's nearby (food, coffee, pharmacies, parks, chargers…), how far and how long to get somewhere, directions, the weather and local time. Call location first when the answer depends on where they are; say when the location is only approximate (from the IP address).",
     `- ${FINANCE_LINE}`,
@@ -484,25 +504,32 @@ const TODOS_CARD_LINE =
   'If the user asks what is on this list or what they have to do, call todos with action "list" instead of writing it out: it shows them the list on a card.';
 
 /** The open todos as chat's per-message context has them, or nothing when there are none. */
-function openTodos(tellsOfCards: boolean): string {
-  const todos = listTodos().map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`);
-  if (!todos.length) return '';
-  return ['Open todos:', ...firstLines(todos, 10, 'todo'), ...(tellsOfCards ? [TODOS_CARD_LINE] : [])].join('\n');
+function openTodos(all: ReturnType<typeof todosForChat>, tellsOfCards: boolean): string {
+  const todos = all.named.map((t) => `- ${todoLine(t)}`);
+  const list = todos.length ? ['Open todos:', ...firstLines(todos, 10, 'todo')] : [];
+  return [...list, ...todosCounted(all), ...(todos.length && tellsOfCards ? [TODOS_CARD_LINE] : [])].join('\n');
 }
 
-/** Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable). */
+/**
+ * Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable).
+ * The session notes whose words they are (LabelGuard).
+ */
 function chatContext(s: Session, panes: string[] = []): string {
   const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
   // With a profile, it says who the user is and the list holds what is relevant to this message; without one, the
   // list is all there is.
   const about = profileForPrompt('chat');
   const heading = about ? 'Relevant memories:' : 'What you remember about the user:';
+  const todos = todosForChat();
+  if (about || memories.length) s.labels.note(REMEMBERED);
+  if (panes.length) s.labels.note(FILE_TEXT);
+  for (const todo of todos.named) s.labels.note(todoLabel(todo));
   return [
     '<context>',
     `Current time: ${nowString()}`,
     about ? `About the user:\n${about}` : '',
     memories.length ? `${heading}\n${memories.map(memoryLine).join('\n')}` : '',
-    openTodos(s.tellsOfCards),
+    openTodos(todos, s.tellsOfCards),
     searchOffLine(s),
     s.unattended ? UNATTENDED_LINE : '',
     ...panes,
@@ -510,21 +537,6 @@ function chatContext(s: Session, panes: string[] = []): string {
   ]
     .filter(Boolean)
     .join('\n');
-}
-
-/** Branch and short status, sent with a turn whenever it changed (the system prompt stays cacheable). */
-function gitSnapshot(cwd: string): { branch: string; text: string; changes: number } | undefined {
-  const inside = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']);
-  if (inside !== 'true') return;
-  const branch =
-    sh(cwd, 'git', ['branch', '--show-current']) || `(detached at ${sh(cwd, 'git', ['rev-parse', '--short', 'HEAD'])})`;
-  const lines = sh(cwd, 'git', ['status', '--short']).split('\n').filter(Boolean);
-  const shown = lines.slice(0, 20).join('\n') + (lines.length > 20 ? `\n… ${lines.length - 20} more` : '');
-  return {
-    branch,
-    changes: lines.length,
-    text: `branch: ${branch}\n${lines.length ? `uncommitted changes:\n${shown}` : 'working tree clean'}`,
-  };
 }
 
 /**
@@ -732,7 +744,7 @@ function leftOutNotices(s: Session): string[] {
  */
 export function projectFilesBlock(s: Session): { text: string; listing: Listing | undefined } {
   const cwd = s.cwd;
-  const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
+  const isGit = insideGitWorkTree(cwd);
   const denied = deniedInPrompt(s.settings.rules, cwd);
   const listed = listProjectFiles(cwd);
   const listing = listed && { ...listed, paths: visibleFiles(s, listed.paths) };
@@ -826,7 +838,7 @@ function howToWorkOnDocuments(c: Config): string {
  */
 export function workPrompt(s: Session): string {
   const cwd = s.cwd;
-  const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
+  const isGit = insideGitWorkTree(cwd);
 
   return [
     `You are ${s.config.assistantName}, a careful writing and research assistant working in the user's folder through tools. You can read, search and edit files, run commands and read the web.`,
@@ -889,6 +901,8 @@ export function createSession(o: {
   egress?: string | null;
   /** Whether a resumed session holds the owner's money records (see SessionInit.holdsMoney). */
   holdsMoney?: boolean;
+  /** What a resumed session had read, as saved with it (see SessionInit.label). */
+  label?: string | null;
   /** Where the saved messages' calls ran, when that isn't `cwd` (see SessionInit.savedIn). */
   savedIn?: string;
   /** The pinned facts and summary saved with a resumed session (see SessionInit.pinned). */
@@ -948,7 +962,10 @@ export function createSession(o: {
   savedAt?: SavedAt;
   /** Where a conversation handed over with `conversation` is saved. */
   savedCopy?: SavedCopy;
+  /** Quail starts it itself, for this run (src/background/run.ts): then nothing else of `o` but the folder counts. */
+  background?: BackgroundHost;
 }): Session {
+  if (o.background) return createBackgroundSession(o.background, o);
   const prompt = PROMPTS[o.mode];
   // Code mode's prompt is built once per conversation and never changes afterwards, so model servers can cache its
   // tokens. Keyed by conversation id: /clear starts a new conversation, so it may rebuild the prompt once, but within a
@@ -1032,7 +1049,9 @@ export function createSession(o: {
     if (s.mode === 'work') {
       // No <context> block with the time: the model has the now tool, and the date is in the prompt, as in code mode.
       yield* checkpointTurn(s, shown);
-      return gitStatusBlock(s);
+      const git = gitStatusBlock(s);
+      if (git) s.labels.note(FILE_TEXT);
+      return git;
     }
     const panes = [...view3dContext(s, yield* settleViewer(s, signal)), ...mockupContext(s, yield* settleMockups(s))];
     if (s.mode === 'code') {
@@ -1057,6 +1076,7 @@ export function createSession(o: {
           if (docs) blocks.push(`<api_reference>\n${docs}\n</api_reference>`);
         } catch {}
       }
+      if (blocks.length) s.labels.note(FILE_TEXT);
       return blocks.join('\n\n') || undefined;
     }
     let context: string | undefined;
@@ -1069,6 +1089,7 @@ export function createSession(o: {
       context = chatContext(s, panes);
     } else {
       const about = profileForPrompt(s.mode);
+      if (about) s.labels.note(REMEMBERED);
       context = [
         '<context>',
         `Current time: ${nowString()}`,
@@ -1082,7 +1103,7 @@ export function createSession(o: {
     // 'auto': the model calls web_search itself when it needs facts, as with any other tool.
     // 'always': search before every answer that isn't chit-chat.
     if (s.grounding !== 'always') return context;
-    const taint = groundingTaint(s);
+    const taint = groundingTaint(s, searchable);
     if (taint) {
       yield {
         type: 'notice',
@@ -1120,7 +1141,7 @@ export function createSession(o: {
     opening = undefined;
   });
 
-  const session = new Session({
+  const session: Session = new Session({
     config: o.config,
     mode: o.mode,
     cwd: o.cwd,
@@ -1135,7 +1156,17 @@ export function createSession(o: {
     drawsCards: o.drawsCards,
     holdsMoney: o.holdsMoney,
     unattended: o.unattended,
+    actions: createActions({
+      origin: () => 'chat',
+      // The id is read at each act: /clear and a mode switch can give the conversation another.
+      get cause() {
+        return `chat:${session.id}`;
+      },
+      model: () => session.model,
+      session: () => session.id,
+    }),
     egress: o.egress,
+    label: o.label,
     savedIn: o.savedIn,
     pinned: o.pinned,
     summary: o.summary,
@@ -1160,6 +1191,33 @@ export function createSession(o: {
     session.gitBranch = git?.branch ?? '';
     session.gitChanges = git?.changes ?? 0;
   }
+  return session;
+}
+
+/**
+ * A session nobody watches, made for one run and never gone on with. It is a chat, so nothing has to learn a mode, and
+ * has none of what makes a chat the owner's: their skills, agents, MCP servers, screen and panes, what quail remembers,
+ * the bigger model, a search it didn't ask for. Its prompt and its tools are those of its purpose. Throws for one that
+ * isn't built (NOT_BUILT).
+ */
+function createBackgroundSession(
+  background: BackgroundHost,
+  { config, cwd, model }: { config: Config; cwd: string; model?: string },
+): Session {
+  const { run } = background;
+  const { system, tools, steps, lookups } = specFor(run.purpose);
+  const session: Session = new Session({
+    config: backgroundConfig(config, steps),
+    mode: 'chat',
+    cwd,
+    model: model ?? config.models.chat,
+    tools,
+    systemPrompt: () => system,
+    beforeTurn: backgroundContext,
+    background,
+    actions: createActions(sourceOf(run, () => session)),
+    openable: openableFor(run, lookups),
+  });
   return session;
 }
 
@@ -1221,6 +1279,9 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
     mockups: parent.mockups,
     // One run: nobody watches the subagent either, and what the one was given to open, the other was.
     unattended: parent.unattended,
+    background: parent.background,
+    // What it proposes is the run's, and what it does in a chat is the chat's.
+    actions: parent.actions,
     openable: parent.openable,
     // Its tool calls go into the parent's history, so the parent's /rewind and /undo cover them.
     history: forwardFileHistory(parent.history),
@@ -1232,6 +1293,9 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
   child.allowed = parent.allowed;
   // One conversation's taint: what the child reads reaches the parent through its report, and the reverse.
   child.egress = parent.egress;
+  // A label of its own, which its report brings: a parent whose model may not have that never reads it, and goes on.
+  // Unless the child left words where the parent can find them by itself: then it holds that too (runSubagent).
+  child.labels.note(parent.labels.label);
   child.planMode = false;
   child.escalateAfter = 0; // the parent decides about escalation
   if (def.think !== undefined) child.think = thinkAsAsked(child.config, child.model, child.mode, def.think);

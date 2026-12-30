@@ -5,10 +5,12 @@ import type { ToolCall } from 'ollama';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { approvalFor } from '../src/agent/approval';
+import { NO_ACTIONS } from '../src/agent/background';
 import { EgressGuard } from '../src/agent/egress';
 import { EgressPolicy } from '../src/agent/egresspolicy';
 import type { AgentEvent, ApprovalRequest } from '../src/agent/events';
 import { openFileHistory } from '../src/agent/filehistory';
+import { LabelGuard } from '../src/agent/labels';
 import type { StoredMessage } from '../src/agent/request';
 import { type CallOptions, ToolRunner, type ToolRunnerHost } from '../src/agent/toolrunner';
 import { TurnState } from '../src/agent/turnstate';
@@ -17,7 +19,7 @@ import { mcpToolDefs } from '../src/mcp/tools';
 import { loadSettings } from '../src/settings';
 import { defineTool, type Risk, type ToolDef, type ToolTraits, traitsFor, traitsOf } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
-import { realTempDir } from './helpers';
+import { HOLDS_NOTHING, realTempDir } from './helpers';
 
 /** A tool that records whether it ran; `traits` null makes it a tool quail can't see into. */
 function probe(name: string, risk: Risk, traits: ToolTraits | null = traitsFor({})) {
@@ -53,12 +55,14 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
     searchOff: false,
     ephemeral: false,
     unattended: false,
+    actions: NO_ACTIONS,
     auto: o.auto ?? false,
     planMode: o.planMode ?? false,
     plan: [],
     allowed: new Set(),
     unsandboxed: [],
     egress: new EgressGuard(),
+    labels: new LabelGuard(),
     get policy() {
       return policy;
     },
@@ -76,7 +80,7 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
       }),
     recovered: () => false,
     unread: () => undefined,
-    ctx: (signal) => ({ cwd, config, signal }),
+    ctx: (signal) => ({ cwd, config, signal, ...HOLDS_NOTHING }),
     runHook: async () => undefined,
     sandboxesProjectCommands: () => false,
     add: (m) => messages.push(m),
@@ -97,6 +101,7 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
     settings,
     conversation: { view: { messages } },
     egress: host.egress,
+    labels: host.labels,
   });
   const runner = new ToolRunner(host);
   const asked: ApprovalRequest[] = [];

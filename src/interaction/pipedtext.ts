@@ -14,7 +14,7 @@ const CLOSING = '/input';
  * The signs a model can read as the `<` of a tag: its full-width and small forms, angle brackets, and the quotation
  * marks and letters that look like one. Written as codes, here and below, since they can't be told apart by eye.
  */
-const OPENS = /[<\u226e\uff1c\ufe64\u2039\u2329\u3008\u27e8\u02c2\u1438\u276c\u276e]/gu;
+export const OPENS = /[<\u226e\uff1c\ufe64\u2039\u2329\u3008\u27e8\u02c2\u1438\u276c\u276e]/gu;
 
 /** What can stand inside a tag without anybody seeing it: spaces, control and invisible characters, and marks. */
 const UNSEEN = /[\s\p{C}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u;

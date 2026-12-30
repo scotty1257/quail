@@ -3,12 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approvalFor } from '../src/agent/approval';
-import { DEFAULTS } from '../src/config';
+import type { DataKind } from '../src/autonomy/label';
+import { DEFAULTS as DEFAULT_CONFIG } from '../src/config';
 import { toolsFor } from '../src/modes';
 import { imageGenTool } from '../src/tools/imagegen';
 import type { ToolContext, ToolDef } from '../src/tools/registry';
 import { traitsOf } from '../src/tools/traits';
 import type { RequestCost } from '../src/util/cost';
+import { HOLDS_NOTHING } from './helpers';
+
+/** With OpenRouter. test/imagegen-local.test.ts has the pictures that are drawn on this Mac. */
+const DEFAULTS = { ...DEFAULT_CONFIG, images: { ...DEFAULT_CONFIG.images, local: false } };
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 const dataUrl = (b: Buffer, mime = 'image/png') => `data:${mime};base64,${b.toString('base64')}`;
@@ -20,7 +25,12 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-const ctx = (): ToolContext => ({ cwd, config: DEFAULTS, signal: new AbortController().signal });
+const ctx = (): ToolContext => ({ cwd, config: DEFAULTS, signal: new AbortController().signal, ...HOLDS_NOTHING });
+/** In a conversation that has read the owner's mail and their files, with these kinds shared. */
+const afterMail = (background: boolean, ...shared: DataKind[]): ToolContext => ({
+  ...ctx(),
+  carries: () => ({ holds: ['mail', 'files'], background, shared }),
+});
 
 type Body = { model: string; modalities: string[]; messages: { role: string; content: unknown[] }[] };
 type Call = { url: string; init: RequestInit; body: Body };
@@ -54,6 +64,21 @@ describe('generate_image', () => {
     expect(calls[0].body.modalities).toEqual(['image', 'text']);
     expect('stream' in calls[0].body).toBe(false);
     expect(calls[0].body.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'a quail' }] }]);
+  });
+
+  it('asks nobody for a picture in a conversation that has what the owner keeps on this Mac', async () => {
+    const { calls, fetchImpl } = fakeFetch(imageReply());
+    const draw = (on: ToolContext) => tool(DEFAULTS, fetchImpl).run({ prompt: 'a quail' }, on);
+    expect(await draw(afterMail(false))).toEqual({
+      output: "No picture was made: this conversation has your mail in it, and you don't let mail go to OpenRouter.",
+      isError: true,
+      summary: 'kept on this Mac',
+    });
+    // By itself quail is held to the files too, which a chat sends as it always did.
+    expect(await draw(afterMail(true, 'mail'))).toMatchObject({ isError: true, summary: 'kept on this Mac' });
+    expect(calls).toEqual([]);
+    expect(await draw(afterMail(false, 'mail'))).not.toHaveProperty('isError', true);
+    expect(calls).toHaveLength(1);
   });
 
   it('saves the picture and shows it, naming the relative path and the model text', async () => {
@@ -232,7 +257,7 @@ describe('the generate_image definition', () => {
     const b = imageGenTool({ ...DEFAULTS, imageModel: 'x/y' });
     expect(a.name).toBe('generate_image');
     expect(a.description).toBe(
-      'Make a picture from a description and save it in the project. Costs money: only when the user asks for an image.',
+      'Make a picture from a description and save it in the project. Only when the user asks for an image.',
     );
     expect(JSON.stringify(a.schema.toJSONSchema())).toBe(JSON.stringify(b.schema.toJSONSchema()));
     expect(Object.keys(a.schema.shape)).toEqual(['prompt', 'image']);

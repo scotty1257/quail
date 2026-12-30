@@ -1,18 +1,24 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import type { EffectShown } from '../src/autonomy/effect';
+import type { Outcome } from '../src/autonomy/outcomes';
 import {
   agentEventSchema,
   CAPABILITIES,
   decodeFrame,
+  type Frame,
   HELPER_CAPABILITIES,
   LineSplitter,
   MAX_FRAME_BYTES,
   methodSchemas,
+  PICTURE_LIMITS,
   PROTOCOL,
   VOICE_LIMITS,
 } from '../src/engine/protocol';
 import { QUESTION_LIMITS, readQuestion } from '../src/interaction/question';
+import type { SourceName } from '../src/keeper/types';
+import type { PermissionName } from '../src/sense/envelope';
 
 const ROOT = join(__dirname, 'fixtures', 'desktop', 'v1');
 const FRAMES = join(ROOT, 'frames');
@@ -39,12 +45,15 @@ describe('valid and invalid frame fixtures', () => {
 
   it('has every valid frame fixture', () => {
     expect(valid.map((f) => f.name)).toEqual([
+      'assistant.json',
       'event-approval-requested-args.json',
       'event-approval-requested-command.json',
       'event-approval-requested-rerun.json',
+      'event-approval-requested-shown.json',
       'event-approval-requested.json',
       'event-client-effect-save-html.json',
       'event-client-effect.json',
+      'event-command-output-drawing.json',
       'event-command-output.json',
       'event-mockup-picture-requested.json',
       'event-mockups-changed-empty.json',
@@ -71,6 +80,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-tool-end-card-page.json',
       'event-tool-end-card-problems.json',
       'event-tool-end-card-table.json',
+      'event-tool-end-effect.json',
       'event-tool-end-finance.json',
       'event-tool-end-map-climb.json',
       'event-tool-end-map-route.json',
@@ -92,11 +102,36 @@ describe('valid and invalid frame fixtures', () => {
       'live-unseen.json',
       'live.json',
       'log.json',
+      'pictures.json',
       'ready-hub.json',
       'ready.json',
       'reject.json',
+      'reply-error-needs-passkey.json',
       'reply-error-stale.json',
       'reply-ok.json',
+      'request-assistant-again.json',
+      'request-assistant-allow.json',
+      'request-assistant-answer-edit.json',
+      'request-assistant-answer.json',
+      'request-assistant-end.json',
+      'request-assistant-get.json',
+      'request-assistant-go-on.json',
+      'request-assistant-mail-setup.json',
+      'request-assistant-not-now.json',
+      'request-assistant-pause.json',
+      'request-assistant-permission.json',
+      'request-assistant-phone.json',
+      'request-assistant-receipts.json',
+      'request-assistant-refresh.json',
+      'request-assistant-renew.json',
+      'request-assistant-reply.json',
+      'request-assistant-resume.json',
+      'request-assistant-send-now.json',
+      'request-assistant-set-up.json',
+      'request-assistant-settle.json',
+      'request-assistant-take-back.json',
+      'request-assistant-wrong.json',
+      'request-command-invoke-image.json',
       'request-config-set.json',
       'request-copy-done.json',
       'request-decision-answer.json',
@@ -141,7 +176,17 @@ describe('valid and invalid frame fixtures', () => {
       'request-money-undo.json',
       'request-money-unpair.json',
       'request-money-upload.json',
+      'request-pictures-again.json',
+      'request-pictures-draw-image.json',
+      'request-pictures-draw-library.json',
+      'request-pictures-draw.json',
+      'request-pictures-list.json',
+      'request-pictures-read.json',
+      'request-pictures-remove.json',
+      'request-pictures-stop.json',
       'request-projects-clone.json',
+      'request-projects-egg-automatic.json',
+      'request-projects-egg.json',
       'request-projects-glance.json',
       'request-projects-pin.json',
       'request-prompt-answer.json',
@@ -265,7 +310,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(101);
+    expect(Object.keys(methodSchemas)).toHaveLength(129);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -284,6 +329,7 @@ describe('request params are checked against their method', () => {
         'models.unload',
         'projects.glance',
         'projects.pin',
+        'projects.egg',
         'schedules.list',
         'schedules.add',
         'schedules.run',
@@ -328,6 +374,33 @@ describe('request params are checked against their method', () => {
         'extensions.mcp.remove',
         'extensions.enable',
         'extensions.restart',
+        'assistant.get',
+        'assistant.receipts',
+        'assistant.answer',
+        'assistant.reply',
+        'assistant.takeBack',
+        'assistant.sendNow',
+        'assistant.settle',
+        'assistant.again',
+        'assistant.wrong',
+        'assistant.pause',
+        'assistant.resume',
+        'assistant.notNow',
+        'assistant.allow',
+        'assistant.renew',
+        'assistant.end',
+        'assistant.goOn',
+        'assistant.refresh',
+        'assistant.permission',
+        'assistant.setUp',
+        'assistant.mailSetup',
+        'assistant.phone',
+        'pictures.list',
+        'pictures.draw',
+        'pictures.again',
+        'pictures.stop',
+        'pictures.remove',
+        'pictures.read',
       ]),
     );
   });
@@ -495,15 +568,14 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.33 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 33 });
+  it('is 1.36, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 36 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');
-    expect(HELPER_CAPABILITIES).not.toContain('mockups');
-    expect(HELPER_CAPABILITIES).not.toContain('viewer3d');
-    expect(HELPER_CAPABILITIES).not.toContain('hub');
-    expect(HELPER_CAPABILITIES).not.toContain('voice');
+    expect(CAPABILITIES).toContain('assistant');
+    expect(CAPABILITIES).toContain('pictures');
+    expect(HELPER_CAPABILITIES).toEqual(['session', 'turn', 'decision', 'commands']);
   });
 });
 
@@ -556,7 +628,7 @@ describe('the voice methods (1.5)', () => {
     expect(ok('voice.synthesize', { text: 'a'.repeat(200) })).toBe(true);
     expect(ok('voice.synthesize', { text: 'a'.repeat(201) })).toBe(false);
     expect(ok('voice.synthesize', { text: '  ' })).toBe(false);
-    expect(ok('voice.synthesize', { text: 'Hi.', voice: 'caramel-2-female' })).toBe(false);
+    expect(ok('voice.synthesize', { text: 'Hi.', voice: 'refined' })).toBe(false);
   });
 
   it('lets a message say it was spoken, as a boolean', () => {
@@ -898,5 +970,101 @@ describe('hello compatibility', () => {
       expect(result.message).toContain('speaks desktop protocol 2');
       expect(result.message).toContain('speaks 1');
     }
+  });
+});
+
+describe('the assistant (1.33)', () => {
+  const digest = 'd'.repeat(64);
+  const asked = (method: string, params: unknown) =>
+    decodeFrame(JSON.stringify({ kind: 'request', requestId: 'r1', method: `assistant.${method}`, params }));
+  const ok = (method: string, params: unknown) => asked(method, params).ok;
+  const said = 'Quail may send mail to ana@example.com by itself.';
+
+  it('allows one thing at a time: a row, a standing yes that ended, or a starter with its place', () => {
+    expect(ok('allow', { effect: 41 })).toBe(true);
+    expect(ok('allow', { grant: 3, said })).toBe(true);
+    expect(ok('allow', { starter: 'friend', place: 'ana@example.com', said })).toBe(true);
+    expect(ok('allow', {})).toBe(false);
+    expect(ok('allow', { effect: 41, grant: 3 })).toBe(false);
+    expect(ok('allow', { effect: 41, place: 'ana@example.com' })).toBe(false);
+  });
+
+  it('takes one passkey at a time, to believe it or to forget it', () => {
+    expect(ok('phone', { believe: 'cGFzc2tleQ' })).toBe(true);
+    expect(ok('phone', { forget: 'cGFzc2tleQ' })).toBe(true);
+    expect(ok('phone', {})).toBe(false);
+    expect(ok('phone', { believe: 'a', forget: 'a' })).toBe(false);
+    expect(ok('phone', { believe: '' })).toBe(false);
+  });
+
+  it('sets where the owner leaves from with how they travel, or neither', () => {
+    const day = { outcome: 'day', choice: 'yes', said };
+    expect(ok('setUp', day)).toBe(true);
+    expect(ok('setUp', { ...day, from: '1 Example Street', by: 'car' })).toBe(true);
+    expect(ok('setUp', { ...day, from: '1 Example Street' })).toBe(false);
+    expect(ok('setUp', { ...day, by: 'car' })).toBe(false);
+    expect(ok('setUp', { ...day, from: '1 Example Street', by: 'boat' })).toBe(false);
+    expect(ok('setUp', { ...day, choice: 'maybe' })).toBe(false);
+  });
+
+  it('refuses a name in an edit that would be dropped without a word, so the owner never says yes to less', () => {
+    const answer = (edit: string) =>
+      decodeFrame(
+        `{"kind":"request","requestId":"r1","method":"assistant.answer","params":{"id":1,"digest":"${digest}","answer":"yes","edit":${edit}}}`,
+      );
+    expect(answer('{"text":"Yes, Friday."}').ok).toBe(true);
+    expect(answer('{"__proto__":{"text":"Yes, Friday."}}')).toMatchObject({ ok: false, code: 'invalid' });
+    expect(answer('{"constructor":"x"}').ok).toBe(false);
+  });
+
+  it('says in a sentence what the owner typed too much of', () => {
+    expect(asked('mailSetup', { address: 'a'.repeat(321), password: 'x' })).toMatchObject({
+      message: 'An address can be at most 320 characters. Shorten it and try again.',
+    });
+    expect(asked('receipts', { find: 'a'.repeat(201) })).toMatchObject({ ok: false });
+  });
+
+  it('never puts what the owner typed as their password into the refusal of it', () => {
+    const wrong = asked('mailSetup', { address: 'me@example.com', password: 'a secret', port: 993 });
+    expect(wrong.ok).toBe(false);
+    expect(JSON.stringify(wrong)).not.toContain('a secret');
+  });
+
+  it('carries a card as the tool that asks makes it', () => {
+    type Shown = Extract<Frame, { kind: 'event' }>['controller'] & { kind: 'approval.requested' };
+    expectTypeOf<EffectShown>().toExtend<NonNullable<Shown['shown']>>();
+  });
+
+  it('names every source and every permission there is, and no other', () => {
+    type Params<M extends `assistant.${string}`> = Extract<Frame, { kind: 'request'; method: M }>['params'];
+    expectTypeOf<Params<'assistant.refresh'>['source']>().toEqualTypeOf<SourceName>();
+    expectTypeOf<Params<'assistant.permission'>['name']>().toEqualTypeOf<PermissionName>();
+    expectTypeOf<Params<'assistant.setUp'>['outcome']>().toEqualTypeOf<Outcome['name']>();
+  });
+});
+
+describe('the pictures drawn on this Mac (1.35)', () => {
+  const draw = (over: object) => {
+    const params = { prompt: 'an owl', shape: 'square', quality: 'quick', ...over };
+    return decodeFrame(JSON.stringify({ kind: 'request', requestId: 'r'.repeat(64), method: 'pictures.draw', params }));
+  };
+
+  it('takes the longest words with the largest picture in one frame', () => {
+    const prompt = '\u0001'.repeat(PICTURE_LIMITS.promptChars);
+    const image = 'A'.repeat(PICTURE_LIMITS.imageChars);
+    expect(draw({ prompt, from: { image } }).ok).toBe(true);
+    expect(draw({ from: { image: `${image}A` } })).toMatchObject({ ok: false, code: 'invalid' });
+  });
+
+  it('says in a sentence what is wrong with the words', () => {
+    expect(draw({ prompt: '' })).toMatchObject({ message: 'Say what to draw.' });
+    expect(draw({ prompt: 'a'.repeat(PICTURE_LIMITS.promptChars + 1) })).toMatchObject({
+      message: 'What to draw can be at most 8,000 characters. Shorten it and try again.',
+    });
+  });
+
+  it('takes no picture that is not in base64', () => {
+    for (const image of ['', 'data:image/png;base64,iVBORw0KGgo=', '/Users/me/photo.png?'])
+      expect(draw({ from: { image } }).ok, image).toBe(false);
   });
 });

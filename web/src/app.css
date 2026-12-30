@@ -627,7 +627,8 @@ textarea[dir="ltr"] {
   z-index: 1;
 }
 
-:root[data-title-bar="hidden"] .astryx-app-shell:has(.shell-reveal) :is(.chat-corner, .page-frame) {
+:root[data-title-bar="hidden"] [role="main"] > .shell-reveal ~ :is(.chat-corner, .page-frame),
+:root[data-title-bar="hidden"] [role="main"] > .shell-reveal ~ * :is(.chat-corner, .page-frame) {
   margin-inline-start: 0;
   padding-inline-start: calc(
     var(--quail-window-buttons-clear) +
@@ -1051,6 +1052,14 @@ button.shell-account:focus-visible {
   --quail-page: var(--quail-page-money);
 }
 
+[data-page="assistant"] {
+  --quail-page: var(--quail-page-assistant);
+}
+
+[data-page="pictures"] {
+  --quail-page: var(--quail-page-pictures);
+}
+
 [data-page="extensions"] {
   --quail-page: var(--quail-page-extensions);
 }
@@ -1061,6 +1070,30 @@ button.shell-account:focus-visible {
  */
 :where(.astryx-side-nav-item)[data-page] > .astryx-icon {
   color: var(--quail-page);
+}
+
+/*
+ * The number of what waits on the Assistant page, on the row's top corner: beside the icon in the rail, at the end of
+ * the row in the full sidebar and the drawer. The row's name says it too (Shell's PageItem), so this is decoration.
+ */
+.astryx-side-nav-item[data-count] {
+  position: relative;
+}
+
+.astryx-side-nav-item[data-count]::after {
+  content: attr(data-count);
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  min-width: var(--spacing-4);
+  padding: 0 var(--spacing-1);
+  border-radius: var(--radius-element);
+  background-color: var(--quail-page);
+  color: var(--color-background-surface);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--spacing-4);
+  text-align: center;
 }
 
 .astryx-side-nav-item[data-page][data-selected] {
@@ -1105,8 +1138,12 @@ button.shell-account:focus-visible {
 /*
  * Beside the sidebar, the conversation's title stands 32px off its edge, as a page's title does (.page-frame, below):
  * at the main area's 16px alone it hugged the line.
+ *
+ * "Beside the sidebar" is said of the main area, by the sidebar that comes before it in the shell, here and in every
+ * rule like it. Said of the shell with :has(), it made the browser restyle the whole conversation for each letter
+ * typed: 80 ms a letter in one of 300 exchanges (test/web-style-rules.test.ts).
  */
-.astryx-app-shell:has(.astryx-app-shell-sidenav) .chat-corner {
+[role="main"]:is(.astryx-app-shell-sidenav ~ * *) .chat-corner {
   padding-inline-start: var(--spacing-4);
 }
 
@@ -1114,7 +1151,9 @@ button.shell-account:focus-visible {
  * Beside the rail, in the Quail app, the window's buttons and the logo stand at the left of the top row, and a
  * conversation's title starts after them, at --quail-rail-row-start: past the rail and the main area's 16px.
  */
-:root[data-title-bar="hidden"] .astryx-app-shell:has(.shell-heading > :only-child) .chat-corner {
+:root[data-title-bar="hidden"]
+  [role="main"]:is(.astryx-app-shell-sidenav:has(.shell-heading > :only-child) ~ * *)
+  .chat-corner {
   padding-inline-start: calc(var(--quail-rail-row-start) - var(--quail-rail-width) - var(--spacing-4));
 }
 
@@ -1296,7 +1335,7 @@ button.shell-account:focus-visible {
  * the title, the fields and the lists do not hug the line. Home and a conversation centre their columns instead. On
  * a phone the sidebar is a top bar, so the page keeps the main area's 16px on both sides.
  */
-.astryx-app-shell:has(.astryx-app-shell-sidenav) .page-frame {
+[role="main"]:is(.astryx-app-shell-sidenav ~ * *) .page-frame {
   margin-inline-start: var(--spacing-4);
 }
 
@@ -1304,7 +1343,9 @@ button.shell-account:focus-visible {
  * Beside the rail, in the Quail app, a page starts where a conversation's title does, after the logo on the top row,
  * so its title and everything under it keep one left edge.
  */
-:root[data-title-bar="hidden"] .astryx-app-shell:has(.shell-heading > :only-child) .page-frame {
+:root[data-title-bar="hidden"]
+  [role="main"]:is(.astryx-app-shell-sidenav:has(.shell-heading > :only-child) ~ * *)
+  .page-frame {
   margin-inline-start: calc(var(--quail-rail-row-start) - var(--quail-rail-width) - var(--spacing-4));
 }
 
@@ -3021,6 +3062,21 @@ button.row-title:disabled {
   margin-inline-end: calc(var(--spacing-1-5) * -1);
 }
 
+/* The egg is a button that opens its dialog: the art alone, on a tint the size of the art while it is pointed at. */
+.project-egg-button {
+  display: block;
+  margin: calc(var(--spacing-1) * -1);
+  padding: var(--spacing-1);
+  border: 0;
+  border-radius: var(--radius-element);
+  background: none;
+  cursor: pointer;
+}
+
+.project-egg-button:hover {
+  background-color: var(--color-overlay-hover);
+}
+
 .project-id {
   display: flex;
   flex-direction: column;
@@ -3565,7 +3621,7 @@ button.row-title:disabled {
  * padding and 32px more): in a narrow window the column gives up width instead. On a phone the sidebar is a top bar
  * and the column keeps the main area's own padding.
  */
-.astryx-app-shell:has(.astryx-app-shell-sidenav) .home {
+[role="main"]:is(.astryx-app-shell-sidenav ~ * *) .home {
   max-width: min(var(--quail-page-width), 100% - var(--spacing-8) * 2);
 }
 
@@ -3739,19 +3795,16 @@ button.row-title:disabled {
  * growing and the column centres both. The first block takes the welcome away, and the dock is at the foot again,
  * floating over the transcript.
  */
-.conversation:has(.empty-conversation) > .astryx-chat-layout {
+.conversation[data-empty] > .astryx-chat-layout {
   justify-content: center;
 }
 
-.conversation:has(.empty-conversation) > .astryx-chat-layout > :where(div):first-child {
+.conversation[data-empty] > .astryx-chat-layout > :where(div):first-child {
   flex-grow: 0;
 }
 
 /* Astryx gives its empty state 200px to centre in, which stood the line 100px off the box: it sits on the box. */
-.conversation:has(.empty-conversation)
-  > .astryx-chat-layout
-  > :where(div):first-child
-  > :where(div):has(> .empty-conversation) {
+.conversation[data-empty] > .astryx-chat-layout > :where(div):first-child > :where(div):has(> .empty-conversation) {
   min-block-size: 0;
 }
 
@@ -3835,6 +3888,34 @@ button.row-title:disabled {
 }
 
 /*
+ * An item at rest (web/src/resting.ts) is neither styled, laid out nor painted while it is well off screen. Only in
+ * the Quail app, and only while it has said that no screen reader is on (data-offscreen-rows="skipped" on the root):
+ * Chromium keeps the words of an item never drawn from one, though Find and a selection reach them. The
+ * item holds a height near most of its kind until it is first drawn, a moment after the conversation opens, and its
+ * own last height after. It also needs a browser that keeps the reader's place as an item above them takes its real
+ * height (overflow-anchor). On paper every item is drawn.
+ *
+ * The browser clips such an item to its box, on screen too, so a focus ring at its edge gets the room it needs. The
+ * message being edited is ringed all round and never rests.
+ */
+@media screen {
+  @supports (content-visibility: auto) and (overflow-anchor: auto) {
+    :root[data-offscreen-rows] .transcript > [data-rests] {
+      contain-intrinsic-block-size: auto calc(var(--spacing-8) * 20);
+      overflow-clip-margin: var(--spacing-3);
+    }
+
+    :root[data-offscreen-rows] .transcript > .row-user[data-rests] {
+      contain-intrinsic-block-size: auto calc(var(--spacing-8) * 2.5);
+    }
+
+    :root[data-offscreen-rows="skipped"] .transcript > [data-rests]:not([data-editing], [data-drawing]) {
+      content-visibility: auto;
+    }
+  }
+}
+
+/*
  * The divider before a later exchange: its time, small and in the secondary colour as a message's own time is, with
  * a hairline running out from it to either side of the column, 1px of the border colour warmed by the mode's: enough
  * to carry the mode down the transcript, and still a line and not a rule.
@@ -3891,7 +3972,7 @@ button.row-title:disabled {
   box-shadow: var(--quail-glass-rim-shadow);
 }
 
-.astryx-app-shell:has(.astryx-app-shell-sidenav) .turn-band {
+[role="main"]:is(.astryx-app-shell-sidenav ~ * *) .turn-band {
   padding: var(--spacing-4);
 }
 
@@ -4658,7 +4739,7 @@ button.row-title:disabled {
  * A search's count is short, so a long search gives way to it on their one line. A failed one has its error there, which
  * can be long, and with no sidebar the count goes under the search instead (below, after the timeline).
  */
-.astryx-app-shell:has(.astryx-app-shell-sidenav) .tool[data-tool-kind="search"]:not(.tool-error) .tool-detail {
+[role="main"]:is(.astryx-app-shell-sidenav ~ * *) .tool[data-tool-kind="search"]:not(.tool-error) .tool-detail {
   flex-shrink: 0;
 }
 
@@ -4804,7 +4885,7 @@ button.row-title:disabled {
  * keeps a one-line row the height it has on a wide window. A row that does not open keeps its time clear of the
  * chevron's column by its end padding: its empty chevron slot would wrap onto a line of its own.
  */
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool[data-kind="tool"] .tool-row {
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *) .tool[data-kind="tool"] .tool-row {
   position: relative;
   flex-wrap: wrap;
   align-items: baseline;
@@ -4813,23 +4894,23 @@ button.row-title:disabled {
   padding-inline-start: var(--spacing-6);
 }
 
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool[data-kind="tool"] > .tool-row {
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *) .tool[data-kind="tool"] > .tool-row {
   padding-inline-end: calc(var(--spacing-4) + var(--spacing-2));
 }
 
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool[data-kind="tool"] > .tool-row > .chevron-slot {
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *) .tool[data-kind="tool"] > .tool-row > .chevron-slot {
   display: none;
 }
 
 /* A row that opens keeps its chevron on the first line too, centred on it as the ring is. */
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *)
   .tool[data-kind="tool"]
   > .astryx-collapsible
   > .astryx-collapsible-trigger {
   align-items: flex-start;
 }
 
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *)
   .tool[data-kind="tool"]
   > .astryx-collapsible
   > .astryx-collapsible-trigger
@@ -4842,8 +4923,8 @@ button.row-title:disabled {
  * overrides rather than tying it and winning by its place in the sheet. They don't start from .tools, which would
  * leave out the steps in a fold (.tool-run-calls).
  */
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool[data-kind="tool"] > .tool-row > .mark-slot,
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *) .tool[data-kind="tool"] > .tool-row > .mark-slot,
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *)
   .tool[data-kind="tool"]
   > .astryx-collapsible
   > .astryx-collapsible-trigger
@@ -4856,7 +4937,7 @@ button.row-title:disabled {
   padding-block-start: calc((var(--size-element-sm) - var(--spacing-4)) / 2);
 }
 
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *)
   .tools
   > .tool[data-kind="tool"]:not(:first-child)
   .tool-row
@@ -4865,7 +4946,7 @@ button.row-title:disabled {
   block-size: calc((var(--size-element-sm) - var(--spacing-4)) / 2);
 }
 
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *)
   .tools
   > .tool[data-kind="tool"]:has(~ .tool)
   .tool-row
@@ -4877,19 +4958,19 @@ button.row-title:disabled {
  * The call is the first line's first piece, so it never wraps on its own; the result fills what is left of its line,
  * which puts the time at the far edge, and only a detail longer than the whole line is cut.
  */
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool-call,
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool-result {
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *) .tool-call,
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *) .tool-result {
   display: flex;
   align-items: baseline;
   gap: var(--spacing-2);
   min-width: 0;
 }
 
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool-call {
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *) .tool-call {
   flex: 0 1 auto;
 }
 
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool-result {
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *) .tool-result {
   flex: 1 1 auto;
 }
 
@@ -4898,13 +4979,13 @@ button.row-title:disabled {
  * time made the row half as tall again for nothing. Such a row stays on one line, as on a wide window: the call gives
  * way and the time keeps its place at the far edge.
  */
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *)
   .tool[data-kind="tool"]
   .tool-row:has(> .tool-result > .tool-detail:empty) {
   flex-wrap: nowrap;
 }
 
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+[role="main"]:not(.astryx-app-shell-sidenav ~ * *)
   .tool[data-kind="tool"]
   .tool-row:has(> .tool-result > .tool-detail:empty)
   > .tool-result {
@@ -5614,6 +5695,46 @@ button.row-title:disabled {
   color: var(--color-text-error);
 }
 
+/*
+ * What an act for the owner would do (an event, a mail): its rows as name and value side by side, then its whole text as
+ * written. Prose, not code, but every line and space of the text stays as it is.
+ */
+.approval-shown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  font-family: inherit;
+  white-space: normal;
+}
+
+.approval-shown-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--spacing-1) var(--spacing-4);
+  margin: 0;
+}
+
+.approval-shown-rows > dt {
+  color: var(--color-text-secondary);
+}
+
+.approval-shown-rows > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-shown-body {
+  margin: 0;
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.approval-shown-start {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
 /* A plan is prose: the Markdown of an answer in the preview's box, so its lines break where Markdown says. */
 .approval-plan {
   font-family: inherit;
@@ -6126,6 +6247,29 @@ button.row-title:disabled {
   grid-template-columns: auto minmax(0, 1fr);
 }
 
+/* A flowchart is drawn in the code's place (CodeBlock's Drawing), and the code stays in the page's text. */
+.code-body[hidden] {
+  display: none;
+}
+
+/*
+ * A flowchart's drawing, in the middle of the block. One wider than the block shrinks to fit as far as its words stay
+ * readable (the image's min-width, from CodeBlock's Drawing), then scrolls across: `safe` keeps its left end in reach.
+ * The image is drawn on the code colour (web/src/flowchart/draw.ts), as the block is.
+ */
+.flowchart {
+  display: flex;
+  align-items: flex-start;
+  justify-content: safe center;
+  padding: var(--spacing-1) var(--spacing-3) var(--spacing-3);
+  overflow-x: auto;
+}
+
+.flowchart > img {
+  max-width: 100%;
+  height: auto;
+}
+
 /*
  * The line numbers: in the code's face, and in the size and leading the theme gives <code>, with the code's own
  * padding above and below, so each number sits on its line. They start where the language label does and stand the
@@ -6462,6 +6606,49 @@ button.row-title:disabled {
 
 .row-images {
   min-width: 0;
+}
+
+/*
+ * What came of an act a call did for the owner, on a quiet line of its own, with its Undo beside the words: what the
+ * engine answers the press stands under it.
+ */
+.row-effect,
+.effect-line {
+  min-width: 0;
+}
+
+.effect-receipt {
+  margin: 0;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.effect-undo {
+  margin-inline-start: var(--spacing-3);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-accent);
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.effect-undo:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.effect-undo:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+  border-radius: var(--radius-element);
+}
+
+.effect-told {
+  margin: var(--spacing-1) 0 0;
+  color: var(--color-text-secondary);
 }
 
 .row-map {
@@ -11316,6 +11503,163 @@ button.row-title:disabled {
   margin-inline-start: calc(var(--spacing-3) * -1);
 }
 
+/*
+ * Customize egg… (EggDialog): the preview beside the three sets, or over them where there is no room, and the answers
+ * at the foot. The contents start on the header's inset, as the preview dialog's do.
+ */
+.egg-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-6);
+  min-width: 0;
+  padding-inline: var(--spacing-4);
+  padding-block-end: var(--spacing-4);
+}
+
+.egg-dialog-title {
+  overflow-wrap: anywhere;
+}
+
+.egg-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-6);
+}
+
+.egg-preview {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-4);
+  padding-inline: var(--spacing-2);
+}
+
+/* 140 by 160: ten pixels an art pixel. */
+.egg-preview-art {
+  --quail-pixel: calc(var(--spacing-0-5) * 5);
+}
+
+/* 28 by 32: two pixels an art pixel. */
+.egg-sample {
+  --quail-pixel: var(--spacing-0-5);
+}
+
+.egg-sets {
+  display: flex;
+  flex: 1 1 calc(var(--spacing-10) * 7);
+  flex-direction: column;
+  gap: var(--spacing-4);
+  min-width: 0;
+}
+
+.egg-set {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.egg-legend {
+  display: flex;
+  gap: var(--spacing-2);
+  margin-block-end: var(--spacing-1);
+  padding: 0;
+  font-weight: var(--font-weight-semibold);
+}
+
+.egg-chosen {
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-normal);
+}
+
+.egg-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+
+/* The radio itself is for the keyboard and a screen reader; what is pressed is its label, 36px or more. */
+.egg-option {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-inline-size: var(--spacing-9);
+  min-block-size: var(--spacing-9);
+  padding: var(--spacing-1);
+  border: var(--focus-outline-width) solid transparent;
+  border-radius: var(--radius-element);
+  cursor: pointer;
+}
+
+.egg-option:hover {
+  background-color: var(--color-overlay-hover);
+}
+
+.egg-option:has(:checked) {
+  border-color: var(--color-accent);
+}
+
+.egg-option:has(:focus-visible) {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.egg-set:disabled .egg-options {
+  opacity: 0.4;
+}
+
+.egg-set:disabled .egg-option {
+  cursor: default;
+}
+
+.egg-swatch {
+  inline-size: var(--spacing-6);
+  block-size: var(--spacing-6);
+  border-radius: var(--radius-inner);
+  background-color: var(--egg-swatch);
+  /* The lightest shells near the light card, and the darkest markings near the dark one, keep an edge. */
+  box-shadow: inset 0 0 0 1px var(--color-border-emphasized);
+  forced-color-adjust: none;
+}
+
+.egg-foot,
+.egg-answers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.egg-foot {
+  justify-content: space-between;
+}
+
+/* Its word starts where the preview's column does, its padding outside the form. */
+.egg-foot > :first-child {
+  margin-inline-start: calc(var(--spacing-3) * -1);
+}
+
+.egg-answers {
+  margin-inline-start: auto;
+}
+
+/* On a phone the preview is smaller, 84 by 96, with Surprise me beside it, so Save is in view without scrolling. */
+.egg-form[data-narrow],
+.egg-form[data-narrow] .egg-choices {
+  gap: var(--spacing-4);
+}
+
+.egg-form[data-narrow] .egg-preview {
+  flex: 1 0 100%;
+  flex-direction: row;
+}
+
+.egg-form[data-narrow] .egg-preview-art {
+  --quail-pixel: calc(var(--spacing-0-5) * 3);
+}
+
 /* Screenshot…'s picker (ScreenshotPicker): the screens, then the windows, each a grid of thumbnails over their names,
    as many columns as the dialog fits. The contents start on the header's inset, as the preview dialog's do. */
 .shot-picker {
@@ -12757,10 +13101,10 @@ button.talk-speaking:focus-visible {
 /*
  * One page becoming the next (web/src/morph.ts sets data-morph for the length of the view transition). The composer
  * is one element across home and a conversation (data-morph="composer"), so it glides between home's column and the
- * dock, whichever way the owner goes; between two conversations it stays where it is. To or from a page without one
- * (data-morph="page") it fades as part of its page. The main area is a layer of its own, and the old page
- * fades out by as much as the new one fades in. The sidebar, outside it, stays still. Nothing here applies under
- * Reduce Motion: morph.ts does not start the transition then.
+ * dock, whichever way the owner goes. To or from a page without one (data-morph="page") it fades as part of its page,
+ * and so it does, quickly, between two conversations (data-morph="conversation"), where it has the same place in both.
+ * The main area is a layer of its own, and the old page fades out by as much as the new one fades in. The sidebar,
+ * outside it, stays still. Nothing here applies under Reduce Motion: morph.ts does not start the transition then.
  */
 /*
  * The browser pictures the whole window unless told not to. The rest of it (the sidebar, where a new conversation joins
@@ -12771,6 +13115,11 @@ button.talk-speaking:focus-visible {
   view-transition-name: none;
 }
 
+/* The pictures below inherit it from the root. A conversation in memory opens with no transition at all. */
+:root[data-morph="conversation"] {
+  --quail-morph-fade: var(--quail-morph-quick);
+}
+
 :root[data-morph] [role="main"] {
   view-transition-name: quail-page;
 }
@@ -12778,6 +13127,11 @@ button.talk-speaking:focus-visible {
 :root[data-morph="composer"] .home-compose .composer,
 :root[data-morph="composer"] .dock .composer {
   view-transition-name: quail-composer;
+}
+
+/* Its group lasts the browser's own 250 ms unless told, and the page takes no clicks until the last picture is gone. */
+:root[data-morph="conversation"]::view-transition-group(quail-page) {
+  animation-duration: var(--quail-morph-quick);
 }
 
 /* The pictures' layer covers the window while it plays; a click on the sidebar goes through it. */
@@ -12838,6 +13192,7 @@ button.talk-speaking:focus-visible {
 
 /* morph.ts starts no transition under Reduce Motion; should one run anyway, nothing in it moves. */
 @media (prefers-reduced-motion: reduce) {
+  :root[data-morph="conversation"]::view-transition-group(quail-page),
   :root[data-morph]::view-transition-group(quail-composer),
   :root[data-morph]::view-transition-old(quail-composer),
   :root[data-morph]::view-transition-new(quail-composer),
@@ -12906,6 +13261,631 @@ button.talk-speaking:focus-visible {
   }
 }
 
+/* == Pictures == */
+
+/*
+ * A picture in a box of its own proportions (PictureFrame). Its preview is a few points across: it is blurred by less
+ * the more of the picture is drawn (--quail-drawn, from 0 to 1), so it comes into focus, and stands a little over the
+ * box's edges, which a blur would fade. The picture fades in over what stood there.
+ */
+.picture-frame {
+  --quail-drawn: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  overflow: hidden;
+  background-color: var(--color-background-muted);
+}
+
+.picture-preview,
+.picture-under,
+.picture-full {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.picture-preview {
+  filter: blur(calc(var(--spacing-1) + var(--spacing-3) * (1 - var(--quail-drawn))));
+  scale: 1.08;
+  transition: filter var(--quail-glide) var(--quail-ease-soft);
+}
+
+.picture-full {
+  opacity: 0;
+  transition: opacity var(--quail-glide) var(--quail-ease-soft);
+}
+
+.picture-full[data-shown] {
+  opacity: 1;
+}
+
+.picture-blank {
+  inline-size: var(--spacing-6);
+  block-size: var(--spacing-6);
+  color: var(--quail-page);
+}
+
+.picture-gone {
+  display: grid;
+  justify-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+  text-align: center;
+}
+
+/* Its Try again: a button's own fill is the frame's. */
+.picture-gone .astryx-button {
+  background-color: var(--color-background-surface);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picture-preview,
+  .picture-full {
+    transition: none;
+  }
+}
+
+/* How far a drawing is, in the page's colour. */
+.picture-bar {
+  inline-size: 100%;
+}
+
+.picture-bar .astryx-progress-bar-track {
+  block-size: calc(var(--spacing-1) + 1px);
+}
+
+.picture-bar .astryx-progress-bar-fill {
+  background-color: var(--quail-page);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picture-bar .astryx-progress-bar-fill {
+    animation: none;
+    transition: none;
+  }
+
+  /* A still bar of no known part would look full: it is empty, and the words beside it say what goes on. */
+  .picture-bar [role="progressbar"]:not([aria-valuenow]) > .astryx-progress-bar-fill {
+    visibility: hidden;
+  }
+}
+
+/*
+ * The box to ask for a picture, as the message box is drawn: the surface and a hairline, no shadow, and the hairline in
+ * the page's colour while the words have the keyboard or a file is dragged over the window. The words are typed on the
+ * box itself, which grows with them.
+ */
+.picture-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  box-sizing: border-box;
+  padding: var(--spacing-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-chat);
+  background-color: var(--color-background-surface);
+}
+
+.picture-ask:focus-within,
+.picture-ask[data-dropping] {
+  border-color: var(--quail-page);
+}
+
+.picture-words {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: calc(2lh + var(--spacing-1) * 2);
+  max-block-size: calc(var(--spacing-8) * 7);
+  padding: var(--spacing-1);
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--quail-reading-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  field-sizing: content;
+}
+
+.picture-words::placeholder {
+  color: var(--color-text-secondary);
+}
+
+.picture-over {
+  padding-inline: var(--spacing-1);
+}
+
+.picture-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.picture-draw {
+  margin-inline-start: auto;
+}
+
+/* The picture to edit, in the place of the button that adds one and as tall as the choices beside it. */
+.picture-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  box-sizing: border-box;
+  padding: var(--spacing-0-5);
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-muted);
+}
+
+.picture-source-image {
+  inline-size: var(--spacing-6);
+  block-size: var(--spacing-6);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-background-body);
+  object-fit: cover;
+}
+
+.picture-source-words {
+  color: var(--color-text-primary);
+  white-space: nowrap;
+}
+
+/* What is being drawn, waits or failed: one card, a hairline between its rows. */
+.picture-line {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-chat);
+  background-color: var(--color-background-surface);
+  list-style: none;
+}
+
+.picture-job {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-4);
+  padding: var(--spacing-3);
+}
+
+.picture-job + .picture-job {
+  border-block-start: 1px solid var(--color-border);
+}
+
+/* The preview's place is a square whatever the shape, so the card is the same height for each. */
+.picture-job-image {
+  flex: none;
+  display: grid;
+  inline-size: calc(var(--spacing-8) * 3.5);
+  block-size: calc(var(--spacing-8) * 3.5);
+  border-radius: var(--radius-element);
+  overflow: hidden;
+}
+
+.picture-job-image > .picture-frame {
+  block-size: 100%;
+}
+
+.picture-job-about {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-inline-size: 0;
+}
+
+.picture-job:not([data-state="drawing"]) .picture-job-about {
+  gap: var(--spacing-0-5);
+  padding-inline-start: var(--spacing-1);
+}
+
+.picture-job-words {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.picture-job-status {
+  font-variant-numeric: tabular-nums;
+}
+
+.picture-job-error {
+  color: var(--color-error);
+  overflow-wrap: anywhere;
+}
+
+.picture-job-deeds {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.pictures-missing-files {
+  margin: 0;
+  padding: var(--spacing-3) 0;
+  list-style: none;
+  font-size: var(--quail-code-size);
+  overflow-wrap: anywhere;
+}
+
+/*
+ * The wall. Each tile is placed by the script (wallOf), which puts the next picture where the wall is shortest, so the
+ * order of the page and of the Tab key is the order it is read in.
+ */
+.picture-wall {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picture-tile {
+  position: absolute;
+  border-radius: var(--radius-element);
+}
+
+.picture-open {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0;
+  border: none;
+  border-radius: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+.picture-open > .picture-frame {
+  block-size: 100%;
+  border-radius: inherit;
+}
+
+.picture-open:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/*
+ * A picture's words and what can be done with it, over its lower edge while it is pointed at, has the keyboard, or its
+ * menu is open. The words stand on one dense fill, so they read over any picture; the strip above it fades that out.
+ * Nothing in it takes a press while it can't be seen, and on the fill the press goes to the picture under it.
+ */
+.picture-caption {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-3) var(--spacing-3);
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+  background-color: var(--quail-picture-scrim);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--quail-snap) var(--quail-ease-soft);
+}
+
+.picture-caption::before {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 100%;
+  block-size: var(--spacing-10);
+  background-image: linear-gradient(transparent, var(--quail-picture-scrim));
+  content: "";
+}
+
+.picture-tile:hover > .picture-caption,
+.picture-tile:focus-within > .picture-caption,
+.picture-tile:has([aria-expanded="true"]) > .picture-caption {
+  opacity: 1;
+}
+
+.picture-tile:hover .picture-deed,
+.picture-tile:focus-within .picture-deed,
+.picture-tile:has([aria-expanded="true"]) .picture-deed {
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picture-caption {
+    transition: none;
+  }
+}
+
+.picture-caption > .picture-caption-words {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--quail-picture-ink);
+  font-size: var(--quail-secondary-size);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .picture-caption {
+    background-color: var(--color-background-surface);
+  }
+
+  .picture-caption > .picture-caption-words {
+    color: var(--color-text-primary);
+  }
+
+  .picture-caption::before {
+    background-image: none;
+  }
+}
+
+.picture-caption-deeds {
+  display: flex;
+  gap: var(--spacing-1);
+}
+
+/* Laid on the caption's fill as a layer, so a button is a lighter step of whatever that is. */
+.picture-caption .picture-deed.astryx-button {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--quail-picture-ink) 14%, transparent),
+    color-mix(in srgb, var(--quail-picture-ink) 14%, transparent)
+  );
+  color: var(--quail-picture-ink);
+}
+
+.picture-caption .picture-deed.astryx-button:hover {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--quail-picture-ink) 24%, transparent),
+    color-mix(in srgb, var(--quail-picture-ink) 24%, transparent)
+  );
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .picture-caption .picture-deed.astryx-button,
+  .picture-caption .picture-deed.astryx-button:hover {
+    background-image: none;
+    background-color: var(--color-background-body);
+    color: var(--color-text-primary);
+  }
+}
+
+.pictures-more {
+  text-align: center;
+}
+
+/*
+ * One picture, opened: the picture on a well, which takes what the panel of its words and buttons leaves, and on a
+ * narrow window all of the width, over the panel. The dialog has one height, so the arrow keys move nothing but the
+ * picture.
+ */
+.open-picture {
+  inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+}
+
+.open-picture-parts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(var(--spacing-10) * 7.5);
+  block-size: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--spacing-8));
+  max-block-size: calc(var(--spacing-12) * 17);
+}
+
+/* The picture is as large as the well has room for in its own proportions: the well measures itself for it. */
+.open-picture-well {
+  display: grid;
+  place-items: center;
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: var(--spacing-6);
+  background-color: var(--quail-code-fill);
+  container-type: size;
+}
+
+.open-picture-well > .picture-frame {
+  inline-size: min(100cqi, 100cqb * var(--quail-proportion));
+  border-radius: var(--radius-inner);
+}
+
+.open-picture-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  min-block-size: 0;
+  padding: var(--spacing-3) var(--spacing-5) var(--spacing-5);
+  overflow-y: auto;
+  border-inline-start: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+}
+
+.open-picture-head {
+  display: flex;
+  margin-inline: calc(var(--spacing-2) * -1);
+}
+
+.open-picture-close {
+  margin-inline-start: auto;
+}
+
+.open-picture-head [aria-disabled="true"] {
+  opacity: 0.4;
+}
+
+.open-picture-words {
+  flex: none;
+  max-block-size: calc(var(--spacing-8) * 7);
+  margin: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+  font-size: var(--quail-reading-size);
+  white-space: pre-wrap;
+}
+
+.open-picture-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--spacing-2) var(--spacing-4);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.open-picture-facts > dt {
+  color: var(--color-text-secondary);
+}
+
+.open-picture-facts > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.open-picture-from {
+  max-inline-size: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-emphasized);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.open-picture-deeds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+/* A drawing in a conversation: the picture as wide as the mockup's, whatever its shape, and quiet words under it. */
+.drawing {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  max-inline-size: 100%;
+}
+
+.row-output > .drawing + .drawing {
+  margin-block-start: var(--spacing-4);
+}
+
+.drawing-picture {
+  display: block;
+  box-sizing: border-box;
+  inline-size: calc(var(--spacing-10) * 7.5);
+  max-inline-size: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: var(--radius-container);
+  background: none;
+}
+
+button.drawing-picture {
+  cursor: pointer;
+}
+
+.drawing > .picture-bar,
+.drawing-status {
+  inline-size: calc(var(--spacing-10) * 7.5);
+  max-inline-size: 100%;
+}
+
+.drawing-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.drawing-about {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+}
+
+.drawing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--spacing-4);
+}
+
+/* Together, so that a narrow window puts them all under the words, each label in line with those. */
+.drawing-deeds {
+  display: flex;
+  flex-wrap: wrap;
+  margin-inline: calc(var(--spacing-2) * -1);
+}
+
+/* As quiet as the words they follow, until they are pointed at. */
+.drawing-deeds > .drawing-action.astryx-button {
+  padding-inline: var(--spacing-2);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+}
+
+.drawing-deeds > .drawing-action.astryx-button:hover {
+  color: var(--color-text-primary);
+}
+
+.drawing-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+/*
+ * On a narrow window (data-narrow, where the sidebar is a drawer) the choices are rows as wide as the box, and an
+ * opened picture stands over its panel.
+ */
+.picture-ask[data-narrow] .picture-choice {
+  inline-size: 100%;
+}
+
+.picture-ask[data-narrow] .picture-choice > .astryx-segmented-control-item {
+  padding-inline: var(--spacing-1);
+  font-size: var(--quail-activity-size);
+}
+
+.picture-line[data-narrow] > .picture-job {
+  flex-wrap: wrap;
+}
+
+.picture-line[data-narrow] .picture-job-image {
+  inline-size: calc(var(--spacing-8) * 2);
+  block-size: calc(var(--spacing-8) * 2);
+}
+
+.open-picture-parts[data-narrow] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+.open-picture-parts[data-narrow] > .open-picture-well {
+  padding: var(--spacing-3);
+}
+
+.open-picture-parts[data-narrow] > .open-picture-side {
+  border-block-start: 1px solid var(--color-border);
+  border-inline-start: none;
+}
+
 /* == Find == */
 
 /*
@@ -12952,4 +13932,227 @@ button.talk-speaking:focus-visible {
 ::highlight(quail-find-current) {
   background-color: var(--color-accent);
   color: var(--color-on-accent);
+}
+
+/*
+ * The Assistant page (web/src/views/Assistant.tsx): its parts one under the other, each card a box, and other people's
+ * words in a box of their own inside it, drawn as they are written.
+ */
+.assistant-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  margin-block-end: var(--spacing-6);
+}
+
+.assistant-status {
+  gap: var(--spacing-2);
+}
+
+.assistant-recording {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin: 0;
+}
+
+.assistant-recording-dot {
+  width: var(--spacing-2);
+  height: var(--spacing-2);
+  border-radius: 50%;
+  background-color: var(--color-error);
+}
+
+.assistant-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.assistant-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-surface);
+}
+
+.assistant-shown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.assistant-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--spacing-1) var(--spacing-4);
+  margin: 0;
+}
+
+.assistant-rows > dt {
+  color: var(--color-text-secondary);
+}
+
+.assistant-rows > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Somebody else's text: in a bordered box, set off from every line of quail's own, as it is written. */
+.assistant-body {
+  margin: 0;
+  padding: var(--spacing-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-element);
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Folded at 20 lines; all of it is still in the page, for a screen reader and for a search. */
+.assistant-body[data-folded] {
+  max-height: calc(20lh + 2 * var(--spacing-3));
+  overflow: hidden;
+}
+
+.assistant-line,
+.assistant-offer,
+.assistant-question,
+.assistant-countdown {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.assistant-offer {
+  color: var(--color-text-secondary);
+}
+
+.assistant-countdown {
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-heed {
+  margin: 0;
+  color: var(--color-text-error);
+  font-weight: var(--font-weight-medium);
+}
+
+.assistant-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.assistant-told {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.assistant-told:empty {
+  display: none;
+}
+
+.assistant-said {
+  color: var(--color-text-primary);
+}
+
+/* A sentence of a standing yes a line per line, as the desk wrote it. */
+.assistant-said-line {
+  display: block;
+}
+
+.assistant-told[data-failed] {
+  color: var(--color-text-error);
+}
+
+.assistant-reply,
+.assistant-edit,
+.assistant-allow,
+.assistant-opened {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.assistant-search {
+  max-width: var(--quail-page-width);
+}
+
+.assistant-day {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.assistant-receipts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.assistant-receipt-line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.assistant-receipt-meta {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.assistant-undo-all {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+/* What quail does by itself, what it looks at and setup's questions: a list of rows, each its lines and buttons. */
+.assistant-grants {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-grant {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.assistant-grant-title {
+  margin: 0;
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+/* One that ended: struck through, and quieter than those in force. */
+.assistant-grant[data-ended] .assistant-grant-title {
+  color: var(--color-text-secondary);
+}
+
+/* Setup: its questions one under the other, further apart than the lines of one. */
+.assistant-setup {
+  gap: var(--spacing-4);
+}
+
+.assistant-place {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  max-width: var(--quail-page-width);
 }

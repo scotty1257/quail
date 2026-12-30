@@ -6,6 +6,7 @@ import {
   type StoredMessage,
   saidAt,
   shownCard,
+  shownEffect,
   shownFinance,
   shownImages,
   shownMap,
@@ -14,7 +15,7 @@ import {
   shownWeather,
 } from '../agent/request';
 import { RERUN_DECLINED } from '../agent/rerun';
-import { isCompacted, ranTool, refusedAs, storedResults } from '../agent/storedcall';
+import { isCompacted, proposedAs, ranTool, refusedAs, storedResults } from '../agent/storedcall';
 import { asAnswered, HOOK_FEEDBACK, INTERRUPTED_BY_USER, wasInterrupted, withoutEditedNote } from '../agent/toolcall';
 import { imageIds } from '../store/images';
 import { ASK_USER } from '../tools/ask';
@@ -172,48 +173,63 @@ function givenArguments(tool: ToolDef | undefined, stored: Record<string, unknow
  * which (commandFailure). A call quail refused (its arguments, a rule, a hook) ends failed, with the
  * reason the model was given (refusedAs). An edit or a write ends as its saved result says it did (replayedEdit), so a
  * reopened transcript names only the files its turns changed. A question the user answered ends with the answer, as it
- * did live (replayedAnswer). Every other call ends as "earlier", with no output, because what a tool printed is not
- * kept, and with the map a place result found, the sources a search found, the pictures a tool made, the forecast a
- * weather result fetched, the card a finance result carries and its display card. A call whose result is missing ends
- * as "earlier" too. A call that ends failed keeps only a card that survives a failure, as it did live.
+ * did live (replayedAnswer), and an act the owner hadn't answered yet as it stood then (proposedAs). Every other call
+ * ends as "earlier", with no output, because what a tool printed is not kept, and with the map a place result found,
+ * the sources a search found, the pictures a tool made, the forecast a weather result fetched, the card a finance
+ * result carries and its display card. A call whose result is missing ends as "earlier" too. A call that ends failed
+ * keeps only a card that survives a failure, as it did live.
  */
 export function replayedResults(messages: readonly Message[], index: number): ToolResult[] {
   const calls = messages[index]?.tool_calls ?? [];
-  return storedResults(messages, index).map((result, k): ToolResult => {
-    const card = result && shownCard(result);
-    const failedCard = keptCard(card, true);
-    const whenFailed = failedCard ? { card: failedCard } : {};
-    if (result && wasInterrupted(result.content))
-      return { output: asAnswered(result.content), isError: true, summary: 'interrupted', ...whenFailed };
-    const failure = result && commandFailure(calls[k], result.content);
-    if (failure) return { output: '', isError: true, summary: `${failure} · earlier`, ...whenFailed };
-    // Compaction took the words that would say so, and left what the session noted beside them.
-    if (result && isCompacted(result.content) && (result as StoredMessage).failed)
-      return { output: '', isError: true, summary: 'earlier', ...whenFailed };
-    const refused = result && refusedAs(calls[k], result.content);
-    if (refused) {
-      const output = refused === 'declined' ? refused : asAnswered(result.content);
-      return { output, isError: true, summary: refused, ...whenFailed };
-    }
-    if (result && FILE_TOOLS.has(ranTool(calls[k], result.content))) return replayedEdit(result.content);
-    const answered = result && ranTool(calls[k], result.content) === ASK_USER && replayedAnswer(result.content);
-    if (answered) return answered;
-    const map = result ? shownMap(result) : undefined;
-    const sources = result ? shownSources(result) : undefined;
-    const images = result ? shownImages(result) : undefined;
-    const weather = result ? shownWeather(result) : undefined;
-    const finance = result ? shownFinance(result) : undefined;
-    return {
-      output: '',
-      summary: 'earlier',
-      ...(map ? { map } : {}),
-      ...(sources ? { sources } : {}),
-      ...(images ? { shownImages: images } : {}),
-      ...(weather ? { weather } : {}),
-      ...(finance ? { finance } : {}),
-      ...(card ? { card } : {}),
-    };
-  });
+  return storedResults(messages, index).map((result, k) => withEffect(endedAs(calls[k], result), result));
+}
+
+/**
+ * The ending with the row of what the call did for the owner, whatever else it says: a page asks that row what came of
+ * it, so a call that was undone last week says so today.
+ */
+function withEffect(ended: ToolResult, result: Message | undefined): ToolResult {
+  const row = result && shownEffect(result);
+  return row ? { ...ended, ...row } : ended;
+}
+
+/** How one call of a reopened transcript ends, from its stored result (replayedResults). */
+function endedAs(call: ToolCall, result: Message | undefined): ToolResult {
+  const card = result && shownCard(result);
+  const failedCard = keptCard(card, true);
+  const whenFailed = failedCard ? { card: failedCard } : {};
+  if (result && wasInterrupted(result.content))
+    return { output: asAnswered(result.content), isError: true, summary: 'interrupted', ...whenFailed };
+  const failure = result && commandFailure(call, result.content);
+  if (failure) return { output: '', isError: true, summary: `${failure} · earlier`, ...whenFailed };
+  // Compaction took the words that would say so, and left what the session noted beside them.
+  if (result && isCompacted(result.content) && (result as StoredMessage).failed)
+    return { output: '', isError: true, summary: 'earlier', ...whenFailed };
+  const refused = result && refusedAs(call, result.content);
+  if (refused) {
+    const output = refused === 'declined' ? refused : asAnswered(result.content);
+    return { output, isError: true, summary: refused, ...whenFailed };
+  }
+  const proposed = result && proposedAs(call, result.content);
+  if (proposed) return { output: asAnswered(result.content), ...proposed };
+  if (result && FILE_TOOLS.has(ranTool(call, result.content))) return replayedEdit(result.content);
+  const answered = result && ranTool(call, result.content) === ASK_USER && replayedAnswer(result.content);
+  if (answered) return answered;
+  const map = result ? shownMap(result) : undefined;
+  const sources = result ? shownSources(result) : undefined;
+  const images = result ? shownImages(result) : undefined;
+  const weather = result ? shownWeather(result) : undefined;
+  const finance = result ? shownFinance(result) : undefined;
+  return {
+    output: '',
+    summary: 'earlier',
+    ...(map ? { map } : {}),
+    ...(sources ? { sources } : {}),
+    ...(images ? { shownImages: images } : {}),
+    ...(weather ? { weather } : {}),
+    ...(finance ? { finance } : {}),
+    ...(card ? { card } : {}),
+  };
 }
 
 /**

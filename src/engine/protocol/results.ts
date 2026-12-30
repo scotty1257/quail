@@ -1,4 +1,6 @@
 import type { z } from 'zod';
+import type { EggLook } from '../../art/egglook';
+import type { AssistantView, EffectView } from '../../interaction/assistant';
 import type { CommandArgs, CommandCategory } from '../../interaction/commands';
 import type { ContextBreakdown } from '../../interaction/contextview';
 import type { SHOWN_IMAGE_MIMES } from '../../interaction/images';
@@ -8,6 +10,7 @@ import type { Scene } from '../../model3d/scene';
 import type { Overview } from '../../money/figures';
 import type { Account, Holding, ImportRecord, Preview, Rule, Transaction, WidgetPlace } from '../../money/types';
 import type { ErrorCode } from './errors';
+import type { PictureJobView, PictureView } from './frames';
 import type { Method, modeSchema } from './intents';
 
 /*
@@ -293,6 +296,8 @@ export type ProjectRow = {
   dirty: boolean;
   /** When it was pinned, in ms, while it is (1.32). */
   pinnedAt?: number;
+  /** The egg its owner chose for it (1.33). Left out for one that has the egg of its name. */
+  egg?: EggLook;
   /** When its newest conversation, in any mode, was last active, in ms (1.32). Left out when it has none. */
   used?: number;
   /** The mode of its newest code or work conversation (1.32). Left out when it has neither. */
@@ -398,6 +403,8 @@ export type McpServerDefinition = {
   cwd?: string;
   enabled?: boolean;
   trust?: boolean;
+  permissions?: 'quail';
+  sandbox?: boolean;
   startup_timeout?: number;
 };
 
@@ -411,6 +418,13 @@ type HoldingRow = Pick<Holding, keyof Holding> & { name: string };
 
 /** Methods whose reply says nothing beyond ok. */
 type Empty = Record<string, never>;
+
+/**
+ * What came of something the owner did about the assistant (1.33), as a sentence to show. With `said` nothing was done
+ * yet: it is what the owner would allow, by now or at this place. The page shows it, and sends it back when they press
+ * again. A plain refusal is an `invalid` error with its sentence.
+ */
+export type AssistantTold = { text: string; said?: string };
 
 /** The result of each method's ok reply. Every method in intents.ts has one (test/desktop-results.test.ts checks). */
 export type MethodResults = {
@@ -527,7 +541,7 @@ export type MethodResults = {
   'schedules.run': { note: string; started?: number };
   'schedules.remove': { note: string };
   /**
-   * The Money page (1.33). Amounts are cents, signed as in the params. `overview` is null while there is no account.
+   * The Money page (1.36). Amounts are cents, signed as in the params. `overview` is null while there is no account.
    * `usual` is what each category took a month on average over the three whole months before the one shown, largest
    * first, and empty when there are no three. `invested` is what all holdings were worth by day; it has no point for a
    * day on which one of them has no value. Like `overview.netWorth` it has one point a month before the last ten years.
@@ -586,6 +600,7 @@ export type MethodResults = {
   /** One for each path asked about, in the same order. */
   'projects.glance': { projects: ProjectGlance[] };
   'projects.pin': { pinned: boolean };
+  'projects.egg': { egg: EggLook | null };
   'extensions.list': ExtensionsList;
   'extensions.get': ExtensionDetail;
   'extensions.skill.save': { saved: true; file: string };
@@ -618,6 +633,53 @@ export type MethodResults = {
   'mockup.point': Empty;
   /** Saved; or a file is already there, and the pane asks before it sends overwrite. */
   'mockup.keep': { kept: true; path: string } | { exists: true; path: string };
+  /**
+   * `leftOut` is how many rows of the page had no room in one frame: each that is there is whole, and those that are
+   * not come once the ones before them are dealt with.
+   */
+  'assistant.get': { view: AssistantView; leftOut?: number };
+  /** `more` when there may be older ones: ask again with the id of the last one here as `before`. */
+  'assistant.receipts': { receipts: EffectView[]; more?: true };
+  'assistant.answer': AssistantTold;
+  'assistant.reply': AssistantTold;
+  'assistant.takeBack': AssistantTold;
+  'assistant.sendNow': AssistantTold;
+  'assistant.settle': AssistantTold;
+  'assistant.again': AssistantTold;
+  'assistant.wrong': AssistantTold;
+  'assistant.pause': AssistantTold;
+  'assistant.resume': AssistantTold;
+  'assistant.notNow': AssistantTold;
+  'assistant.allow': AssistantTold;
+  'assistant.renew': AssistantTold;
+  'assistant.end': AssistantTold;
+  'assistant.goOn': AssistantTold;
+  'assistant.refresh': AssistantTold;
+  'assistant.permission': AssistantTold;
+  'assistant.setUp': AssistantTold;
+  'assistant.mailSetup': AssistantTold;
+  'assistant.phone': AssistantTold;
+  /**
+   * The newest first. `more`: there are older ones, for which one frame has no room. `jobs` are those of the `pictures`
+   * frame, and `missing` the whole paths of the files that drawing needs and that aren't there. `folder` is where the
+   * pictures are kept, with `~` for the home folder.
+   */
+  'pictures.list': {
+    pictures: PictureView[];
+    jobs: PictureJobView[];
+    missing: string[];
+    folder: string;
+    more?: true;
+  };
+  /** It is in the line. The `pictures` frame and pictures.list say what became of it. */
+  'pictures.draw': { jobId: string };
+  'pictures.again': { jobId: string };
+  /** False when it had ended. One that is drawn ends a moment later. */
+  'pictures.stop': { stopped: boolean };
+  /** False when there was none. */
+  'pictures.remove': { removed: boolean };
+  /** The picture's fingerprint, size and kind (sniffed from its bytes); its bytes follow as one binary message. */
+  'pictures.read': { imageId: string; bytes: number; mime: (typeof SHOWN_IMAGE_MIMES)[number] };
 };
 
 /** What an ok reply to `M` carries. */

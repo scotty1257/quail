@@ -84,6 +84,22 @@ describe('a hosted provider that is busy', () => {
     expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'hello' });
   });
 
+  // Each kind of retry has a limit of its own, and the model took no step meanwhile.
+  it('takes none of the steps a turn may have', async () => {
+    const s = await session();
+    s.config = { ...s.config, maxSteps: 1 };
+    hosted.script = [
+      { error: { status: 429, message: 'slow down' } },
+      { dropConnection: true },
+      { content: 'hel', truncate: true },
+      { content: 'hello' },
+    ];
+    const evs = await run(s, 'hi');
+    expect(hosted.requests).toHaveLength(4);
+    expect(evs.some((e) => e.type === 'notice' && e.ends)).toBe(false);
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'hello' });
+  });
+
   it('stays quiet about a connection that drops fewer than four times', async () => {
     const s = await session();
     hosted.script = [

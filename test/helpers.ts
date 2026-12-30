@@ -1,9 +1,11 @@
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { vi } from 'vitest';
+import { delimiter, join } from 'node:path';
+import { onTestFinished, vi } from 'vitest';
 import type { StoredMessage } from '../src/agent/request';
 import { type Config, DEFAULTS } from '../src/config';
+import type { ToolContext } from '../src/tools/registry';
 
 /**
  * Helpers that test files used to copy between each other. The global setup (test/setup.ts) already gives every file
@@ -19,11 +21,75 @@ export const tempDir = (name: string) => mkdtempSync(join(tmpdir(), `quail-${nam
  */
 export const realTempDir = (name: string) => realpathSync(tempDir(name));
 
+/** What every tool's context has to say of the session's data, as in a chat that has read none of it. */
+export const HOLDS_NOTHING: Pick<ToolContext, 'carries' | 'mayRead'> = {
+  carries: () => ({ holds: [], background: false, shared: [] }),
+  mayRead: () => true,
+};
+
+/**
+ * A folder that is no temp one, gone after the test, for programs that quail is to start itself: it takes none from a
+ * folder that a command in the sandbox can write in (trustedProgram in src/sandbox.ts). Nor from the one that it runs
+ * in, so for the rest of the test that is a temp one, as this folder has to be in the checkout.
+ */
+export function closedFolder(): string {
+  const dir = mkdtempSync(join(__dirname, '.closed-'));
+  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(realTempDir('cwd'));
+  onTestFinished(() => {
+    cwd.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
+/** The files a Qwen3-TTS model folder must hold. */
+export const QWEN_MODEL_FILES = ['config.json', 'model.safetensors', 'speech_tokenizer/model.safetensors'];
+
+/** A folder holding `files`, as a Qwen3-TTS model folder does. Nothing in a test ever loads it. */
+export function fakeQwenModel(files = QWEN_MODEL_FILES, dir = tempDir('qwen-model')): string {
+  for (const file of files) {
+    mkdirSync(join(dir, file, '..'), { recursive: true });
+    writeFileSync(join(dir, file), 'x');
+  }
+  return dir;
+}
+
+/**
+ * For the rest of a test, a voice folder where the Qwen3-TTS voice is set up (the venv's python and the model), and a
+ * sox first on PATH, so resolveSpeech accepts the default settings. Undo with vi.unstubAllEnvs.
+ */
+export function qwenVoice(): { dir: string; model: string; python: string; sox: string } {
+  const dir = tempDir('voice');
+  vi.stubEnv('QUAIL_VOICE_DIR', dir);
+  const model = fakeQwenModel(QWEN_MODEL_FILES, join(dir, 'qwen3-tts', 'model'));
+  const python = join(dir, 'qwen3-tts', '.venv', 'bin', 'python');
+  mkdirSync(join(python, '..'), { recursive: true });
+  writeFileSync(python, 'x');
+  const bin = closedFolder();
+  const sox = join(bin, 'sox');
+  writeFileSync(sox, '#!/bin/sh\n', { mode: 0o755 });
+  vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH}`);
+  return { dir, model, python, sox };
+}
+
+/**
+ * For the rest of a test, puts a shell script in the place of git, made from the real one's path as a word for the
+ * shell. Undo the PATH with vi.unstubAllEnvs.
+ */
+export function gitThrough(script: (real: string) => string): void {
+  const bin = closedFolder();
+  const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${script(`'${real}'`)}\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+}
+
 /** The context a tool's run() gets: a project folder, a copy of the default config and a signal nobody aborts. */
 export const toolCtx = (cwd: string, config: Config = structuredClone(DEFAULTS)) => ({
   cwd,
   config,
   signal: new AbortController().signal,
+  ...HOLDS_NOTHING,
   firstUnseenLine: () => undefined, // as if the conversation had shown every file in full
 });
 

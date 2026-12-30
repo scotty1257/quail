@@ -23,10 +23,12 @@ import {
   GitCompare as GitCompareGlyph,
   GitFork as GitForkGlyph,
   Globe as GlobeGlyph,
+  HalfMoon as HalfMoonGlyph,
   Journal as JournalGlyph,
   Laptop as LaptopGlyph,
   LogOut as LogOutGlyph,
   MapPin as MapPinGlyph,
+  MediaImage as MediaImageGlyph,
   Microphone as MicrophoneGlyph,
   Minus as MinusGlyph,
   MoreHoriz as MoreHorizGlyph,
@@ -55,6 +57,8 @@ import {
   ShareAndroid as ShareAndroidGlyph,
   ShareIos as ShareIosGlyph,
   Sparks as SparksGlyph,
+  SunLight as SunLightGlyph,
+  TaskList as TaskListGlyph,
   Terminal as TerminalGlyph,
   TextBox as TextBoxGlyph,
   Text as TextGlyph,
@@ -122,9 +126,11 @@ export const GitBranch = iconoir(GitBranchGlyph, 'git-branch');
 export const GitCompare = iconoir(GitCompareGlyph, 'git-compare');
 export const GitFork = iconoir(GitForkGlyph, 'git-fork');
 export const Globe = iconoir(GlobeGlyph, 'globe');
+export const HalfMoon = iconoir(HalfMoonGlyph, 'half-moon');
 export const Journal = iconoir(JournalGlyph, 'journal');
 export const Laptop = iconoir(LaptopGlyph, 'laptop');
 export const LogOut = iconoir(LogOutGlyph, 'log-out');
+export const MediaImage = iconoir(MediaImageGlyph, 'media-image');
 export const Microphone = iconoir(MicrophoneGlyph, 'microphone');
 export const Minus = iconoir(MinusGlyph, 'minus');
 export const MoreHoriz = iconoir(MoreHorizGlyph, 'more-horiz');
@@ -153,6 +159,8 @@ export const Settings = iconoir(SettingsGlyph, 'settings');
 export const ShareAndroid = iconoir(ShareAndroidGlyph, 'share-android');
 export const ShareIos = iconoir(ShareIosGlyph, 'share-ios');
 export const Sparks = iconoir(SparksGlyph, 'sparks');
+export const SunLight = iconoir(SunLightGlyph, 'sun-light');
+export const TaskList = iconoir(TaskListGlyph, 'task-list');
 export const Terminal = iconoir(TerminalGlyph, 'terminal');
 export const Text = iconoir(TextGlyph, 'text');
 export const TextBox = iconoir(TextBoxGlyph, 'text-box');

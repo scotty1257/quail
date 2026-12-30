@@ -2,8 +2,10 @@ import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Config } from '../src/config';
+import { namedIn } from '../src/tools/openable';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
-import { cleanUrl, fetchUrlTool, readUrl } from '../src/tools/web';
+import { cleanUrl, fetchUrlTool, readUrl, targetUrl } from '../src/tools/web';
+import { HOLDS_NOTHING } from './helpers';
 
 /** A readable article: well over the empty-page threshold once converted to text. */
 const ARTICLE = `<title>Quail</title><main><p>${'Quail are small ground-nesting birds. '.repeat(20)}</p></main>`;
@@ -94,7 +96,7 @@ afterAll(() => {
   server.close();
 });
 
-const ctx: ToolContext = { cwd: '/tmp', config: {} as Config, signal: new AbortController().signal };
+const ctx: ToolContext = { cwd: '/tmp', config: {} as Config, signal: new AbortController().signal, ...HOLDS_NOTHING };
 const runTool = async (url: string) => (await fetchUrlTool.run({ url }, ctx)) as ToolResult;
 
 describe('cleanUrl', () => {
@@ -119,6 +121,15 @@ describe('cleanUrl', () => {
 
   it('keeps the ) of a balanced pair at the end of a wiki title, and drops the period after it', () => {
     expect(cleanUrl('http://h/wiki/A_(b).')).toBe('http://h/wiki/A_(b)');
+    expect(cleanUrl('"http://h/wiki/A_(b)).,);".')).toBe('http://h/wiki/A_(b)');
+  });
+
+  it.each(['.', ')', '.)', 'a.'])('takes no time over a long row of %j, as a pasted text can have', (sign) => {
+    const row = sign.repeat(100_000);
+    const start = performance.now();
+    for (const text of [`https://h.example/${row}`, `https://h.example/${row}x`, `h.example/${row}x`])
+      namedIn(text).map(targetUrl);
+    expect(performance.now() - start).toBeLessThan(2000); // it took minutes
   });
 });
 

@@ -15,11 +15,12 @@ notarised or distributed. It is an Electron app; the SwiftUI app it replaces is 
 
 `npm run desktop:app` builds the CLI, the web client and the app's three bundles (`scripts/desktop-build.mjs`), then
 packages them with `@electron/packager` (`scripts/desktop-package.mjs`): Electron, `dist/desktop-main.mjs`,
-`dist/desktop-preload.cjs`, `dist/desktop-engine.mjs`, `dist/screen-helper.swift`, `dist/web` and quail's
-production dependencies (the same set `scripts/production-deps.mjs` finds for the Swift app's helper). Nothing else
-from the checkout goes in: no sources, source maps, tests, `macos/` or dev dependencies. It takes about ten seconds
-and makes an app of about 360 MB. Electron itself comes from the download cache in `~/Library/Caches/electron`; the
-first build downloads it there if `npm run desktop` hasn't already.
+`dist/desktop-preload.cjs`, `dist/desktop-engine.mjs`, `dist/screen-helper.swift`, `dist/quail-disclaim` (which starts
+MCP servers without the app's permissions), `dist/web` and quail's production dependencies (the same set
+`scripts/production-deps.mjs` finds for the Swift app's helper). Nothing else from the checkout goes in: no sources,
+source maps, tests, `macos/` or dev dependencies. It takes about ten seconds and makes an app of about 360 MB. Electron
+itself comes from the download cache in `~/Library/Caches/electron`; the first build downloads it there if
+`npm run desktop` hasn't already.
 
 The build signs the app with the "Quail Local Signing" certificate when your keychain has it. Without it the build
 signs ad hoc and prints a warning, and macOS will forget the app's permissions every time you rebuild; the next
@@ -77,8 +78,9 @@ conversation with, across a relaunch (today's briefing doesn't count); a folder 
 forget, goes back to No project. Projects shows a card for each folder you opened: its
 own quail egg, the mode it opens in, its git branch and how many files changed, its latest three conversations and New
 conversation. The card's ⋯ menu, or a right-click, has the other mode, all its conversations, Reveal in Finder, Pin to
-top and Forget. The app keeps your 20 latest folders and every pinned one, so a folder you unpin after opening 20 others
-leaves the page. Conversations run inside your home folder
+top, Customize egg… and Forget. Customize egg…, or a press on the egg, chooses how it looks; the app keeps the choice with
+the folder in its list. The app keeps your 20 latest folders and every pinned one, so a folder you unpin after opening
+20 others leaves the page, and its egg with it. Conversations run inside your home folder
 only: a folder on another volume (or in `/tmp`) is refused, and the window shows the refusal, which names the folder
 quail may use.
 
@@ -103,10 +105,13 @@ within five seconds, the engine gets the app's own environment with Homebrew's a
 and Health says the keys exported in `~/.zshrc` are missing.
 
 **Settings for the person at the Mac.** Settings can change the machine settings a browser can't: `local.*`,
-auto-approve, the sandbox and permissions. So can `/tune`, whose loading values (the context window, the prompt batch
-size) and Reload model a browser doesn't have. Settings shows where config.toml is, with **Open config.toml**, the app's
-version, and the engine's last output whenever the engine has stopped unexpectedly since Quail opened. Passkeys and
-devices aren't in the app; memory sync with quail.fly still works once `quail remote login` has been run.
+auto-approve, the sandbox, permissions and the mail account (`mail.*`). So can `/tune`, whose loading values (the
+context window, the prompt batch size) and Reload model a browser doesn't have. The settings of the assistant that is
+being built (`assistant.*`, `sources.*`, `share.*` and `models.assistant`), which do little you can see yet, need no
+passkey here as they do in a browser: whoever is at the Mac may change them. Settings shows where config.toml is,
+with **Open config.toml**, the app's version, and the engine's last output whenever the engine has stopped unexpectedly
+since Quail opened. Passkeys and devices aren't in the app; memory sync with quail.fly still works once
+`quail remote login` has been run.
 
 **Keys.** Settings ▸ Keys, which `/connect` opens, lists the key variables quail reads (each default provider's, such as `OPENROUTER_API_KEY`,
 and the web search keys: `TINYFISH_API_KEY`, `OLLAMA_API_KEY`, `BRAVE_API_KEY`, `FIRECRAWL_API_KEY`) and says where

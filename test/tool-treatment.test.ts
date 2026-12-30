@@ -13,6 +13,14 @@ import { BUILTIN_AGENTS, taskTool } from '../src/custom/agents';
 import { resourceTools } from '../src/mcp/resources';
 import { mcpToolDefs } from '../src/mcp/tools';
 import { decide, type Rules } from '../src/settings';
+import { askLaterTool } from '../src/tools/assistant/ask-later';
+import { assistantTool } from '../src/tools/assistant/assistant';
+import { draftReplyTool } from '../src/tools/assistant/draft-reply';
+import { finishTool } from '../src/tools/assistant/finish';
+import { freeTimeTool } from '../src/tools/assistant/free-time';
+import { inboxTool } from '../src/tools/assistant/inbox';
+import { laterTool } from '../src/tools/assistant/later';
+import { assistantRemindersTool } from '../src/tools/assistant/reminders';
 import { browserTool } from '../src/tools/browser';
 import { calculateTool } from '../src/tools/calc';
 import { apiDocsTool, codeNavTool } from '../src/tools/code';
@@ -26,7 +34,7 @@ import { toolSurface } from '../src/tools/meta';
 import { mockupTool } from '../src/tools/mockup';
 import { memoryTool, notesTool, nowTool, todosTool } from '../src/tools/personal';
 import { exitPlanTool, planTool } from '../src/tools/plan';
-import { defineTool, type Risk, type ToolDef, toOllamaTool } from '../src/tools/registry';
+import { defineTool, type Risk, type ToolDef, toOllamaTool, traitsOf } from '../src/tools/registry';
 import { screenTool } from '../src/tools/screen';
 import { jobsTool, runCommandTool } from '../src/tools/shell';
 import { skillTool } from '../src/tools/skill';
@@ -67,6 +75,11 @@ const unknownTool = defineTool({
   run: async () => 'ok',
 });
 
+const picturesOn = (local: boolean) => ({ ...DEFAULTS, images: { ...DEFAULTS.images, local } });
+const generateImage = imageGenTool(picturesOn(false));
+/** The same tool where the pictures are drawn on this Mac: it sends nothing out, and costs nothing. */
+const drawnHere = imageGenTool(picturesOn(true), { platform: 'darwin' });
+
 /** Every tool quail defines itself, built once, in a fixed order. */
 function builtinTools(): ToolDef[] {
   const skill = { name: 'demo', description: 'A demo skill.', dir: '/tmp/demo', file: '/tmp/demo/SKILL.md', body: '' };
@@ -95,11 +108,15 @@ function builtinTools(): ToolDef[] {
     notesTool,
     todosTool,
     remindersTool,
+    assistantRemindersTool,
+    assistantTool,
+    ...[inboxTool, freeTimeTool, draftReplyTool, askLaterTool, laterTool, finishTool],
     ...locationTools,
     ...financeTools,
     view3dTool,
     mockupTool,
-    imageGenTool(DEFAULTS),
+    generateImage,
+    drawnHere,
     askExpertTool,
     screenTool({ session: 'fixed' }),
     browserTool(new Browser()),
@@ -109,6 +126,12 @@ function builtinTools(): ToolDef[] {
     ...resources,
   ];
 }
+
+/** What the fixture calls a tool. Some share a name, and a session has one of them. */
+const keyOf = (t: ToolDef): string => {
+  if (t === assistantRemindersTool) return 'reminders with the assistant on';
+  return t === drawnHere ? 'generate_image drawn on this Mac' : t.name;
+};
 
 const staticRisk = (t: ToolDef): Risk => (typeof t.risk === 'string' ? t.risk : 'exec');
 
@@ -341,7 +364,7 @@ describe('tool treatment', () => {
   it('is the same for every built-in tool as on main', () => {
     const tools = builtinTools();
     const reasons: string[] = [];
-    const now = Object.fromEntries(tools.map((t) => [t.name, treatment(t, reasons)]));
+    const now = Object.fromEntries(tools.map((t) => [keyOf(t), treatment(t, reasons)]));
     const others = {
       mcp: treatment(mcpTool('srv'), reasons),
       mcpTrusted: treatment(mcpTool('srv', true), reasons),
@@ -369,6 +392,16 @@ describe('tool treatment', () => {
     expect(allowed).toEqual([['read_file', 'allow']]);
     // About 40,000 approval decisions, each resolving real paths: slow when the whole suite runs at once.
   }, 120_000);
+
+  it('tells the model nothing of what a call would leave behind', () => {
+    const effect = () => undefined;
+    for (const t of builtinTools()) {
+      const { effect: _, traits, ...plain } = t;
+      expect(toOllamaTool({ ...t, effect, traits: { ...traitsOf(t), runRecord: true } }), t.name).toEqual(
+        toOllamaTool(plain),
+      );
+    }
+  });
 
   it('sends the model the same tool schemas, byte for byte, as main', () => {
     // Each tool's JSON as the exact string the model is sent; kept as strings so formatting the fixture can't touch it.

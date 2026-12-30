@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Checkpoints, leftOutNotice, nestedRepoNotice } from '../src/git/checkpoints';
@@ -54,6 +54,83 @@ describe('checkpoints: a git repository inside the project (#181)', () => {
     await cps.snapshot('t', 0);
     expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
     expect(cps.canRestore([join(cwd, 'src')])).toBe(true);
+  });
+});
+
+// The checkpoint holds such a repository by its files, and git names no `.git`: nothing it lists shows that one goes too.
+describe('checkpoints: a folder with a `.git` in it that git takes for no repository', () => {
+  const STATES: [name: string, make: (cwd: string) => void][] = [
+    ['one that lost its HEAD', (cwd) => rmSync(join(nestedRepo(cwd, 'vendor/r'), '.git', 'HEAD'))],
+    [
+      'a linked worktree whose repository was moved away',
+      (cwd) => {
+        const repo = nestedRepo(tempDir('cp-nested-main'), 'main');
+        git(repo, 'worktree', 'add', '--quiet', '--detach', join(cwd, 'vendor', 'r'));
+        renameSync(repo, `${repo}-moved`);
+      },
+    ],
+    [
+      'one with nothing in it but its commits',
+      (cwd) => {
+        const repo = nestedRepo(cwd, 'vendor/r');
+        rmSync(join(repo, '.git', 'HEAD'));
+        rmSync(join(repo, 'src'), { recursive: true });
+      },
+    ],
+  ];
+
+  it.each(STATES)('answers false for a folder that holds %s', async (_, make) => {
+    const cwd = tempDir('cp-nested-unread');
+    mkdirSync(join(cwd, 'vendor'));
+    writeFileSync(join(cwd, 'vendor', 'a.txt'), 'one');
+    make(cwd);
+    const cps = new Checkpoints(cwd);
+    for (const turn of [0, 1]) {
+      expect(await cps.snapshot('t', turn)).toBeDefined();
+      expect(cps.canRestore([join(cwd, 'vendor')])).toBe(false);
+      expect(cps.canRestore([join(cwd, 'vendor', 'r')])).toBe(false);
+      expect(cps.canRestore([join(cwd, 'vendor', 'a.txt')])).toBe(true);
+    }
+  });
+
+  // `rm -rf` deletes a link and not what it leads to. And a link to a folder above it would lead round for ever.
+  it('answers true for a folder with a link in it to one that has a repository', async () => {
+    const cwd = tempDir('cp-nested-link');
+    nestedRepo(cwd, 'app');
+    mkdirSync(join(cwd, 'docs', 'more'), { recursive: true });
+    writeFileSync(join(cwd, 'docs', 'more', 'a.txt'), 'one');
+    symlinkSync('../../app', join(cwd, 'docs', 'more', 'app'));
+    symlinkSync('../..', join(cwd, 'docs', 'more', 'up'));
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    expect(cps.canRestore([join(cwd, 'docs')])).toBe(true);
+    expect(cps.canRestore([join(cwd, 'docs', 'more', 'up')])).toBe(true);
+  });
+
+  it('answers false when it lost its HEAD between two turns', async () => {
+    const cwd = tempDir('cp-nested-unread');
+    const repo = nestedRepo(cwd, 'vendor/r');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    await cps.settle();
+    rmSync(join(repo, '.git', 'HEAD'));
+    expect(await cps.snapshot('t', 1)).toBeDefined();
+    expect(cps.canRestore([join(cwd, 'vendor')])).toBe(false);
+  });
+
+  it('answers false for a folder of files that became a repository between two turns', async () => {
+    const cwd = tempDir('cp-nested-late');
+    mkdirSync(join(cwd, 'vendor', 'r'), { recursive: true });
+    writeFileSync(join(cwd, 'vendor', 'r', 'f.txt'), 'v1');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    expect(cps.canRestore([join(cwd, 'vendor')])).toBe(true);
+    await cps.settle();
+    git(join(cwd, 'vendor', 'r'), 'init', '--quiet');
+    git(join(cwd, 'vendor', 'r'), 'add', '-A');
+    git(join(cwd, 'vendor', 'r'), 'commit', '--quiet', '-m', 'init');
+    expect(await cps.snapshot('t', 1)).toBeDefined();
+    expect(cps.canRestore([join(cwd, 'vendor')])).toBe(false);
   });
 });
 
@@ -262,7 +339,7 @@ describe('checkpoints: the owner is told which files a snapshot leaves out (#183
       const cps = new Checkpoints(cwd);
       expect(await cps.snapshot('t', 0)).toBeDefined();
       expect(cps.takeWarning()).toBe(
-        "Checkpoints leave out box/new/ and locked.txt because git could not add them (an unreadable file, or a repository with no commit yet), so /rewind can't restore them. Make them readable, or commit there, to include them.",
+        "Checkpoints leave out box/new/ and locked.txt because git could not add them (an unreadable file, or a repository with no commit yet or with settings git can't read), so /rewind can't restore them. Make them readable, or commit there, to include them.",
       );
       expect(cps.takeWarning()).toBeUndefined();
       // Every tool call and every turn stages again: the same files are not announced again.
@@ -299,7 +376,7 @@ describe('checkpoints: the owner is told which files a snapshot leaves out (#183
       const cps = new Checkpoints(cwd);
       expect(await cps.snapshot('t', 0)).toBeDefined();
       expect(cps.takeWarning()).toBe(
-        "Checkpoints leave out pgdata/ because git could not add it (an unreadable file, or a repository with no commit yet), so /rewind can't restore it. Make it readable, or commit there, to include it.",
+        "Checkpoints leave out pgdata/ because git could not add it (an unreadable file, or a repository with no commit yet or with settings git can't read), so /rewind can't restore it. Make it readable, or commit there, to include it.",
       );
     } finally {
       chmodSync(join(cwd, 'pgdata'), 0o755);
@@ -308,7 +385,7 @@ describe('checkpoints: the owner is told which files a snapshot leaves out (#183
 
   it('lists a few names and counts the rest', () => {
     expect(leftOutNotice(['a', 'b', 'c', 'd', 'e', 'f'])).toBe(
-      "Checkpoints leave out a, b, c and 3 more because git could not add them (an unreadable file, or a repository with no commit yet), so /rewind can't restore them. Make them readable, or commit there, to include them.",
+      "Checkpoints leave out a, b, c and 3 more because git could not add them (an unreadable file, or a repository with no commit yet or with settings git can't read), so /rewind can't restore them. Make them readable, or commit there, to include them.",
     );
     expect(leftOutNotice(['a', 'b', 'c', 'd'])).toMatch(/^Checkpoints leave out a, b, c and 1 more because/);
     expect(leftOutNotice(['a', 'b', 'c'])).toMatch(/^Checkpoints leave out a, b and c because/);

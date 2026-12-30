@@ -31,7 +31,7 @@ import { listJobs } from '../tools/shell';
 import { SKILL_TOOL } from '../tools/skill';
 import { registeredTools } from '../tools/traits';
 import { VIEW3D_TOOL, view3dReadTaint } from '../tools/view3d';
-import { canonicalArguments, unwrapCall } from './request';
+import { canonicalArguments, unwrapCall } from './callargs';
 import { ranTool, refusedAs, storedResults } from './storedcall';
 import { wasInterrupted, wasUnknownTool } from './toolcall';
 
@@ -69,14 +69,17 @@ import { wasInterrupted, wasUnknownTool } from './toolcall';
  * The taint lives here and in the approval inputs, never in the system prompt or tool schemas (the cache prefix).
  *
  * What it doesn't cover:
- * - Background jobs started before the taint keep the network they started with.
+ * - Background jobs and language servers started before the taint keep the network they started with. Where commands
+ *   have no sandbox, a language server has the network after it too.
  * - A script that reads a secret itself (`node x.js` opening ~/.ssh) is never seen as a read; only what quail's tools,
  *   the command line and attachments show the model counts.
  * - With localhost allowed (no known local service, see sandbox.ts), other services listening there stay reachable,
  *   and one of them could forward data out.
  * - Environment variables count by name (KEY, TOKEN, SECRET, PASS, CRED, AUTH), so a secret under another name doesn't.
  * - Without the offline sandbox (sandbox off, not macOS, a project folder that is too broad), every command that runs
- *   code asks instead, and configured checks are skipped rather than run online.
+ *   code asks instead, and configured checks are skipped rather than run online. With the sandbox off or not on macOS, a
+ *   command that only reads still runs unasked and online, and so does a program that an earlier command had git start
+ *   for it (core.fsmonitor). In a folder that is too broad it is offline, as it has a sandbox there (readingProfile).
  */
 
 /** How many files EgressGuard remembers writing; the oldest go first. */
@@ -227,7 +230,7 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
     const read = pathTaint(name, args, traits, c);
     if (read || !opaque) return read;
   }
-  if (c.tool?.readTaint) return c.tool.readTaint(args, cwd);
+  if (c.tool?.readTaint) return c.tool.readTaint(args, cwd, secretsOnly);
   // A skill file read in a saved conversation whose skill tool isn't here now: quail can't see what it was
   // (fails closed).
   if (name === SKILL_TOOL && !c.tool && typeof args.file === 'string' && args.file.trim())
@@ -539,13 +542,24 @@ export const egressReason = ({ read, thisCall, covers }: Egress) =>
     ? `this call ${read} and can send it out, so it asks first`
     : `this conversation ${read}, so ${covers === undefined ? 'network calls ask' : 'another site asks'} first`;
 
-/** Added to a failed command that ran offline because of what was read: why it may have failed, and what to do. */
-export const offlineNote = ({ read, thisCall }: Egress) => {
+/** The same for keys and clicks in another app: an address typed into a browser goes out as well. */
+export const desktopReason = (taint: string) =>
+  `this conversation ${taint}, so typing and clicking in other apps asks first`;
+
+/**
+ * Added to a failed command that ran offline because of what was read: why it may have failed, and what to do.
+ * `bySetting`: the setting would be enough, which it isn't once private data was read (EgressPolicy.privateTaint).
+ */
+export const offlineNote = ({ read, thisCall }: Egress, bySetting = true) => {
   const why = thisCall
     ? `this call ${read}, and one that does can't reach the network when it runs without asking`
     : `this conversation ${read}, so commands that run without asking can't reach the network`;
-  const ways = thisCall ? '' : ' start over with /clear,';
-  return `\n[network blocked: ${why}. If this needs the network, ask the user to approve it (they can leave auto mode with shift+tab),${ways} or set [permissions] askNetworkAfterSecrets = false.]`;
+  const ways = [
+    ...(thisCall ? [] : ['start over with /clear']),
+    ...(bySetting ? ['set [permissions] askNetworkAfterSecrets = false'] : []),
+  ];
+  const last = ways.length === 2 ? `, ${ways[0]}, or ${ways[1]}` : ways.length === 1 ? `, or ${ways[0]}` : '';
+  return `\n[network blocked: ${why}. If this needs the network, ask the user to approve it (they can leave auto mode with shift+tab)${last}.]`;
 };
 
 /** The taint of a saved conversation that was compacted before quail saved what it had read (fails closed). */

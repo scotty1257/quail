@@ -134,6 +134,9 @@ export function writtenOut(s: string, { prose = false }: { prose?: boolean } = {
     .replace(HIDDEN_IN_PROSE, (found, partOfAWord: string | undefined) => partOfAWord ?? escaped(found));
 }
 
+/** Whether a text that is only read or written has a character in it that nobody can see (writtenOut's `prose`). */
+export const holdsUnseen = (s: string): boolean => writtenOut(s, { prose: true }) !== s.replaceAll('\r\n', '\n');
+
 /**
  * writtenOut on one line, a line break and a tab as `\n` and `\t`: for a name, a reason or an answer that stands among
  * quail's own words, where a line of its own would read as one of quail's.

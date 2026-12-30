@@ -130,6 +130,10 @@ const NATIVE: Record<string, { destination: string; test: string }> = {
     destination: 'Unload beside the loaded model in the model list, or /unload',
     test: 'test/web-unload.test.ts',
   },
+  'slash:/image': {
+    destination: '/image draws your words in the conversation, which stays free meanwhile',
+    test: 'test/slash-image.test.ts',
+  },
   'slash:/diff': {
     destination: 'View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch',
     test: 'test/desktop-hub.test.ts',
@@ -161,9 +165,14 @@ const ENGINE: WebMapping = { status: 'engine-only' };
 const LOCAL_SERVER = 'Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model.';
 const BENCH = 'Measures local models from the command line; nothing to measure from a browser.';
 const MAC_TOOL = 'A macOS tool; the cloud engine runs on Linux.';
+const DRAWN_HERE = 'Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter.';
 const TERMINAL_LOOK = 'How the terminal draws quail; the browser has its own look.';
 const SCRIPTING = 'For scripts and pipes: stdout and exit codes reach a shell, not a page.';
 const SCHEDULES = 'launchd starts them on the Mac; the cloud engine runs in a container that has none.';
+const MAIL_ACCOUNT = 'The account and its password stay on the Mac whose assistant reads the mail, never on a server.';
+const KEEPER = 'It looks after the calendar, mail and messages of the Mac it runs on; a server has none of them.';
+const ASSISTANT =
+  'What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you.';
 const PROVIDER_KEY = 'Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page.';
 
 /**
@@ -212,7 +221,12 @@ const WEB: Record<string, WebMapping> = {
   ),
   'slash:/connect': notInBrowser(PROVIDER_KEY),
   'slash:/schedule': notInBrowser(SCHEDULES),
+  'slash:/assistant': native(
+    'Assistant page: what waits, what goes out and what quail did, each with Undo; /assistant opens it',
+    'test/web-assistant.test.ts',
+  ),
   'slash:/unload': notInBrowser(LOCAL_SERVER),
+  'slash:/image': notInBrowser(DRAWN_HERE),
   'slash:/edit': native(
     'Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one',
     T.revise,
@@ -229,6 +243,9 @@ const WEB: Record<string, WebMapping> = {
   'cli:shell-init': notInBrowser('Installs a widget in your shell prompt, which a page does not own.'),
   'cli:cmd': notInBrowser('Suggests a command for your shell prompt; the ?? widget from shell-init calls it.'),
   'cli:schedule': notInBrowser(SCHEDULES),
+  'cli:mail': notInBrowser(MAIL_ACCOUNT),
+  'cli:keep': notInBrowser(KEEPER),
+  'cli:assistant': notInBrowser(ASSISTANT),
   'cli:serve': notInBrowser("A local HTTP API for scripts on the Mac; quail web is the browser's server."),
   'cli:web': native('It is the server the browser talks to', T.server),
   'cli:remote': native('The Mac side of a device link; the browser approves it at /approve', T.pages),
@@ -288,6 +305,9 @@ const WEB: Record<string, WebMapping> = {
     T.models,
   ),
   'flag:--remove': notInBrowser(PROVIDER_KEY),
+  'flag:--send': notInBrowser(MAIL_ACCOUNT),
+  'flag:--from-now-on': notInBrowser(ASSISTANT),
+  'flag:--for-good': notInBrowser(ASSISTANT),
   'flag:--url': notInBrowser(LOCAL_SERVER),
   'flag:--id': notInBrowser(LOCAL_SERVER),
   'flag:--ctx': notInBrowser(LOCAL_SERVER),
@@ -308,6 +328,9 @@ const WEB: Record<string, WebMapping> = {
   'config:local.models': notInBrowser(LOCAL_SERVER),
   'config:local.port': notInBrowser(LOCAL_SERVER),
   'config:local.start': notInBrowser(LOCAL_SERVER),
+  'config:images.local': notInBrowser(DRAWN_HERE),
+  'config:images.model': notInBrowser(DRAWN_HERE),
+  'config:images.server': notInBrowser(DRAWN_HERE),
   'config:warmup': notInBrowser(LOCAL_SERVER),
   'config:startOllama': notInBrowser(LOCAL_SERVER),
   'config:sandbox': notInBrowser('The macOS sandbox (sandbox-exec); the cloud engine is its own container.'),

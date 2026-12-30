@@ -8,11 +8,15 @@ import type { TurnPins } from '../interaction/turnpins';
 import { readWeatherDisplay, type WeatherDisplay } from '../interaction/weather';
 import { takesReasoningBack } from '../llm/providers';
 import type { ReasoningDetail } from '../llm/reasoningdetails';
-import { CALL_TOOL } from '../tools/meta';
 import type { ShownImage } from '../tools/registry';
+import { asSent, canonicalArguments } from './callargs';
+import type { AgentEvent } from './events';
 import type { MessageKind } from './kind';
 import { leftOutNote, type PicturesLeftOut } from './refusedpicture';
 import type { Owed } from './steer';
+
+// Pure helpers in a module of their own, so that egress.ts and storedcall.ts don't import this file (see callargs.ts).
+export { asSent, canonicalArguments, unwrapCall } from './callargs';
 
 /**
  * The only code that turns session state into a request body.
@@ -53,33 +57,6 @@ export function buildRequest(state: RequestState): BuiltRequest {
   return state.prefix.tools.length ? { messages, tools: state.prefix.tools } : { messages };
 }
 
-/**
- * Tool-call arguments as an object, in the order the model wrote them: chat templates iterate the mapping, so
- * sorting (or re-serializing as a string) would render text that differs from what the model generated — and
- * from what the server has cached.
- */
-export function canonicalArguments(args: unknown): Record<string, unknown> {
-  if (typeof args === 'string') {
-    try {
-      const parsed = JSON.parse(args) as unknown;
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-    } catch {
-      return {};
-    }
-  }
-  return args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
-}
-
-/**
- * Unwrap call_tool(name, arguments) into the call it stands for. A call_tool without a usable name unwraps to '',
- * which no tool has, so it takes the unknown-tool path.
- */
-export function unwrapCall(name: string, args: unknown): { name: string; args: unknown } {
-  if (name !== CALL_TOOL) return { name, args };
-  const a = canonicalArguments(args);
-  return { name: String(a.name ?? ''), args: a.arguments ?? {} };
-}
-
 export function canonicalToolCall(tc: ToolCall): ToolCall {
   return { function: { name: tc.function.name, arguments: canonicalArguments(tc.function.arguments) } };
 }
@@ -107,6 +84,10 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * take a command's output for the owner's words. A message a command wrote before quail kept it has neither.
  *
  * `kind` stays out of the request too: the same bytes reach the model whether a message carries one or not.
+ *
+ * `effect` is the id of the row in `effects` of what the call did for the owner (ToolResult.effect), and `effectKey` that
+ * row's key: a reopened transcript asks that row what came of it, and offers its Undo from there, while the row with that
+ * id still has that key. The model never sees either.
  *
  * `failed` marks the result of a call that changed no file though it was made to: one quail refused, or an edit or a
  * write that failed. A reopened transcript goes by it once compaction has taken the words that said so.
@@ -158,6 +139,8 @@ export type StoredMessage = Message & {
   weather?: WeatherDisplay;
   finance?: FinanceDisplay;
   card?: CardDisplay;
+  effect?: number;
+  effectKey?: string;
   failed?: true;
   unstarted?: true;
   ownWords?: string;
@@ -191,6 +174,23 @@ export function withoutReasoning<M extends Message>(m: M): M {
   return rest as unknown as M;
 }
 
+/**
+ * A stored message as a program outside quail reads it (quail serve, an eval report): without the reasoning that only its
+ * own model gets back, and without the row of `effects` it names, whose id and key are for quail's own clients alone.
+ */
+export function forOutside(m: StoredMessage): StoredMessage {
+  if (!('ownReasoning' in m) && !('effect' in m) && !('effectKey' in m)) return m;
+  const { ownReasoning: _reasoning, effect: _effect, effectKey: _key, ...rest } = m;
+  return rest;
+}
+
+/** An event as `quail serve` streams it: a tool's result carries no row of `effects`, as in forOutside. */
+export function eventForOutside(event: AgentEvent): AgentEvent {
+  if (event.type !== 'tool_end') return event;
+  const { effect: _effect, effectKey: _key, ...result } = event.result;
+  return { ...event, result };
+}
+
 /** `m` with the reasoning kept for its model marked as gone, if it has any: no request sends it again. */
 export const withReasoningGone = (m: StoredMessage): StoredMessage =>
   m.ownReasoning ? { ...m, ownReasoning: 'gone' } : m;
@@ -204,13 +204,6 @@ export const replayedThinking = (m: Message, model: string | undefined): string 
 
 /** What requests carry in place of a message's own text and calls. */
 export type SentTexts = Pick<Message, 'content' | 'tool_calls'>;
-
-/** `m` with the text and calls that requests to `model` carry for it: its own, unless they were shortened for it. */
-export function asSent<M extends Message>(m: M, model: string | undefined): M {
-  const { sentTo, ...whole } = m as M & StoredMessage;
-  if (!sentTo) return m;
-  return { ...whole, ...(model === undefined ? {} : sentTo[model]) } as unknown as M;
-}
 
 /** Whether requests to `model` carry the same text and calls for two versions of a message. */
 export function sameFor(model: string, a: Message, b: Message): boolean {
@@ -300,6 +293,18 @@ export function shownFinance(m: Message): FinanceDisplay | undefined {
 /** The display card a stored tool result carries, or undefined; read as strictly as a frame, like shownMap. */
 export function shownCard(m: Message): CardDisplay | undefined {
   return m.role === 'tool' ? readCardDisplay((m as StoredMessage).card) : undefined;
+}
+
+/**
+ * The row a stored tool result names for what its call did for the owner, by its id and its key, or undefined. Read as
+ * strictly as the protocol reads an id (a whole number above 0), and one without its key names no row: nothing could
+ * tell it from another row that has its id since.
+ */
+export function shownEffect(m: Message): { effect: number; effectKey: string } | undefined {
+  if (m.role !== 'tool') return undefined;
+  const { effect, effectKey } = m as StoredMessage;
+  const isId = typeof effect === 'number' && Number.isSafeInteger(effect) && effect > 0;
+  return isId && typeof effectKey === 'string' && effectKey !== '' ? { effect, effectKey } : undefined;
 }
 
 /** What a model reads in place of `count` images quail no longer has. */

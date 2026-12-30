@@ -135,9 +135,14 @@ describe('what a server says of its reading', () => {
   it('is nothing to a background job', async () => {
     setProviders(providers());
     llama.script = [{ reading: { reports: [report(0), report(6000)] }, content: 'A title' }];
-    expect(await complete('', { holdsMoney: false, model: 'fake/m', messages: [{ role: 'user', content: 'x' }] })).toBe(
-      'A title',
-    );
+    expect(
+      await complete('', {
+        model: 'fake/m',
+        messages: [{ role: 'user', content: 'x' }],
+        carries: undefined,
+        holdsMoney: false,
+      }),
+    ).toBe('A title');
   });
 });
 

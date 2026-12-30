@@ -3,7 +3,7 @@ import { symlinkSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { addAppleNote, appleProblem } from '../src/apple';
+import { appleProblem, listReminders } from '../src/apple';
 import { showNotification } from '../src/schedule/notify';
 import { pasteClipboardImage } from '../src/ui/clipboard';
 import { osascriptBin } from '../src/util/osascript';
@@ -42,15 +42,15 @@ const useAll = async () => {
   notify('quail', '', 'done');
   showNotification('quail', 'done');
   pasteClipboardImage(join(tempDir('osascript-home'), 'pastes'));
-  return addAppleNote('milk').then(
+  return listReminders().then(
     () => undefined,
-    (e: Error) => appleProblem('Notes', e),
+    (e: Error) => appleProblem('Reminders', e),
   );
 };
 
 it('asks no app and shows nothing from a quail with another home folder', async () => {
   expect(osascriptBin()).toBeUndefined();
-  expect(await useAll()).toMatch(/^Notes error: HOME is .*, which is not your home folder, so /);
+  expect(await useAll()).toMatch(/^Reminders error: HOME is .*, which is not your home folder, so /);
   expect(started).toEqual([]);
 });
 

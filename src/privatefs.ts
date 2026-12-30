@@ -47,9 +47,14 @@ export function ensurePrivateDir(dir: string): void {
  * Write a file that only the user can read, creating its directory 0700. An existing file keeps its owner's bits only.
  * The data goes to a temp file beside the target, which is then renamed over it, so a crash or a full disk never
  * leaves a half-written config or credentials file. A symlink (a dotfiles-managed config.toml) is written through:
- * its target is replaced and the link stays.
+ * its target is replaced and the link stays. `flush` has the data on the disk itself before the rename, for a file that
+ * must not be empty after a power cut; it costs some milliseconds.
  */
-export function writePrivateFile(path: string, data: string): void {
+export function writePrivateFile(
+  path: string,
+  data: string | Buffer,
+  { flush = false }: { flush?: boolean } = {},
+): void {
   const target = existsSync(path) ? realpathSync(path) : path;
   ensurePrivateDir(dirname(target));
   // The owner's bits of an existing file are kept (a hook script stays executable); group and other never are, so a
@@ -57,7 +62,7 @@ export function writePrivateFile(path: string, data: string): void {
   const fileMode = existsSync(target) ? statSync(target).mode & 0o700 : PRIVATE_FILE_MODE;
   const tmp = join(dirname(target), `.${basename(target)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
   try {
-    writeFileSync(tmp, data, { mode: PRIVATE_FILE_MODE, flag: 'wx' });
+    writeFileSync(tmp, data, { mode: PRIVATE_FILE_MODE, flag: 'wx', flush });
     chmodSync(tmp, fileMode);
     renameSync(tmp, target);
   } catch (e) {

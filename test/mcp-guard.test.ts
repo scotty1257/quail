@@ -120,7 +120,7 @@ describe('a server that ends by itself', () => {
     const { closed, pid } = start(process.execPath, ['-e', 'setTimeout(() => process.exit(3), 500)']);
     expect(await until(() => guardsOf(pid).length === 1, 5000)).toBe(true);
     expect(await until(() => closed.length > 0, 5000)).toBe(true);
-    expect(closed).toEqual(['exited with code 3']);
+    expect(closed).toEqual([expect.stringMatching(/^exited with code 3\./)]);
     expect(await until(() => guardsOf(pid).length === 0, 2000)).toBe(true);
   }, 15_000);
 
@@ -138,7 +138,7 @@ describe('a server that ends by itself', () => {
   it('ends also when it first waits for all the children it has', async () => {
     const { closed } = start('perl', ['-e', '1 while wait() != -1']);
     expect(await until(() => closed.length > 0, 5000)).toBe(true);
-    expect(closed).toEqual(['exited with code 0']);
+    expect(closed).toEqual([expect.stringMatching(/^exited with code 0\./)]);
   });
 });
 

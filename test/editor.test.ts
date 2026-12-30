@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { editInEditor, editorCommand } from '../src/ui/editor';
+import { editInEditor, editorCommand } from '../src/util/editor';
 
 describe('editor', () => {
   it('prefers VISUAL, then EDITOR, then vi', () => {
     expect(editorCommand({ VISUAL: 'code --wait', EDITOR: 'nvim' })).toBe('code --wait');
     expect(editorCommand({ EDITOR: 'nvim' })).toBe('nvim');
-    expect(editorCommand({})).toBe('vi');
+    expect(editorCommand({})).toMatch(/^"\/.*\/vi"$/);
   });
   it('round-trips through an editor command', () => {
     // A stand-in "editor" that appends a line to the file it is given.

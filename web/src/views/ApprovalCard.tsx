@@ -46,6 +46,7 @@ import {
   questionBoxes,
   questionButtons,
   reasonSentence,
+  shownFile,
   type Ticks,
   watchDrawn,
 } from '../approval';
@@ -383,8 +384,10 @@ export function ApprovalCard({
 export function Preview({
   kind,
   text,
+  shown,
   box,
 }: ApprovalPreview & { box?: Ref<HTMLDivElement & HTMLPreElement> }): ReactNode {
+  if (kind === 'shown' && shown) return <ShownPreview shown={shown} box={box} />;
   if (kind === 'plan')
     return (
       <div className="approval-preview approval-plan">
@@ -406,6 +409,62 @@ export function Preview({
     <pre className="approval-preview" ref={box}>
       {kind === 'diff' ? diffLines(text) : <InOrder text={text} />}
     </pre>
+  );
+}
+
+/**
+ * What an act for the owner would do: its rows as a list of terms, the files that go along, then its whole text and how
+ * each text file begins, as they are written. Nothing is cut or folded away: a yes is a yes to all of it.
+ */
+function ShownPreview({
+  shown,
+  box,
+}: {
+  shown: NonNullable<ApprovalPreview['shown']>;
+  box?: Ref<HTMLDivElement & HTMLPreElement>;
+}): ReactNode {
+  const files = shown.files ?? [];
+  return (
+    <div className="approval-preview approval-shown" ref={box}>
+      <dl className="approval-shown-rows">
+        {shown.rows.map(({ label, value }, i) => (
+          // By place: a card's rows never change or move.
+          <Fragment key={i}>
+            <dt>
+              <InOrder text={label} />
+            </dt>
+            <dd>
+              <InOrder text={value} />
+            </dd>
+          </Fragment>
+        ))}
+        {files.map((file, i) => (
+          <Fragment key={`file-${i}`}>
+            <dt>File</dt>
+            <dd>
+              <InOrder text={shownFile(file)} />
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+      {shown.body !== undefined && (
+        <pre className="approval-shown-body">
+          <InOrder text={shown.body} />
+        </pre>
+      )}
+      {files.map((file, i) =>
+        file.start === undefined ? null : (
+          <Fragment key={`start-${i}`}>
+            <p className="approval-shown-start">
+              The file <InOrder text={file.name} /> begins:
+            </p>
+            <pre className="approval-shown-body">
+              <InOrder text={file.start} />
+            </pre>
+          </Fragment>
+        ),
+      )}
+    </div>
   );
 }
 

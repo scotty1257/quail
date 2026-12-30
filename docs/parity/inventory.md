@@ -33,6 +33,7 @@ Classifications:
 | slash:/config | slash | show config file locations | Quail ▸ Settings… (⌘,) shows config.toml and opens it |
 | slash:/context | slash | where the context goes: prompt, tools, messages, results | The ring by Send opens where the context goes; /context opens it too |
 | slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) | View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch |
+| slash:/image | slash | draw a picture on this Mac: /image [--best] [--portrait \| --landscape] <what to draw>; @photo.png to edit one | /image draws your words in the conversation, which stays free meanwhile |
 | slash:/mcp | slash | MCP servers and their tools | Gear ▸ Extensions: MCP servers with how each runs, on/off, add, edit, remove and Restart servers |
 | slash:/tune | slash | set this model’s temperature, context window and more | /tune opens a dialog with the model's values, a field for each, and Reload model |
 | slash:/unload | slash | take the model out of memory until your next message | Unload beside the loaded model in the model list, or /unload |
@@ -75,12 +76,15 @@ Classifications:
 | alias:/hooks | alias | alias of /permissions |  |
 | alias:/memories | alias | alias of /memory |  |
 | alias:/quit | alias | alias of /exit |  |
+| cli:assistant | cli | assistant |  |
 | cli:bench | cli | bench |  |
 | cli:cmd | cli | cmd |  |
 | cli:config | cli | config |  |
 | cli:doctor | cli | doctor |  |
 | cli:eval | cli | eval |  |
 | cli:help | cli | help |  |
+| cli:keep | cli | keep |  |
+| cli:mail | cli | mail |  |
 | cli:memories | cli | memories |  |
 | cli:memory | cli | memory |  |
 | cli:models | cli | models |  |
@@ -96,6 +100,16 @@ Classifications:
 | cli:stats | cli | stats |  |
 | cli:trust | cli | trust |  |
 | cli:web | cli | web |  |
+| config:assistant.digests | config | assistant.digests |  |
+| config:assistant.initiative | config | assistant.initiative |  |
+| config:assistant.noticeDetails | config | assistant.noticeDetails |  |
+| config:assistant.on | config | assistant.on |  |
+| config:assistant.openAtLogin | config | assistant.openAtLogin |  |
+| config:assistant.phone | config | assistant.phone |  |
+| config:assistant.quietHours | config | assistant.quietHours |  |
+| config:assistant.spendPerDay | config | assistant.spendPerDay |  |
+| config:assistant.travelBy | config | assistant.travelBy |  |
+| config:assistant.travelFrom | config | assistant.travelFrom |  |
 | config:assistantName | config | assistantName |  |
 | config:autoApprove | config | autoApprove |  |
 | config:autoApproveNetwork | config | autoApproveNetwork |  |
@@ -105,15 +119,24 @@ Classifications:
 | config:escalation | config | escalation |  |
 | config:grounding | config | grounding |  |
 | config:imageModel | config | imageModel |  |
+| config:images.local | config | images.local |  |
+| config:images.model | config | images.model |  |
+| config:images.server | config | images.server |  |
 | config:local.models | config | local.models |  |
 | config:local.port | config | local.port |  |
 | config:local.slotCache | config | local.slotCache |  |
 | config:local.start | config | local.start |  |
 | config:location | config | location |  |
+| config:mail.address | config | mail.address |  |
+| config:mail.imap | config | mail.imap |  |
+| config:mail.smtp | config | mail.smtp |  |
+| config:mail.trust | config | mail.trust |  |
+| config:mail.user | config | mail.user |  |
 | config:maxSteps | config | maxSteps |  |
 | config:memory.capture | config | memory.capture |  |
 | config:models.agent | config | models.agent |  |
 | config:models.ask | config | models.ask |  |
+| config:models.assistant | config | models.assistant |  |
 | config:models.chat | config | models.chat |  |
 | config:models.code | config | models.code |  |
 | config:models.fast | config | models.fast |  |
@@ -122,7 +145,12 @@ Classifications:
 | config:permissions.askNetworkAfterSecrets | config | permissions.askNetworkAfterSecrets |  |
 | config:prompts.style | config | prompts.style |  |
 | config:sandbox | config | sandbox |  |
+| config:share.calendar | config | share.calendar |  |
+| config:share.mail | config | share.mail |  |
 | config:share.toolPictures | config | share.toolPictures |  |
+| config:sources.calendar | config | sources.calendar |  |
+| config:sources.mail | config | sources.mail |  |
+| config:sources.reminders | config | sources.reminders |  |
 | config:startOllama | config | startOllama |  |
 | config:telemetry | config | telemetry |  |
 | config:telemetryDays | config | telemetryDays |  |
@@ -140,13 +168,12 @@ Classifications:
 | config:ui.notifyStyle | config | ui.notifyStyle |  |
 | config:ui.preserveScrollback | config | ui.preserveScrollback |  |
 | config:userName | config | userName |  |
-| config:voice.bestOf | config | voice.bestOf |  |
 | config:voice.engine | config | voice.engine |  |
 | config:voice.input | config | voice.input |  |
 | config:voice.name | config | voice.name |  |
 | config:voice.rate | config | voice.rate |  |
 | config:voice.speak | config | voice.speak |  |
-| config:voice.tone | config | voice.tone |  |
+| config:voice.speed | config | voice.speed |  |
 | config:voice.ttsModel | config | voice.ttsModel |  |
 | config:warmup | config | warmup |  |
 | config:web.provider | config | web.provider |  |
@@ -158,6 +185,8 @@ Classifications:
 | flag:--deny | flag | --deny |  |
 | flag:--depths | flag | --depths |  |
 | flag:--fixtures | flag | --fixtures |  |
+| flag:--for-good | flag | --for-good |  |
+| flag:--from-now-on | flag | --from-now-on |  |
 | flag:--help | flag | --help |  |
 | flag:--host | flag | --host |  |
 | flag:--id | flag | --id |  |
@@ -183,6 +212,7 @@ Classifications:
 | flag:--remove | flag | --remove |  |
 | flag:--resume | flag | --resume |  |
 | flag:--runs | flag | --runs |  |
+| flag:--send | flag | --send |  |
 | flag:--suggest | flag | --suggest |  |
 | flag:--suite | flag | --suite |  |
 | flag:--tasks | flag | --tasks |  |
@@ -195,6 +225,7 @@ Classifications:
 | session-command:today | session-command | today |  |
 | session-command:work | session-command | work |  |
 | slash:/agents | slash | list subagents (add your own in .quail/agents/) |  |
+| slash:/assistant | slash | what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · did · may · pause 1h · resume) |  |
 | slash:/chat | slash | switch this conversation to chat mode (the personal assistant) |  |
 | slash:/clear | slash | start a fresh conversation |  |
 | slash:/code | slash | switch this conversation to code mode (edit files, run commands) |  |
@@ -330,6 +361,16 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | cli:stats | cli | Health page: the last 7 days |
 | cli:trust | cli | /trust in the composer |
 | cli:web | cli | It is the server the browser talks to |
+| config:assistant.digests | config | Settings page, generated from config.fields |
+| config:assistant.initiative | config | Settings page, generated from config.fields |
+| config:assistant.noticeDetails | config | Settings page, generated from config.fields |
+| config:assistant.on | config | Settings page, generated from config.fields |
+| config:assistant.openAtLogin | config | Settings page, generated from config.fields |
+| config:assistant.phone | config | Settings page, generated from config.fields |
+| config:assistant.quietHours | config | Settings page, generated from config.fields |
+| config:assistant.spendPerDay | config | Settings page, generated from config.fields |
+| config:assistant.travelBy | config | Settings page, generated from config.fields |
+| config:assistant.travelFrom | config | Settings page, generated from config.fields |
 | config:assistantName | config | Settings page, generated from config.fields |
 | config:autoApprove | config | Settings page, generated from config.fields |
 | config:autoApproveNetwork | config | Settings page, generated from config.fields |
@@ -341,10 +382,16 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:imageModel | config | Settings page, generated from config.fields |
 | config:local.slotCache | config | Settings page, generated from config.fields |
 | config:location | config | Settings page, generated from config.fields |
+| config:mail.address | config | Settings page, generated from config.fields |
+| config:mail.imap | config | Settings page, generated from config.fields |
+| config:mail.smtp | config | Settings page, generated from config.fields |
+| config:mail.trust | config | Settings page, generated from config.fields |
+| config:mail.user | config | Settings page, generated from config.fields |
 | config:maxSteps | config | Settings page, generated from config.fields |
 | config:memory.capture | config | Settings page, generated from config.fields |
 | config:models.agent | config | Settings page, generated from config.fields |
 | config:models.ask | config | Settings page, generated from config.fields |
+| config:models.assistant | config | Settings page, generated from config.fields |
 | config:models.chat | config | Settings page, generated from config.fields |
 | config:models.code | config | Settings page, generated from config.fields |
 | config:models.fast | config | Settings page, generated from config.fields |
@@ -352,7 +399,12 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:models.work | config | Settings page, generated from config.fields |
 | config:permissions.askNetworkAfterSecrets | config | Settings page, generated from config.fields |
 | config:prompts.style | config | Settings page, generated from config.fields |
+| config:share.calendar | config | Settings page, generated from config.fields |
+| config:share.mail | config | Settings page, generated from config.fields |
 | config:share.toolPictures | config | Settings page, generated from config.fields |
+| config:sources.calendar | config | Settings page, generated from config.fields |
+| config:sources.mail | config | Settings page, generated from config.fields |
+| config:sources.reminders | config | Settings page, generated from config.fields |
 | config:telemetry | config | Settings page, generated from config.fields |
 | config:telemetryDays | config | Settings page, generated from config.fields |
 | config:think.ask | config | Settings page, generated from config.fields |
@@ -363,9 +415,8 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:ui.notify | config | Settings page, generated from config.fields |
 | config:ui.notifyAfter | config | Settings page, generated from config.fields |
 | config:userName | config | Settings page, generated from config.fields |
-| config:voice.bestOf | config | Settings page, generated from config.fields |
 | config:voice.engine | config | Settings page, generated from config.fields |
-| config:voice.tone | config | Settings page, generated from config.fields |
+| config:voice.speed | config | Settings page, generated from config.fields |
 | config:voice.ttsModel | config | Settings page, generated from config.fields |
 | config:web.provider | config | Settings page, generated from config.fields |
 | config:web.searxngUrl | config | Settings page, generated from config.fields |
@@ -404,6 +455,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | session-command:today | session-command | Home: Today's briefing |
 | session-command:work | session-command | Home: Work |
 | slash:/agents | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/assistant | slash | Assistant page: what waits, what goes out and what quail did, each with Undo; /assistant opens it |
 | slash:/auto | slash | Auto switch in the status line |
 | slash:/chat | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/clear | slash | Type it in the composer; the hub runs it and shows its output |
@@ -522,15 +574,21 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 
 | ID | Kind | Where, or why not |
 | --- | --- | --- |
+| cli:assistant | cli | What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you. |
 | cli:bench | cli | Measures local models from the command line; nothing to measure from a browser. |
 | cli:cmd | cli | Suggests a command for your shell prompt; the ?? widget from shell-init calls it. |
 | cli:eval | cli | Measures local models from the command line; nothing to measure from a browser. |
+| cli:keep | cli | It looks after the calendar, mail and messages of the Mac it runs on; a server has none of them. |
+| cli:mail | cli | The account and its password stay on the Mac whose assistant reads the mail, never on a server. |
 | cli:profile | cli | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | cli:pull | cli | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | cli:schedule | cli | launchd starts them on the Mac; the cloud engine runs in a container that has none. |
 | cli:serve | cli | A local HTTP API for scripts on the Mac; quail web is the browser's server. |
 | cli:setup | cli | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
 | cli:shell-init | cli | Installs a widget in your shell prompt, which a page does not own. |
+| config:images.local | config | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
+| config:images.model | config | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
+| config:images.server | config | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
 | config:local.models | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | config:local.port | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | config:local.start | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
@@ -550,6 +608,8 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--ctx | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--depths | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--fixtures | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--for-good | flag | What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you. |
+| flag:--from-now-on | flag | What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you. |
 | flag:--id | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--inline | flag | Prints into the terminal's scrollback; the page draws its own transcript. |
 | flag:--keep-alive | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
@@ -567,6 +627,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--record | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--remove | flag | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
 | flag:--runs | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--send | flag | The account and its password stay on the Mac whose assistant reads the mail, never on a server. |
 | flag:--suggest | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--suite | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--tasks | flag | Measures local models from the command line; nothing to measure from a browser. |
@@ -574,6 +635,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--vision | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--worktree | flag | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. |
 | slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
+| slash:/image | slash | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
 | slash:/schedule | slash | launchd starts them on the Mac; the cloud engine runs in a container that has none. |
 | slash:/unload | slash | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | tool:chat:reminders | tool | A macOS tool; the cloud engine runs on Linux. |

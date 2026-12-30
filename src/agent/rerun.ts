@@ -1,4 +1,5 @@
-import { commandRunsCode, isReadOnlyCommand } from '../tools/classify';
+import { commandRunsCode, isPlainReader } from '../tools/classify';
+import { changeAttempt, guardedAttempt, type SandboxBlock, unclearAttempt } from '../tools/sandboxdenial';
 import { parseShellLine, type ShellLine } from '../tools/shellwords';
 
 /**
@@ -63,9 +64,9 @@ const PACKAGE_FILE = /\.(?:whl|tar|tgz|gz|zip|gem|rb|crate|jar)$/i;
 
 const isPackageName = (arg: string) => PACKAGE.test(arg) && !PACKAGE_FILE.test(arg);
 
-/** The first command on the line that does more than read: `npm install -g x` in `npm install -g x | tail -8`. */
+/** The first command on the line that isn't a plain reader: `npm install -g x` in `npm install -g x | tail -8`. */
 function mainCommand(command: string): string[] | undefined {
-  return parseShellLine(command).statements.find((s) => s.argv.length && !isReadOnlyCommand(s.argv))?.argv;
+  return parseShellLine(command).statements.find((s) => s.argv.length && !isPlainReader(s.argv))?.argv;
 }
 
 /** `argv` is the prefix, as typed, followed only by package names. */
@@ -110,13 +111,16 @@ function withoutStderrToStdout(command: string): ShellLine {
 
 /**
  * Whether a command may run outside the sandbox because the user said "don't ask again" for `prefix`. Every command
- * the line could run (nested ones included, outermost form of each) is the prefix followed by package names or only
- * reads, at least one is the prefix, and the line is one quail can read in full: not opaque (no expansions, groups,
+ * the line could run (nested ones included, outermost form of each) is the prefix followed by package names or a plain
+ * reader, at least one is the prefix, and the line is one quail can read in full: not opaque (no expansions, groups,
  * control flow, comments, globs, here-docs or file redirections). Input may only flow from the prefixed command into
  * readers (`npm install -g x | tail -8`): an opaque line is the only other way to feed input, so the prefixed command
- * must come first and everything after it only read. A program named by a path never matches, since the model could
- * have written that file. Fails closed: `npm install -g x; curl … | sh`, `./npm install -g x` and
+ * must come first and everything after it be a plain reader. A program named by a path never matches, since the model
+ * could have written that file. Fails closed: `npm install -g x; curl … | sh`, `./npm install -g x` and
  * `npm install -g ./dir` don't match `npm install -g`.
+ *
+ * Not every command that only reads is a plain reader: `git status` starts the fsmonitor that .git/config names, which
+ * a command in the sandbox can have put there.
  */
 export function matchesRerunPrefix(command: string, prefix: string[]): boolean {
   const line = withoutStderrToStdout(command);
@@ -126,18 +130,29 @@ export function matchesRerunPrefix(command: string, prefix: string[]): boolean {
   for (const c of line.commands) if (!outermost.has(c.invocation)) outermost.set(c.invocation, c.argv);
   const [first, ...rest] = [...outermost.values()];
   const prefixed = (argv: string[]) => startsWithPrefix(argv, prefix);
-  if (line.feedsInput) return prefixed(first) && rest.every(isReadOnlyCommand);
-  return [first, ...rest].some(prefixed) && [first, ...rest].every((argv) => prefixed(argv) || isReadOnlyCommand(argv));
+  if (line.feedsInput) return prefixed(first) && rest.every(isPlainReader);
+  return [first, ...rest].some(prefixed) && [first, ...rest].every((argv) => prefixed(argv) || isPlainReader(argv));
+}
+
+/** What the sandbox kept a command from. What is private is named, since a yes lets the command read it. */
+function whatWasBlocked(block: SandboxBlock): string {
+  const { path, offline, launch, disks, opened } = block;
+  if (offline) return 'it was cut off from the network';
+  if (launch) return `the sandbox can't start ${launch}, a setuid program`;
+  if (opened) return 'it tried to make another app open a file or URL';
+  if (disks) return 'it needed the part of macOS that makes and mounts disk images, which the sandbox closes';
+  const guarded = guardedAttempt(block);
+  if (guarded) return `it tried to ${guarded}`;
+  if (path) return `it tried to write outside the project (${path})`;
+  // Without a path it may be a folder of the project that the sandbox closes (writeAreas in src/sandbox.ts). Where quail
+  // can't place what was refused, it need not have been a write.
+  return block.unclear ? '' : "it tried to write where the sandbox doesn't let it";
 }
 
 /** What the rerun dialog says: where the command tried to write, or that it was cut off from the network. */
-export function rerunQuestion(block: { path?: string; offline?: boolean; launch?: string }): string {
-  const what = block.offline
-    ? 'it was cut off from the network'
-    : block.launch
-      ? `the sandbox can't start ${block.launch}, a setuid program`
-      : `it tried to write outside the project${block.path ? ` (${block.path})` : ''}`;
-  return `This command was blocked by the sandbox: ${what}. Run it again without the sandbox?`;
+export function rerunQuestion(block: SandboxBlock): string {
+  const blocked = [whatWasBlocked(block), changeAttempt(block), unclearAttempt(block)].filter(Boolean).join(', and ');
+  return `This command was blocked by the sandbox: ${blocked}. Run it again without the sandbox?`;
 }
 
 /** The first line of the one tool result the model gets after the rerun. */

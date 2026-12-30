@@ -15,7 +15,7 @@ const MD_PATH = join(PARITY_DIR, 'inventory.md');
 
 /** Slash commands with `waitsForIdle` set, counted in src/ui/slash.ts. Change this when a command gains or loses it. */
 const WAITS_FOR_IDLE_COUNT = 18;
-const SLASH_COUNT = 45;
+const SLASH_COUNT = 47;
 const ALIAS_COUNT = 4;
 const CLASSIFICATIONS = ['native', 'engine-only', 'terminal-only', 'not-yet-mapped'];
 

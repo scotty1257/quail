@@ -40,6 +40,8 @@ export interface SavedSession extends SavedAt {
   messages: Message[];
   /** The egress taint saved with it: '' for none, null when saved before quail kept it. */
   egress?: string | null;
+  /** What it had read, as saved with it (LabelGuard.toSave); null when saved before quail kept that. */
+  label?: string | null;
   /** The pinned facts compaction carried forward, and the summary rendered from them; absent before they were kept. */
   pinned?: PinnedFacts;
   summary?: string;
@@ -73,6 +75,7 @@ export function savedConversation(saved: SavedSession | undefined) {
     title: saved.title,
     egress: saved.egress ?? null,
     holdsMoney: saved.holdsMoney,
+    label: saved.label ?? null,
     pinned: saved.pinned,
     summary: saved.summary,
     compacted: saved.compacted,
@@ -209,7 +212,10 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
   keepThink(current, next);
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;
-  next.egress = current.egress; // the same conversation, so the same taint
+  // The same conversation, so the same taint, the same label and the same addresses.
+  next.egress = current.egress;
+  next.labels = current.labels;
+  next.openable = current.openable;
   next.textHeldBack = current.textHeldBack; // and the model still has the call from the text before it
   next.keepLooking(current);
   next.allowed = current.allowed; // shared, as with subagents: an "always" answered later counts in both

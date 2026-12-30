@@ -1,4 +1,6 @@
 import { realpathSync } from 'node:fs';
+import type { EggLook } from '../art/egglook';
+import type { Surface } from '../autonomy/desk';
 import { type Config, followServers, type Mode, readConfig, routeModel } from '../config';
 import { saveConfigValue, type TomlScalar } from '../config/edit';
 import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
@@ -55,6 +57,7 @@ import { readTelemetry } from '../telemetry';
 import { statsByModel } from '../telemetry/perf';
 import { isInside } from '../tools/fs';
 import { tildify } from '../util/format';
+import { isStrong, mayBeOn, WORKS_ON_THE_MAC } from './assistant';
 import { type Input, queueLabel, savedQueue } from './input';
 import { isAboutMoney, isMoneyRequest, ONLY_THE_APP, serveMoney } from './money';
 import type { ErrorCode } from './protocol/errors';
@@ -124,6 +127,7 @@ export const DATA_METHODS = [
   'projects.remove',
   'projects.glance',
   'projects.pin',
+  'projects.egg',
   'extensions.list',
   'extensions.get',
   'extensions.skill.save',
@@ -176,6 +180,13 @@ export interface DataContext {
    * may change the machine settings in OPERATOR_ONLY; absent means a browser client, which may not.
    */
   operator?: boolean;
+  /**
+   * Where the owner is, by the client's connection: a browser is 'passkey' for five minutes after a check, and 'web'
+   * otherwise. What NEEDS_STRONG names can be changed from a strong one (isStrong).
+   */
+  surface(): Surface;
+  /** Whether the assistant works in this process (the desktop app's). Unsaid counts as no: it can't be switched on. */
+  hasAssistant?: boolean;
   /** Replaces fetch for the hosted model catalogues (the tests: the real ones are on the network). */
   catalogFetch?: typeof fetch;
   /**
@@ -204,12 +215,54 @@ export type DataResult =
 
 /**
  * Settings the browser may not change: they say what runs on the machine without a person (auto-approval, the
- * sandbox, permissions), what may leave it (share.*), or what the machine starts and listens on (local.*, startOllama,
- * the search URL it fetches).
+ * sandbox, permissions), what the machine starts and listens on (local.*, startOllama, whether pictures are drawn on it,
+ * their server and its model, the search URL it fetches), which servers the owner's mail goes through (mail.*), or which
+ * of quail's tools' pictures may leave it (share.toolPictures).
  * The owner sets those in config.toml on the machine, or in the desktop app (an operator client); a stolen session
  * cookie must not be enough to widen them.
  */
-const OPERATOR_ONLY = /^(local\.|sandbox$|autoApprove|permissions\.|share\.|startOllama$|web\.searxngUrl$)/;
+const OPERATOR_ONLY =
+  /^(local\.|sandbox$|autoApprove|permissions\.|share\.toolPictures$|startOllama$|images\.(local|server|model)$|web\.searxngUrl$|mail\.|live\.wakeWord$)/;
+
+/**
+ * What quail does by itself, looks at, records and lets out, and the models that get it. The owner may change these
+ * from a browser after a check with their passkey in the last five minutes: the cookie alone doesn't show who is there.
+ * That is for config.set and for a slash command that saves a setting (CommandHost.maySave). What a program that a
+ * conversation ran writes in config.toml doesn't come by here (docs/web-seam.md).
+ */
+export const NEEDS_STRONG =
+  /^(assistant\.|sources\.|share\.|recall\.|live\.(transport|model|speakerCheck)$|models\.assistant$)/;
+
+/** The switches among them that are a check themselves: turning one off lets more through, not less. */
+const IS_A_CHECK: ReadonlySet<string> = new Set(['live.speakerCheck']);
+
+/** Less than before, which nobody has to prove who they are for: the owner in a hurry has no time for a passkey. */
+const onlyTurnsOff = (key: string, value: TomlScalar): boolean => value === false && !IS_A_CHECK.has(key);
+
+/** The switches that start something. Where no assistant works, they would say it is on, and nothing would happen. */
+const STARTS_IT = /^(assistant\.on$|sources\.)/;
+
+/**
+ * Whether it changes what the assistant may do or who gets what it reads. The chat's model does while the assistant is
+ * on: it does the work when there is no models.assistant, and what the owner wants done with the model here.
+ */
+const needsStrong = (key: string): boolean => NEEDS_STRONG.test(key) || (key === 'models.chat' && mayBeOn());
+
+/** Why this client may not set that, or undefined when it may. */
+export function settingRefusal(
+  ctx: Pick<DataContext, 'operator' | 'surface' | 'hasAssistant'>,
+  key: string,
+  value: TomlScalar,
+): Extract<DataResult, { ok: false }> | undefined {
+  if (ctx.operator) return undefined;
+  if (OPERATOR_ONLY.test(key))
+    return failure('untrusted', `${key} can only be changed in config.toml on the machine quail runs on.`);
+  if (!needsStrong(key) || onlyTurnsOff(key, value)) return undefined;
+  if (STARTS_IT.test(key) && !ctx.hasAssistant) return failure('unavailable', WORKS_ON_THE_MAC);
+  return isStrong(ctx.surface())
+    ? undefined
+    : failure('needsPasskey', 'Confirm it is you, to change what quail may do.');
+}
 
 /** One @-mention file list per folder, shared by every client: listing is what's slow, not filtering. */
 const mentionPaths = createPathCache();
@@ -241,7 +294,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'memory.list':
       return memoryList(frame.params);
     case 'memory.add':
-      return ok<'memory.add'>({ memory: await saveMemory(ctx.config, frame.params.text, { source: 'user' }) });
+      return ok<'memory.add'>({ memory: await saveMemory(ctx.config, frame.params.text) });
     case 'memory.edit':
       return memoryEdit(frame.params);
     case 'memory.forget':
@@ -262,7 +315,9 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       });
     case 'episodes.list': {
       const episodes = frame.params.query ? searchEpisodes(frame.params.query, 20) : recentEpisodes(20);
-      return ok<'episodes.list'>({ episodes: episodes.map((e) => ({ ...e, saved: store.hasSession(e.sessionId) })) });
+      // Not what each had read, which is for quail's own guards.
+      const shown = episodes.map(({ label: _, ...e }) => ({ ...e, saved: store.hasSession(e.sessionId) }));
+      return ok<'episodes.list'>({ episodes: shown });
     }
     case 'todos.set':
       return todosSet(frame.params.id, frame.params.done);
@@ -315,6 +370,8 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return projectsGlance(ctx, frame.params.paths);
     case 'projects.pin':
       return projectsPin(frame.params.name, frame.params.pinned);
+    case 'projects.egg':
+      return projectsEgg(frame.params.name, frame.params.egg);
     case 'files.complete': {
       const cwd = ctx.cwdOf(frame.params.sessionId);
       if (cwd === undefined) return failure('notFound', 'No open conversation has that session id.');
@@ -614,10 +671,17 @@ function handedBack({ sessionId, queue }: Waiting): WaitedMessages {
 async function projectsList(): Promise<DataResult> {
   const projects = await listProjects();
   const pins = store.pinnedProjects();
+  const eggs = store.projectEggs();
   return ok<'projects.list'>({
     projects: projects.map((project) => {
       const pinnedAt = pins.get(project.name);
-      return { ...project, ...(pinnedAt === undefined ? {} : { pinnedAt }), ...store.lastUseIn(namesOf(project.path)) };
+      const egg = eggs.get(project.name);
+      return {
+        ...project,
+        ...(pinnedAt === undefined ? {} : { pinnedAt }),
+        ...(egg ? { egg } : {}),
+        ...store.lastUseIn(namesOf(project.path)),
+      };
     }),
   });
 }
@@ -654,6 +718,13 @@ function projectsPin(name: string, pinned: boolean): DataResult {
   return ok<'projects.pin'>({ pinned });
 }
 
+/** Gives a clone the egg its owner chose, or with null the one of its name. Any client may, as it may pin the clone. */
+function projectsEgg(name: string, egg: EggLook | null): DataResult {
+  if (!hasProject(name)) return failure('notFound', `There is no project called ${name}.`);
+  store.setProjectEgg(name, egg ?? undefined);
+  return ok<'projects.egg'>({ egg });
+}
+
 async function projectsClone(url: string, name: string | undefined): Promise<DataResult> {
   try {
     return ok<'projects.clone'>({ project: await cloneProject(url, name) });
@@ -673,6 +744,7 @@ async function projectsRemove(ctx: DataContext, name: string): Promise<DataResul
     });
     // The folder is gone by now, whoever removed it: a new clone under its name is another project.
     store.pinProject(name, false);
+    store.setProjectEgg(name, undefined);
     return removed
       ? ok<'projects.remove'>({ removed: true })
       : failure('notFound', `There is no project called ${name}.`);
@@ -758,22 +830,24 @@ function todosSet(id: number, done: boolean): DataResult {
   return ok<'todos.set'>({ todo: { id, text, ...(due ? { due } : {}), done: todo.done === 1 }, at });
 }
 
-/** A setting as the settings page shows it: its value, and whether this client may change it. */
+/**
+ * A setting as the settings page shows it: its value, and whether this client may change it. One that takes a passkey
+ * can be: the page asks for that when the owner changes it.
+ */
 function fieldWithValue(field: ConfigField, value: TomlScalar, operator: boolean) {
   return { ...field, value, editable: operator || !OPERATOR_ONLY.test(field.key) };
 }
 
 /**
- * Saves one setting to config.toml, and gives it to the open conversations; a machine setting only for an operator
- * client. Text loses the spaces around it, as in the terminal's settings and `quail config set`: a pasted " model "
- * would name no model.
+ * Saves one setting to config.toml, and gives it to the open conversations, when this client may set it
+ * (settingRefusal). Text loses the spaces around it, as in the terminal's settings and `quail config set`: " model ",
+ * pasted, would name no model.
  */
 function configSet(ctx: DataContext, key: string, value: TomlScalar): DataResult {
   const field = CONFIG_FIELDS.find((f) => f.key === key);
   if (!field) return failure('invalid', `There is no setting called ${key}.`);
-  if (!ctx.operator && OPERATOR_ONLY.test(key)) {
-    return failure('untrusted', `${key} can only be changed in config.toml on the machine quail runs on.`);
-  }
+  const refusal = settingRefusal(ctx, key, value);
+  if (refusal) return refusal;
   return sentenceOnThrow(() => {
     const changes = saveField(configPath(), ctx.config, field, typeof value === 'string' ? value.trim() : value);
     const note = [changes, ctx.applySetting?.(field.key)].filter(Boolean).join(' ');
@@ -930,7 +1004,8 @@ type McpSaveParams = Extract<DataRequest, { method: 'extensions.mcp.save' }>['pa
  * file may have been edited by hand). A new server may not take a name a plugin server already runs under:
  * config.toml's would win and the plugin's would silently stop. An edit that says nothing of `enabled` leaves the
  * server switched off or on as it is by now: the switch is on the row, and may have been pressed while the form was
- * open. Nothing starts until Restart servers.
+ * open. Nor does the form know what the server is kept away from (`permissions`, `sandbox`), so a program keeps that
+ * too. Nothing starts until Restart servers.
  */
 function extensionsMcpSave(params: McpSaveParams): DataResult {
   const { name, create, ...fields } = params;
@@ -948,8 +1023,12 @@ function extensionsMcpSave(params: McpSaveParams): DataResult {
       );
     }
   }
-  const switched = exists ? config.mcp?.servers?.[name]?.enabled : undefined;
-  if (switched !== undefined) cfg.enabled ??= switched;
+  const saved = exists ? config.mcp?.servers?.[name] : undefined;
+  if (saved?.enabled !== undefined) cfg.enabled ??= saved.enabled;
+  if (cfg.command !== undefined) {
+    if (saved?.permissions !== undefined) cfg.permissions = saved.permissions;
+    if (saved?.sandbox !== undefined) cfg.sandbox = saved.sandbox;
+  }
   const problem = mcpServerProblem(name, cfg);
   if (problem) return failure('invalid', problem);
   return sentenceOnThrow(() => {
@@ -977,9 +1056,10 @@ const SKILL_ORIGIN = /^(user|claude|agents|project|plugin:[^\s/]{1,300})$/;
 
 /**
  * Turns a skill, MCP server or plugin on or off for new conversations. A config.toml server's switch is its
- * `enabled` key there; a plugin server's and a skill's are in extensions.json. Ids are checked against their forms
- * and, for servers and plugins, against what is installed: an id nothing knows is refused, not saved. The reply to a
- * server's or a plugin's waits for the servers it starts, so the list the page reads next shows how they run.
+ * `enabled` key there; a plugin server's and a skill's are in extensions.json. A plugin server that config.toml has
+ * switched off is switched on there as well. Ids are checked against their forms and, for servers and plugins, against
+ * what is installed: an id nothing knows is refused, not saved. The reply to a server's or a plugin's waits for the
+ * servers it starts, so the list the page reads next shows how they run.
  */
 async function extensionsEnable(ctx: DataContext, params: EnableParams): Promise<DataResult> {
   const saved = saveSwitch(params);
@@ -1016,13 +1096,21 @@ function saveSwitch({ kind, id, enabled }: EnableParams): DataResult {
     readConfig(configPath());
     return save(() => setPluginEnabled(id, enabled));
   }
-  const server = effectiveMcpServers(readConfig(configPath())).find((s) => s.name === id);
+  const config = readConfig(configPath());
+  const server = effectiveMcpServers(config).find((s) => s.name === id);
   if (!server) return failure('notFound', `There is no MCP server named ${id}.`);
-  if (server.origin !== 'config') return save(() => setItemEnabled(mcpItemId(id), enabled));
+  const saveInConfig = () => saveConfigValue(configPath(), `mcp.servers.${id}`, 'enabled', enabled);
+  if (server.origin !== 'config') {
+    const isOffInConfig = config.mcp.servers[id]?.enabled === false;
+    return save(() => {
+      if (isOffInConfig) saveInConfig();
+      setItemEnabled(mcpItemId(id), enabled);
+    });
+  }
   if (!MCP_SERVER_NAME.test(id)) {
     return failure('invalid', `The server ${id} has a name quail can't write; edit config.toml by hand.`);
   }
-  return save(() => saveConfigValue(configPath(), `mcp.servers.${id}`, 'enabled', enabled));
+  return save(saveInConfig);
 }
 
 /**
@@ -1045,6 +1133,6 @@ function ok<M extends DataMethod = never>(result: NoInfer<MethodResult<M>>): Dat
   return { ok: true, result };
 }
 
-function failure(code: ErrorCode, message: string): DataResult {
+function failure(code: ErrorCode, message: string): Extract<DataResult, { ok: false }> {
   return { ok: false, error: { code, message } };
 }

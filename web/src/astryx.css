@@ -282,12 +282,13 @@
    * One page becoming the next (web/src/morph.ts): a composer both pages have glides from its place on one to its
    * place on the other over --quail-morph, easing in as well as out, since it crosses half the window in plain sight.
    * The pages cross-fade over the shorter --quail-morph-fade, on a curve that is quick through the middle, where the
-   * words of both would be read at once.
+   * words of both would be read at once. One conversation becoming another cross-fades over --quail-morph-quick.
    */
   --quail-morph: 460ms;
   --quail-morph-ease: cubic-bezier(0.4, 0, 0.1, 1);
   --quail-morph-fade: 280ms;
   --quail-morph-fade-ease: cubic-bezier(0.6, 0, 0.4, 1);
+  --quail-morph-quick: 100ms;
   --quail-rise-notice: 6px;
   /* A dash this long covers Astryx's tick, a path of 10.3 units in its 10-unit box, so it can hide all of it. */
   --quail-tick-path: 11;
@@ -323,15 +324,25 @@
 
   /*
    * A page's own colour, on its icon in the sidebar and beside its heading: New the plum accent, Conversations the
-   * search blue, Projects the green of work, Money a teal and Extensions the gold of ask. The selected row's fill and
-   * the heading's tile are the colour at --quail-mode-tint. Each icon reads at 3:1 or more on the sidebar and on that
-   * tint in both themes, the app's glass over a black or a white desktop included (test/web-style.test.ts).
+   * search blue, Projects the green of work, Money a teal, Assistant the amber of code, Pictures Covey's chestnut (a
+   * little lighter in the dark, to read on its own tint) and Extensions the gold of ask. The selected row's fill and the
+   * heading's tile are the colour at --quail-mode-tint. Each icon reads at 3:1 or more on the sidebar and on that tint in
+   * both themes, the app's glass over a black or a white desktop included (test/web-style.test.ts).
    */
   --quail-page-home: var(--color-accent);
   --quail-page-sessions: light-dark(#2f5288, #9ab6e0);
   --quail-page-projects: var(--quail-mode-work);
   --quail-page-money: light-dark(#17646b, #7fc9cf);
+  --quail-page-assistant: var(--quail-mode-code);
+  --quail-page-pictures: light-dark(#9a4b2c, #d38d66);
   --quail-page-extensions: var(--quail-mode-ask);
+
+  /*
+   * What a picture's words stand on, over the picture itself (.picture-caption): dark in both themes, as a photo has
+   * its own light, and dense enough that the ink reads over a white one.
+   */
+  --quail-picture-scrim: #000000b8;
+  --quail-picture-ink: #ffffff;
 
   /*
    * A tool step's kind, the colour of its ring and icon on the turn's timeline (web/src/steps.ts). Reading is the

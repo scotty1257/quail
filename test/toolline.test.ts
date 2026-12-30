@@ -6,9 +6,26 @@ import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLinks } from '../src/links';
+import { readEffect } from '../src/store/assistant';
 import { compactSummary, ThoughtLine, ToolLine } from '../src/ui/components';
 import { compactTurns } from '../src/ui/items';
 import { theme } from '../src/ui/theme';
+import {
+  assistantAtWork,
+  assistantGone,
+  became,
+  goingOut,
+  mail,
+  mayDo,
+  propose,
+  reminder,
+} from './fakes/assistant-rows';
+
+vi.mock('../src/autonomy/perform', async (real) => (await import('./fakes/performers')).withStandIns(await real()));
+vi.mock('../src/tools/assistant/effecttools', async (real) =>
+  (await import('./fakes/effect-tools')).withFakeTools(await real()),
+);
+vi.mock('node:child_process', async (real) => ({ ...(await real<object>()), spawn: vi.fn() }));
 
 const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
 const render = (props: Record<string, unknown>, columns: number) =>
@@ -244,5 +261,37 @@ describe('which turns are drawn trimmed', () => {
     expect(compactTurns('code', false)).toBe(true);
     expect(compactTurns('code', true)).toBe(false);
     for (const mode of ['work', 'chat', 'ask']) expect(compactTurns(mode, false), mode).toBe(false);
+  });
+});
+
+describe('the row of a call that did something in the owner’s name', () => {
+  beforeEach(assistantAtWork);
+  afterEach(assistantGone);
+
+  const added = { name: 'reminders', label: 'add Milk', risk: 'write', ms: 900 };
+  /** The row of a call that names the row `effect`, by its key as the tool runner kept it unless `effectKey` says. */
+  const row = (effect: number | undefined, over: object = {}, effectKey = effect && readEffect(effect)?.key) =>
+    render({ ...added, result: { output: 'Added.', summary: 'added to Quail', effect, effectKey }, ...over }, 100);
+
+  it('ends with what to type to take it back, in one row as in full', () => {
+    const id = became(propose(reminder()), 'done');
+    expect(row(id)).toContain(`added to Quail · 0.9s · undo: /assistant back ${id}`);
+    expect(row(id, { compact: true })).toContain(`· added to Quail · 0.9s · undo: /assistant back ${id}`);
+  });
+
+  it('says how to stop what has not gone out yet', () => {
+    const { id } = goingOut(mail(), mayDo());
+    expect(row(id)).toContain(`· stop: /assistant back ${id}`);
+  });
+
+  it('says nothing of what can’t be taken back, was taken back, or wrote no row', () => {
+    const [sent, undone] = [became(propose(mail()), 'done'), became(propose(reminder()), 'undone')];
+    for (const effect of [sent, undone, 999, undefined]) expect(row(effect)).not.toContain('/assistant');
+  });
+
+  it('says nothing for a row that has the id since, as after a database was put back from an older copy', () => {
+    const id = became(propose(reminder()), 'done');
+    expect(row(id, {}, 'the key of an act in the copy that was replaced')).not.toContain('/assistant');
+    expect(row(id, {}, '')).not.toContain('/assistant');
   });
 });

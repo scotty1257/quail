@@ -1,10 +1,12 @@
 import type { Message } from 'ollama';
+import { labelInChat } from '../autonomy/label';
 import type { Config } from '../config';
 import { isHosted } from '../llm/providers';
 import { fastModel } from '../models/providerstart';
 import { isUnloaded } from '../models/unloading';
 import { hasSession } from '../store/db';
 import { capturedUpto, type MemoryRecord, setCapturedUpto } from '../store/memory';
+import { chatCarries } from '../util/llm';
 import { within } from '../util/within';
 import { summariseEpisode } from './episodes';
 import { rememberFact, suggestMemories } from './index';
@@ -33,6 +35,8 @@ export interface CaptureSource {
   mode: string;
   cwd: string;
   messages: readonly Message[];
+  /** What the conversation has read (Episode.label). */
+  label?: string;
   /** The session's model, which reads the conversation when the fast one would unload it (SessionJob.inUse). */
   model?: string;
   /**
@@ -57,6 +61,7 @@ export function liveSource(s: {
   model?: string;
   holdsMoney: boolean;
   conversation: { readonly view: { readonly messages: readonly Message[] } };
+  labels: { readonly toSave: string };
 }): CaptureSource {
   return {
     get id() {
@@ -73,6 +78,9 @@ export function liveSource(s: {
     },
     get messages() {
       return s.conversation.view.messages;
+    },
+    get label() {
+      return s.labels.toSave;
     },
     get model() {
       return s.model;
@@ -154,14 +162,14 @@ interface Reading {
 const inFlight = new Map<string, Reading>();
 
 async function captureFacts(c: Config, s: CaptureSource, fresh: readonly Message[]): Promise<Captured[]> {
-  const job = () => ({ inUse: s.model, holdsMoney: s.holdsMoney });
+  const job = () => ({ inUse: s.model, carries: chatCarries(c, labelInChat(s.label)), holdsMoney: s.holdsMoney });
   const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS, ...job() });
   const saved: Captured[] = [];
   for (const fact of facts) {
     if (s.isDeleted?.() || s.holdsMoney) break;
     if (looksSecret(fact)) continue;
-    const from = { source: 'auto', sessionId: s.id } as const;
-    const { record, outcome, replaced } = await rememberFact(c, fact, { ...from, ...job() });
+    const from = { source: 'auto', sessionId: s.id, ...job() } as const;
+    const { record, outcome, replaced } = await rememberFact(c, fact, from);
     if (outcome === 'duplicate') continue;
     // A fact that rewords one saved a moment ago takes its place in the list: one memory, reported once.
     const earlier = saved.findIndex((r) => r.uid === replaced?.uid);
@@ -183,10 +191,10 @@ const sessionOf = (s: CaptureSource) => s.session ?? s.id;
 function pinned(s: CaptureSource): PinnedSource {
   const session = sessionOf(s);
   let cleared = false;
-  let { id, messages, holdsMoney } = s;
+  let { id, messages, label, holdsMoney } = s;
   let wasSaved = false;
   const look = () => {
-    if (!cleared && sessionOf(s) === session) ({ id, messages, holdsMoney } = s);
+    if (!cleared && sessionOf(s) === session) ({ id, messages, label, holdsMoney } = s);
   };
   return {
     get id() {
@@ -202,6 +210,10 @@ function pinned(s: CaptureSource): PinnedSource {
     get messages() {
       look();
       return messages;
+    },
+    get label() {
+      look();
+      return label;
     },
     get model() {
       return s.model;

@@ -80,8 +80,9 @@ export async function webCommand(config: Config, { rest, values }: CliArgs) {
 async function serveWeb(config: Config, values: CliArgs['values']) {
   const options = webServeOptions(config, values);
   if (typeof options === 'string') fail(options);
-  const [{ SessionHub }, { startWebServer }, { closeDb, getDb }] = await Promise.all([
+  const [{ SessionHub }, { settleOnceStarted }, { startWebServer }, { closeDb, getDb }] = await Promise.all([
     import('../engine/hub'),
+    import('../engine/assistant'),
     import('../web/server'),
     import('../store/db'),
   ]);
@@ -101,10 +102,12 @@ async function serveWeb(config: Config, values: CliArgs['values']) {
   }).catch((e: Error) => fail(`quail web could not start: ${e.message}`));
   const { port } = server.address() as AddressInfo; // the one the system picked, for --port 0
   say(`quail web on ${options.host}:${port}, answering at ${options.origin}`);
-  // Said once at startup: a container without whisper.cpp or the Caramel-2 model serves no voice, and the log says why.
+  // Said once at startup: a container without whisper.cpp or the Qwen3-TTS model serves no voice, and the log says why.
   const voiceOff = hub.voiceOff();
-  say(voiceOff ? `Voice is off: ${voiceOff}` : 'Voice is on: whisper.cpp hears and Caramel-2 speaks.');
+  say(voiceOff ? `Voice is off: ${voiceOff}` : 'Voice is on: whisper.cpp hears and Qwen3-TTS speaks.');
+  const cancelSettling = settleOnceStarted({ changed: () => hub.assistantChanged(), log: say });
   stopOnSignals(async () => {
+    cancelSettling();
     server.close();
     await hub.closeAll();
     closeDb();

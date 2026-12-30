@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
+import { join as joined, QUAIL_SAID, UNLABELLED } from '../autonomy/label';
 import {
   bansNothing,
   enabledPlugins,
@@ -245,6 +246,8 @@ export function taskTool(agents: AgentDef[], worker?: { model: string; main: str
     }),
     risk: 'safe',
     traits: traitsFor({ measured: 'always', runsAgent: true }),
+    // Of a call that started no agent. The result of one that ran says itself what it brings (runSubagent).
+    brings: () => QUAIL_SAID,
     label: (a) => `${a.agent ?? 'explore'}: ${a.task.replace(/\s+/g, ' ').slice(0, 80)}`,
     async run({ task, agent = 'explore' }, ctx) {
       if (!ctx.spawnAgent) return { output: 'Subagents are not available here.', isError: true };
@@ -255,7 +258,10 @@ export function taskTool(agents: AgentDef[], worker?: { model: string; main: str
           isError: true,
           summary: 'unknown agent',
         };
-      return ctx.spawnAgent(name, task, ctx.signal, (t) => ctx.progress?.(t));
+      const result = await ctx.spawnAgent(name, task, ctx.signal, (t) => ctx.progress?.(t));
+      if (!result.brings) return result;
+      // The report is made from the task too, which the model wrote from all that this conversation has read.
+      return { ...result, brings: joined(ctx.hasRead ?? UNLABELLED, result.brings) };
     },
   });
 }

@@ -1,9 +1,10 @@
+import { REMEMBERED } from '../autonomy/label';
 import type { Config, Mode } from '../config';
 import { jsonObjectIn } from '../llm/nearjson';
 import { fastModel } from '../models/providerstart';
 import { getDb } from '../store/db';
 import { activeRecords } from '../store/memory';
-import { completeFast } from '../util/llm';
+import { chatCarries, completeFast } from '../util/llm';
 
 /** The profile's sections, in the order they are shown and sent. */
 export const PROFILE_SECTIONS = ['identity', 'work', 'preferences', 'people', 'routines', 'goals'] as const;
@@ -95,7 +96,7 @@ async function askForSections(c: Config, facts: string, inUse?: string): Promise
   let raw: string;
   try {
     // Memories, which belong to no conversation.
-    raw = await completeFast(c, request, { inUse, holdsMoney: false });
+    raw = await completeFast(c, { ...request, carries: chatCarries(c, REMEMBERED) }, { inUse, holdsMoney: false });
   } catch (e) {
     const reason = (e as Error).message.trim().replace(/([^.!?])$/, '$1.');
     throw new Error(`${asked} couldn't build the profile. ${reason} ${change.first}, then try again.`);

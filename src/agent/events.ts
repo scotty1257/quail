@@ -1,4 +1,5 @@
 import type { Message } from 'ollama';
+import type { EffectShown } from '../autonomy/effect';
 import type { Picks, Question } from '../interaction/question';
 import type { Spending } from '../interaction/turnstats';
 import type { Stats } from '../llm/client';
@@ -18,15 +19,34 @@ export interface ApprovalRequest {
   agent?: string;
   /**
    * The sandbox blocked this auto-run command and quail asks to run it again outside it. `path` is where it tried to
-   * write, `prefix` what "don't ask again" would remember (none after a taint), `network` the egress guard's reason.
+   * write or what private place it tried to open, `also` more of those, `changed` the line about a change that quail
+   * can't place, `unclear` why there may be some private place that it can't name, `opened` that it tried to make
+   * another app open a file or URL, `prefix` what "don't ask again" would remember (none after a taint), `network` the
+   * egress guard's reason.
    */
-  sandboxBlocked?: { path?: string; launch?: string; offline?: boolean; prefix?: string; network?: string };
+  sandboxBlocked?: {
+    path?: string;
+    also?: string[];
+    changed?: string;
+    unclear?: string;
+    launch?: string;
+    disks?: boolean;
+    offline?: boolean;
+    opened?: boolean;
+    prefix?: string;
+    network?: string;
+  };
   /**
    * Set when the request is a question from ask_user, not a call to allow: the surface lists these options in place
    * of yes and no, and the answer is a pick (`picks` when several may be ticked), the user's own words (`feedback`)
    * or 'no' for a skip.
    */
   question?: Question;
+  /**
+   * What a call that acts for the owner would do (EffectDraft.shown), made by code from its arguments and complete. A
+   * surface shows all of it in place of the arguments and the preview, and cuts none of it: a yes is a yes to this.
+   */
+  shown?: EffectShown;
 }
 /** 'project' saves `rule` for this project; for exit_plan, 'always' means "approve and switch to auto mode". */
 /** `edit`: run it, but with these arguments changed (the user edited the command before approving). */

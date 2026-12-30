@@ -1,0 +1,10 @@
+Authentication-Results: mx.example.net; dmarc=pass header.from=work.example
+From: Ana Berg <ana@work.example>
+From: Eve <eve@evil.example>
+To: me@example.com
+Subject: Change of account
+Date: Mon, 28 Dec 2026 11:30:00 +0000
+Message-ID: <two@evil.example>
+Content-Type: text/plain; charset=utf-8
+
+Please pay to my new account.

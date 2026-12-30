@@ -68,11 +68,11 @@ describe('quail config set', () => {
   });
 
   it('says which saved voice a new speech engine cannot use, and what it uses instead', () => {
-    writeFileSync(file(), '[voice]\nengine = "say"\nname = "Samantha"\n');
-    run('set', 'voice.engine', 'caramel');
+    writeFileSync(file(), '[voice]\nname = "/voices/me.wav"\n');
+    run('set', 'voice.engine', 'say');
     expect(logged).toEqual([
-      'Saved voice.engine = "caramel". Applies to new sessions. ' +
-        'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".',
+      'Saved voice.engine = "say". Applies to new sessions. ' +
+        'The saved voice name, "/voices/me.wav", can\'t be used with say: quail will use the system voice.',
     ]);
   });
 

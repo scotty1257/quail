@@ -22,11 +22,12 @@ import { resolvePath } from '../pathutil';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { tildify } from '../util/format';
 import { saveFailure } from '../util/savefailure';
+import { writtenOut } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { copyToClipboard } from './clipboard';
 import type { SelectItem } from './components';
-import type { ConflictChoice, ConflictOption } from './conflict';
 import { renderDiff } from './diffview';
+import { loadFlowchartsFor } from './flowchart';
 import type { Followup } from './followups';
 import { browserDeps, ModelBrowser } from './modelbrowser';
 import { listEntries } from './modelpicker';
@@ -54,6 +55,7 @@ export const newEditBox = (box: Omit<EditPrompt, 'id'>): EditPrompt => ({ id: ++
 
 /** Draws the transcript again from the conversation as it is now. */
 export async function redrawTranscript(h: Pick<SlashHost, 'clearScreen' | 'reset' | 'replay'>, s: Session) {
+  await loadFlowchartsFor(s.conversation.view.messages.map((m) => m.content));
   h.clearScreen();
   h.reset();
   // Ink needs a frame between the reset and the replay, or the old transcript is drawn again.
@@ -91,6 +93,7 @@ export function commandHostFor(
   let session = h.s;
   const host: CommandHost = {
     atThisMachine: true,
+    barePaths: true,
     session: () => session,
     busy: () => (giveUp ? h.isWorking() : h.busy()),
     commands: () => h.commands,
@@ -113,9 +116,11 @@ export function commandHostFor(
         settle();
         h.setConflict({
           title: p.title,
-          preview: p.patch !== undefined ? renderDiff(p.patch, 100_000, session.cwd) : (p.body ?? ''),
-          options: p.choices as ConflictOption[],
-          onChoose: (c: ConflictChoice) => {
+          ...(p.patch === undefined
+            ? { preview: writtenOut(p.body ?? '', { prose: true }) }
+            : { preview: renderDiff(p.patch, 100_000, session.cwd), isDiff: true }),
+          options: p.choices,
+          onChoose: (c) => {
             resolve(c);
             return afterChoice();
           },
@@ -206,7 +211,7 @@ export function commandHostFor(
       h.setPhase(phase);
       let after = () => {};
       try {
-        const result = await run(stop.signal);
+        const result = await run(stop.signal, (words) => h.setPhase(phase, words));
         after = () => next?.(result);
         return result;
       } finally {

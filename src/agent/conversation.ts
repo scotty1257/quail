@@ -4,7 +4,7 @@ import type { CompactedCount } from '../store/db';
 import { keptTurns, type PinnedFacts, renderPinned, withSummary } from './compaction';
 import { kindOf } from './kind';
 import { withReadReasoning } from './ownreasoning';
-import { alwaysHolds, type StoredMessage, withoutReasoning, withReasoningGone, withText } from './request';
+import { alwaysHolds, forOutside, type StoredMessage, withReasoningGone, withText } from './request';
 import { ownerTurnCount } from './revise';
 import { type Owed, owedIn } from './steer';
 import { INTERRUPTED_BY_USER } from './toolcall';
@@ -210,9 +210,9 @@ export class Conversation {
     return this.current;
   }
 
-  /** The messages for whatever reads them outside quail, without the reasoning that only its own model gets back. */
+  /** The messages for whatever reads them outside quail (forOutside). */
   forReaders(): StoredMessage[] {
-    return this.current.messages.map(withoutReasoning);
+    return this.current.messages.map(forOutside);
   }
 
   /**

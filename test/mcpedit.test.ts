@@ -129,6 +129,8 @@ describe('setMcpServer', () => {
       enabled: true,
       trust: true,
       inheritEnv: false,
+      permissions: 'quail',
+      sandbox: false,
       startup_timeout: 2.5,
       args: [tricky, "it's", ''],
       env: { 'key with "quote"': tricky, '': 'empty key' },
@@ -199,6 +201,15 @@ describe('mcpServerProblem', () => {
       const problem = mcpServerProblem(name, cfg);
       expect(problem, JSON.stringify([name, cfg])).toMatch(/\.$/);
     }
+  });
+  it('takes only the values that say what a server is not kept away from', () => {
+    expect(mcpServerProblem('n', { command: 'x', permissions: 'quail', sandbox: false })).toBeUndefined();
+    expect(mcpServerProblem('n', { command: 'x', sandbox: 'false' as unknown as boolean })).toBe(
+      'sandbox must be true or false.',
+    );
+    expect(mcpServerProblem('n', { command: 'x', permissions: 'Quail' as 'quail' })).toBe(
+      'permissions can only be "quail", which gives the server the permissions Quail has. Leave it out otherwise.',
+    );
   });
   it('allows a startup_timeout of up to 600 seconds, and says it is in seconds past that', () => {
     expect(mcpServerProblem('n', { command: 'x', startup_timeout: 600 })).toBeUndefined();

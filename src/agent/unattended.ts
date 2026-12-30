@@ -60,7 +60,7 @@ export function unattendedRefusal(
   const call = `${tool.name} ${o.label}`.trim();
   const reads = readsOnly?.(args) === true && (o.risk === 'safe' || o.risk === 'network');
   if (!reads) return notRun(call);
-  if (opensAddress && !o.openable?.has(opensAddress(args))) return notOpened(call);
+  if (opensAddress && !o.openable?.mayOpen(opensAddress(args))) return notOpened(call);
   const isCounted = !!opensAddress || tool.name === WEB_SEARCH;
   return isCounted && !o.openable?.spend(tool.name) ? usedUp(tool.name) : undefined;
 }
@@ -88,14 +88,20 @@ export function needsAnswer(name: string, label: string, need: Approval): string
   ].join(' ');
 }
 
+/** The tool of quail's own that a call asks for, by any name it is known by. Undefined for a name no tool has. */
+export function ownToolAsked(asked: string): string | undefined {
+  const all = new Set(TOOL_NAMES);
+  const { name } = resolveToolName(asked, all);
+  return all.has(name) ? name : undefined;
+}
+
 /**
  * The same for a call of one of quail's own tools that this session wasn't given (createSession leaves out those it
  * could never use): "unknown tool" would send the model looking for another name. Undefined for a name no tool has.
  */
 export function notOffered(asked: string): Refusal | undefined {
-  const all = new Set(TOOL_NAMES);
-  const { name } = resolveToolName(asked, all);
-  if (!all.has(name)) return undefined;
+  const name = ownToolAsked(asked);
+  if (!name) return undefined;
   // By the name it was called by, which a reopened conversation looks for (refusedAs in storedcall.ts).
   const history = name === ASK_USER ? NOT_ASKED : notRun(asked);
   return {

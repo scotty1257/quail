@@ -257,3 +257,71 @@ describe.runIf(process.platform === 'darwin')('the find bar', () => {
     expect(got.inDock.moved).toBe(0);
   }, 60_000);
 });
+
+/** A long conversation whose rows the browser leaves undrawn off screen, each taking 300px until it is drawn. */
+const UNDRAWN = `<div role="main"><div class="scroller"><div class="lines">${Array.from(
+  { length: 60 },
+  (_, i) => `<section><p>${i === 30 ? 'needle' : 'line'} ${i}</p></section>`,
+).join('')}</div></div></div>`;
+const UNDRAWN_CSS = `
+  body { margin: 0; } .find-bar { position: fixed; top: 0; right: 0; height: 38px; }
+  .scroller { height: 600px; overflow-y: auto; } .scroller p { margin: 0; height: 900px; }
+  section { content-visibility: auto; contain-intrinsic-block-size: auto 300px; }`;
+
+describe.runIf(process.platform === 'darwin')('a match among rows not drawn yet', () => {
+  it('stays in the part that shows once the rows around it take their real heights', async () => {
+    const got = await page(
+      `
+      await menu('find');
+      await type('needle');
+      const [match] = CSS.highlights.get('quail-find-current');
+      const { top, bottom } = match.getBoundingClientRect();
+      return { count: count(), top, bottom };`,
+      UNDRAWN,
+      UNDRAWN_CSS,
+    );
+    expect(got.count).toBe('1 of 1');
+    expect(got.top).toBeGreaterThanOrEqual(48);
+    expect(got.bottom).toBeLessThanOrEqual(552);
+  }, 60_000);
+});
+
+describe.runIf(process.platform === 'darwin')('looking after a match once it is revealed', () => {
+  const LINES = `<div class="s">${Array.from({ length: 60 }, (_, i) => `<p id="p${i}">line ${i} needle</p>`).join('')}</div>`;
+  /** How far the page moves by itself after `then` happens to a page with the match in line 30 just revealed. */
+  const movedAfter = (then: string) =>
+    inPage({
+      entry: { stdin: { contents: `export * from './web/src/find';`, resolveDir: process.cwd(), loader: 'ts' } },
+      body: LINES,
+      css: 'body { margin: 0; } .s { height: 600px; overflow-y: auto; } p { margin: 0; height: 100px; }',
+      script: `
+        const s = document.querySelector('.s'), p = document.getElementById('p30');
+        const match = document.createRange();
+        match.setStart(p.firstChild, 8); match.setEnd(p.firstChild, 14);
+        T.revealAndSettle(match);
+        ${then}
+        const at = s.scrollTop;
+        await wait();
+        return s.scrollTop - at;`,
+    });
+
+  it.each([
+    ['its line is written anew', `p.replaceChildren('line 30 needle and more');`],
+    ['its text grows', `p.firstChild.nodeValue = 'line 30 needle and more';`],
+    [
+      'its line is replaced',
+      `p.replaceWith(Object.assign(document.createElement('p'), { textContent: 'line 30 needle' }));`,
+    ],
+    ['the page is scrolled on', `s.scrollTop -= 400;`],
+    [
+      'the reader turns the wheel as rows grow',
+      `s.dispatchEvent(new Event('wheel', { bubbles: true })); p.previousSibling.style.height = '1200px'; s.scrollTop -= 400;`,
+    ],
+  ])(
+    'leaves the page alone when %s',
+    async (_when, then) => {
+      expect(await movedAfter(then)).toBe(0);
+    },
+    60_000,
+  );
+});

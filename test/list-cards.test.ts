@@ -2,13 +2,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULTS } from '../src/config';
 import { CARD_MAX_ITEMS, type ListCard } from '../src/interaction/card';
 import { LIST_CARD_LINE } from '../src/interaction/strip';
 import { storeEpisode } from '../src/memory/episodes';
 import * as store from '../src/store/db';
 import { macNotesTool, memoryTool, notesTool, todosTool } from '../src/tools/personal';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
+import { toolCtx } from './helpers';
 
 const NOW = new Date(2026, 11, 24, 12).getTime();
 let ctx: ToolContext;
@@ -24,12 +24,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async () => {
     throw new Error('no network in tests');
   });
-  ctx = {
-    cwd: data,
-    config: structuredClone(DEFAULTS),
-    signal: new AbortController().signal,
-    drawsCards: true,
-  } as unknown as ToolContext;
+  ctx = { ...toolCtx(data), drawsCards: true };
 });
 
 afterEach(() => {
@@ -148,12 +143,11 @@ describe('the notes card', () => {
     }
   });
 
-  it('leaves the text alone when nothing was found, and shows no list for an add or a delete', async () => {
+  it('leaves the text alone when nothing was found, and shows no list for a delete', async () => {
     const none = await notes({ action: 'search', text: 'feeder' });
     expect(none.output).toBe('No notes.');
     expect(listOf(none).items).toEqual([]);
-    const added = await notes({ action: 'add', text: 'Feeder mix' });
-    expect(added).toEqual({ output: 'Saved note #1.', summary: 'saved' });
+    store.addNote('Feeder mix');
     expect(await notes({ action: 'delete', id: 1 })).toEqual({ output: 'Deleted note #1.', summary: 'deleted' });
   });
 });

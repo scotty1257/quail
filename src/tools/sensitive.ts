@@ -1,9 +1,10 @@
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../config/credentials';
-import { browserDir, dbPath, historyPath, moneyBackupsDir, moneyDbPath, moneyScratchDir } from '../paths';
-import { inTempFolder, oncePerLook, realRoot, realTarget, within } from '../pathutil';
+import { browserDir, checkpointsDir, configPath, historyPath, ownPrivatePaths } from '../paths';
+import { inTempFolder, oncePerLook, onTheWay, placeOf, realRoot, realTarget, within } from '../pathutil';
+import { PRIVATE_LIBRARY } from '../privatepaths';
 import { TOOL_IMAGE_DIR } from './toolimages';
 
 /**
@@ -148,13 +149,22 @@ export interface SecretLocation {
   /** As the user would write it (`~/.ssh`). */
   shown: string;
   holds: string;
-  /** A database that is set aside as `<its name>.corrupt-<time>` when it is damaged (getDb in src/store/db.ts). */
-  setAside?: true;
+  /** `path` is only how the names of such files start (PrivatePath). */
+  isStart?: true;
+  /** It holds the owner's own life, not a key (privateLocations). */
+  isPersonal?: true;
 }
 
-/** Whether the real path `key` is the location, inside it, or a damaged copy of it. By name, so no folder is listed. */
-const isIn = ({ real, setAside }: SecretLocation, key: string): boolean =>
-  key === real || key.startsWith(real + sep) || (setAside === true && key.startsWith(`${real}.corrupt-`));
+/**
+ * `within` for two real paths, as secretKey compares them. A command with a wildcard has thousands of them to compare
+ * with every location, and working out a relative path takes most of that time.
+ */
+const isIn = (folder: string, key: string) =>
+  key === folder || key.startsWith(folder.endsWith(sep) ? folder : folder + sep);
+
+/** Whether a real path is one of the location's or in it. */
+const isAt = ({ real, isStart }: Pick<SecretLocation, 'real' | 'isStart'>, key: string) =>
+  isStart ? key.startsWith(real) : isIn(real, key);
 
 /** The secret locations, worked out when called so they follow HOME and QUAIL_CONFIG_DIR as they are now. */
 export const secretLocations = (): SecretLocation[] => oncePerLook('secret locations', findSecretLocations);
@@ -163,28 +173,171 @@ function findSecretLocations(): SecretLocation[] {
   const home = homedir();
   const creds = credentialsPath();
   const browser = browserDir();
-  const history = historyPath();
-  const db = dbPath();
-  // One in memory is no file.
-  const conversations = db && db !== ':memory:' ? databaseFiles(db) : [];
-  const moneyFiles = [...databaseFiles(moneyDbPath()), moneyBackupsDir(), moneyScratchDir()];
   return [
     ...HOME_SECRETS.map(([p, holds]) => ({ path: join(home, p), shown: `~/${p}`, holds })),
     { path: creds, shown: tildePath(creds), holds: "quail's saved API keys" },
+    ...privateLocations(),
     { path: browser, shown: tildePath(browser), holds: "the sign-ins of quail's browser" },
-    ...conversations.map((path) => ({
-      path,
-      shown: tildePath(path),
-      holds: 'your saved conversations',
-      ...(path === db && { setAside: true as const }),
-    })),
-    { path: history, shown: tildePath(history), holds: 'what you typed to quail' },
-    ...moneyFiles.map((path) => ({ path, shown: tildePath(path), holds: 'your money records' })),
   ].map((l) => ({ ...l, real: secretKey(realTarget(l.path) ?? l.path) }));
 }
 
-/** A database and the files SQLite keeps beside it, which hold the same rows. */
-const databaseFiles = (path: string): string[] => ['', '-wal', '-shm', '-journal'].map((end) => path + end);
+/** The secret locations that hold the owner's own life rather than a key, and quail's records of it. */
+function privateLocations(): Omit<SecretLocation, 'real'>[] {
+  const library = PRIVATE_LIBRARY.map(({ path, holds }) => ({ path: join(homedir(), 'Library', path), holds }));
+  return [...library, ...ownPrivatePaths()].map((l) => ({ ...l, shown: tildePath(l.path), isPersonal: true }));
+}
+
+/**
+ * The private location that a path is or is in, or undefined for any other. The sandbox keeps these from every command,
+ * so this is for telling the owner what one wanted before they let it out.
+ */
+export function privateAt(path: string): SecretLocation | undefined {
+  const key = secretKey(realTarget(path) ?? path);
+  return secretLocations().find((l) => l.isPersonal && isAt(l, key));
+}
+
+/** The private folders in a folder, which the sandbox leaves out for a command that goes through it. */
+export function privateFoldersIn(folder: string): SecretLocation[] {
+  const key = secretKey(realTarget(folder) ?? folder);
+  const isFolder = ({ path }: SecretLocation) => statSync(path, { throwIfNoEntry: false })?.isDirectory();
+  return secretLocations().filter((l) => l.isPersonal && isIn(key, l.real) && isFolder(l));
+}
+
+/**
+ * The first of these locations and what it holds, and the others: there are many private ones in the home folder, so of
+ * those it says only what they hold.
+ */
+export function whatTheyHold([first, ...others]: SecretLocation[]): string {
+  const named = new Set(others.map((l) => (l.isPersonal ? l.holds : l.shown)));
+  named.delete(first.holds);
+  return `${first.shown}, which holds ${first.holds}${named.size ? `, and also ${[...named].join(', ')}` : ''}`;
+}
+
+/** The home folder as a command or code writes it, besides its path: `~`, `~me`, and any variable, which may hold it. */
+const HOME_WORDS = [String.raw`~[\w.+-]*`, String.raw`\$\w+`, String.raw`\$\{\w[^{}\s]*\}`];
+
+/** A pattern that matches any of these, each a pattern itself, and says which by its group. */
+const oneOf = (patterns: string[]) => `(?:${patterns.map((pattern) => `(${pattern})`).join('|')})`;
+
+/** A pattern that matches any of `paths` in text, and says which by its group. */
+const eitherOf = (paths: string[]) => oneOf(paths.map(escapeRegex));
+
+/** Which of `items` a match of a pattern with a group for each is. */
+const itemOf = <T>(match: RegExpExecArray, items: T[]): T => items[match.slice(1).findIndex((group) => group)];
+
+/**
+ * The private locations as one pattern for text, and which of them each of its groups is. They aren't SECRET_MARKERS,
+ * which match a bare piece of text anywhere: `Library/Mail` is in `src/Library/Mailer.ts`, and in many a project. So
+ * these want the home folder in front.
+ */
+function privateText(): { pattern: RegExp; locations: Omit<SecretLocation, 'real'>[] } {
+  const home = homedir();
+  const [inHome, elsewhere] = [true, false].map((is) => privateLocations().filter((l) => within(home, l.path) === is));
+  const homes = [...HOME_WORDS, ...[home, realTarget(home) ?? home].map(escapeRegex)].join('|');
+  // `~+/../me/Library`: the home folder by way of the one it is in.
+  const start = String.raw`(?:${homes})(?:\/\.\.)*(?:\/${escapeRegex(basename(home))})?\/`;
+  const either = [start + eitherOf(inHome.map((l) => relative(home, l.path)))];
+  if (elsewhere.length) either.push(eitherOf(elsewhere.map((l) => l.path)));
+  return { pattern: new RegExp(`(?:${either.join('|')})(?![a-z])`, 'giu'), locations: [...inHome, ...elsewhere] };
+}
+
+/**
+ * A text without the folders that its paths only pass through, as posix.normalize gives it, which takes seconds for a
+ * long run of `../`: every line that a stopped command printed is read this way.
+ */
+function withoutDetours(text: string): string {
+  const top = text.startsWith('/') ? '/' : '';
+  const names: string[] = [];
+  for (const name of text.split('/')) {
+    if (name === '..' && names.at(-1) !== '..' && (top || names.length)) names.pop();
+    else if (name && name !== '.') names.push(name);
+  }
+  return top + names.join('/');
+}
+
+/**
+ * The ways to read the paths in a text: as a shell or an address means them (without quotes and escapes, `%20` as a
+ * space), and without the folders they only pass through too (`~/src/../Library`). For that the whole text is taken for
+ * one path, so that a name may have a space in it.
+ */
+function readings(text: string): string[] {
+  const meant = text
+    .replace(/%([2-7][\da-f])/gi, (_, code: string) => String.fromCharCode(Number.parseInt(code, 16)))
+    .replace(/["'\\]/g, '');
+  return [...new Set([meant, withoutDetours(meant)])];
+}
+
+/** The private location a text names, or undefined. */
+function privateLocationIn(text: string): Omit<SecretLocation, 'real'> | undefined {
+  const { pattern, locations } = oncePerLook('private text', privateText);
+  for (const reading of readings(text)) for (const match of reading.matchAll(pattern)) return itemOf(match, locations);
+}
+
+/** A pattern that matches nothing. */
+const NEVER = '(?!)';
+
+/** Places by the end of their path. */
+interface PathEnds {
+  paths: string[];
+  /** Any of their names, wherever in a text: most lines have none, and this is told sooner than by the others. */
+  anyName: RegExp;
+  /** With at least the folder it is in: `Library/Mail`, `me/Library/Mail`. */
+  withFolder: RegExp;
+  /** By its name alone, as it is written: `messages/en.json` is in many a project. */
+  alone: RegExp;
+}
+
+/**
+ * The ends of these paths as patterns, for a path that starts from a folder quail doesn't know. The name alone matches
+ * only for those that `isMeant` says it can mean.
+ */
+function endsOf(paths: string[], isMeant = (_path: string) => true): PathEnds {
+  // Behind a space, an opening quote or bracket, or another sign that a program puts before a path. `../` can be from
+  // any folder, so it says nothing.
+  const start = String.raw`(?<![^\s“‘(<>[=:,])(?:\.{1,2}\/)*`;
+  const parts = paths.map((path) => path.split(sep).filter(Boolean).map(escapeRegex));
+  const names = parts.map((all) => all.at(-1) ?? '');
+  const alone = names.map((name, i) => (isMeant(paths[i]) ? name : NEVER));
+  const longer = parts.map((all) => {
+    const above = all.slice(0, -2).reduce((before, name) => String.raw`(?:${before}${name}\/)?`, '');
+    return above + all.slice(-2).join(String.raw`\/`);
+  });
+  return {
+    paths,
+    anyName: new RegExp(names.join('|'), 'iu'),
+    withFolder: new RegExp(`${start}${oneOf(longer)}(?![a-z])`, 'giu'),
+    alone: new RegExp(String.raw`${start}${oneOf(alone)}(?=[/:,)\]>”’]|$)`, 'gu'),
+  };
+}
+
+/** Which of these places a text (one of the `readings` of a line) names by the end of their path. */
+function endsIn(text: string, { paths, anyName, withFolder, alone }: PathEnds, byName: boolean): string[] {
+  if (!anyName.test(text)) return [];
+  const matches = [...text.matchAll(withFolder), ...(byName ? text.matchAll(alone) : [])];
+  return matches.map((match) => itemOf(match, paths));
+}
+
+/** The ends of the private locations. `demos` and `kept` are ordinary words: quail's own have to be there to be meant. */
+function privateEnds(): PathEnds {
+  const own = new Set(ownPrivatePaths().map(({ path }) => path));
+  const paths = privateLocations().map(({ path }) => path);
+  return endsOf(paths, (path) => !own.has(path) || existsSync(path));
+}
+
+/**
+ * The private locations that a line of what a program printed names, all of them. A program gives a path as it was
+ * given one, and it can work in any folder (`npm -w`, `make -C`, a `cd` in a script), so the end of a path is enough.
+ * `byName` takes the name alone too, for a line about a file that wasn't opened: `Mail` and `Cookies` are words like
+ * any other.
+ */
+export function privatePathsIn(line: string, byName = false): string[] {
+  const ends = oncePerLook('private ends', privateEnds);
+  const texts = readings(line).filter((text) => ends.anyName.test(text));
+  if (!texts.length) return [];
+  const { pattern, locations } = oncePerLook('private text', privateText);
+  const whole = texts.flatMap((text) => [...text.matchAll(pattern)].map((match) => itemOf(match, locations).path));
+  return [...new Set([...whole, ...texts.flatMap((text) => endsIn(text, ends, byName))])];
+}
 
 /**
  * Why reading `abs` needs a human in every mode, or undefined for an ordinary path: it is (or is inside) a well-known
@@ -203,8 +356,8 @@ function whySecret(abs: string, cwd: string): string | undefined {
   if (real === undefined) return `quail can't tell where ${shown} leads (a symlink loop or a folder it can't read)`;
   const key = secretKey(real);
   for (const loc of secretLocations()) {
-    if (!isIn(loc, key)) continue;
-    return shown === loc.shown
+    if (!isAt(loc, key)) continue;
+    return shown === loc.shown || loc.isStart
       ? `${shown} holds ${loc.holds}`
       : `${shown} is in ${loc.shown}, which holds ${loc.holds}`;
   }
@@ -219,10 +372,10 @@ function whySecret(abs: string, cwd: string): string | undefined {
  */
 export function secretsIn(root: string, cwd: string): (real: string) => boolean {
   const [base, project] = [secretKey(realRoot(root)), realRoot(cwd)];
-  const locations = secretLocations().filter((l) => !within(l.real, base));
+  const locations = secretLocations().filter((l) => !isIn(l.real, base));
   return (real) => {
     const key = secretKey(real);
-    if (locations.some((l) => isIn(l, key))) return true;
+    if (locations.some((l) => isAt(l, key))) return true;
     return ENV_FILE.test(basename(real)) && !within(project, real);
   };
 }
@@ -231,7 +384,7 @@ export function secretsIn(root: string, cwd: string): (real: string) => boolean 
 export const isNearSecret = (folder: string): boolean => {
   const key = secretKey(folder);
   const inside = key === '/' ? key : key + sep;
-  return secretLocations().some((l) => l.real.startsWith(inside) || isIn(l, key));
+  return secretLocations().some((l) => l.real.startsWith(inside) || isAt(l, key));
 };
 
 /**
@@ -363,14 +516,17 @@ export function searchSecretReason(root: string, cwd: string): string | undefine
   const real = realTarget(root);
   const key = real === undefined ? undefined : secretKey(real);
   if (key === undefined) return;
-  const [found, ...others] = secretLocations().filter((l) => within(key, l.real) && existsSync(l.path));
-  if (!found) return;
-  const also = others.length ? `, and also ${others.map((l) => l.shown).join(', ')}` : '';
-  return `${displayPath(cwd, root)} contains ${found.shown}, which holds ${found.holds}${also}`;
+  const found = secretLocations().filter((l) => isIn(key, l.real) && existsSync(l.path));
+  if (found.length) return `${displayPath(cwd, root)} contains ${whatTheyHold(found)}`;
 }
 
+/** quail's database (with its -wal and -shm), and the file that says it is still the same one (epochPath), by name. */
+const AUTHORITY_FILE = /(?<![\w.])(?:quail\.db(?![a-z])|assistant-[\da-f]{8}\.json)/i;
+const HOLDS_AUTHORITY = 'it holds what you allowed quail to do by itself';
+
 /**
- * Why a write to `rel` (relative to the project's real path) needs a human: the file runs later, outside the sandbox.
+ * Why a write to `rel` (relative to the project's real path) needs a human: the file runs later, outside the sandbox, or
+ * says what quail may do without its owner.
  * Matched at any depth, since a nested clone (`vendor/lib/.git/hooks`), a workspace package's `.husky/` or a
  * sub-folder's `.envrc` runs just the same as the root's.
  */
@@ -390,12 +546,54 @@ export function runsLaterReason(rel: string): string | undefined {
   }
   if (parts.includes('.quail'))
     return `changes quail's project settings (${shown}); permissions, hooks, commands and agents there apply to later sessions`;
+  if (AUTHORITY_FILE.test(parts.at(-1) ?? '')) return `changes ${shown}; ${HOLDS_AUTHORITY}`;
   if (parts.includes('.husky')) return `changes a husky hook (${shown}), a program that runs on your next commit`;
   if (parts.at(-1) === '.envrc') return `changes ${shown}, a shell script direnv runs when you enter that folder`;
   if (has('library', 'launchagents') || has('library', 'launchdaemons'))
     return `changes a launch agent (${shown}), a program macOS starts at login or on a schedule`;
   if (parts.at(-1) === '.gitconfig' || has('.config', 'git'))
     return `changes git's config (${shown}), which can make git run programs (hooksPath, aliases, filters)`;
+}
+
+/**
+ * Whether a path is quail's settings file: by the file and not by its name, which is another one where config.toml is a
+ * link into a dotfiles folder.
+ */
+export function isSettings(path: string): boolean {
+  const [real, settings] = [path, configPath()].map((p) => secretKey(realTarget(p) ?? p));
+  return real === settings;
+}
+
+/** The links on the way to quail's settings file: another in the place of one leads to other settings. */
+const linksToSettings = () => oncePerLook('links to settings', () => onTheWay(resolve(configPath())).links);
+
+/** Whether a path is quail's settings file or a link on the way to it. */
+export const leadsToSettings = (path: string): boolean =>
+  isSettings(path) ||
+  linksToSettings()
+    .map(secretKey)
+    .includes(secretKey(placeOf(path)));
+
+/** The same for what a line about a refusal names by the end of its path, as privatePathsIn does. */
+export function settingsNamedIn(line: string): string | undefined {
+  const settings = resolve(configPath());
+  const ends = oncePerLook('settings ends', () =>
+    endsOf([...new Set([realTarget(settings) ?? settings, settings, ...linksToSettings()])]),
+  );
+  return readings(line).flatMap((text) => endsIn(text, ends, true))[0];
+}
+
+/**
+ * Why a write to `real` needs a human when it changes what quail does by itself: its settings, which say what it may do
+ * without its owner, and the stores of checkpoints, on which it runs git by the config in them (src/git/store.ts). The
+ * project can hold those, as ~/.local or a dotfiles folder does.
+ */
+export function quailWriteReason(real: string, cwd: string): string | undefined {
+  const shown = displayPath(cwd, real);
+  if (isSettings(real)) return `changes quail's settings (${shown}), which say what it may do without you`;
+  const stores = realTarget(checkpointsDir()) ?? checkpointsDir();
+  if (within(secretKey(stores), secretKey(real)))
+    return `changes quail's checkpoints (${shown}), which it rewinds from and which say what git runs then`;
 }
 
 /** The names a tool picture has (toolimages.ts saves png, jpg, webp and gif). */
@@ -431,14 +629,19 @@ export const RUNS_LATER_NAMES = ['.git', '.quail', '.husky', '.envrc'];
  * built: the backstop for what the line reader can't follow (variables, `cd` then a relative path, generated names).
  */
 export function sensitiveTextReason(text: string): string | undefined {
-  return secretTextReason(text) ?? runsLaterTextReason(text);
+  return secretTextReason(text) ?? privateTextReason(text) ?? runsLaterTextReason(text);
 }
 
-/** The runs-later half of sensitiveTextReason: a shell line that names `.git/`, `.husky`, `.envrc` and the like. */
+/**
+ * The runs-later half of sensitiveTextReason: a shell line that names `.git/`, `.husky`, `.envrc` and the like, or a
+ * file that says what quail may do by itself.
+ */
 export function runsLaterTextReason(text: string): string | undefined {
   const lower = text.toLowerCase();
   const later = RUNS_LATER_MARKERS.find((m) => lower.includes(m));
   if (later) return `the command mentions ${later}, where files run later outside the sandbox`;
+  const [authority] = AUTHORITY_FILE.exec(text) ?? [];
+  if (authority) return `the command mentions ${authority}; ${HOLDS_AUTHORITY}`;
 }
 
 /** The secret half of sensitiveTextReason: a shell line that names a secret location or a shell startup file. */
@@ -454,4 +657,13 @@ export function nameSecretReason(text: string): string | undefined {
   if (secret) return `the command mentions ${secret}, which can hold secrets`;
   const startup = SHELL_STARTUP_MARKER.exec(text)?.[1];
   if (startup) return `the command mentions ${startup}, a shell startup file where API keys are often exported`;
+}
+
+/**
+ * The same for a shell line that names where the owner's messages, mail or browsing are, or quail's own records. Apart
+ * from secretTextReason, by which src/memory/secret.ts leaves a fact out: where the mail is kept is no secret.
+ */
+export function privateTextReason(text: string): string | undefined {
+  const location = privateLocationIn(text);
+  if (location) return `the command mentions ${location.shown}, which holds ${location.holds}`;
 }

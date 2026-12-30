@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { Config } from '../config';
+import { askGitSync } from '../git/ask';
 import { doubtIn, jsonObjectIn } from '../llm/nearjson';
 import { completeFast } from '../util/llm';
 
@@ -17,15 +17,11 @@ export async function suggestCommand(
   } catch {}
   let git = '';
   try {
-    git = execFileSync('git', ['branch', '--show-current'], {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 1500,
-    }).trim();
+    git = askGitSync(cwd, ['branch', '--show-current'], { timeoutMs: 1500 }).trim();
   } catch {}
   const shell = basename(process.env.SHELL ?? 'sh');
   const raw = await completeFast(c, {
+    carries: undefined, // the owner's own words, and the names of files
     temperature: 0,
     format: {
       type: 'object',

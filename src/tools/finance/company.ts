@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fromSite } from '../../autonomy/label';
 import {
   type AssetKind,
   buildCompanyDisplay,
@@ -100,6 +101,7 @@ export const companyTool = defineTool({
   schema: z.object({ company: z.string().describe('A company name or ticker: "apple" or "AAPL"') }),
   risk: 'network',
   traits: traitsFor({ readsOnly: () => true }),
+  brings: () => fromSite('finance.yahoo.com'),
   label: (a) => a.company,
   async run({ company }, ctx) {
     const figures = await withSymbol(company, ctx.signal, (symbol) =>

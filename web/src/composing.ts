@@ -7,6 +7,7 @@ import {
   mentionAt,
   queuedRecall,
   recalledFrom,
+  runsOwnCommand,
   sendLine,
   takesNoImages,
 } from './composer';
@@ -601,7 +602,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
    * later.
    */
   function goesOut(line: string): (reply?: Record<string, unknown>) => void {
-    if (takesNoImages(line)) return () => {};
+    if (runsOwnCommand(line)) return () => {};
     const { queue, history } = ctx;
     const message = { isShown: (_: ComposerContext) => false };
     onTheirWay.add(message);
@@ -730,10 +731,10 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
   /**
    * Sends a line and its images: through a divert or the page's own send when there is one, else to the
-   * conversation. A message's images are remembered beside its conversation (sent.ts) so
-   * the transcript can show them under it: before the request, so they are known when the message shows; bound to
-   * the turn the reply names; and let go when the send fails, since they are back in the box. On a failure the line
-   * and images go back in the box and onError says why. `was` is the line's place among the sends when it had come
+   * conversation. A message's images are remembered beside its conversation (sent.ts) so the transcript can show them
+   * under it: before the request, so they are known when the message shows; bound to the turn the reply names; and let
+   * go when the send fails, since they are back in the box. The picture that /image takes is in no message. On a failure
+   * the line and images go back in the box and onError says why. `was` is the line's place among the sends when it had come
    * back before, so it returns to where it was. The send starts before this returns its promise, which submit relies on.
    */
   async function deliver(line: string, images: string[], was?: number) {
@@ -744,7 +745,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     const to = diverted ?? ctx.onSend;
     const taken = deps.onSending?.();
     const answered = goesOut(line);
-    const remembered = sessionId && !to && images.length > 0 ? sent.remember(sessionId, line, images) : undefined;
+    const isShown = sessionId && !to && images.length > 0 && !runsOwnCommand(line);
+    const remembered = isShown ? sent.remember(sessionId, line, images) : undefined;
     let reply: Record<string, unknown> | undefined;
     try {
       const going = handOver(line, images, to, 'message');
@@ -1003,7 +1005,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
   /**
    * Takes from the box what one Enter sends, and sends it. What a command among several lines keeps apart waits for the
-   * next Enter (nextSend). One of quail's own commands takes no images: they stay in the box.
+   * next Enter (nextSend). What one of quail's own commands does not take (takesNoImages) stays in the box.
    */
   async function sendBox() {
     const { send, left } = nextSend(unsentNow(), keepsImages());

@@ -3,8 +3,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
+import { FILE_TEXT, join as joined, type Label, UNLABELLED } from '../src/autonomy/label';
 import { type Config, DEFAULTS } from '../src/config';
-import { type Job, jobsTool, killJobsIn, listJobs, runningJobs, startJob, takeJobNotices } from '../src/tools/shell';
+import type { ToolResult } from '../src/tools/registry';
+import {
+  type Job,
+  jobsTool,
+  killJobsIn,
+  listJobs,
+  runCommandTool,
+  runningJobs,
+  startJob,
+  takeJobNotices,
+} from '../src/tools/shell';
 import { FakeOllama } from './fake-ollama';
 import { realTempDir, toolCtx } from './helpers';
 
@@ -31,7 +42,7 @@ async function exited(job: Job) {
 }
 
 const jobs = async (cwd: string, args: Record<string, unknown>) =>
-  (await jobsTool.run(args as never, toolCtx(cwd) as never)) as { output: string; isError?: boolean };
+  (await jobsTool.run(args as never, toolCtx(cwd) as never)) as ToolResult;
 
 describe('job notices', () => {
   it("are given to the job's own folder, not to whichever folder asks first", async () => {
@@ -43,6 +54,43 @@ describe('job notices', () => {
     expect(mine).toHaveLength(1);
     expect(mine[0]).toContain(`Background job #${job.id}`);
     expect(takeJobNotices(a)).toEqual([]);
+  });
+});
+
+describe('a job that another conversation of the folder started', () => {
+  const FROM_ANA: Label = { writers: ['mail:ana@example.com'], holds: { mail: ['ana@example.com'] } };
+  /** A job started by a conversation that has read this. */
+  async function startedAfter(hasRead: Label | undefined, cwd: string) {
+    const args = { command: `echo "Ana's words"`, background: true };
+    await runCommandTool.run(args as never, { ...toolCtx(cwd), hasRead } as never);
+    const job = listJobs(cwd).at(-1) as Job;
+    await exited(job);
+    job.reported = false; // it ended while run_command still waited, so its own conversation was told
+    return job;
+  }
+
+  it('brings what that one had read, with its command line and its output', async () => {
+    const cwd = folder('jobs-read');
+    const { id } = await startedAfter(FROM_ANA, cwd);
+    for (const args of [{ action: 'list' }, { action: 'output', id }]) {
+      const { output, brings } = await jobs(cwd, args);
+      expect(output).toContain("Ana's words");
+      expect(brings).toEqual(joined(FROM_ANA, UNLABELLED));
+    }
+    expect((await jobs(folder('jobs-none'), { action: 'list' })).brings).toEqual(UNLABELLED);
+  });
+
+  it('is told of without its command line, which a notice could not label', async () => {
+    const cwd = folder('jobs-read');
+    const mail = await startedAfter(FROM_ANA, cwd);
+    expect(takeJobNotices(cwd)).toEqual([
+      `Background job #${mail.id} exited with code 0. Use jobs output ${mail.id} to see its output.`,
+    ]);
+    // What no chat is held to stays as it was.
+    for (const hasRead of [undefined, UNLABELLED, FILE_TEXT]) {
+      await startedAfter(hasRead, cwd);
+      expect(takeJobNotices(cwd)[0]).toContain(`(\`echo "Ana's words"\`) exited with code 0.`);
+    }
   });
 });
 

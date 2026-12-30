@@ -54,7 +54,8 @@ quail is built **lead-led and subagent-produced**:
 - **Dependencies.** Prefer Node built-ins (`node:sqlite`, `node:http`, `fetch`). A new dependency needs its reason in
   the commit body.
 - **Security-sensitive code** (`src/tools/shell.ts`, `src/tools/classify.ts`, `src/settings.ts`, `src/tools/fs.ts`, `src/tools/edit.ts`,
-  `src/serve.ts`, `src/web/**`, `src/engine/hub.ts`, `src/engine/data.ts`, `src/engine/viewerlink.ts`, `src/engine/workspace.ts`) fails closed: when a
+  `src/serve.ts`, `src/web/**`, `src/engine/hub.ts`, `src/engine/data.ts`, `src/engine/viewerlink.ts`, `src/engine/workspace.ts`,
+  `src/privatepaths.ts`, `src/autonomy/**`, `src/keeper/holds.ts`, `src/doorbell/**`, `src/sense/**`, `src/llm/share.ts`) fails closed: when a
   command, path or request can't be analysed, it asks the human; an unreadable cookie, origin, path or frame is a
   refusal, never a default.
 
@@ -71,10 +72,12 @@ quail is built **lead-led and subagent-produced**:
 - **Tests stay off the developer's machine.** They use the fake servers in `test/fake-ollama.ts` and
   `test/fake-openai.ts`, temp directories, and `vi.stubEnv` for every environment variable a code path reads (a key
   exported in the shell must not change a result).
-- **The test run guards your real quail folders.** test/setup.ts gives every test file a temp HOME, and
-  test/global-setup.ts fails the run if anything under ~/.config/quail or ~/.local/share/quail changed. A quail
-  session running in another terminal writes there too, so close it before `npm run check`. Directories come from
-  the functions in `src/paths.ts`, read when called; never cache one in a module-level constant.
+- **The test run guards your real quail folders.** test/setup.ts gives every test file a temp HOME. On a Mac `npm test`
+  and `npm run check` also run vitest in a sandbox that refuses every write to the real folders
+  (scripts/run-tests.mjs), so quail and the app can stay open. Vitest started by hand, a run inside another sandbox and
+  a run on Linux compare the folders before and after instead (test/global-setup.ts) and fail when they changed, so
+  close quail for those. Directories come from the functions in `src/paths.ts`, read when called; never cache one in a
+  module-level constant.
 - **The development Mac has 48 GB.** macOS gives the GPU about 36 GB by default, so models up to roughly 30 GB fit
   with room for context. Live checks run Ornith-1.5-35B-A3B on llama-server (`~/models/ornith-35b-gguf/`). The
   measurements in docs/performance.md before its "48 GB Mac" section were taken on the earlier 24 GB machine.

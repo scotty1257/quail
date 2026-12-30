@@ -133,7 +133,7 @@ export interface FileHistory {
  * Tool calls that can change files: the bracket measures what they changed. A write or exec call, and one whose tool
  * says to measure it always (a subagent's run, an MCP tool), but none whose tool says it never writes.
  */
-const changesFiles = (call: FileCall) =>
+export const changesFiles = (call: Pick<FileCall, 'risk' | 'always' | 'never'>) =>
   !call.never && (call.risk === 'write' || call.risk === 'exec' || !!call.always);
 
 /** The checkpoint's label: the first line's worth of what the owner typed. */

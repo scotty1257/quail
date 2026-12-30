@@ -96,6 +96,11 @@ export class SavedCopy {
     return this.seen?.uid;
   }
 
+  /** How many messages the row held when this side last read or wrote it; 0 while nothing is saved. */
+  get count(): number {
+    return this.seen?.messages ?? 0;
+  }
+
   /** Looks where the row is now, and how it stands. Undefined when nothing is saved yet, or it can't be read now. */
   private follow(): Standing | undefined {
     if (this.gone) return 'deleted';
@@ -150,10 +155,11 @@ export class SavedCopy {
     const all = aboutColumns(now.about);
     const changed = this.seen ? changedColumns(this.seen.about, all) : all;
     if (this.seen && this.unsaid(now)) return this.writeAbout(this.seen, now, changed);
-    // The model, the mode, the taint and the note on money go with the new words; the rest stays unless it was changed
-    // here, so a name given elsewhere is not put back.
-    const { model, mode, egress, holds_money } = all;
-    const about = { ...changed, model, mode, egress, holds_money };
+    // The model, the mode, what was read (the taint, the label, the note on money) and whose conversation it is go with
+    // the new words; the rest stays unless it was changed here, so a name given elsewhere is not put back. So a
+    // background conversation that the owner opens stays one, and is a chat of theirs from their first words in it.
+    const { model, mode, egress, holds_money, label, purpose } = all;
+    const about = { ...changed, model, mode, egress, holds_money, label, purpose };
     if (!this.seen) return this.start(this.row, now, about);
     const saved = saveConversation(this.seen, about, now.words);
     if (saved === 'changed') return this.split(this.seen, now, all);

@@ -2,8 +2,8 @@
  * The files a wildcard in a shell word matches (`cat .e*`, `*\/.env`), found by looking in the folders as the shell does,
  * so a secret file counts as read only where there is one (#550).
  */
-import { type Dirent, readdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { type Dirent, lstatSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { realTarget } from '../pathutil';
 import { isSecretFileName } from './sensitive';
 
@@ -24,6 +24,9 @@ export interface NamedFile {
 
 /** The most folders looked in for one word. */
 const MAX_FOLDERS = 2000;
+
+/** zsh's `***\/`: a `**` that goes through links as well. */
+export const THROUGH_LINKS = /(?:^|\/)\*{3,}\//;
 
 /** The steps of a pattern. A bracket expression takes any character, so it can only match too much. */
 function steps(pattern: string): Step[] {
@@ -80,6 +83,12 @@ function entries(folder: string): Dirent[] {
   }
 }
 
+/** What `**` matches in one folder by a link, where a shell takes it for a plain `*` (the Mac's bash). */
+const linksIn = (folder: string): string[] =>
+  entries(folder)
+    .filter((e) => e.isSymbolicLink() && !e.name.startsWith('.'))
+    .map((e) => join(folder, e.name));
+
 /** The folders in one that `**` goes into: none that is hidden, a link or node_modules. */
 const foldersIn = (folder: string): string[] =>
   entries(folder)
@@ -87,27 +96,49 @@ const foldersIn = (folder: string): string[] =>
     .map((e) => join(folder, e.name));
 
 /**
+ * Whether a pattern is the folder above as well, as `.*`, `.?` and `.[.]` are in the Mac's bash. For that name a bracket
+ * expression has to be read right: `.[!.]*` is the usual way to leave it out.
+ */
+function matchesAbove(segment: string): boolean {
+  if (!segment.startsWith('.')) return false;
+  const plain = segment.replace(/\[([!^]?)([^\]]*)\]/g, (_, not: string, chars: string) =>
+    chars.includes('.') === !not ? '.' : 'x',
+  );
+  return matches(steps(plain), '..');
+}
+
+/** Where `..` leads from a folder: for a link, the folder above the one it leads to. */
+function folderAbove(folder: string): string {
+  const isLink = lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink();
+  return dirname((isLink && realTarget(folder)) || folder);
+}
+
+/**
  * The files and folders `word` matches from `cwd`. A wildcard at the start of a name leaves hidden ones out, unless the
- * line turns that off (`hidden`). Undefined when there are too many folders to look in.
+ * line turns that off (`hidden`). Undefined when there are too many folders to look in, or links to go through, which
+ * can lead anywhere (THROUGH_LINKS).
  */
 export function filesNamed(word: string, cwd: string, hidden = false): NamedFile[] | undefined {
+  if (THROUGH_LINKS.test(word)) return;
   const segments = word.split('/').filter(Boolean);
   let folders = [word.startsWith('/') ? '/' : resolve(cwd)];
   let looked = 0;
   for (const [i, segment] of segments.entries()) {
     const last = i === segments.length - 1;
     if (!WILDCARD.test(segment)) {
-      folders = folders.map((folder) => join(folder, segment));
+      folders = folders.map((folder) => (segment === '..' ? folderAbove(folder) : join(folder, segment)));
       continue;
     }
     looked += folders.length;
     if (looked > MAX_FOLDERS) return;
     if (segment === '**' && !last) {
+      const links = folders.flatMap(linksIn);
       for (let next = folders.flatMap(foldersIn); next.length; next = next.flatMap(foldersIn)) {
         looked += next.length;
         if (looked > MAX_FOLDERS) return;
         folders = [...folders, ...next];
       }
+      folders = [...folders, ...links];
       continue;
     }
     const pattern = steps(segment);
@@ -117,8 +148,9 @@ export function filesNamed(word: string, cwd: string, hidden = false): NamedFile
         .filter((e) => (last || !e.isFile()) && (all || !e.name.startsWith('.')) && matches(pattern, e.name))
         .map((e) => ({ path: join(folder, e.name), isLink: e.isSymbolicLink() })),
     );
-    if (last) return found;
-    folders = found.map(({ path }) => path);
+    const above = matchesAbove(segment) ? folders.map(folderAbove) : [];
+    if (last) return [...above.map((path) => ({ path })), ...found];
+    folders = [...above, ...found.map(({ path }) => path)];
   }
   return folders.map((path) => ({ path }));
 }

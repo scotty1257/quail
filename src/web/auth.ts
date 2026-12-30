@@ -12,6 +12,8 @@ import {
   hashSecret,
   listPasskeys,
   newSecret,
+  noteFresh,
+  type Passkey,
   passkeyById,
   passkeyUsed,
   revokeDevice,
@@ -20,6 +22,7 @@ import {
   saveEnrolment,
   savePasskey,
   sessionDevice,
+  sessionPasskey,
   signedInDevices,
   spendEnrolment,
   startSession,
@@ -47,16 +50,21 @@ const CHALLENGE_MS = 5 * 60_000;
 const ATTEMPTS_PER_MINUTE = 10;
 /** A request body larger than this is refused unread: a WebAuthn response is a few kilobytes. */
 const MAX_BODY_BYTES = 64 * 1024;
+const DID_NOT_WORK = 'That passkey did not sign in. Try again.';
+const NOT_SIGNED_IN = { error: 'Sign in with your passkey to do that.' };
 /** The shape of every secret quail issues (newSecret): a cookie, bearer or enrolment token that isn't this is nobody. */
 export const SECRET_SHAPE = /^[\w-]{20,100}$/;
 
 /** A challenge handed to a browser, single use: the first verify that names it consumes it, pass or fail. */
 interface Challenge {
-  kind: 'register' | 'login';
+  /** `fresh`: a check that the owner, who is signed in, is there. It signs nobody in. */
+  kind: 'register' | 'login' | 'fresh';
   expires: number;
   /** For a registration: the enrolment token it was issued under, hashed, and the device name to save. */
   enrolment?: string;
   device?: string;
+  /** For a check: the sign-in it was given to (signInOf), the only one it is good for. */
+  signIn?: string;
 }
 
 const challenges = new Map<string, Challenge>();
@@ -74,9 +82,10 @@ export function enrolmentLink(o: AuthOptions): string {
 }
 
 /**
- * Serves /auth/*: passkey registration (with an enrolment token), sign-in and sign-out. True when the request was an
- * auth route and has been answered. Every route checks the Origin header against `o.origin` and counts toward the
- * per-address limit; every failure answers with a status and a sentence, never a partial sign-in.
+ * Serves /auth/*: passkey registration (with an enrolment token), sign-in and sign-out, and the check that somebody who
+ * is signed in is the owner (fresh). True when the request was an auth route and has been answered. Every route checks
+ * the Origin header against `o.origin` and counts toward the per-address limit; every failure answers with a status and
+ * a sentence, never a partial sign-in.
  */
 export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: AuthOptions): Promise<boolean> {
   const path = (req.url ?? '').split('?')[0];
@@ -111,6 +120,10 @@ export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: A
         return await loginOptions(res, o);
       case '/auth/login/verify':
         return await loginVerify(res, o, body);
+      case '/auth/fresh/options':
+        return await freshOptions(req, res, o);
+      case '/auth/fresh/verify':
+        return await freshVerify(req, res, o, body);
       case '/auth/logout':
         return logout(req, res);
       case '/auth/revoke':
@@ -121,7 +134,7 @@ export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: A
   } catch {
     // The WebAuthn library throws on any check that fails (origin, challenge, signature, counter). All of them mean
     // the same thing to the person: it didn't work.
-    return answer(res, 401, { error: 'That passkey did not sign in. Try again.' });
+    return answer(res, 401, { error: DID_NOT_WORK });
   }
 }
 
@@ -130,7 +143,7 @@ export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: A
  * someone signed in. The last passkey is refused, so the owner can't lock themselves out from a browser.
  */
 function revoke(req: IncomingMessage, res: ServerResponse, o: AuthOptions, body: Record<string, unknown>) {
-  if (!passkeyPrincipal(req, o)) return answer(res, 401, { error: 'Sign in with your passkey to do that.' });
+  if (!passkeyPrincipal(req, o)) return answer(res, 401, NOT_SIGNED_IN);
   if (typeof body.device === 'string' && body.device) {
     return answer(res, 200, { ended: revokeDevice(body.device) });
   }
@@ -246,25 +259,64 @@ async function loginOptions(res: ServerResponse, o: AuthOptions) {
 }
 
 async function loginVerify(res: ServerResponse, o: AuthOptions, body: Record<string, unknown>) {
+  const passkey = await passkeyThatSigned(body, o, { kind: 'login' });
+  if (typeof passkey === 'string') return answer(res, 401, { error: passkey });
+  return signedIn(res, passkey, o);
+}
+
+/**
+ * A challenge that shows the owner is there, for a browser that is signed in: a cookie is a thing that can be stolen,
+ * and what lets data leave needs more than that (NEEDS_STRONG in src/engine/data.ts).
+ */
+async function freshOptions(req: IncomingMessage, res: ServerResponse, o: AuthOptions) {
+  if (!passkeyPrincipal(req, o)) return answer(res, 401, NOT_SIGNED_IN);
+  if (!sessionPasskey(cookieValue(req.headers.cookie, COOKIE) ?? '', clock(o))) {
+    return answer(res, 409, { error: 'Add a passkey to this device first.' });
+  }
+  const options = await generateAuthenticationOptions({ rpID: o.rpId, userVerification: 'required' });
+  challenges.set(options.challenge, { kind: 'fresh', expires: clock(o) + CHALLENGE_MS, signIn: signInOf(req) });
+  return answer(res, 200, options as unknown as Record<string, unknown>);
+}
+
+/** Notes that the owner confirmed. It starts no sign-in and sets no cookie: the one they have counts for more now. */
+async function freshVerify(req: IncomingMessage, res: ServerResponse, o: AuthOptions, body: Record<string, unknown>) {
+  if (!passkeyPrincipal(req, o)) return answer(res, 401, NOT_SIGNED_IN);
+  const signIn = signInOf(req);
+  const passkey = await passkeyThatSigned(body, o, { kind: 'fresh', signIn });
+  if (typeof passkey === 'string') return answer(res, 401, { error: passkey });
+  noteFresh(signIn, passkey.id, clock(o));
+  return answer(res, 200, { confirmed: true });
+}
+
+/**
+ * The registered passkey that signed the challenge quail gave out for this, or the sentence that says why it is none.
+ * Throws, as the library does, when a check of the signature fails.
+ */
+async function passkeyThatSigned(
+  body: Record<string, unknown>,
+  o: AuthOptions,
+  given: Pick<Challenge, 'kind' | 'signIn'>,
+): Promise<Passkey | string> {
   const response = body.response as { id?: unknown } | undefined;
   const passkey = typeof response?.id === 'string' ? passkeyById(response.id) : undefined;
-  if (!passkey) return answer(res, 401, { error: 'That passkey is not registered here.' });
+  if (!passkey) return 'That passkey is not registered here.';
   // The library refuses a counter that didn't go up (a cloned authenticator) unless both are zero, as synced
   // passkeys report; the single-use challenge is what stops a replay of those.
   const verified = await verifyAuthenticationResponse({
     response: body.response as never,
-    expectedChallenge: (c) => consume(c, 'login', o) !== undefined,
+    expectedChallenge: (c) => {
+      const issued = consume(c, given.kind, o);
+      return issued !== undefined && issued.signIn === given.signIn;
+    },
     expectedOrigin: o.origin,
     expectedRPID: o.rpId,
     credential: { id: passkey.id, publicKey: passkey.publicKey as never, counter: passkey.counter },
     requireUserVerification: true,
   });
   // Looked up again: it may have been removed while the signature was being checked.
-  if (!verified.verified || !passkeyById(passkey.id)) {
-    return answer(res, 401, { error: 'That passkey did not sign in. Try again.' });
-  }
+  if (!verified.verified || !passkeyById(passkey.id)) return DID_NOT_WORK;
   passkeyUsed(passkey.id, verified.authenticationInfo.newCounter, clock(o));
-  return signedIn(res, passkey, o);
+  return passkey;
 }
 
 function logout(req: IncomingMessage, res: ServerResponse) {

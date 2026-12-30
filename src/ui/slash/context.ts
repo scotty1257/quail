@@ -100,7 +100,10 @@ export interface SlashContext {
   openContext: (b: ContextBreakdown) => void;
   /** Open the /tune panel. */
   openTune: (t: TuneOpening) => void;
-  /** Ask before overwriting changes made outside quail (/undo, /rewind); nothing is written until a choice. */
+  /**
+   * Ask before overwriting changes made outside quail (/undo, /rewind), or before quail may do something (/assistant):
+   * nothing is done until a choice.
+   */
   setConflict: (c: ConflictPrompt | null) => void;
   setConnect: (c: { provider: string }) => void;
   /** Open the settings page (/settings). */
@@ -113,7 +116,8 @@ export interface SlashContext {
   /** What quail was doing when the command was typed. */
   phase: Phase;
   setBusy: (busy: boolean) => void;
-  setPhase: (phase: Phase) => void;
+  /** `words` say how far it is, in place of the phase's own label. */
+  setPhase: (phase: Phase, words?: string) => void;
   /** What Esc and ctrl+c abort while busy: a turn's controller, or one a command that is working (/compact) sets. */
   abortRef: RefObject<AbortController | null>;
   drainQueue: () => void;

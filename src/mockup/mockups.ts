@@ -115,6 +115,13 @@ export class Mockups {
     return count;
   }
 
+  /** Removes every set and all that was still to be told of them, as if there had never been any. */
+  forget(): void {
+    this.takeOwnerNews();
+    this.takeNotices();
+    if (this.current.sets.length) this.clear();
+  }
+
   /** A version's page and width, for a pane that draws it. */
   html(set: string, letter: Letter): { html: string; width: WidthName } | undefined {
     const version = findSet(this.current, set)?.versions.find((v) => v.letter === letter);

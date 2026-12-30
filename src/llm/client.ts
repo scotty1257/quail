@@ -1,4 +1,5 @@
 import type { Message, Tool, ToolCall } from 'ollama';
+import type { DataKind } from '../autonomy/label';
 import { beforeModelUse, startUse, whileUsing } from '../models/inuse';
 import type { Paid } from '../util/cost';
 import { untilStopped, within } from '../util/within';
@@ -24,12 +25,24 @@ import {
   OllamaUnavailable,
   ollamaClient,
   ollamaClientFor,
+  ollamaModelsAt,
 } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
-import { costOfFailed, noteOllamaModel, ollamaLoads, type RemoteModel, remoteModel, runsHere } from './providers';
+import {
+  costOfFailed,
+  noteOllamaModel,
+  noteServer,
+  ollamaLoads,
+  type RemoteModel,
+  remoteModel,
+  runsHere,
+  surelyHere,
+  whereToAsk,
+} from './providers';
 import type { ReasoningDetail, SentReasoning } from './reasoningdetails';
 import { pastReload } from './reloadgate';
 import { onceThereIsRoom } from './routerbusy';
+import { type Carried, KeptBack, keptBack } from './share';
 import { MONEY_STAYS_HERE, mustStayHere } from './stayshere';
 import { THINK_CLOSE } from './thinktag';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
@@ -79,6 +92,11 @@ export type StreamEvent =
 export interface ChatOptions {
   model: string;
   messages: Message[];
+  /**
+   * What of the owner's private data can be in this request, so that it doesn't go to a model that may not have it (see
+   * keptFrom). Everyone who makes a request says it. Undefined, written out, where nothing of theirs can be in it.
+   */
+  carries: Carried | undefined;
   tools?: Tool[];
   think?: Think;
   /** Omit to let the server (or a pinned Modelfile) decide; a changed value reloads the model on Ollama. */
@@ -121,6 +139,8 @@ export interface ChatOptions {
   extraTools?: Tool[];
   /** Refuse a prompt longer than the window instead of cutting its start (ChatRequest.refuseTooLong). */
   refuseTooLong?: boolean;
+  /** The conversation this request goes on with, for a hosted provider's cache (ChatRequest.cacheKey). */
+  cacheKey?: string;
   signal?: AbortSignal;
   /**
    * Whether the conversation this text comes from holds the owner's money records (Session.holdsMoney): then it only
@@ -184,13 +204,75 @@ export function forgetThinkMarks(): void {
 }
 const noTools = new Set<string>();
 
+/** How long a server may take to say where its models run, in ms, before one it hasn't named counts as elsewhere. */
+const WHERE_LIMIT_MS = 5000;
+
+/**
+ * Asks a server that whereToAsk or placesToAsk gave where its models run. An Ollama says so of each by name. Any other
+ * server doesn't know the question, which is an answer too (noteServer): at its path, when it has one, and at its root.
+ * One that fails, or answers too late or not at all, has said neither.
+ */
+export async function askWhereModelsRun(ollamaHost: string, server: string): Promise<void> {
+  // Its address without a path, which most have none of. Ollama's own can be set without a scheme.
+  const [root] = /^(?:\w+:\/\/)?[^/]+/.exec(server) ?? [server];
+  for (const address of new Set([server, root])) {
+    const models = await ollamaModelsAt(address, WHERE_LIMIT_MS);
+    if (!models) return;
+    if (models === 'no Ollama') continue;
+    for (const m of models) noteOllamaModel(ollamaHost, server, m.name, m);
+    noteServer(server, true);
+    return;
+  }
+  noteServer(server, false);
+}
+
+/**
+ * Whether `model` runs on this Mac for certain (surelyHere): the server there is asked first where one runs that it
+ * hasn't said yet, and while nobody has said, the model counts as elsewhere.
+ */
+export async function runsOnThisMac(host: string, model: string, signal?: AbortSignal): Promise<boolean> {
+  const server = whereToAsk(host, model);
+  if (server !== undefined) await within(WHERE_LIMIT_MS, askWhereModelsRun(host, server), signal);
+  return surelyHere(host, model);
+}
+
+/**
+ * The kinds of `carries` that `model` may not have. A model on this Mac may have them all (runsOnThisMac). It
+ * answers at once for a request that holds nothing to keep back, as all do while the assistant is off.
+ */
+export async function keptFrom(
+  host: string,
+  model: string,
+  carries: Carried | undefined,
+  signal?: AbortSignal,
+): Promise<DataKind[]> {
+  if (!carries || !keptBack(false, carries).length) return [];
+  return keptBack(await runsOnThisMac(host, model, signal), carries);
+}
+
+/**
+ * The door every request to a model goes through (`embed` is the other one, and generate_image has its own): it throws
+ * KeptBack for one that holds what the model may not have. Those who make requests check before, to say it better or to
+ * leave a part out. This asks again, so that one who forgot, or a model that changed meanwhile, sends nothing.
+ */
+async function checkDoor(
+  host: string,
+  { model, carries, signal }: Pick<ChatOptions, 'model' | 'carries' | 'signal'>,
+): Promise<void> {
+  const kinds = await keptFrom(host, model, carries, signal);
+  if (!kinds.length) return;
+  signal?.throwIfAborted(); // Ollama may not have had the time to say that the model is here
+  throw new KeptBack(kinds, model);
+}
+
 /** What a request to `model` carries of `tools`: none once its server said that it takes none. */
 export const toolsSentTo = (model: string, tools: Tool[] | undefined): Tool[] | undefined =>
   tools?.length && !noTools.has(model) ? tools : undefined;
 
 /** One request to `o.model`, as its reply arrives. While /tune reloads a local model, a request to one waits for it. */
-export function chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
-  return pastReload(o.model, o.signal, () => onceThereIsRoom(o.model, o.signal, () => noted(host, o)));
+export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
+  await checkDoor(host, o);
+  yield* pastReload(o.model, o.signal, () => onceThereIsRoom(o.model, o.signal, () => noted(host, o)));
 }
 
 /** The request, once it may have the model, and noted for the other quails on this Mac while it is out. */
@@ -243,6 +325,7 @@ async function* streamed(
       ownReasoning: o.ownReasoning,
       refuseTooLong: o.refuseTooLong,
       holdsMoney: o.holdsMoney,
+      cacheKey: o.cacheKey,
       templateKwargs: o.templateKwargs,
       signal: o.signal,
     })) {
@@ -496,7 +579,7 @@ export interface ModelInfo {
 export async function listModels(host: string): Promise<ModelInfo[]> {
   try {
     const res = await ollamaClient(host).list();
-    for (const m of res.models) noteOllamaModel(m.name, m);
+    for (const m of res.models) noteOllamaModel(host, host, m.name, m);
     return res.models.map((m) => ({
       name: m.name,
       size: m.size,
@@ -531,7 +614,7 @@ export async function modelCapabilities(host: string, model: string): Promise<st
     const res = (await briefOllamaClient(host, SHOW_LIMIT_MS).show({ model })) as unknown as {
       capabilities?: string[];
     };
-    noteOllamaModel(model, res);
+    noteOllamaModel(host, host, model, res);
     return res.capabilities ?? [];
   } catch {
     return [];
@@ -653,16 +736,19 @@ export async function makeRoomFor(host: string, keep: string, signal?: AbortSign
 }
 
 /**
- * The embeddings of some texts, or undefined when there are none to be had. `holdsMoney` as in ChatOptions: such a text
- * isn't sent to a hosted model.
+ * A vector for each text, or undefined when the server gave none. `carries` is what of the owner's can be in the texts,
+ * as in ChatOptions: it throws KeptBack when the model may not have it. `holdsMoney`, as there too: such a text isn't
+ * sent to a hosted model.
  */
 export async function embed(
   host: string,
   model: string,
   input: string[],
+  carries: Carried | undefined,
   holdsMoney: boolean,
 ): Promise<number[][] | undefined> {
   if (mustStayHere(host, model, holdsMoney)) return undefined;
+  await checkDoor(host, { model, carries });
   const remote = remoteModel(model);
   noteModelUse(modelServer(host, remote), model);
   if (remote) return remoteEmbed(remote, input, holdsMoney);

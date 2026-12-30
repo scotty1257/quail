@@ -12,6 +12,7 @@ import { numberedSteps, planTool, stepsFromText } from '../src/tools/plan';
 import { complete, fuzzyScore } from '../src/ui/complete';
 // The built-in tools register their traits as their modules load; these tests name them only.
 import '../src/modes';
+import { HOLDS_NOTHING } from './helpers';
 
 beforeAll(() => {
   process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-settings-'));
@@ -205,6 +206,7 @@ describe('plans', () => {
       cwd: '/',
       config: DEFAULTS,
       signal: new AbortController().signal,
+      ...HOLDS_NOTHING,
       plan,
       setPlan: (p: typeof plan) => (plan = p),
     };

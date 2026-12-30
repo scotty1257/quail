@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,18 +7,10 @@ import type { ToolResult } from '../src/tools/registry';
 // The store opens its database on first use, so it is stubbed before the modules are imported.
 const dir = mkdtempSync(join(tmpdir(), 'quail-apple-notes-'));
 vi.stubEnv('QUAIL_DB', join(dir, 'quail.db'));
-// A fake osascript: it saves its last argument, and fails with $FAKE_STDERR when that is set.
+// A fake osascript: it saves its last argument. What is done to the Notes app is test/perform-apple.test.ts's.
 const sent = join(dir, 'sent.html');
 const fake = join(dir, 'osascript');
-writeFileSync(
-  fake,
-  [
-    '#!/bin/sh',
-    'if [ -n "$FAKE_STDERR" ]; then echo "$FAKE_STDERR" >&2; exit 1; fi',
-    'for last; do :; done',
-    `printf %s "$last" > "${sent}"`,
-  ].join('\n'),
-);
+writeFileSync(fake, ['#!/bin/sh', 'for last; do :; done', `printf %s "$last" > "${sent}"`].join('\n'));
 chmodSync(fake, 0o755);
 vi.stubEnv('QUAIL_OSASCRIPT_BIN', fake);
 // Another one, first on PATH, that must not be the one that runs. It keeps the real one out of reach as well.
@@ -28,7 +20,7 @@ writeFileSync(join(planted, 'osascript'), `#!/bin/sh\ntouch "${join(dir, 'plante
 chmodSync(join(planted, 'osascript'), 0o755);
 vi.stubEnv('PATH', `${planted}:/bin`);
 
-const { appleProblem, noteHtml, noteText } = await import('../src/apple');
+const { appleProblem, listReminders, noteHtml, noteText } = await import('../src/apple');
 const store = await import('../src/store/db');
 const { macNotesTool, notesTool } = await import('../src/tools/personal');
 
@@ -37,14 +29,11 @@ const run = async (args: object) => (await macNotesTool.run(args as never, ctx))
 const risk = (args: object) =>
   typeof macNotesTool.risk === 'function' ? macNotesTool.risk(args as never, ctx) : macNotesTool.risk;
 
-beforeEach(() => {
-  vi.stubEnv('FAKE_STDERR', '');
-  rmSync(sent, { force: true });
-});
+beforeEach(() => rmSync(sent, { force: true }));
 afterAll(() => vi.unstubAllEnvs());
 
 it('goes to macOS’s own osascript, not to one that a folder on the PATH has', async () => {
-  await run({ action: 'add', text: 'a note' });
+  await listReminders();
   expect(existsSync(join(dir, 'planted-ran'))).toBe(false);
   expect(existsSync(sent)).toBe(true);
 });
@@ -64,26 +53,21 @@ describe('the text of a note', () => {
 });
 
 describe('adding a note on the Mac', () => {
-  it('sends it to the Notes app and keeps a copy that search finds', async () => {
-    const r = await run({ action: 'add', title: 'Boiler', text: 'The "code" is 4412' });
-    expect(r.isError).toBeFalsy();
-    expect(r.output).toMatch(/Notes app/);
-    expect(readFileSync(sent, 'utf8')).toBe('<div>Boiler</div><div>The &quot;code&quot; is 4412</div>');
-    expect((await run({ action: 'search', text: 'boiler' })).output).toContain('The "code" is 4412');
-  });
-
-  it('stores nothing when the Notes app refuses, and names the setting to change', async () => {
-    vi.stubEnv('FAKE_STDERR', 'execution error: Not authorized to send Apple events to Notes. (-1743)');
-    const before = store.searchNotes('').length;
-    const r = await run({ action: 'add', text: 'refused' });
-    expect(r.isError).toBe(true);
-    expect(r.output).toMatch(/Privacy & Security → Automation/);
-    expect(store.searchNotes('').length).toBe(before);
-  });
-
-  it('needs text', async () => {
-    expect((await run({ action: 'add', text: '  ' })).isError).toBe(true);
-    expect(existsSync(sent)).toBe(false);
+  it('goes through its row, with the whole note on the card, and needs text', () => {
+    const draft = (args: object) => macNotesTool.effect?.({ action: 'add', ...args } as never, ctx);
+    expect(draft({ title: 'Boiler', text: 'The "code" is 4412' })).toMatchObject({
+      ...{ kind: 'note.add', scope: 'folder:default', args: { action: 'add', text: 'Boiler\nThe "code" is 4412' } },
+      shown: {
+        title: 'Add a note: Boiler',
+        rows: [{ label: 'Folder', value: 'the default one in Notes' }],
+        body: 'Boiler\nThe "code" is 4412',
+      },
+    });
+    const long = 'x'.repeat(100);
+    expect(draft({ text: `${long}\n${long}` })).toMatchObject({
+      shown: { title: `Add a note: ${'x'.repeat(80)}…`, body: `${long}\n${long}` },
+    });
+    expect(draft({ text: '  ' })).toEqual({ problem: 'text is required: a blank note is not saved.' });
   });
 
   it('asks first and shows the whole note; search does not ask', async () => {
@@ -104,10 +88,19 @@ describe('deleting a note on the Mac', () => {
 });
 
 describe('off the Mac', () => {
-  it('saves to the store alone, without asking', async () => {
-    await notesTool.run({ action: 'add', text: 'private' } as never, ctx);
-    expect(existsSync(sent)).toBe(false);
+  it('goes through its row too, into quail’s own notes and without asking', () => {
+    const draft = (text: string) => notesTool.effect?.({ action: 'add', text } as never, ctx);
+    expect(draft('Boiler\n4412')).toMatchObject({
+      ...{ kind: 'note.add', scope: 'notes', recipients: [], args: { action: 'add', text: 'Boiler\n4412' } },
+      shown: {
+        title: 'Add a note: Boiler',
+        rows: [{ label: 'Kept in', value: "quail's notes" }],
+        body: 'Boiler\n4412',
+      },
+    });
+    expect(draft('Boiler')).not.toHaveProperty('asks');
     expect(notesTool.risk).toBe('safe');
+    expect(notesTool.effect?.({ action: 'search', text: 'Boiler' } as never, ctx)).toBeUndefined();
   });
 });
 

@@ -26,7 +26,7 @@ import {
 } from '../src/tools/registry';
 import { linkLabel } from '../src/ui/components';
 import { toolRisk } from '../src/ui/turn';
-import { realTempDir } from './helpers';
+import { HOLDS_NOTHING, realTempDir } from './helpers';
 
 /** An MCP tool from a server named `server`; one named like a file server reads files quail can't check. */
 function mcpTool(server: string, tool = 'lookup', o: { trust?: boolean; readOnly?: boolean } = {}): ToolDef {
@@ -122,7 +122,7 @@ describe('tool traits', () => {
       const after = approvalFor(t, {}, 'safe', {
         rules: rules({ allow: [t.name] }),
         cwd,
-        ctx: { cwd, config: {} as never, signal: new AbortController().signal },
+        ctx: { cwd, config: {} as never, signal: new AbortController().signal, ...HOLDS_NOTHING },
         auto: true,
         allowed: new Set(),
         egress: { read: 'read a secret' },
@@ -131,7 +131,7 @@ describe('tool traits', () => {
       const offline = approvalFor(t, {}, 'exec', {
         rules: rules({}),
         cwd,
-        ctx: { cwd, config: { sandbox: false } as never, signal: new AbortController().signal },
+        ctx: { cwd, config: { sandbox: false } as never, signal: new AbortController().signal, ...HOLDS_NOTHING },
         auto: true,
         allowed: new Set(),
         egress: { read: 'read a secret' },

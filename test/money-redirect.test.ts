@@ -49,7 +49,7 @@ beforeEach(() => {
     plain: { baseUrl: `${nearHost}/v1` },
     llama: { baseUrl: `${nearHost}/v1`, kind: 'llama-server' },
   });
-  noteOllamaModel('near', {});
+  noteOllamaModel(nearHost, nearHost, 'near', {});
 });
 afterEach(() => {
   setProviders(DEFAULT_PROVIDERS);
@@ -60,7 +60,7 @@ const MODELS = ['plain/m', 'llama/m', 'near'];
 async function send(model: string, holdsMoney: boolean, signal?: AbortSignal): Promise<string> {
   const messages = [{ role: 'user', content: 'I earn 2500 EUR' }];
   try {
-    for await (const _ of chatStream(nearHost, { model, messages, holdsMoney, signal }));
+    for await (const _ of chatStream(nearHost, { model, messages, carries: undefined, holdsMoney, signal }));
     return '';
   } catch (e) {
     return (e as Error).message;
@@ -93,7 +93,7 @@ describe('a redirect to another address', () => {
       expect(said).toContain('passed the request on to another address');
       expect(said).toContain('money records');
     }
-    expect(await embed(nearHost, model, ['I earn 2500 EUR'], true)).toBeUndefined();
+    expect(await embed(nearHost, model, ['I earn 2500 EUR'], undefined, true)).toBeUndefined();
     expect(reached).toEqual([]);
   });
 

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Message, Tool } from 'ollama';
+import { type DataKind, kindsIn, labelInChat } from '../autonomy/label';
 import type { Mode } from '../config';
 import { dataDir } from '../paths';
 
@@ -27,7 +28,12 @@ export interface Fixture {
   holdsMoney: boolean;
   /** Message indices where history was rewritten on purpose (compaction); prefix checks skip these seams. */
   compactions?: number[];
+  /** What the owner's conversation had read (sessions.label), when it was made from one: some models may not have that. */
+  label?: string;
 }
+
+/** The kinds of the owner's private data in a fixture. */
+export const fixtureHolds = (f: Fixture): DataKind[] => kindsIn(labelInChat(f.label));
 
 /** quail's install/repo root: the nearest folder above this module with quail's package.json. */
 export function quailRoot(): string {

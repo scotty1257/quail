@@ -113,6 +113,9 @@ export function migrateMemorySchema(handle: Handle, addColumn: (h: Handle, t: st
       memory_uid TEXT NOT NULL, entity_id INTEGER NOT NULL, PRIMARY KEY (memory_uid, entity_id)
     );
   `);
+  // What the conversation had read when its summary was made (JSON, read by labelInChat in src/autonomy/label.ts): the
+  // summary outlives the conversation, and goes to other machines.
+  addColumn(handle, 'episodes', 'label', 'TEXT');
   handle.prepare('INSERT OR IGNORE INTO memory_device (id, name) VALUES (1, ?)').run(hostname() || 'quail');
   const orphans = handle.prepare('SELECT id FROM memories WHERE uid IS NULL ORDER BY id').all() as { id: number }[];
   for (const { id } of orphans) {

@@ -54,7 +54,8 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   (`quail web` beside the app) that has the same conversation open lists the same messages, and each goes once: after a
   turn of the engine it was sent to, or when a client of either sends it. While both have it open, `/clear` in one
   leaves them with the conversation; otherwise they go along to the new one.
-- `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown); a command that asks
+- `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown; since 1.35 with
+  `drawing`, a job id, when `/image` has started a picture that the client can show as it is drawn); a command that asks
   (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
   offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client
   can do them. `/retry`, `/delete` and `/rewind` send `transcript.reset` before the rewritten conversation.
@@ -430,11 +431,11 @@ the open todos, or the next time it lists them.
 
 1.25 adds one optional parameter and one optional field to `command.invoke`, and changes no earlier shape. `images` go
 to the model with the turn a custom command, a skill or an MCP prompt starts, as they do in a `turn.submit`. Quail's own
-commands take none, so a client keeps them for the message after one of those. When a turn started at once, the reply
-names it in `turnId`; without one, the command waits in the queue. `turn.started` also gets an optional `line`: the
-slash command that started the turn, as it was typed, which `input` shows in place of the prompt it stands for. A client
-that sent a command which waited knows its message by it. A message the owner typed has none, and neither has a
-replayed one.
+commands take none, so a client keeps them for the message after one of those; only `/image` does, since 1.35. When a
+turn started at once, the reply names it in `turnId`; without one, the command waits in the queue. `turn.started` also
+gets an optional `line`: the slash command that started the turn, as it was typed, which `input` shows in place of the
+prompt it stands for. A client that sent a command which waited knows its message by it. A message the owner typed has
+none, and neither has a replayed one.
 
 A `queue.updated` event names each of its `items` in `ids`, in the same order. `queue.send` and `queue.recall` take that
 `id` beside the place and the words, and then act on that message or, once it is no longer queued, on none; without it
@@ -617,7 +618,7 @@ as soon as its name is typed. It takes one that doesn't say as needing them.
 
 An `extensions.mcp.save` with `create: false` and no `enabled` leaves the server switched off or on as it is by then.
 Before 1.25 that switched it on. A client with a form for a server sends no `enabled`, as the switch may be pressed while
-the form is open.
+the form is open. A server with a command also keeps its `permissions` and `sandbox`, which a save can't set.
 
 A `notice` event's optional `tone` (1.5) may also be `ok`, for what a slash command did ("Renamed to…"), and `error`,
 for what one could not do. A command's plain information has `info`. A notice without a `tone` is still a warning.
@@ -893,7 +894,165 @@ No frame tells the other clients of a pin. They have it when they read the list 
 
 ## Protocol 1.33
 
-1.33 changes no earlier shape. It adds the requests of the Money page, for the desktop app on the owner's Mac alone. The
+1.33 changes no earlier shape. It adds two things: the eggs of the Projects page, and the assistant that works by
+itself.
+
+### The eggs of the Projects page
+
+One method and one optional field. Any client of the hub may send it; the stdio helper does not serve it.
+
+- `projects.egg`: takes `{ name, egg }`, a clone's name from `projects.list` and the egg its owner chose, and replies
+  with `{ egg }`. An egg is `{ shell, marks, pattern, seed }`: a name from each of the sets in `src/art/egglook.ts`, and a
+  whole number from 0 up to 4294967295 that arranges the markings. `null` is the egg drawn from the clone's name. A
+  clone that is not in the list is `notFound`.
+- `projects.list` then sends the clone with `egg`, left out when none was chosen, or when the one saved has a name this
+  engine does not know. Removing a clone drops its egg.
+
+### The assistant
+
+The assistant is still being built and is off: the capability `assistant`, one frame, twenty methods, two optional
+fields and the error code `needsPasskey`. The hub serves it all, on `quail web` too; the stdio helper offers none of it
+and answers these methods with `unavailable`.
+
+The `assistant` frame is `{ kind: "assistant", rev, state, waiting, held, recording }`. The hub sends it to every client
+at most twice a second when something changed. It has no word of the owner's in it: a client that shows more reads
+`assistant.get` again when `rev` is higher than the one it drew. `state` is `off`, `starting`, `working`, `paused` or
+`elsewhere`, which is what `quail web` says, since the assistant works on the Mac. `waiting` counts cards and questions,
+and `recording` names what records now (`screen`, `demonstration`, `call`, `live`).
+
+- `assistant.get` replies with `{ view, leftOut? }`, all of the Assistant page (`AssistantView` in
+  `src/interaction/assistant.ts`). `leftOut` counts the rows that one frame had no room for: each row that is there is
+  whole.
+- `assistant.receipts` replies with `{ receipts, more? }`, what quail did, the newest first and 50 at a time. It takes
+  `before` (the id of the last one the client has), `find` (words to look for) or `ids` (at most 50).
+
+Every other method replies with `{ text, said? }`. `text` is the sentence to show. With `said` nothing was done yet: it
+is what the owner would allow, by now or at that place, so the client shows it and sends it back as `said` when they
+press again. A refusal is an error with its sentence.
+
+| Method | Params | Who may ask |
+|---|---|---|
+| `assistant.answer` | `id`, `digest`, `answer` (`yes` or `no`), `why?`, `edit?`, `fromNowOn?`, `said?` | any client; `fromNowOn` the app |
+| `assistant.reply` | `question`, `answer` | any client |
+| `assistant.takeBack`, `assistant.sendNow`, `assistant.again`, `assistant.wrong` | `id` | any client |
+| `assistant.settle` | `id`, `happened` | any client |
+| `assistant.pause` | `until?` | any client |
+| `assistant.resume` | | any client |
+| `assistant.notNow` | `effect`, `forGood?` | any client |
+| `assistant.end` | `grant` | any client |
+| `assistant.refresh` | `source` | any client |
+| `assistant.allow` | one of `effect`, `grant` and `starter` (with `place?`), `said?` | the app |
+| `assistant.renew` | `grant` | the app |
+| `assistant.setUp` | `outcome`, `choice` (`yes`, `here` or `no`), `from` and `by` together or neither, `said?` | the app |
+| `assistant.mailSetup` | `address`, `password`, `user?`, `imap?`, `smtp?` | the app |
+| `assistant.permission` | `name` | the app |
+| `assistant.phone` | one of `believe` and `forget`, a passkey's id | the app |
+
+- "The app" is a window of Quail.app, by its connection and never by what a frame says. Any other client gets
+  `untrusted`, also one that confirmed with a passkey: a standing yes is given in front of the Mac.
+- `digest` is the card's, as `assistant.get` had it: what the owner read is what is done, or nothing is. `why` is the
+  reason it asks, as the card had it, and `edit` has the fields that they changed.
+- An answer or `sendNow` whose act takes longer than about a second is replied to before it ends, with a sentence that
+  says so. The row has what came of it, and an `assistant` frame tells when it changed.
+- `assistant.permission` and `assistant.phone` answer `unavailable` so far: nothing can carry them out yet.
+- The methods that would do something twice (`answer`, `reply`, `takeBack`, `sendNow`, `again`, `wrong`, `allow`,
+  `renew`, `setUp`, `mailSetup`, `phone`) are done once for one request id: sent again under it, they get the first
+  reply. `request.outcome` (1.25) has that too.
+- The password of `assistant.mailSetup` is in no reply and no log.
+
+`needsPasskey` answers a client that is signed in and has not shown lately that its owner is there: for `config.set` of
+`assistant.*`, `sources.*`, `share.calendar`, `share.mail` and `models.assistant` with anything but off, and of `models.chat` while the
+assistant is on. `command.invoke` gets it then too, for `/model save` in a chat, and the command has done nothing. The
+client has the owner confirm with their passkey and makes the request again with a new request id, since the hub keeps
+the first one's answer. A check counts for five minutes (docs/web-seam.md). The app's windows never get it.
+
+- `approval.requested` may carry `shown`: `{ title, rows: [{ label, value }], body?, files? }`, what a call that others
+  may see (a mail, an event) would do, made by code from its arguments. A client shows all of it, wraps it and never
+  cuts it: a yes is a yes to this. A file is `{ name, path, size, sha256, start? }`. It is strict: a frame whose `shown`
+  has an unknown key is refused.
+- A `tool_end` event's `result` may carry `effect`, the id of what the call did for the owner. Its row, under
+  `assistant.receipts`, says what came of it and whether it can be undone.
+
+## Protocol 1.34
+
+1.34 changes no earlier shape. It adds one method for the assistant, which any client of the hub may send; the stdio
+helper answers it with `unavailable`, as it does the others.
+
+- `assistant.goOn` takes `{ grant }`, a standing yes from `assistant.get`, and replies with `{ text }`. It is the
+  owner's answer to the question a grant's `takenBack` asks ("You took back 3 of the last 10. Go on?"): it gives nothing
+  new, and only what they take back after it counts towards asking again. A grant that has ended is refused as
+  `invalid`.
+- Like `assistant.answer`, it is done once for one request id, and `request.outcome` has its reply: made again later,
+  it would pass over what was taken back meanwhile. For the same reason a client sends it within a minute of the press
+  or not at all.
+
+## Protocol 1.35
+
+1.35 changes no earlier shape. It adds the pictures that a model on this Mac draws: the capability `pictures`, one frame
+and six methods.
+
+They are for a window of Quail.app alone, by its connection and never by what a frame says. Any other client gets
+`untrusted` for each of them and is never sent the frame, also on `quail web` that runs on the owner's Mac, and one that
+confirmed with a passkey. The hub offers the capability only to those windows, and only where pictures are drawn: on a
+Mac, with `images.local` on. The stdio helper offers none of it and answers these methods with `unavailable`.
+
+`/image` edits the first of the `images` that come with its `command.invoke`, and a notice says so when there were
+more. It is for the owner at the Mac, as without a picture. When nothing is drawn, the reply is `invalid` with why, so
+the client can put the line and its pictures back in the box: anyone else asked, no words say what to change, bytes that
+are no PNG, JPEG, WebP or GIF, a file named with an `@` that isn't there, or one named beside an attached picture.
+
+The `pictures` frame is `{ kind: "pictures", jobs }`. The hub sends it at most twice a second when a job changed, and
+always once one ended. A job is `{ id, prompt, promptCut?, shape, quality, isEdit?, state, progress?, error?,
+picture? }`:
+
+- `state` is `waiting`, `drawing`, `done`, `failed` or `stopped`. One job is drawn at a time. The frame has that one
+  first, then those that wait, in their order, then those that ended in the last hour, the latest first. A picture that
+  a conversation asked for (`generate_image`, `/image`) is a job too.
+- `isEdit` is `true` when it changes a picture that was given with it: its words alone would draw something else.
+- `progress` is there only for the one that is drawn: `{ stage, step?, steps?, secondsLeft?, preview? }`. `stage` is
+  `starting`, `reading`, `drawing` or `finishing`, `step` counts the steps that are done, `secondsLeft` is an estimate
+  from the second step on, and `preview` is the picture as far as it is, a small PNG in base64.
+- `error` is the sentence of one that failed, and `picture` what one that is done has drawn, as `pictures.list` has it.
+- `promptCut` is `true` when the words were longer than 8000 characters, which a tool or the terminal can draw from:
+  `prompt` is then their start.
+- The jobs take at most half a frame. When there are more, the last ones are left out, so those that ended longest ago
+  go first.
+
+| Method | Params | Reply |
+|---|---|---|
+| `pictures.list` | | `{ pictures, jobs, missing, folder, more? }` |
+| `pictures.draw` | `prompt` (1 to 8000 characters), `shape`, `quality`, `from?` | `{ jobId }` |
+| `pictures.again` | `id` | `{ jobId }` |
+| `pictures.stop` | `jobId` | `{ stopped }` |
+| `pictures.remove` | `id` | `{ removed }` |
+| `pictures.read` | `id`, `which` (`full` or `thumb`) | `{ imageId, bytes, mime }`, then the bytes |
+
+- `pictures.list` has every picture drawn on this Mac, the newest first: `{ id, prompt, promptCut?, shape, quality,
+  width, height, seed, at, ms, from?, hasSource? }`. `at` is when it was done and `ms` how long it took. `from` is the id
+  of the picture in the library that it was edited from, which may be gone, and `hasSource` says that a picture it was
+  edited from is kept with it. `more` is `true` when there are older ones, for which the frame has no room. `jobs` are
+  those of the frame. `missing` has the whole paths of the files that drawing needs and that aren't there, and
+  `folder` is where the pictures are kept, with `~` for the home folder.
+- `shape` is `square`, `portrait` or `landscape`, and `quality` is `quick` or `best`. The words are drawn from exactly as
+  they came. `from` is the picture to edit: `{ picture }`, an id of the library, or `{ image }`, its bytes in base64, at
+  most 983,040 characters so that they fit a frame. Bytes that are no PNG, JPEG, WebP or GIF are `invalid`. An edit has
+  the proportions of its picture, whatever `shape` says.
+- `pictures.draw` and `pictures.again` reply once the job is in the line. Where no pictures are drawn they are
+  `unavailable`. The other methods work there too, for what is still drawn and what was drawn before.
+- `pictures.again` draws the same words and source with a new seed. An `id` that isn't in the library is `notFound`, as
+  it is for `from` and `pictures.read`.
+- `stopped` and `removed` are `false` when there was nothing to stop or remove. A picture that is removed is gone for
+  good.
+- `pictures.read` is answered as `image.read` is (1.11): the reply, and then one binary message to that client alone.
+  `thumb` is a copy with sides of at most 512 points, or the whole picture where there is none.
+- `pictures.draw`, `pictures.again` and `pictures.remove` are done once for one request id: sent again under it, they get
+  the first reply. `request.outcome` (1.25) has that too.
+
+A window that goes away stops no drawing. When the engine stops, every drawing stops with it.
+
+## Protocol 1.36
+
+1.36 changes no earlier shape. It adds the requests of the Money page, for the desktop app on the owner's Mac alone. The
 hub answers any other client with `untrusted`, whatever it sends, also a browser on a `quail web` that runs on the Mac.
 An engine that is not on a Mac, and `quail web` itself, answers the app with `unavailable` and makes no `money.db`. The
 stdio helper serves none of them. No event or frame says anything of money to another client.

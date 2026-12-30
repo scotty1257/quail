@@ -44,6 +44,56 @@ describe('CONFIG_FIELDS', () => {
   });
 });
 
+describe("the assistant's settings", () => {
+  const TABLES = ['assistant', 'sources', 'share', 'mail'] as const;
+  const keys = [
+    'models.assistant',
+    ...TABLES.flatMap((table) => Object.keys(DEFAULTS[table]).map((name) => `${table}.${name}`)),
+  ];
+
+  it('can each be changed in Settings, and have a sentence that says what they do', () => {
+    expect(keys).toHaveLength(22);
+    for (const key of keys) expect(field(key).help, key).toMatch(/^[A-Z].*\.$/);
+  });
+
+  it('have limits where they are numbers', () => {
+    expect(keys.filter((key) => field(key).kind === 'number')).toEqual(['assistant.spendPerDay']);
+    expect(RANGES['assistant.spendPerDay']).toEqual([0, 100]);
+    expect(parseFieldInput(field('assistant.spendPerDay'), '2.5')).toEqual({ ok: true, value: 2.5 });
+    expect(parseFieldInput(field('assistant.spendPerDay'), '101').ok).toBe(false);
+  });
+
+  it('are off until the owner turns them on, but for the calendar, which a hosted model may see', () => {
+    const on = keys.filter((key) => fieldValue(DEFAULTS, field(key)) === true);
+    expect(on).toEqual(['share.calendar']);
+    expect(DEFAULTS.assistant.travelBy).toBe('off');
+  });
+
+  it('apply now, but for the model', () => {
+    const waiting = keys.filter((key) => field(key).applies === 'restart');
+    expect(waiting).toEqual(['models.assistant']);
+  });
+
+  it('are saved as they were typed when they can be read as times, and refused with what to type when not', () => {
+    const save = (text: string, key: string, value: string) => {
+      const path = tempFile(text);
+      const config = structuredClone(DEFAULTS);
+      saveField(path, config, field(key), value);
+      expect(fieldValue(config, field(key))).toBe(value);
+      return fieldValue(readConfig(path), field(key));
+    };
+    expect(save('', 'assistant.quietHours', '23:00-6:15')).toBe('23:00-6:15');
+    expect(save('[assistant]\nquietHours = "1:00-2:00"\n', 'assistant.quietHours', '')).toBe('');
+    expect(save('', 'assistant.digests', '7:15')).toBe('7:15');
+    expect(() => save('', 'assistant.quietHours', 'at night')).toThrow(
+      '"at night" should be two different times from 0:00 to 23:59, such as "22:00-7:30", or empty for none.',
+    );
+    expect(() => save('', 'assistant.digests', 'noon')).toThrow(
+      '"noon" should be times from 0:00 to 23:59, such as "8:00, 18:00", or empty for none.',
+    );
+  });
+});
+
 describe('parseFieldInput', () => {
   it('reads on and off words as booleans, in any case', () => {
     expect(parseFieldInput(field('ui.mouse'), 'on')).toEqual({ ok: true, value: true });
@@ -81,17 +131,23 @@ describe('parseFieldInput', () => {
       error: 'Name a model, such as local/ornith-35b-gguf.',
     });
   });
-  it.each(['models.code', 'models.heavy', 'models.agent'])('rejects a name with spaces for %s', (key) => {
-    const refusal = {
-      ok: false,
-      error: 'A model name has no spaces. Use one from /model, such as local/ornith-35b-gguf.',
-    };
-    for (const name of ['bad model name', 'local/old local/new', 'a\tb'])
-      expect(parseFieldInput(field(key), name)).toEqual(refusal);
-    expect(parseFieldInput(field(key), ' openrouter/qwen/qwen3-coder:free ')).toMatchObject({ ok: true });
-  });
+  it.each(['models.code', 'models.heavy', 'models.agent', 'models.assistant'])(
+    'rejects a name with spaces for %s',
+    (key) => {
+      const refusal = {
+        ok: false,
+        error: 'A model name has no spaces. Use one from /model, such as local/ornith-35b-gguf.',
+      };
+      for (const name of ['bad model name', 'local/old local/new', 'a\tb'])
+        expect(parseFieldInput(field(key), name)).toEqual(refusal);
+      expect(parseFieldInput(field(key), ' openrouter/qwen/qwen3-coder:free ')).toMatchObject({ ok: true });
+    },
+  );
   it("accepts an empty subagent model, which means the session's own model", () => {
     expect(parseFieldInput(field('models.agent'), '')).toEqual({ ok: true, value: '' });
+  });
+  it('accepts an empty assistant model, which means the chat model', () => {
+    expect(parseFieldInput(field('models.assistant'), '')).toEqual({ ok: true, value: '' });
   });
   it('accepts an empty value for other text fields', () => {
     expect(parseFieldInput(field('userName'), '')).toEqual({ ok: true, value: '' });
@@ -150,7 +206,7 @@ describe('saveField', () => {
   });
 
   /** The settings of voice after saving `value`, or the sentence that refused it, for a file holding `text`. */
-  const saveVoice = (text: string, key: 'voice.name' | 'voice.rate', value: string | number) => {
+  const saveVoice = (text: string, key: 'voice.name' | 'voice.rate' | 'voice.speed', value: string | number) => {
     const p = tempFile(text);
     try {
       saveField(p, structuredClone(DEFAULTS), field(key), value);
@@ -160,22 +216,21 @@ describe('saveField', () => {
     }
     // What was saved is what the next start uses.
     const { voice } = readConfig(p);
-    expect(key === 'voice.name' ? voice.name : voice.rate).toBe(value);
+    expect(voice[key.slice('voice.'.length) as 'name' | 'rate' | 'speed']).toBe(value);
     return 'saved';
   };
-  it('refuses a voice or a rate the speech engine would not use at the next start, and says what it takes', () => {
-    const name = saveVoice('', 'voice.name', 'Samantha');
-    expect(name).toMatch(
-      /^"Samantha" is not a Caramel-2 voice: use one of caramel-2-female, .*engine = "say" for a macOS voice\.$/,
-    );
+  it('refuses a rate the speech engine would not use at the next start, and a speed out of range', () => {
+    expect(saveVoice('', 'voice.speed', 2)).toContain('0.8 to 1.3');
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 7)).toMatch(/^7 is too slow: .*words per minute/);
   });
   it('takes the ones it would use, going by the engine that is saved, not the one that runs', () => {
-    expect(saveVoice('', 'voice.name', 'caramel-2-male')).toBe('saved');
+    // With qwen the name is a voice clip, which resolveSpeech looks at when it is to speak.
+    expect(saveVoice('', 'voice.name', '~/voices/me.wav')).toBe('saved');
     expect(saveVoice('', 'voice.name', '')).toBe('saved');
-    // Caramel-2 has no rate, so one meant for say can wait in the file.
+    expect(saveVoice('', 'voice.speed', 1.2)).toBe('saved');
+    // Qwen3-TTS has no rate, so one meant for say can wait in the file.
     expect(saveVoice('', 'voice.rate', 180)).toBe('saved');
-    // The engine was changed in the settings a moment ago; this quail still speaks with caramel.
+    // The engine was changed in the settings a moment ago; this quail still speaks with qwen.
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.name', 'Samantha')).toBe('saved');
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 180)).toBe('saved');
   });
@@ -187,25 +242,22 @@ describe('saveField', () => {
   });
 
   /** What saving the speech engine says about the other settings of a file holding `text`. */
-  const saveEngine = (text: string, engine: 'caramel' | 'say') => {
+  const saveEngine = (text: string, engine: 'qwen' | 'say') => {
     const p = tempFile(text);
     const note = saveField(p, structuredClone(DEFAULTS), field('voice.engine'), engine);
     expect(readConfig(p).voice.engine).toBe(engine);
     return note;
   };
-  it('says which saved voice or rate a new speech engine cannot use, and what quail uses instead', () => {
-    expect(saveEngine('[voice]\nengine = "say"\nname = "Samantha"\nrate = 180\n', 'caramel')).toBe(
-      'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".',
-    );
+  it('says which saved voice or rate say cannot use, and what quail uses instead', () => {
     // The start says nothing of these: macOS say has no such voice or speed, and goes by the system's.
-    expect(saveEngine('[voice]\nname = "caramel-2-male"\nrate = 1.5\n', 'say')).toBe(
-      'The saved voice name, "caramel-2-male", can\'t be used with say: quail will use the system voice. ' +
+    expect(saveEngine('[voice]\nname = "/voices/me.wav"\nrate = 1.5\n', 'say')).toBe(
+      'The saved voice name, "/voices/me.wav", can\'t be used with say: quail will use the system voice. ' +
         "The saved speaking rate, 1.5, can't be used with say: quail will use the system rate.",
     );
   });
   it('says nothing about a voice and a rate that suit the engine, or that were wrong before', () => {
-    expect(saveEngine('[voice]\nengine = "say"\n', 'caramel')).toBeUndefined();
-    expect(saveEngine('[voice]\nengine = "say"\nname = "caramel-2-male"\nrate = 1\n', 'caramel')).toBeUndefined();
+    expect(saveEngine('[voice]\nengine = "say"\n', 'qwen')).toBeUndefined();
+    expect(saveEngine('[voice]\nengine = "say"\nname = "Samantha"\nrate = 180\n', 'qwen')).toBeUndefined();
     expect(saveEngine('[voice]\nname = ""\nrate = 1\n', 'say')).toBeUndefined();
     const p = tempFile('[voice]\nname = "Samantha"\n');
     expect(saveField(p, structuredClone(DEFAULTS), field('maxSteps'), 40)).toBeUndefined();

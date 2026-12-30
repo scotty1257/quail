@@ -84,6 +84,7 @@ describe('the router', () => {
       ['/c/abc-123', { page: 'conversation', id: 'abc-123' }],
       ['/sessions', { page: 'sessions' }],
       ['/projects', { page: 'projects' }],
+      ['/pictures', { page: 'pictures' }],
       ['/memory', { page: 'memory' }],
       ['/settings', { page: 'settings' }],
       ['/extensions', { page: 'extensions' }],
@@ -131,6 +132,12 @@ describe('the router', () => {
       expect(webRoute(parseRoute(address))).toEqual({ page: 'notFound' });
       expect(desktopRoute(parseRoute(address))).toEqual(parseRoute(address));
     }
+  });
+
+  it('has Pictures in the app alone, and keeps the picture a conversation names out of the address', () => {
+    expect(desktopRoute({ page: 'pictures' })).toEqual({ page: 'pictures' });
+    expect(webRoute({ page: 'pictures' })).toEqual({ page: 'notFound' });
+    expect(routePath({ page: 'pictures', show: 'a', edit: 'b' })).toBe('/pictures');
   });
 
   it('keeps the search on Conversations and Memory in the address, so it survives a refresh and back', () => {

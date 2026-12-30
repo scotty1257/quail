@@ -4,10 +4,12 @@ import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { memo, type ReactNode, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import type { FlowchartImage } from '../flowchart/load';
+import { useFlowchart } from '../flowchart/useflowchart';
 import { type Next, useFocusAfter } from '../focus';
 import { readerJumped } from '../follow';
 import { type CodeToken, highlight, type TokenKind } from '../highlight';
-import { WrapText } from '../icons';
+import { Code, GitFork, WrapText } from '../icons';
 import { useCopied } from '../usecopied';
 import { useRunsOver } from '../usemore';
 import { DrawnWords } from './DrawnWords';
@@ -135,11 +137,51 @@ function WrapButton(props: { wrapped: boolean; onWrap: (on: boolean) => void; ne
   );
 }
 
+/** Turns a flowchart's block between its drawing and its source: named for what a press shows. */
+function DrawingButton({ drawn, onPress }: { drawn: boolean; onPress: () => void }): ReactNode {
+  const label = drawn ? 'Show source' : 'Show drawing';
+  return (
+    <Tooltip content={<DrawnWords words={label} />}>
+      <IconButton
+        size="sm"
+        variant="ghost"
+        label={label}
+        icon={<Icon icon={drawn ? Code : GitFork} />}
+        onClick={onPress}
+      />
+    </Tooltip>
+  );
+}
+
+/** How far a drawing shrinks to fit before it scrolls: its 16px words are still 12px then. */
+const DRAWING_SHRINKS_TO = 0.75;
+
+/**
+ * A flowchart's drawing, at its own size or a little under it, in a box that scrolls across when that is still wider
+ * than the answer. An image: nothing the model wrote in the chart can run, load or be pressed.
+ */
+function Drawing({ image }: { image: FlowchartImage }): ReactNode {
+  return (
+    <div className="flowchart">
+      <img
+        src={image.src}
+        width={image.width}
+        height={image.height}
+        style={{ minWidth: image.width * DRAWING_SHRINKS_TO }}
+        alt="Flowchart"
+      />
+    </div>
+  );
+}
+
 /**
  * A fenced code block: its language, its buttons, and the code coloured through the Custom Highlight API with its line
  * numbers beside it. Copy says "Copy code", then "Copied" with a tick for a moment after it has written `text` to the
  * clipboard. Wrap is there while a line runs past the edge, and while the lines are wrapped, to undo it; the numbers go
  * meanwhile, since they would no longer stand beside their lines.
+ *
+ * `chart` (a flowchart's text, see flowchartSource) is drawn in the code's place, once it could be. The code stays in
+ * the page, hidden, so the block's text is the same either way (codeBlockText), and a button turns between the two.
  *
  * `rise` (a block that arrived in an answer streaming live) is read once, when it mounts, so the block rises into place
  * once and a block that was already there never does. Memoised: an answer that streams on after its code is drawn again
@@ -149,38 +191,53 @@ export const CodeBlock = memo(function CodeBlock({
   text,
   lang,
   rise = false,
+  chart,
 }: {
   text: string;
   lang?: string;
   rise?: boolean;
+  chart?: string;
 }): ReactNode {
   const ref = useRef<HTMLElement>(null);
+  const block = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLPreElement>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
   const [copied, onCopied] = useCopied();
   const [wrapped, setWrapped] = useState(false);
-  const runsOver = useRunsOver(box, wrapped);
+  const image = useFlowchart(chart);
+  const [sourceShown, setSourceShown] = useState(false);
+  const drawn = image !== undefined && !sourceShown;
+  const runsOver = useRunsOver(box, wrapped || drawn);
   const [rises] = useState(rise);
 
   useEffect(() => (ref.current ? colour(ref.current, text, lang) : undefined), [text, lang]);
 
   // Drawn at once, so that the page hears the block grew for its reader before it would move to keep its end in view,
   // and the button pressed with it.
-  const wrap = (on: boolean) => {
-    flushSync(() => setWrapped(on));
-    if (box.current) readerJumped(box.current);
+  const change = (set: () => void) => {
+    flushSync(set);
+    if (block.current) readerJumped(block.current);
   };
+  const wrap = (on: boolean) => change(() => setWrapped(on));
 
   const copy = () => {
     navigator.clipboard?.writeText(text)?.then(onCopied, () => {});
   };
 
   return (
-    <div className={rises ? 'code-block rise-code' : 'code-block'} dir="ltr" data-wrapped={wrapped ? '' : undefined}>
+    <div
+      ref={block}
+      className={rises ? 'code-block rise-code' : 'code-block'}
+      dir="ltr"
+      data-wrapped={wrapped ? '' : undefined}
+    >
       <div className="code-head">
         <span className="code-lang">{lang || 'text'}</span>
         <div className="code-tools">
-          {(wrapped || runsOver) && <WrapButton wrapped={wrapped} onWrap={wrap} next={() => copyButton.current} />}
+          {!drawn && (wrapped || runsOver) && (
+            <WrapButton wrapped={wrapped} onWrap={wrap} next={() => copyButton.current} />
+          )}
+          {image && <DrawingButton drawn={drawn} onPress={() => change(() => setSourceShown(drawn))} />}
           <Tooltip content={<DrawnWords words={copyLabel(copied)} />}>
             <IconButton
               ref={copyButton}
@@ -193,7 +250,8 @@ export const CodeBlock = memo(function CodeBlock({
           </Tooltip>
         </div>
       </div>
-      <div className="code-body">
+      {drawn && <Drawing image={image} />}
+      <div className="code-body" hidden={drawn}>
         {!wrapped && <LineNumbers text={text} />}
         <pre className="code" ref={box}>
           <code className="code-text" ref={ref} data-lang={lang || undefined}>

@@ -1,17 +1,13 @@
-import { createHash, generateKeyPairSync, type KeyObject, randomBytes, sign } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isoCBOR } from '@simplewebauthn/server/helpers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as store from '../src/store/db';
 import { type AuthOptions, enrolmentLink, handleAuth, principalOf } from '../src/web/auth';
 import { deviceForToken, issueDeviceToken, startSession } from '../src/web/passkeys';
-
-const ORIGIN = 'https://quail.example';
-const RP_ID = 'quail.example';
+import { Authenticator, b64url, ORIGIN, RP_ID } from './fakes/authenticator';
 
 let clock = Date.now();
 let opts: AuthOptions;
@@ -75,84 +71,6 @@ function call(path: string, body: unknown = {}, o: { origin?: string; cookie?: s
     req.on('error', reject);
     req.end(path.startsWith('/auth/') ? payload : undefined);
   });
-}
-
-const b64url = (b: Uint8Array) => Buffer.from(b).toString('base64url');
-const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest();
-
-/** A passkey on a fake authenticator: a P-256 key, a credential id and a signature counter. */
-class Authenticator {
-  readonly id = randomBytes(16);
-  private readonly key: KeyObject;
-  private readonly publicJwk: { x: string; y: string };
-  counter = 0;
-
-  constructor() {
-    const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    this.key = pair.privateKey;
-    this.publicJwk = pair.publicKey.export({ format: 'jwk' }) as { x: string; y: string };
-  }
-
-  private authData(withCredential: boolean): Buffer {
-    const flags = 0x01 | 0x04 | (withCredential ? 0x40 : 0);
-    const count = Buffer.alloc(4);
-    count.writeUInt32BE(this.counter);
-    const head = Buffer.concat([sha256(RP_ID), Buffer.from([flags]), count]);
-    if (!withCredential) return head;
-    const cose = isoCBOR.encode(
-      new Map<number, number | Uint8Array>([
-        [1, 2],
-        [3, -7],
-        [-1, 1],
-        [-2, Buffer.from(this.publicJwk.x, 'base64url')],
-        [-3, Buffer.from(this.publicJwk.y, 'base64url')],
-      ]),
-    );
-    const len = Buffer.alloc(2);
-    len.writeUInt16BE(this.id.length);
-    return Buffer.concat([head, Buffer.alloc(16), len, this.id, Buffer.from(cose)]);
-  }
-
-  register(challenge: string, origin = ORIGIN) {
-    const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge, origin, crossOrigin: false }));
-    const attestation = isoCBOR.encode(
-      new Map<string, unknown>([
-        ['fmt', 'none'],
-        ['attStmt', new Map()],
-        ['authData', this.authData(true)],
-      ]) as never,
-    );
-    return {
-      id: b64url(this.id),
-      rawId: b64url(this.id),
-      type: 'public-key',
-      response: {
-        clientDataJSON: b64url(clientData),
-        attestationObject: b64url(attestation),
-        transports: ['internal'],
-      },
-      clientExtensionResults: {},
-    };
-  }
-
-  /** An assertion for `challenge`; the counter goes up first, as a real authenticator's does. */
-  assert(challenge: string, origin = ORIGIN) {
-    this.counter += 1;
-    const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge, origin, crossOrigin: false }));
-    const authData = this.authData(false);
-    const signature = sign('sha256', Buffer.concat([authData, sha256(clientData)]), this.key);
-    return {
-      id: b64url(this.id),
-      rawId: b64url(this.id),
-      type: 'public-key',
-      response: {
-        clientDataJSON: b64url(clientData),
-        authenticatorData: b64url(authData),
-        signature: b64url(signature),
-      },
-      clientExtensionResults: {},
-    };
-  }
 }
 
 const tokenOf = (link: string) => link.slice(link.indexOf('#') + 1);

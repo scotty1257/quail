@@ -103,14 +103,28 @@ describe('serveChannel', () => {
     serveChannel(m.port, { attach }, { operator: false });
     const live = { kind: 'live' as const, sessionId: 's1', running: true, waiting: false };
     const saved = { kind: 'saved' as const, deleted: ['s1'] };
+    const pictures = { kind: 'pictures' as const, jobs: [] };
     tell(live);
     tell(saved);
+    tell(pictures);
     expect(m.posted).toEqual([]);
     m.send(hello);
     tell(live);
     expect(m.posted.at(-1)).toEqual(live);
     tell(saved);
     expect(m.posted.at(-1)).toEqual(saved);
+    tell(pictures);
+    expect(m.posted.at(-1)).toEqual(pictures);
+  });
+
+  it('offers no voice, assistant or pictures for a hub that says nothing of them', () => {
+    const m = memoryPort();
+    // The terminal's viewer server, which attaches clients and has no capabilities() of its own.
+    serveChannel(m.port, { attach: () => ({ handle: async () => {}, detach: () => {} }) }, { operator: false });
+    m.send(hello);
+    const ready = m.posted.find((f) => f.kind === 'ready') as { capabilities: string[] };
+    expect(ready.capabilities).toContain('viewer3d');
+    for (const absent of ['voice', 'assistant', 'pictures']) expect(ready.capabilities).not.toContain(absent);
   });
 
   it('does not offer voice in its ready frame when the hub has no speech', () => {

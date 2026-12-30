@@ -71,6 +71,19 @@ private let toolResult: Rule = .loose([
     opt("shownImages", .array(shownImage)),
     // 1.18, 1.23 and 1.24: a forecast, prices or a company, and a display card.
     opt("weather", CardShapes.weather), opt("finance", CardShapes.finance), opt("card", CardShapes.card),
+    // 1.33: the id of what the call did for the owner, such as a mail that was sent.
+    opt("effect", .sequence),
+])
+
+/// What the owner reads before they say yes (src/engine/protocol/events.ts effectShownSchema). Strict, so that nothing
+/// goes along that a client doesn't show.
+private let effectShown: Rule = .strict([
+    req("title", .string),
+    req("rows", .array(.strict([req("label", .string), req("value", .string)]))),
+    opt("body", .string),
+    opt("files", .array(.strict([
+        req("name", .string), req("path", .string), req("size", .count), req("sha256", .string), opt("start", .string),
+    ]))),
 ])
 
 /// A line of a question: at most `max` UTF-16 units, as the schema's own check measures it where `.max()` would not.
@@ -160,6 +173,8 @@ let controllerFields: [String: [Field]] = [
         opt("args", .string),
         // 1.25: the command keeps running in the background after its call.
         opt("background", .trueValue),
+        // 1.33: what a call that others may see would do. A client shows all of it: a yes is a yes to this.
+        opt("shown", effectShown),
         // 1.13: it is a question, answered with `pick`, or since 1.31 with `picks` when it takes several options.
         opt("question", question),
         req("choices", .array(.oneOf(["yes", "always", "project", "no", "feedback", "edit", "pick", "picks"]))),
@@ -204,7 +219,11 @@ let controllerFields: [String: [Field]] = [
     ],
     "prompt.closed": [req("kind", .literal("prompt.closed")), req("promptId", .string)],
     "transcript.reset": [req("kind", .literal("transcript.reset"))],
-    "command.output": [req("kind", .literal("command.output")), req("markdown", .string)],
+    "command.output": [
+        req("kind", .literal("command.output")), req("markdown", .string),
+        // 1.35: the job id of the picture /image has started.
+        opt("drawing", .string),
+    ],
     "client.effect": [
         req("kind", .literal("client.effect")), req("effect", .oneOf(["copy", "save", "open"])), opt("text", .string),
         opt("name", .string), opt("mime", .string), opt("surface", .string), opt("arg", .string),

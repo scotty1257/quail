@@ -1,0 +1,12 @@
+Authentication-Results: mx.example.net; dmarc=pass header.from=work.example
+From: Ana Berg <ana@work.example>
+To: me@example.com
+Subject: Automatic reply: Lunch
+Date: Mon, 28 Dec 2026 12:30:00 +0000
+Message-ID: <away-1@work.example>
+In-Reply-To: <lunch-1@example.com>
+Auto-Submitted: auto-replied (vacation)
+Precedence: bulk
+Content-Type: text/plain; charset=utf-8
+
+I'm away until 7 January.

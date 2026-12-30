@@ -22,6 +22,7 @@ const { exitSteps } = await import('../src/interaction/lifecycle');
 const { localProvider } = await import('../src/llm/providers');
 const unloading = await import('../src/models/unloading');
 const { recentEpisodes } = await import('../src/memory/episodes');
+const { LabelGuard } = await import('../src/agent/labels');
 
 type Capture = 'auto' | 'ask' | 'off';
 const config = (mode: Capture = 'auto', embed = '') => {
@@ -484,7 +485,7 @@ describe('scheduleCapture across a /clear that keeps the id', () => {
 describe('the capture of a conversation saved under another id than its session, as a second copy is', () => {
   const copied = () => {
     const s = { ...chat('session', 'Remember that I am allergic to penicillin.'), savedId: 'copy' };
-    return Object.assign(s, { conversation: { view: { messages: s.messages } } });
+    return Object.assign(s, { conversation: { view: { messages: s.messages } }, labels: new LabelGuard() });
   };
 
   it('is cancelled by the next turn of its session', () => {
@@ -532,6 +533,15 @@ describe('looksSecret', () => {
     ])
       expect(capture.looksSecret(s), s).toBe(false);
   });
+
+  it('passes a fact that says where something private is, since that is no secret', () => {
+    for (const s of [
+      'My mail archive is in ~/Library/Mail/V10.',
+      'The app stores its data in ~/Library/Application Support/Arc.',
+      'Quail keeps its database in ~/.local/share/quail/quail.db.',
+    ])
+      expect(capture.looksSecret(s), s).toBe(false);
+  });
 });
 
 describe('the notice and the exit review', () => {
@@ -560,7 +570,8 @@ describe("the model a capture uses, on quail's own router", () => {
   const asked = () => client.complete.mock.calls.map((call) => call[1].model);
   const talk = () => {
     const s = chat('routed', 'I moved to Lisbon.', 'I like jazz.', 'I keep bees.');
-    return { ...s, model: 'local/first', conversation: { view: { messages: s.messages } } };
+    const live = { conversation: { view: { messages: s.messages } }, labels: new LabelGuard() };
+    return { ...s, model: 'local/first', ...live };
   };
 
   it("is the session's for every step, the summary and the profile included", async () => {
@@ -577,6 +588,16 @@ describe("the model a capture uses, on quail's own router", () => {
     expect(systems).toMatch(/profile of the user/);
     expect(asked().length).toBeGreaterThanOrEqual(5);
     expect(new Set(asked())).toEqual(new Set(['local/first']));
+  });
+
+  it('keeps with its summary what the session has read when the capture runs, not when it was scheduled', async () => {
+    client.complete.mockResolvedValue(JSON.stringify({ title: 'Bees', summary: 'About bees.', topics: ['bees'] }));
+    const s = talk();
+    capture.scheduleCapture(onRouter(), capture.liveSource(s), vi.fn());
+    s.labels.note({ writers: ['mail:ana@example.com'], holds: { mail: ['ana@example.com'] } });
+    await capture.flushCapture('routed');
+    expect(recentEpisodes().map((e) => e.label)).toEqual([s.labels.toSave]);
+    expect(s.labels.toSave).toContain('mail:ana@example.com');
   });
 
   it('is the one the session has when the capture runs, not when it was scheduled', async () => {

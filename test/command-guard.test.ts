@@ -1,12 +1,16 @@
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFile, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFile, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { canSandbox, KILL_GRACE_MS, LOOK_AGAIN_MS } from '../src/sandbox';
+// @ts-expect-error: a plain .mjs script with no type declarations.
+import { buildLauncher } from '../scripts/sense-build.mjs';
+import { KILL_GRACE_MS, LOOK_AGAIN_MS } from '../src/sandbox';
 import { runHooks, runShell } from '../src/settings';
 import { jobsTool, killAllJobs, killJob, runCommandTool, runningJobs, startJob } from '../src/tools/shell';
+import { imageParts } from './fake-sd';
 import { realTempDir, tempDir, toolCtx } from './helpers';
+import { canStartSandbox, isRunInSandbox } from './own-sandbox';
 
 /*
  * What becomes of a command's processes when quail ends (#518), and of the guard that sees to them. quail stops its
@@ -52,7 +56,10 @@ afterEach(() => {
 describe('when quail ends', () => {
   let quail: string;
   beforeAll(async () => {
-    quail = join(tempDir('command-quail'), 'quail.mjs');
+    const folder = tempDir('command-quail');
+    quail = join(folder, 'quail.mjs');
+    // Beside the bundle, as scripts/build.mjs has it: what starts an MCP server.
+    buildLauncher(join(folder, 'quail-disclaim'));
     await build({
       entryPoints: [join(__dirname, 'fixtures', 'command-quail.ts')],
       outfile: quail,
@@ -97,7 +104,7 @@ describe('when quail ends', () => {
     ['a command quail waits for', STUBBORN, { background: false }],
     ['a shell part of a custom command', STUBBORN, { background: false, shellPart: true }],
   ];
-  if (canSandbox) cases.push(['a sandboxed background command', STUBBORN, { background: true, sandbox: true }]);
+  if (canStartSandbox) cases.push(['a sandboxed background command', STUBBORN, { background: true, sandbox: true }]);
   if (existsSync('/bin/dash')) cases.push(['a command of dash', STUBBORN, { background: true, shell: '/bin/dash' }]);
 
   it.each(cases)(
@@ -122,6 +129,52 @@ describe('when quail ends', () => {
     child.kill('SIGKILL');
     expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
   }, 25_000);
+
+  // While it draws it holds up to 10 GB.
+  it.each([
+    ['is stuck and then killed', undefined],
+    ['quits', 'pgid'],
+  ])(
+    'the picture server ends too when quail %s',
+    async (_how, ready) => {
+      const cwd = realTempDir('command-guard');
+      const images = imageParts();
+      writeFileSync(images.server, `#!/bin/sh\ntrap "" TERM\necho $$ > '${join(cwd, 'pgid')}'\nsleep 30\n`);
+      chmodSync(images.server, 0o755);
+      const { child, pgid } = await quailIn(cwd, { images, ready });
+      if (!ready) {
+        expect(there(pgid)).toBe(true);
+        child.kill('SIGKILL');
+      }
+      // Also what a script in its place started.
+      expect(await until(() => !there(pgid) && !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
+      // The guard stays no longer than what it guards.
+      expect(await until(() => !guardsOf(pgid).length, KILL_GRACE_MS + 4000)).toBe(true);
+    },
+    25_000,
+  );
+
+  it.each([
+    ['exits', 'exit 3'],
+    // As an abort for want of memory does, but with no crash report on this Mac.
+    ['is ended by a signal', 'kill -KILL $$'],
+  ])(
+    'the guard of a picture server that %s goes while quail lives',
+    async (_how, end) => {
+      const cwd = realTempDir('command-guard');
+      const images = imageParts();
+      // It lasts until its guard was seen.
+      const wait = `while [ ! -e '${join(cwd, 'seen')}' ]; do sleep 0.05; done`;
+      writeFileSync(images.server, `#!/bin/sh\necho $$ > '${join(cwd, 'pgid')}'\n${wait}\n${end}\n`);
+      chmodSync(images.server, 0o755);
+      const { child, pgid } = await quailIn(cwd, { images, ready: 'never' });
+      expect(await until(() => guardsOf(pgid).length > 0, 10_000)).toBe(true);
+      writeFileSync(join(cwd, 'seen'), '');
+      expect(await until(() => !guardsOf(pgid).length, KILL_GRACE_MS + 4000)).toBe(true);
+      expect(child.exitCode).toBeNull();
+    },
+    25_000,
+  );
 
   // npx, npm exec and uv run pass a SIGTERM on to the server they started, which then got a second one (#535).
   const launchers = [
@@ -214,13 +267,17 @@ describe('the guard of a command', () => {
     expect(output).toBe('waited\n[exit 0]');
   }, 20_000);
 
-  it('does not name the command, so that a command which stops others by name leaves it alone', async () => {
-    const job = startJob('sleep 30; echo some-dev-server', tempDir('guard-name'), false);
-    expect(await until(() => guardsOf(job.pid!).length === 1, 5000)).toBe(true);
-    const args = execFileSync('ps', ['-o', 'args=', '-p', String(guardsOf(job.pid!)[0])], { encoding: 'utf8' });
-    expect(args).toContain('quail-guard');
-    expect(args).not.toContain('some-dev-server');
-  }, 20_000);
+  it.skipIf(isRunInSandbox)(
+    'does not name the command, so that a command which stops others by name leaves it alone',
+    async () => {
+      const job = startJob('sleep 30; echo some-dev-server', tempDir('guard-name'), false);
+      expect(await until(() => guardsOf(job.pid!).length === 1, 5000)).toBe(true);
+      const args = execFileSync('ps', ['-o', 'args=', '-p', String(guardsOf(job.pid!)[0])], { encoding: 'utf8' });
+      expect(args).toContain('quail-guard');
+      expect(args).not.toContain('some-dev-server');
+    },
+    20_000,
+  );
 
   it('takes the command with it when it is killed: a command is never without one', async () => {
     const job = startJob('sleep 30', tempDir('guard-killed'), false);

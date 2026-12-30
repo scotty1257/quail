@@ -1,3 +1,5 @@
+import { appBridge } from './iosapp';
+
 /**
  * The browser half of the passkey ceremony. The server (src/web/auth.ts) speaks WebAuthn's JSON form, with binary
  * fields as base64url; navigator.credentials wants ArrayBuffers. These convert both ways, by hand rather than with a
@@ -89,9 +91,26 @@ export async function enrolPasskey(token: string, device: string): Promise<void>
   await post('/auth/register/verify', { token, response: credentialJSON(cred) });
 }
 
+/**
+ * Has the owner confirm with their passkey that it is them, for what a sign-in alone may not do (the engine's
+ * `needsPasskey`). Throws the sentence to show when there can be no check, and the browser's own error when they gave
+ * up.
+ */
+export async function confirmWithPasskey(): Promise<void> {
+  if (appBridge()) throw new Error(NOT_IN_THE_APP);
+  if (typeof navigator.credentials?.get !== 'function') throw new Error(NO_PASSKEYS);
+  await signChallenge('/auth/fresh');
+}
+
+const NOT_IN_THE_APP = "The Quail app can't use your passkey. Open quail in Safari to change this.";
+const NO_PASSKEYS = "This browser can't use a passkey. Open quail in one that can to change this.";
+
 /** Signs in with a passkey this device holds. */
-export async function signInWithPasskey(): Promise<void> {
-  const options = await post('/auth/login/options', {});
+export const signInWithPasskey = (): Promise<void> => signChallenge('/auth/login');
+
+/** Has a passkey sign what the server gives at `route`, and hands it back there. */
+async function signChallenge(route: '/auth/login' | '/auth/fresh'): Promise<void> {
+  const options = await post(`${route}/options`, {});
   const cred = (await navigator.credentials.get({ publicKey: requestOptions(options) })) as PublicKeyCredential;
-  await post('/auth/login/verify', { response: credentialJSON(cred) });
+  await post(`${route}/verify`, { response: credentialJSON(cred) });
 }

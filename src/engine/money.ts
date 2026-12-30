@@ -45,7 +45,7 @@ import { firstThatFit, REPLY_ROOM, replyBytes } from './replysize';
 import type { StatementUploads } from './uploads';
 
 /*
- * The Money page's requests (protocol 1.33): each is checked here and handed to src/money, which does the work. They
+ * The Money page's requests (protocol 1.36): each is checked here and handed to src/money, which does the work. They
  * are for the desktop app on the owner's Mac alone. data.ts refuses every other client before a request gets here.
  */
 

@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import type { Session } from '../agent/session';
 import { isProjectMode } from '../config';
 import { AssistantBlock, Banner, Inset, Notice, StatsLine, ThoughtLine, ToolLine, UserMessage } from './components';
+import { flowchartsLoaded } from './flowchart';
 import { renderMarkdown } from './markdown';
 import type { Item } from './transcript';
 
@@ -47,7 +48,7 @@ export function useItemRenderer({
   const compact = compactTurns(session.mode, expanded);
   const rewrapped = (it: Extract<Item, { kind: 'md' }>) => {
     if (!it.source) return it.rendered;
-    const key = `${it.id}:${width}:${expanded ? 1 : 0}`;
+    const key = `${it.id}:${width}:${expanded ? 1 : 0}:${flowchartsLoaded() ? 1 : 0}`;
     let r = wraps.current.get(key);
     if (r === undefined) {
       if (wraps.current.size > 2000) wraps.current.clear();

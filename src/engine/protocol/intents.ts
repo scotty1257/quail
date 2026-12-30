@@ -1,6 +1,10 @@
 import { z } from 'zod';
+import { MARKS, PATTERNS, SEEDS, SHELLS } from '../../art/egglook';
+import type { Outcome } from '../../autonomy/outcomes';
+import type { Quality, Shape } from '../../images/request';
 import { isTickedList } from '../../interaction/question';
 import { isLongTitle, LONG_TITLE, tooLong } from '../../interaction/text';
+import type { SourceName } from '../../keeper/types';
 import { MAX_STARTUP_TIMEOUT_S } from '../../mcp/transport';
 import {
   LETTERS,
@@ -15,7 +19,29 @@ import {
 import { cameraSchema, clipSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
 import { isDay, isMonth } from '../../money/dates';
 import { CATEGORIES, DEFAULT_LAYOUT, FIRST_BALANCE_DAY, MAX_CENTS } from '../../money/types';
-import { MONEY_LIMITS, SCHEDULE_LIMITS, UPLOAD_LIMITS, VOICE_LIMITS } from './version';
+import type { PermissionName } from '../../sense/envelope';
+import {
+  MONEY_LIMITS,
+  PICTURE_LIMITS,
+  RECEIPTS_AT_ONCE,
+  SCHEDULE_LIMITS,
+  UPLOAD_LIMITS,
+  VOICE_LIMITS,
+} from './version';
+
+const idsOf = <T extends string>(set: readonly { id: T }[]) => z.enum(set.map((one) => one.id) as [T, ...T[]]);
+
+/** An egg chosen for a project (EggLook): asEggLook's rules, as a schema. */
+const eggSchema = z.strictObject({
+  shell: idsOf(SHELLS),
+  marks: idsOf(MARKS),
+  pattern: idsOf(PATTERNS),
+  seed: z
+    .number()
+    .int()
+    .min(0)
+    .max(SEEDS - 1),
+});
 
 /** The options of a `picks` answer. The message stands alone: zod gives it in place of the union's own. */
 const tickedList = z
@@ -67,11 +93,30 @@ const decisionId = z.string().min(1);
 const typed = (what: string, max: number) => z.string().max(max, tooLong(what, max));
 const fact = typed('A fact', 2000).min(1);
 
+/** Names that a parsed object can't hold safely (zod drops `__proto__` without a word). */
+const RESERVED_NAMES = ['__proto__', 'constructor', 'prototype'];
+
+/**
+ * An object whose names the owner gave or a client sends along. The raw object is checked before zod copies it, so that
+ * a reserved name is refused and not silently dropped.
+ */
+const withoutReservedNames = z
+  .unknown()
+  .refine(
+    (v) => typeof v !== 'object' || v === null || !RESERVED_NAMES.some((name) => Object.hasOwn(v, name)),
+    'must not use __proto__, constructor or prototype as a name',
+  );
+
 /** An absolute path: the helper never resolves a relative one against its own working directory. */
 const absolutePath = z.string().refine((path) => path.startsWith('/'), 'must be an absolute path');
 
 /** The name of an image sent with a message: the hash of its data (src/store/images.ts), so it can't name a file. */
 export const sentImageId = z.string().regex(/^[0-9a-f]{64}$/, 'must be an image id');
+
+/** The id of a picture in the library (src/images/library.ts): a date and a number, so it can't name another file. */
+export const pictureId = z.string().regex(/^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/, 'must be the id of a picture');
+export const pictureShape = oneOf<Shape>({ square: true, portrait: true, landscape: true });
+export const pictureQuality = oneOf<Quality>({ quick: true, best: true });
 
 /**
  * The queued message a client names: its place and words as the client saw them and, from 1.25, its id (queue.updated).
@@ -175,7 +220,7 @@ export const methodSchemas = {
   'command.list': z.strictObject({ sessionId: sessionId.optional() }),
   /**
    * `images` (1.25) go with the turn a custom command, a skill or an MCP prompt starts. Quail's own commands take none,
-   * so a client keeps them for the message after one of those.
+   * so a client keeps them for the message after one of those. Only /image does (1.35): the first is the picture to edit.
    */
   'command.invoke': z.strictObject({ sessionId, line: z.string(), images: z.array(z.string()).optional() }),
   /**
@@ -221,6 +266,8 @@ export const methodSchemas = {
   ...viewerMethodSchemas(),
   ...voiceMethodSchemas(),
   ...mockupMethodSchemas(),
+  ...assistantMethodSchemas(),
+  ...picturesMethodSchemas(),
 } as const;
 
 /**
@@ -329,12 +376,14 @@ function dataMethodSchemas() {
     'projects.glance': z.strictObject({ paths: z.array(absolutePath.max(4096)).min(1).max(100) }),
     /** 1.32: pin a clone, by its name, or unpin it. projects.list then sends it with `pinnedAt`, in its usual place. */
     'projects.pin': z.strictObject({ name: z.string().min(1).max(64), pinned: z.boolean() }),
+    /** 1.33: give a clone the egg its owner chose, or with null the one of its name. projects.list then sends it as `egg`. */
+    'projects.egg': z.strictObject({ name: z.string().min(1).max(64), egg: eggSchema.nullable() }),
     ...extensionMethodSchemas(),
   };
 }
 
 /**
- * The Money page's methods (1.33), for the operator alone (the desktop app): src/engine/data.ts refuses them all for
+ * The Money page's methods (1.36), for the operator alone (the desktop app): src/engine/data.ts refuses them all for
  * anyone else. Amounts are whole cents of the one currency, signed as they are stored: a balance is what the account
  * adds to your net worth, so what you owe on a card or a loan is negative. The page turns round the amount typed as
  * owed. A transaction's is negative for money out. Days are `YYYY-MM-DD`.
@@ -465,23 +514,12 @@ function moneyMethodSchemas() {
  * origins and definitions against what is on disk, and never takes a path from a client.
  */
 function extensionMethodSchemas() {
-  /** Names in an env or headers table that a parsed object can't hold safely (zod drops `__proto__` without a word). */
-  const reserved = ['__proto__', 'constructor', 'prototype'];
-  /**
-   * An env or headers table: at most 64 text values. The raw object is checked before zod copies it, so a reserved
-   * name is refused rather than silently dropped.
-   */
-  const textTable = z
-    .unknown()
-    .refine(
-      (v) => typeof v !== 'object' || v === null || !reserved.some((k) => Object.hasOwn(v, k)),
-      'must not use __proto__, constructor or prototype as a name',
-    )
-    .pipe(
-      z
-        .record(z.string().min(1).max(256), typed('A value', 8192))
-        .refine((t) => Object.keys(t).length <= 64, 'may hold at most 64 entries'),
-    );
+  /** An env or headers table: at most 64 text values. */
+  const textTable = withoutReservedNames.pipe(
+    z
+      .record(z.string().min(1).max(256), typed('A value', 8192))
+      .refine((t) => Object.keys(t).length <= 64, 'may hold at most 64 entries'),
+  );
   const skillName = typed("A skill's name", 64).min(1);
   const serverName = typed("A server's name", 64).min(1);
   return {
@@ -641,6 +679,161 @@ function voiceMethodSchemas() {
     'voice.transcribe.finish': z.strictObject({ clipId }),
     'voice.transcribe.cancel': z.strictObject({ clipId }),
     'voice.synthesize': z.strictObject({ text: z.string().trim().min(1).max(VOICE_LIMITS.speechChars) }),
+  };
+}
+
+/** Every name of a union, as the schema of it. A name that is missing, or one too many, fails `tsc`. */
+function oneOf<T extends string>(names: Record<T, true>) {
+  return z.enum(Object.keys(names) as [T, ...T[]]);
+}
+
+/**
+ * What the owner does about the assistant that works by itself (1.33, hub only): the Assistant page, its cards and its
+ * setup. src/engine/assistant.ts says who may ask for which, by the connection: `allow`, `renew`, `permission`,
+ * `setUp`, `mailSetup`, `phone` and the `fromNowOn` of an answer are the desktop app's alone, and are refused for
+ * anyone else.
+ *
+ * `said` is what the owner read before they agreed to it, as the page had it: the engine compares it with what it would
+ * be now, and with another text nothing is allowed and the reply has the one to read (`MethodResults`).
+ */
+function assistantMethodSchemas() {
+  const id = z.number().int().positive();
+  /** By the engine's clock (AssistantView.now), in milliseconds since 1970. */
+  const time = z.number().int().positive();
+  const said = z.string().max(20_000).optional();
+  const passkey = z.string().min(1).max(400);
+  const server = typed('A mail server', 300).optional();
+  const source = oneOf<SourceName>({
+    ...{ calendar: true, reminders: true, mail: true, messages: true, contacts: true, apps: true, screen: true },
+    ...{ weather: true, pages: true, schedules: true, quail: true },
+  });
+  const permission = oneOf<PermissionName>({
+    ...{ fullDisk: true, calendar: true, reminders: true, contacts: true, screen: true },
+    ...{ accessibility: true, inputMonitoring: true, microphone: true, callAudio: true },
+  });
+  return {
+    /** All of the page. */
+    'assistant.get': z.strictObject({}),
+    /**
+     * What quail did, the newest first, RECEIPTS_AT_ONCE at a time: those before the one with the id `before`, those
+     * that hold the words of `find`, or the very ones that `ids` names.
+     */
+    'assistant.receipts': z.strictObject({
+      before: id.optional(),
+      find: typed('What to look for', 200).optional(),
+      ids: z.array(id).max(RECEIPTS_AT_ONCE).optional(),
+    }),
+    /**
+     * A yes or a no to one card. `digest` is the card's: what the owner read is what is done, or nothing is. `why` is
+     * the reason it asks, as the card had it. `edit` has the fields they changed. `fromNowOn` gives the standing yes
+     * too, whose sentence is `said`.
+     */
+    'assistant.answer': z.strictObject({
+      id,
+      digest: z.string().min(1).max(128),
+      answer: z.enum(['yes', 'no']),
+      why: z.string().max(20_000).optional(),
+      edit: withoutReservedNames.pipe(z.record(z.string().min(1).max(200), z.unknown())).optional(),
+      fromNowOn: z.boolean().optional(),
+      said,
+    }),
+    /** The owner's answer to a question a run asked. The engine says how long it may be. */
+    'assistant.reply': z.strictObject({ question: id, answer: z.string() }),
+    /** Stops one that waits for its time, or undoes one that is done. */
+    'assistant.takeBack': z.strictObject({ id }),
+    'assistant.sendNow': z.strictObject({ id }),
+    /** For one of which quail can't tell: what the owner found when they looked. */
+    'assistant.settle': z.strictObject({ id, happened: z.boolean() }),
+    /** A new card for one that wasn't done. */
+    'assistant.again': z.strictObject({ id }),
+    /** Quail shouldn't have done this by itself: it asks again from now on. */
+    'assistant.wrong': z.strictObject({ id }),
+    'assistant.pause': z.strictObject({ until: time.optional() }),
+    'assistant.resume': z.strictObject({}),
+    /** Puts away the offer to stop asking, for 30 days or for good. */
+    'assistant.notNow': z.strictObject({ effect: id, forGood: z.boolean().optional() }),
+    /** Gives a standing yes: what an offer says, one that has ended once more, or one of the starters. */
+    'assistant.allow': z.union(
+      [
+        z.strictObject({ effect: id, said }),
+        z.strictObject({ grant: id, said }),
+        z.strictObject({ starter: z.string().min(1).max(100), place: z.string().max(500).optional(), said }),
+      ],
+      { error: 'must name one effect, one grant or one starter' },
+    ),
+    'assistant.renew': z.strictObject({ grant: id }),
+    'assistant.end': z.strictObject({ grant: id }),
+    /**
+     * The owner was asked about a standing yes whose acts they often take back, and wants it to go on (1.34). It gives
+     * nothing new: only what they take back after it counts towards asking again.
+     */
+    'assistant.goOn': z.strictObject({ grant: id }),
+    /** Looks at a source again now. */
+    'assistant.refresh': z.strictObject({ source }),
+    /** Has macOS ask the owner for a permission, or opens its settings where it asks no more. */
+    'assistant.permission': z.strictObject({ name: permission }),
+    /** One answer of setup. Where the owner leaves from and how they travel come together or not at all. */
+    'assistant.setUp': z
+      .strictObject({
+        outcome: oneOf<Outcome['name']>({ day: true, mail: true }),
+        choice: z.enum(['yes', 'here', 'no']),
+        from: typed('An address', 500).optional(),
+        by: z.enum(['car', 'bike', 'foot']).optional(),
+        said,
+      })
+      .refine(({ from, by }) => (from === undefined) === (by === undefined), 'must have both from and by, or neither'),
+    /** Signs in to the owner's mail account and saves it on this Mac. The password is in no log and no reply. */
+    'assistant.mailSetup': z.strictObject({
+      address: typed('An address', 320),
+      password: typed('A password', 1000),
+      user: typed('A user name', 320).optional(),
+      imap: server,
+      smtp: server,
+    }),
+    /** Which of the owner's passkeys may answer a card through the doorbell, by the passkey's id. */
+    'assistant.phone': z.union([z.strictObject({ believe: passkey }), z.strictObject({ forget: passkey })], {
+      error: 'must have one passkey to believe or to forget',
+    }),
+  };
+}
+
+/**
+ * Pictures drawn on this Mac (1.35, hub only): the Pictures page. All of them are for the desktop app's own windows and
+ * are refused for anyone else, by the connection.
+ */
+function picturesMethodSchemas() {
+  const id = pictureId;
+  const { promptChars, imageChars } = PICTURE_LIMITS;
+  return {
+    /** The library, the jobs and what is missing for drawing. */
+    'pictures.list': z.strictObject({}),
+    /** Puts a picture in the line. `from` is the one to edit: one of the library, or its bytes in base64. */
+    'pictures.draw': z.strictObject({
+      prompt: typed('What to draw', promptChars).min(1, 'Say what to draw.'),
+      shape: pictureShape,
+      quality: pictureQuality,
+      from: z
+        .union(
+          [
+            z.strictObject({ picture: id }),
+            z.strictObject({
+              image: z
+                .string()
+                .max(imageChars)
+                .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+            }),
+          ],
+          { error: 'must name one picture of the library, or have one small enough for a frame in base64' },
+        )
+        .optional(),
+    }),
+    /** The same words and source with a new seed. */
+    'pictures.again': z.strictObject({ id }),
+    'pictures.stop': z.strictObject({ jobId: z.string().min(1).max(64) }),
+    /** Deletes it for good. */
+    'pictures.remove': z.strictObject({ id }),
+    /** Answered as image.read is: a reply, and then one binary message to that client alone. */
+    'pictures.read': z.strictObject({ id, which: z.enum(['full', 'thumb']) }),
   };
 }
 

@@ -126,6 +126,8 @@ export class McpClient {
   prompts: McpPrompt[] = [];
   /** One line per list that failed at start (the server still started), for /mcp and the startup notices. */
   warnings: string[] = [];
+  /** What the owner can change so that a tool that failed works, for /mcp and the doctor (McpTransport.adviceOn). */
+  advice?: string;
   error?: string;
 
   constructor(
@@ -147,7 +149,7 @@ export class McpClient {
         return !!p;
       },
     };
-    this.transport = cfg.url ? new HttpTransport(cfg, events) : new StdioTransport(cfg, events);
+    this.transport = cfg.url ? new HttpTransport(cfg, events) : new StdioTransport(cfg, events, name);
   }
 
   get alive() {
@@ -341,7 +343,10 @@ export class McpClient {
     this.notify('notifications/initialized');
   }
 
-  /** Call one of the server's tools; a server that is down answers with an error result rather than throwing. */
+  /**
+   * Call one of the server's tools; a server that is down answers with an error result rather than throwing. Advice on
+   * a failure goes to the owner alone: the model would only try to follow it.
+   */
   async callTool(
     name: string,
     args: Record<string, unknown>,
@@ -351,7 +356,11 @@ export class McpClient {
   ): Promise<ToolResult> {
     if (!this.alive) return this.downResult();
     const r = (await this.request('tools/call', { name, arguments: args }, timeoutMs, signal)) as CallReply | null;
-    return callResult(name, r, images);
+    const result = await callResult(name, r, images);
+    const advice = result.isError ? this.transport.adviceOn?.(result.output) : undefined;
+    if (!advice) return result;
+    this.advice = advice;
+    return { ...result, ownerNotice: advice };
   }
 
   /** The error result for a call to a server that isn't running. */

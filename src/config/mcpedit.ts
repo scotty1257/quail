@@ -17,7 +17,17 @@ export const MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,32}$/;
 const RESERVED_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** The scalar keys of a server block, in the order they are written. */
-const SCALAR_KEYS = ['command', 'url', 'cwd', 'enabled', 'trust', 'inheritEnv', 'startup_timeout'] as const;
+const SCALAR_KEYS = [
+  'command',
+  'url',
+  'cwd',
+  'enabled',
+  'trust',
+  'inheritEnv',
+  'permissions',
+  'sandbox',
+  'startup_timeout',
+] as const;
 
 /** A line-range of the file: `[start, end)`. */
 interface Region {
@@ -44,8 +54,11 @@ export function mcpServerProblem(name: string, cfg: McpServerConfig): string | u
   }
   if (cfg.env !== undefined && !isStringRecord(cfg.env)) return 'Every env value must be text.';
   if (cfg.headers !== undefined && !isStringRecord(cfg.headers)) return 'Every header value must be text.';
-  for (const key of ['enabled', 'trust', 'inheritEnv'] as const) {
+  for (const key of ['enabled', 'trust', 'inheritEnv', 'sandbox'] as const) {
     if (cfg[key] !== undefined && typeof cfg[key] !== 'boolean') return `${key} must be true or false.`;
+  }
+  if (cfg.permissions !== undefined && cfg.permissions !== 'quail') {
+    return 'permissions can only be "quail", which gives the server the permissions Quail has. Leave it out otherwise.';
   }
   const timeout = cfg.startup_timeout;
   if (timeout !== undefined && !(typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0)) {

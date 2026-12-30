@@ -8,6 +8,7 @@ import { type Next, useFocusAfter, useFocusAfterRow } from '../focus';
 import {
   ChatPlusIn,
   Code,
+  DesignPencil,
   Folder,
   GitBranch,
   MultiBubble,
@@ -39,6 +40,8 @@ export interface ProjectActs {
   open: (project: Project, mode: Mode) => Promise<void>;
   /** Pins the project before the others (true), or unpins it. */
   pin?: (project: Project, pinned: boolean) => void;
+  /** Opens the dialog that chooses the project's egg. */
+  customizeEgg?: (project: Project) => void;
   /** Reveal in Finder: the app's. */
   reveal?: (path: string) => void;
   /** Takes the folder off the list, at once: the folder itself stays. The app's. */
@@ -58,7 +61,7 @@ const allLabel = (total: number) => (total > 1 ? `All ${total} conversations` : 
 
 /**
  * A card's ⋯ menu, a right-click's too: a new conversation in the mode New conversation does not start, the project's
- * conversations on their own page, Reveal in Finder in the app, the pin, and last, after a rule, what takes the
+ * conversations on their own page, Reveal in Finder in the app, the pin, the egg, and last, after a rule, what takes the
  * project off the page.
  */
 export function projectMenu(
@@ -98,6 +101,9 @@ export function projectMenu(
             onClick: () => acts.pin?.(project, !isPinned),
           },
         ]
+      : []),
+    ...(acts.customizeEgg
+      ? [{ id: 'egg', label: 'Customize egg…', icon: DesignPencil, onClick: () => acts.customizeEgg?.(project) }]
       : []),
     { type: 'divider' },
     ...(acts.forget ? [{ id: 'forget', label: 'Forget', icon: Xmark, onClick: () => acts.forget?.(project) }] : []),
@@ -204,7 +210,20 @@ export function ProjectCard({
   return (
     <li ref={card} className="project-card" data-row="project" {...row}>
       <div className="project-head">
-        <ProjectEgg of={project.key} />
+        {acts.customizeEgg ? (
+          <button
+            type="button"
+            className="project-egg-button"
+            data-aside=""
+            title="Customize egg"
+            aria-label={rowAction('Customize egg', subject)}
+            onClick={() => acts.customizeEgg?.(project)}
+          >
+            <ProjectEgg of={project.key} look={project.egg} />
+          </button>
+        ) : (
+          <ProjectEgg of={project.key} look={project.egg} />
+        )}
         <div className="project-id">
           <h2 className="project-name">
             <span className="project-title" title={name}>

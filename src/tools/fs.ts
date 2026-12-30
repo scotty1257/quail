@@ -3,6 +3,7 @@ import { constants, existsSync } from 'node:fs';
 import { access, lstat, readdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
+import { FILE_TEXT } from '../autonomy/label';
 import {
   buildMatchesCard,
   CARD_MAX_DESCRIPTION,
@@ -12,6 +13,7 @@ import {
 } from '../interaction/card';
 import { moneyScratchDir } from '../paths';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
+import { trustedProgram } from '../sandbox';
 import { countOf } from '../util/count';
 import { decodeText, type LineRange, linesIn, linesInFile } from '../util/filetext';
 import { bytes } from '../util/format';
@@ -21,7 +23,14 @@ import { globProblem, matchesGlobs, patternMeant, rgGlobs, splitGlobs, writtenOu
 import { notFoundHint } from './nearfiles';
 import { documentAnswer, openForReading } from './readdocument';
 import { defineTool, givenNumber, type ToolContext, type ToolResult, traitsFor, truncate } from './registry';
-import { displayPath, runsLaterReason, searchSecretReason, secretPathReason, secretsIn } from './sensitive';
+import {
+  displayPath,
+  quailWriteReason,
+  runsLaterReason,
+  searchSecretReason,
+  secretPathReason,
+  secretsIn,
+} from './sensitive';
 
 export { displayPath, secretPathReason };
 
@@ -40,8 +49,8 @@ export function isInside(cwd: string, abs: string): boolean {
 /**
  * Why a write to `abs` needs a human even in auto mode, or undefined for an ordinary file in the project. It asks when
  * the write lands outside the project (also through a symlink), when the file runs later outside the sandbox (git
- * hooks and config, `.quail/`, `.envrc`, `.husky/`), or when it is a secret location. Decided on the real path that
- * the edit tools then write to, so the check and the write can't disagree.
+ * hooks and config, `.quail/`, `.envrc`, `.husky/`), when it is quail's settings or checkpoints, or when it is a secret
+ * location. Decided on the real path that the edit tools then write to, so the check and the write can't disagree.
  */
 export function writeAskReason(cwd: string, abs: string): string | undefined {
   const shown = displayPath(cwd, abs);
@@ -53,7 +62,7 @@ export function writeAskReason(cwd: string, abs: string): string | undefined {
     return within(resolve(cwd), abs)
       ? `writes outside the project: ${shown} leads to ${displayPath(root, real)} through a symlink`
       : `writes outside the project (${shown})`;
-  return runsLaterReason(relative(root, real)) ?? secretPathReason(abs, cwd);
+  return runsLaterReason(relative(root, real)) ?? quailWriteReason(real, cwd) ?? secretPathReason(abs, cwd);
 }
 
 /**
@@ -229,6 +238,7 @@ export const readFileTool = defineTool({
   }),
   outputHint: 'call read_file again with offset and limit for the omitted lines (line numbers are in the output).',
   fixArgs: splitLineSuffix,
+  brings: () => FILE_TEXT,
   label: (a) => rel(a.path),
   alwaysAsk: (a, ctx) => {
     const path = resolvePath(ctx.cwd, a.path);
@@ -322,6 +332,7 @@ export const listDirTool = defineTool({
   }),
   risk: 'safe',
   traits: traitsFor({ showsPath: 'listed', pathIs: 'folder', underReadRules: true, readsOnly: () => true }),
+  brings: () => FILE_TEXT,
   label: (a) => [rel(a.path ?? '.'), a.pattern].filter(Boolean).join(' '),
   alwaysAsk: (a, ctx) => {
     const root = resolvePath(ctx.cwd, a.path ?? '.');
@@ -431,6 +442,7 @@ export const grepTool = defineTool({
     listsMatches: true,
     readsOnly: () => true,
   }),
+  brings: () => FILE_TEXT,
   label: (a) => `"${a.pattern}"${a.path ? ` in ${rel(a.path)}` : ''}`,
   // A glob like "**" reaches hidden folders, so searching a folder that holds ~/.ssh asks too.
   alwaysAsk: (a, ctx) => searchSecretReason(resolvePath(ctx.cwd, a.path ?? '.'), ctx.cwd),
@@ -460,7 +472,7 @@ export const grepTool = defineTool({
     // rg reads a glob from the folder it runs in, so a search outside the project runs in the folder it searches.
     const folder = info.isDirectory() ? target : dirname(target);
     const root = within(ctx.cwd, folder) ? ctx.cwd : folder;
-    const { flags: skips, note: nothingNote } = await leftOut(target, root, ctx.signal);
+    const { flags: skips, note: nothingNote } = await leftOut(target, root, ctx);
     const globs = rgGlobs(glob ?? '', root, folder);
     const which = [...globs.map((g) => `--glob=${g}`), ...skips];
     const args = ['--json', '-m', String(PER_FILE_CAP + 1), ...which];
@@ -486,8 +498,7 @@ export const grepTool = defineTool({
     };
     const found = await searchFor(pattern);
     if (found.summary !== 'no matches') return found;
-    if (glob && !(await hasFile([...which, '--', target], root, ctx.signal)))
-      return noFileMatches(glob, `\n${nothingNote}`);
+    if (glob && !(await hasFile([...which, '--', target], root, ctx))) return noFileMatches(glob, `\n${nothingNote}`);
     // The pattern may be written for another tool: `/needle/i`, `"needle"`, `a\|b`.
     const meant = patternMeant(pattern);
     const other = meant === undefined ? found : await searchFor(meant);
@@ -552,8 +563,8 @@ async function searchAsMeant(search: (flags: string[]) => Promise<GrepResult>): 
 }
 
 /** Whether rg has any file to search with `args`. True when rg can't say, so the glob isn't blamed for that. */
-const hasFile = (args: string[], root: string, signal: AbortSignal): Promise<boolean> =>
-  runRg(['--files', '--quiet', ...args], root, signal).then(
+const hasFile = (args: string[], root: string, ctx: SearchContext): Promise<boolean> =>
+  runRg(['--files', '--quiet', ...args], root, ctx).then(
     () => true,
     (e: RgError) => e.code !== 1,
   );
@@ -584,10 +595,10 @@ const SKIP_FOLDERS = [...IGNORED].map((name) => `--glob=!${name}`);
  * A folder in which that leaves nothing to search is one .gitignore covers (`dist/**`). It was asked for by name, so
  * it is searched without .gitignore (#445).
  */
-async function leftOut(target: string, root: string, signal: AbortSignal): Promise<{ flags: string[]; note: string }> {
+async function leftOut(target: string, root: string, ctx: SearchContext): Promise<{ flags: string[]; note: string }> {
   const inRepo = inGitRepo(target);
   const usual = inRepo ? [] : ['--no-require-git', ...SKIP_FOLDERS];
-  if (await hasFile([...usual, '--', target], root, signal))
+  if (await hasFile([...usual, '--', target], root, ctx))
     return { flags: usual, note: inRepo ? HIDDEN_NOTE : SKIPPED_NOTE };
   return { flags: ['--no-ignore-vcs', ...SKIP_FOLDERS], note: SKIPPED_NOTE };
 }
@@ -603,6 +614,9 @@ const hasCasedLetters = (pattern: string) => pattern.toLowerCase() !== pattern.t
 
 type RgError = { code?: number | string; stderr?: string };
 
+/** Whose search it is: `cwd` is the project, which need not be the folder that is searched. */
+type SearchContext = { cwd: string; signal: AbortSignal };
+
 /** rg exits 2 with "regex parse error" for a pattern it can't compile. Any other failure is returned as it is. */
 const isRegexParseError = (err: RgError) => err.code === 2 && /regex parse error/.test(err.stderr ?? '');
 
@@ -616,13 +630,13 @@ const rgFailure = (e: unknown) => ({ output: (e as RgError).stderr || String(e),
 async function searchWithRg(
   args: string[],
   { query, target, root, nothingNote }: { query: string; target: string; root: string; nothingNote: string },
-  ctx: { cwd: string; signal: AbortSignal },
+  ctx: SearchContext,
   blocked: ReturnType<typeof blockedFiles>,
 ) {
   // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
   // --json gives each match's file name as its own field, so no name (a colon or newline in it) can pose as another.
   // (--max-columns doesn't apply to --json, so runRg shrinks long lines while reading and rgMatches cuts to 300.)
-  const { stdout, missed, stopped, dropped } = await runRg(args, root, ctx.signal).then(
+  const { stdout, missed, stopped, dropped } = await runRg(args, root, ctx).then(
     (r) => ({ ...r, missed: NOTHING_MISSED }),
     (e: RgError & { stdout?: string }) => {
       if (e.code === 1) return { stdout: '', missed: NOTHING_MISSED, stopped: false, dropped: 0 };
@@ -773,17 +787,18 @@ export function shrinkRgLine(
 }
 
 /**
- * Runs rg and collects its output a line at a time, shrinking any line longer than RG_LINE_CAP and stopping rg when the
- * kept output passes RG_OUTPUT_CAP. exec's maxBuffer failed the whole search when one minified file matched (#251).
+ * Runs rg in `root` and collects its output a line at a time, shrinking any line longer than RG_LINE_CAP and stopping
+ * rg when the kept output passes RG_OUTPUT_CAP. exec's maxBuffer failed the whole search when one minified file matched
+ * (#251).
  * Rejects like execFile did: with `code` (the exit status, or ENOENT), `stderr` and `stdout`, except exit 1 (no matches).
  */
 function runRg(
   args: string[],
-  cwd: string,
-  signal: AbortSignal,
+  root: string,
+  { cwd, signal }: SearchContext,
 ): Promise<{ stdout: string; stopped: boolean; dropped: number }> {
   return new Promise((resolveRun, reject) => {
-    const child = spawn('rg', args, { cwd, signal, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(trustedProgram('rg', cwd), args, { cwd: root, signal, stdio: ['ignore', 'pipe', 'pipe'] });
     const kept: string[] = [];
     let keptSize = 0;
     let stopped = false;

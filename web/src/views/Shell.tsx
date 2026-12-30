@@ -34,7 +34,15 @@ import type { Mode } from '../pickers';
 import { foldedDayLabel, type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { modeLabel, renameBlurCancels } from '../sessions';
-import { disclosure, marksPage, type NavPage, PAGE_ICON, setCollapsed, useCollapsible } from '../sidebar';
+import {
+  disclosure,
+  marksPage,
+  type NavPage,
+  PAGE_ICON,
+  setCollapsed,
+  useAssistantCount,
+  useCollapsible,
+} from '../sidebar';
 import { ACTIVITY_TEXT, ActivityMark } from './ActivityMark';
 import { Logo, type LogoSize } from './Logo';
 import { onEscape, RisingBanner, saveAndClose, usePending } from './page';
@@ -52,12 +60,17 @@ const NAV: [NavPage, string][] = [
   ['sessions', 'Conversations'],
   ['projects', 'Projects'],
   ['money', 'Money'],
+  ['assistant', 'Assistant'],
+  ['pictures', 'Pictures'],
   ['extensions', 'Extensions'],
 ];
 
-/** The pages `client` lists: Money is in the Mac app alone (DESKTOP_ONLY in router.ts). */
-const pagesFor = (client: Client): [NavPage, string][] =>
-  client === 'desktop' ? NAV : NAV.filter(([page]) => page !== 'money');
+/**
+ * The pages `client` lists: Money is in the Mac app alone (DESKTOP_ONLY in router.ts), and Pictures only where the
+ * engine draws them.
+ */
+const pagesFor = (client: Client, pictures: boolean): [NavPage, string][] =>
+  NAV.filter(([page]) => (page !== 'money' || client === 'desktop') && (page !== 'pictures' || pictures));
 
 /**
  * The sidebar on a wide window: always Astryx's collapsed rail, with no button to widen it. The rail took the wide
@@ -506,7 +519,7 @@ type PanelTrigger = Pick<UsePopoverReturn, 'toggle' | 'triggerRef' | 'triggerPro
  * One of the pages, its icon beside its label; in the rail the label names the icon and is its tooltip, and the icon
  * is Astryx's large row (36px). There Conversations is the button that opens Recent over the chat, and it stands for
  * the open conversation too, whose own row is out of sight (marksPage). In the drawer, where Recent is listed under
- * the pages, it links to its page as every other page does.
+ * the pages, it links to its page as every other page does. Assistant carries the number of what waits there.
  */
 function PageItem({
   page,
@@ -521,7 +534,17 @@ function PageItem({
 }): ReactNode {
   const isRail = useSideNavCollapse().isCollapsed;
   const isSelected = marksPage(page, current, isRail);
-  const row = { label, icon: PAGE_ICON[page], size: isRail ? 'lg' : 'md', isSelected, 'data-page': page } as const;
+  const waits = useAssistantCount();
+  const count = page === 'assistant' && waits > 0 ? waits : undefined;
+  const row = {
+    label,
+    icon: PAGE_ICON[page],
+    size: isRail ? 'lg' : 'md',
+    isSelected,
+    'data-page': page,
+    // The number is drawn from data-count (app.css), in the rail and beside the label alike, and said in the name.
+    ...(count !== undefined && { 'data-count': String(count), 'aria-label': `${label}, ${count} waiting` }),
+  } as const;
   if (isRail && page === 'sessions' && panel) {
     return <SideNavItem ref={panel.triggerRef} {...row} onClick={panel.toggle} {...panel.triggerProps} />;
   }
@@ -716,6 +739,8 @@ export interface ShellNavProps {
   current: Route['page'];
   /** Where the page runs: the desktop app's account is This Mac, with no Sign out. A browser when left out. */
   client?: Client;
+  /** Pictures are drawn on this Mac, so the sidebar has their page. */
+  pictures?: boolean;
   /** Signs the owner out; the account's menu calls it. */
   onSignOut?: () => void;
   /** The conversations listed under the pages, and the id of the open one among them. */
@@ -738,6 +763,7 @@ export interface ShellNavProps {
 export function ShellNav({
   current,
   client = 'browser',
+  pictures = false,
   onSignOut,
   recent,
   currentId,
@@ -753,7 +779,7 @@ export function ShellNav({
       collapsible={sidebarFor(client)}
     >
       <SideNavSection title="Pages" isHeaderHidden>
-        {pagesFor(client).map(([page, label]) => (
+        {pagesFor(client, pictures).map(([page, label]) => (
           <PageItem key={page} page={page} label={label} current={current} panel={panel} />
         ))}
       </SideNavSection>

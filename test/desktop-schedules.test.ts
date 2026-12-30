@@ -77,7 +77,7 @@ function frameOf(method: string, params: Record<string, unknown>, requestId = `r
 /** What the engine answers one client. */
 const ask = async (method: string, params: Record<string, unknown>, who: Partial<DataContext> = { operator: true }) =>
   (await serveData(
-    { config, cwdOf: () => undefined, isLive: () => false, mac, ...who },
+    { config, cwdOf: () => undefined, isLive: () => false, surface: () => 'web', mac, ...who },
     frameOf(method, params) as Parameters<typeof serveData>[1],
   )) as Reply;
 const answer = async (...asked: Parameters<typeof ask>) => {

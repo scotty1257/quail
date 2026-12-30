@@ -129,7 +129,15 @@ describe('in the app', () => {
     expect(acts(branchLabel(session))).toEqual([]);
     expect(acts(drawn(createElement(Header, { session, columns: 160 })))).toEqual([]);
     const state = { ctxPct: 0, modelReady: true, frame: 0, header: false };
-    const bar = { ...session, plan: [], perf: {}, settings: {}, egress: {}, config: structuredClone(DEFAULTS) };
+    const bar = {
+      ...session,
+      plan: [],
+      perf: {},
+      settings: {},
+      egress: {},
+      privateTaint: () => undefined,
+      config: structuredClone(DEFAULTS),
+    };
     const { branch, model } = barState(bar as never, state);
     expect(words(branch?.name ?? '')).toContain('one two three');
     expect(acts(`${branch?.name} ${model}`)).toEqual([]);

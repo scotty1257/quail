@@ -27,6 +27,7 @@ describe('savedConversation', () => {
       title: 'Three files',
       messages: [{ role: 'user', content: 'write three.txt' }],
       egress: '',
+      label: '{"writers":["owner","quail"],"holds":{}}',
       pinned: { task: 'three files', constraints: [], decisions: [], files: [], progress: '' },
       summary: 'Task: three files',
       compacted: { away: 4, turns: 1 },
@@ -38,6 +39,7 @@ describe('savedConversation', () => {
       title: 'Three files',
       messages: saved.messages,
       egress: '',
+      label: saved.label,
       pinned: saved.pinned,
       summary: 'Task: three files',
       compacted: { away: 4, turns: 1 },
@@ -45,7 +47,7 @@ describe('savedConversation', () => {
     });
   });
 
-  it('reads an unknown taint as unknown, and gives nothing for no saved conversation', () => {
+  it('reads an unknown taint or label as unknown, and gives nothing for no saved conversation', () => {
     const saved = {
       id: 's1',
       mode: 'chat',
@@ -56,7 +58,7 @@ describe('savedConversation', () => {
       uid: 'u1',
       rev: 'r1',
     };
-    expect(savedConversation(saved)).toMatchObject({ egress: null, compacted: null });
+    expect(savedConversation(saved)).toMatchObject({ egress: null, label: null, compacted: null });
     expect(savedConversation(undefined)).toEqual({});
   });
 });

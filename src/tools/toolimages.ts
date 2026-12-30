@@ -34,7 +34,8 @@ export function imageMime(data: Buffer): ShownImage['mime'] | undefined {
 export const imageMimeOf = (base64: string): ShownImage['mime'] | undefined =>
   imageMime(Buffer.from(base64.slice(0, 16), 'base64'));
 
-const localDate = (d: Date) =>
+/** The day as the owner's clock has it, `2026-12-29`: how the name of a kept picture starts. */
+export const localDate = (d: Date) =>
   [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 
 const SYMLINK_REFUSAL = (name: string) =>
@@ -81,4 +82,12 @@ export function saveToolImage(cwd: string, data: Buffer): ShownImage {
   const path = join(dir, `${localDate(new Date())}-${randomBytes(4).toString('hex')}.${EXTENSION[mime]}`);
   writeFileSync(path, data, { flag: 'wx' });
   return { path, mime };
+}
+
+/**
+ * What `generate_image` tells the model about the picture it saved. The last sentence is for local models, which took
+ * a screenshot and read the file to show the owner a picture that already stood under the call.
+ */
+export function savedPictureNote(path: string): string {
+  return `Saved the picture to ${path}. The user can already see it, so don't open it to show them.`;
 }

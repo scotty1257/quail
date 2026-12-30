@@ -1,0 +1,24 @@
+Received: by mx.example.net with SMTP id a1; Mon, 28 Dec 2026 09:12:03 +0100
+Authentication-Results: mx.example.net;
+	dkim=pass header.i=@work.example;
+	dmarc=pass (p=REJECT sp=REJECT) header.from=work.example
+From: "Berg, Ana" <Ana@Work.example>
+To: Me <me@example.com>, bo@example.org
+Cc: Team: Cia <cia@example.org>, dan@example.org;
+Subject: Re: =?utf-8?Q?Lunch_p=C3=A5?= =?utf-8?B?IHRvcnNkYWc/?=
+Date: Mon, 28 Dec 2026 09:12:00 +0100
+Message-ID: <CAF.answer@work.example>
+In-Reply-To: <lunch-1@example.com>
+References: <lunch-0@work.example>
+	<lunch-1@example.com>
+Content-Type: text/plain; charset=utf-8
+
+Thursday at one works for me. Shall I book a table?
+
+Ana
+
+On Sun, 27 Dec 2026 at 18:40, Me with a name so long that the program wraps it <me@example.com>
+wrote:
+> Lunch on Thursday?
+>
+> Me

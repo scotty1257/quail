@@ -37,6 +37,7 @@ beforeEach(() => {
     cwdOf: (id) => (id === 'live1' ? project : undefined),
     isLive: () => false,
     operator: true,
+    surface: () => 'desktop',
   };
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -358,6 +359,16 @@ describe('MCP servers', () => {
     expect(loadConfig().mcp.servers.local).toMatchObject({ enabled: false });
   });
 
+  it('keeps what config.toml says a server is not kept away from, which the form does not show', async () => {
+    writeConfig('[mcp.servers.browser]\ncommand = "old"\npermissions = "quail"\nsandbox = false\n');
+    await result('extensions.mcp.save', { name: 'browser', create: false, command: 'new', trust: true });
+    const kept = { permissions: 'quail', sandbox: false };
+    expect(loadConfig().mcp.servers.browser).toEqual({ command: 'new', trust: true, ...kept });
+    // A server reached by url has neither.
+    await result('extensions.mcp.save', { name: 'browser', create: false, url: 'https://mcp.test/x' });
+    expect(loadConfig().mcp.servers.browser).toEqual({ url: 'https://mcp.test/x' });
+  });
+
   it('refuses a name that is taken, by config.toml or by a plugin server', async () => {
     writeConfig(LOCAL_SERVER);
     const taken = await refusal('extensions.mcp.save', { name: 'local', create: true, command: 'x' });
@@ -438,6 +449,18 @@ describe('extensions.enable', () => {
     expect(loadConfig().mcp.servers.local).toMatchObject({ enabled: false, command: '/usr/local/bin/srv' });
     expect(serverRow(await list(), 'local')).toMatchObject({ enabled: false, active: false });
     expect(existsSync(extensionsStatePath())).toBe(false);
+  });
+
+  it("turns a plugin's server on also where config.toml says that it is off", async () => {
+    writeConfig('[mcp.servers.sp-db]\nenabled = false\nsandbox = false\n');
+    installPlugins({ sp: { mcp: { db: { command: 'node' } } } });
+    await result('extensions.enable', { kind: 'plugin', id: 'sp@market', enabled: true });
+    expect(serverRow(await list(), 'sp-db')).toMatchObject({ enabled: false, origin: 'plugin:sp@market' });
+    await result('extensions.enable', { kind: 'server', id: 'sp-db', enabled: true });
+    expect(serverRow(await list(), 'sp-db')).toMatchObject({ enabled: true, active: true });
+    expect(loadConfig().mcp.servers['sp-db']).toEqual({ enabled: true, sandbox: false });
+    await result('extensions.enable', { kind: 'server', id: 'sp-db', enabled: false });
+    expect(serverRow(await list(), 'sp-db')).toMatchObject({ enabled: false });
   });
 
   it("brings the servers in line once a server's or a plugin's switch is saved, and for nothing else", async () => {

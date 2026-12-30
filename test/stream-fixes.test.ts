@@ -431,6 +431,7 @@ describe('AGENT-11: a tool call written as text', () => {
       ollama.script = [{ content: answer }];
       const events: StreamEvent[] = [];
       for await (const ev of chatStream(ollama.host, {
+        carries: undefined,
         holdsMoney: false,
         model: 'small',
         messages: [{ role: 'user', content: 'x' }],
@@ -450,6 +451,7 @@ describe('AGENT-11: a tool call written as text', () => {
     const tools = [{ type: 'function', function: { name: 'read_file', description: 'read', parameters: {} } }];
     const texts: string[] = [];
     for await (const ev of chatStream(ollama.host, {
+      carries: undefined,
       holdsMoney: false,
       model: 'small',
       messages: [{ role: 'user', content: 'x' }],
@@ -467,6 +469,7 @@ describe('AGENT-11: a tool call written as text', () => {
     const tools = [{ type: 'function', function: { name: 'read_file', description: 'read', parameters: {} } }];
     const events: StreamEvent[] = [];
     for await (const ev of chatStream(ollama.host, {
+      carries: undefined,
       holdsMoney: false,
       model: 'small',
       messages: [{ role: 'user', content: 'x' }],

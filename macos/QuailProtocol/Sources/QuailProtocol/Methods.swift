@@ -16,6 +16,15 @@ enum Methods {
     /// The name of an image sent with a message: the hash of its data, so it can't name a file.
     static let sentImageId: Rule = .matches("[0-9a-f]{64}")
 
+    /// The id of a picture in the library, which can't name another file.
+    static let pictureId: Rule = .matches("[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9a-f]{8}")
+    static let pictureShape: Rule = .oneOf(["square", "portrait", "landscape"])
+    static let pictureQuality: Rule = .oneOf(["quick", "best"])
+    /// Base64 of at most this many characters.
+    private static func base64(max: Int) -> Rule {
+        .refined(.text(min: 1, max: max)) { satisfies($0, .matches("[A-Za-z0-9+/]+={0,2}")) }
+    }
+
     private static let sessionId = req("sessionId", .nonEmptyString)
     private static let uid = req("uid", .nonEmptyString)
     /// An absolute path no longer than the engine takes from a page.
@@ -25,6 +34,28 @@ enum Methods {
     private static let tuned = [
         req("model", .text(min: 1, max: 500)), req("mode", .oneOf(["code", "work", "chat", "ask"])),
     ]
+
+    /// What the owner read before they agreed to a standing yes, which the engine compares with what it would be now.
+    private static let said = opt("said", .text(min: 0, max: 20_000))
+    /// The data an assistant may look at (src/autonomy/view.ts SourceName).
+    private static let sources = [
+        "calendar", "reminders", "mail", "messages", "contacts", "apps", "screen", "weather", "pages", "schedules",
+        "quail",
+    ]
+    private static let permissions = [
+        "fullDisk", "calendar", "reminders", "contacts", "screen", "accessibility", "inputMonitoring", "microphone",
+        "callAudio",
+    ]
+
+    /// An egg chosen for a project (src/art/egglook.ts): names from its sets, and a seed that arranges the markings.
+    private static let egg: Rule = .strict([
+        req(
+            "shell",
+            .oneOf(["cream", "olive", "sage", "grey", "tan", "butter", "rose", "clay", "sky", "lilac"])),
+        req("marks", .oneOf(["umber", "charcoal", "rust", "moss", "navy", "plum"])),
+        req("pattern", .oneOf(["speckles", "blotches", "bands", "zigzag", "plain"])),
+        req("seed", .refined(.count) { ($0.numberValue ?? .infinity) < 4_294_967_296 }),
+    ])
 
     /// The params fields of each method. The keys are the method names a request may carry.
     static let paramFields: [String: [Field]] = [
@@ -69,7 +100,7 @@ enum Methods {
         "decision.answer": [sessionId, req("decisionId", .nonEmptyString), req("answer", answer)],
         // 1.16: with a conversation, its project's own commands and skills too.
         "command.list": [opt("sessionId", .nonEmptyString)],
-        // 1.25: the images of the message it starts.
+        // 1.25: the images of the message it starts. 1.35: the first is the picture that /image edits.
         "command.invoke": [sessionId, req("line", .string), opt("images", .array(.string))],
         // 1.25: the clipboard took the text of a copy effect.
         "copy.done": [sessionId, req("copyId", .text(min: 1, max: 64))],
@@ -125,7 +156,7 @@ enum Methods {
         "schedules.add": [req("when", .text(min: 0, max: 100)), req("question", .text(min: 0, max: 4000))],
         "schedules.run": [req("id", .sequence)],
         "schedules.remove": [req("id", .sequence)],
-        // 1.33: the Money page, for the operator (the desktop app) alone.
+        // 1.36: the Money page, for the operator (the desktop app) alone.
         "money.overview": [opt("month", MoneyShapes.month)],
         "money.transactions": [
             opt("q", .text(min: 0, max: 200)), opt("accountId", .sequence),
@@ -176,6 +207,8 @@ enum Methods {
         // 1.32: the Projects page: what a card says of each folder (git, the saved conversations), and a clone's pin.
         "projects.glance": [req("paths", .arrayOf(shortPath, min: 1, max: 100))],
         "projects.pin": [req("name", .text(min: 1, max: 64)), req("pinned", .bool)],
+        // 1.33: the egg its owner chose for a clone, or null for the one of its name.
+        "projects.egg": [req("name", .text(min: 1, max: 64)), req("egg", .anyOf([egg, .null]))],
         // 1.12, hub only: the Extensions page. All but list and a skill's get are for the operator (the desktop app);
         // the engine checks names and origins against what is on disk. extensions.get of a skill sends origin (and
         // optionally sessionId); of a server, only name: the zod schema refuses the other mix, which this list can't say.
@@ -222,10 +255,7 @@ enum Methods {
         ],
         // 1.5, hub only: speech in and out. A clip goes as base64 pieces under one id.
         "voice.transcribe.start": [],
-        "voice.transcribe.append": [
-            clipId,
-            req("data", .refined(.text(min: 1, max: 524_288)) { satisfies($0, .matches("[A-Za-z0-9+/]+={0,2}")) }),
-        ],
+        "voice.transcribe.append": [clipId, req("data", base64(max: 524_288))],
         "voice.transcribe.finish": [clipId],
         "voice.transcribe.cancel": [clipId],
         // The zod schema trims the text before it measures it, which this flat field list can't say.
@@ -248,6 +278,57 @@ enum Methods {
             sessionId, req("set", MockupShapes.setName), req("letter", MockupShapes.letter),
             req("path", .text(min: 1, max: 500)), opt("overwrite", .bool),
         ],
+        // 1.33, hub only: the assistant that works by itself. Three of the zod schemas say more than this flat list
+        // can: `allow` takes exactly one of effect, grant and starter (a place only with a starter), `setUp` takes from
+        // and by together or not at all, and `phone` takes one of believe and forget.
+        "assistant.get": [],
+        "assistant.receipts": [
+            opt("before", .sequence), opt("find", .text(min: 0, max: 200)),
+            opt("ids", .arrayOf(.sequence, min: 0, max: 50)),
+        ],
+        "assistant.answer": [
+            req("id", .sequence), req("digest", .text(min: 1, max: 128)), req("answer", .oneOf(["yes", "no"])),
+            opt("why", .text(min: 0, max: 20_000)), opt("edit", .record), opt("fromNowOn", .bool), said,
+        ],
+        "assistant.reply": [req("question", .sequence), req("answer", .string)],
+        "assistant.takeBack": [req("id", .sequence)],
+        "assistant.sendNow": [req("id", .sequence)],
+        "assistant.settle": [req("id", .sequence), req("happened", .bool)],
+        "assistant.again": [req("id", .sequence)],
+        "assistant.wrong": [req("id", .sequence)],
+        "assistant.pause": [opt("until", .sequence)],
+        "assistant.resume": [],
+        "assistant.notNow": [req("effect", .sequence), opt("forGood", .bool)],
+        "assistant.allow": [
+            opt("effect", .sequence), opt("grant", .sequence), opt("starter", .text(min: 1, max: 100)),
+            opt("place", .text(min: 0, max: 500)), said,
+        ],
+        "assistant.renew": [req("grant", .sequence)],
+        "assistant.end": [req("grant", .sequence)],
+        // 1.34.
+        "assistant.goOn": [req("grant", .sequence)],
+        "assistant.refresh": [req("source", .oneOf(sources))],
+        "assistant.permission": [req("name", .oneOf(permissions))],
+        "assistant.setUp": [
+            req("outcome", .oneOf(["day", "mail"])), req("choice", .oneOf(["yes", "here", "no"])),
+            opt("from", .text(min: 0, max: 500)), opt("by", .oneOf(["car", "bike", "foot"])), said,
+        ],
+        "assistant.mailSetup": [
+            req("address", .text(min: 0, max: 320)), req("password", .text(min: 0, max: 1000)),
+            opt("user", .text(min: 0, max: 320)), opt("imap", .text(min: 0, max: 300)),
+            opt("smtp", .text(min: 0, max: 300)),
+        ],
+        "assistant.phone": [opt("believe", .text(min: 1, max: 400)), opt("forget", .text(min: 1, max: 400))],
+        // 1.35, hub only: the pictures drawn on this Mac, for the operator (the desktop app) alone.
+        "pictures.list": [],
+        "pictures.draw": [
+            req("prompt", .text(min: 1, max: 8000)), req("shape", pictureShape), req("quality", pictureQuality),
+            opt("from", .anyOf([.strict([req("picture", pictureId)]), .strict([req("image", base64(max: 983_040))])])),
+        ],
+        "pictures.again": [req("id", pictureId)],
+        "pictures.stop": [req("jobId", .text(min: 1, max: 64))],
+        "pictures.remove": [req("id", pictureId)],
+        "pictures.read": [req("id", pictureId), req("which", .oneOf(["full", "thumb"]))],
     ]
 }
 

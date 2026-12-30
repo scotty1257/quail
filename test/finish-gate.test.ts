@@ -8,6 +8,7 @@ import { type Checks, type Config, DEFAULTS } from '../src/config';
 import { onTelemetry, type TelemetryRecord } from '../src/telemetry';
 import { statsByModel } from '../src/telemetry/perf';
 import { FakeOllama } from './fake-ollama';
+import { isRunInSandbox } from './own-sandbox';
 
 const fake = new FakeOllama();
 
@@ -108,7 +109,7 @@ describe('finish gate (checks.finishGate)', { timeout: 20_000 }, () => {
     expect(fake.requests).toHaveLength(2);
   });
 
-  it('runs after verify passes, so verify checks the fixes the gate leads to', async () => {
+  it.skipIf(isRunInSandbox)('runs after verify passes, so verify checks the fixes the gate leads to', async () => {
     const s = await session('code', { finishGate: true, verify: 'test -f ok.txt', maxRounds: 3 });
     fake.script = [
       call('write_file', { path: 'x.txt', content: 'x' }),

@@ -3,6 +3,7 @@ import { Ollama } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { makeRoomFor } from '../src/llm/client';
+import { noteOllamaModel } from '../src/llm/providers';
 import { createSession } from '../src/modes';
 import { FakeOllama } from './fake-ollama';
 import { realTempDir } from './helpers';
@@ -72,13 +73,16 @@ describe('Stop while a stuck turn goes to the heavy model', () => {
     tool_calls: [{ function: { name: 'read_file', arguments: { path: `missing${n}.txt` } } }],
   });
 
+  // Another name each time for the chat's model, since quail remembers where one runs. Ollama has said it of `known`.
   it.each([
-    ['handover', '/api/tags'],
-    ['handover', '/api/ps'],
-    ['handover', '/api/generate'],
-    ['consult', '/api/tags'],
-    ['consult', '/api/generate'],
-  ] as const)('ends the turn at once (%s, %s has no answer)', async (escalation, path) => {
+    ['handover', '/api/tags', 'known', 2],
+    ['handover', '/api/ps', 'known', 2],
+    ['handover', '/api/generate', 'known', 2],
+    ['consult', '/api/tags', 'known', 2],
+    ['consult', '/api/generate', 'known', 2],
+    ['handover', '/api/tags', 'never-asked', 1], // stuck before its first tool, which goes by where the model runs
+  ] as const)('ends the turn at once (%s, %s has no answer, a model %s)', async (escalation, path, small, sent) => {
+    noteOllamaModel(fake.host, fake.host, 'known', {});
     const config: Config = {
       ...structuredClone(DEFAULTS),
       host: fake.host,
@@ -90,9 +94,9 @@ describe('Stop while a stuck turn goes to the heavy model', () => {
       escalation,
       memory: { capture: 'off', remote: '' },
       checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
-      models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small', embed: '' },
+      models: { ...DEFAULTS.models, code: small, chat: small, heavy: 'big', fast: small, embed: '' },
     };
-    const s = createSession({ config, mode: 'code', cwd: realTempDir('make-room-project'), model: 'small' });
+    const s = createSession({ config, mode: 'code', cwd: realTempDir('make-room-project'), model: small });
     fake.script = [missing(1), missing(2)];
     fake.stuck = [path];
     const stop = new AbortController();
@@ -106,8 +110,8 @@ describe('Stop while a stuck turn goes to the heavy model', () => {
     await vi.waitFor(() => expect(fake.unanswered).toEqual([path]), 5000);
     stop.abort();
     await turn;
-    expect(fake.requests.map((r) => r.model)).toEqual(['small', 'small']);
-    expect(s.model).toBe('small');
+    expect(fake.requests.map((r) => r.model)).toEqual(Array(sent).fill(small));
+    expect(s.model).toBe(small);
     expect(s.conversation.view.messages.at(-1)?.content).toContain('Interrupted');
     s.close();
   });

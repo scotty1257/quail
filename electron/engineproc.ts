@@ -23,6 +23,9 @@ export const SHUTDOWN_WAIT_MS = ENGINE_SHUTDOWN_GUARD_MS + 1_000;
 /** How long an engine told to exit at once has for it, before the app ends and takes it along. */
 export const EXIT_WAIT_MS = 2_000;
 
+/** How many presses of Later and Not this kind wait for an engine that is starting (spec-initiative 11.5). */
+export const REACTIONS_KEPT = 20;
+
 /** How much of the engine's output the app keeps to show in Settings. */
 export const LOG_LINES = 200;
 
@@ -114,6 +117,8 @@ export class EngineSupervisor<P> {
   private readonly tail = new LogTail();
   /** Key changes made while no engine was ready, merged, for the next `ready`. */
   private pendingEnv: Record<string, string | null> = {};
+  /** Later and Not this kind pressed while no engine was ready, for the next `ready`. */
+  private reactions: MainToEngine[] = [];
 
   constructor(private readonly o: SupervisorOptions<P>) {}
 
@@ -142,11 +147,22 @@ export class EngineSupervisor<P> {
   }
 
   /**
-   * Tells a ready engine something that matters only now (the Mac woke). It is dropped while the engine starts or
-   * restarts, or after shutdown began: a later engine has nothing to do with it.
+   * Tells a ready engine something that matters only now: the Mac woke, where the owner is, what they pressed in the
+   * menu bar or a notification, or whether macOS showed one. It is dropped while the engine starts or restarts, or
+   * after shutdown began: a later engine has nothing to do with it, and is told a fresh reading of where the owner is
+   * when it is ready. Says whether it was told, so a Stop nobody heard is never taken for one that was. Only Later and
+   * Not this kind wait for the next `ready`, up to REACTIONS_KEPT of them: they make quail quieter, so a late one can
+   * do no harm, and the owner who pressed one expects it to hold.
    */
-  tell(msg: Extract<MainToEngine, { type: 'resumed' }>): void {
-    if (this.child && this.ready && !this.stopping) this.child.postMessage(msg);
+  tell(msg: Extract<MainToEngine, { type: 'resumed' | 'presence' | 'assistant' | 'noticed' }>): boolean {
+    if (this.stopping) return false;
+    if (this.child && this.ready) {
+      this.child.postMessage(msg);
+      return true;
+    }
+    if (msg.type !== 'assistant' || msg.do !== 'react' || this.reactions.length >= REACTIONS_KEPT) return false;
+    this.reactions.push(msg);
+    return true;
   }
 
   /**
@@ -258,6 +274,7 @@ export class EngineSupervisor<P> {
       this.note(`The engine is ready (quail ${msg.version}).`);
       this.flushEnv();
       this.flush();
+      this.flushReactions();
     }
     if (msg.type === 'closed') this.finishShutdown?.();
     this.o.onMessage?.(msg);
@@ -292,6 +309,12 @@ export class EngineSupervisor<P> {
     if (!this.child || Object.keys(this.pendingEnv).length === 0) return;
     this.child.postMessage({ type: 'env', vars: this.pendingEnv });
     this.pendingEnv = {};
+  }
+
+  private flushReactions(): void {
+    const reactions = this.reactions;
+    this.reactions = [];
+    for (const msg of reactions) this.child?.postMessage(msg);
   }
 
   private flush(): void {

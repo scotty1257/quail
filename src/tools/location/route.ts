@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fromSite } from '../../autonomy/label';
 import { buildMapDisplay, MAP_MAX_STEPS, type MapStep } from '../../interaction/map';
 import { defineTool, traitsFor } from '../registry';
 import { routeProfile } from './elevation';
@@ -163,6 +164,7 @@ export const routeTool = defineTool({
   }),
   risk: 'network',
   traits: traitsFor({ readsOnly: () => true }),
+  brings: () => fromSite('openstreetmap.org'),
   label: (a) => `${a.from || 'here'} → ${a.to}${a.mode && a.mode !== 'car' ? ` (${a.mode})` : ''}`,
   async run({ to, from, mode = 'car', steps = true }, ctx) {
     const [a, b] = await Promise.all([

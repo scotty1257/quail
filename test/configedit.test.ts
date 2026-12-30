@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
-import { saveConfigValue, saveModelChoice, setTomlString, setTomlValue } from '../src/config/edit';
+import { removeEmptyTable, saveConfigValue, saveModelChoice, setTomlString, setTomlValue } from '../src/config/edit';
 import { removeMcpServerFromFile, saveMcpServer } from '../src/config/mcpedit';
 
 describe('setTomlString', () => {
@@ -181,5 +181,13 @@ describe('setTomlValue', () => {
   it('throws rather than write NaN or Infinity', () => {
     expect(() => setTomlValue('', 'ui', 'notifyAfter', Number.NaN)).toThrow(/finite/);
     expect(() => setTomlValue('', 'ui', 'notifyAfter', Number.POSITIVE_INFINITY)).toThrow(/finite/);
+  });
+});
+
+describe('removeEmptyTable', () => {
+  it('takes an empty table out, and leaves one alone that is only written in a text', () => {
+    expect(removeEmptyTable('a = 1\n\n[mail]\n\n[other]\nb = 2\n', 'mail')).toBe('a = 1\n\n[other]\nb = 2\n');
+    const text = 'x = """\n[mail]\n\n[other]\n"""\n';
+    expect(removeEmptyTable(text, 'mail')).toBe(text);
   });
 });

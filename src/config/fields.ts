@@ -35,7 +35,8 @@ function limits(key: string): { min: number; max: number } {
  * The list the settings page edits, in the order it shows them. Anything that changes the system prompt or the
  * tool list (names, tools.surface, think) must be 'restart', so a running session's cached prompt prefix stays
  * byte-identical (CLAUDE.md "The cache prefix is sacred"). 'now' is only for values the session reads each time it
- * uses them.
+ * uses them. The one exception is assistant.on, which starts and stops the assistant at once: a conversation reads it
+ * for its tools once, when it is made (toolsFor in src/modes/index.ts), and keeps the `reminders` it got.
  */
 export const CONFIG_FIELDS: ConfigField[] = [
   {
@@ -83,6 +84,14 @@ export const CONFIG_FIELDS: ConfigField[] = [
     section: 'Models',
     label: 'Subagent model',
     help: "The model subagents run on. Empty uses the session's own model, so nothing has to swap in.",
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'models.assistant',
+    section: 'Models',
+    label: 'Assistant model',
+    help: 'The model for what the assistant does by itself. Empty uses the chat model.',
     kind: 'text',
     applies: 'restart',
   },
@@ -148,7 +157,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'sandbox',
     section: 'Approvals',
     label: 'Sandbox auto-run commands',
-    help: 'Auto-approved commands run in a sandbox that only writes inside the project.',
+    help: 'Auto-approved commands and language servers run in a sandbox that only writes inside the project.',
     kind: 'bool',
     applies: 'now',
   },
@@ -172,7 +181,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'imageModel',
     section: 'Agent',
     label: 'Image model',
-    help: 'The OpenRouter model generate_image uses.',
+    help: 'The OpenRouter model generate_image uses when pictures are not drawn on this Mac.',
     kind: 'text',
     applies: 'now',
   },
@@ -265,6 +274,31 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
+    key: 'images.local',
+    section: 'Pictures',
+    label: 'Draw pictures on this Mac',
+    help: 'Pictures are drawn here and nothing is sent anywhere. Off, quail makes them through OpenRouter with the image model.',
+    kind: 'bool',
+    // The conversations that are open were told what a picture costs and whether it leaves the Mac.
+    applies: 'restart',
+  },
+  {
+    key: 'images.model',
+    section: 'Pictures',
+    label: 'Picture model folder',
+    help: 'The folder with the files of the model that draws. ~ is your home folder.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'images.server',
+    section: 'Pictures',
+    label: 'Picture server file',
+    help: 'The sd-server program of stable-diffusion.cpp, which runs the model. ~ is your home folder.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
     key: 'web.provider',
     section: 'Web',
     label: 'Search provider',
@@ -282,11 +316,173 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
+    key: 'assistant.on',
+    section: 'Assistant',
+    label: 'Turn on the assistant',
+    help: 'The main switch for everything the assistant does. A chat that is already open goes on without it.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.initiative',
+    section: 'Assistant',
+    label: 'Speak up and prepare things',
+    help: 'Quail tells you what is worth knowing and prepares things unasked. Off, it only does what you ask for.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'sources.calendar',
+    section: 'Assistant',
+    label: 'Look at your calendar',
+    help: 'The assistant reads your calendar by itself, to notice what is next, what moved and what overlaps.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'sources.reminders',
+    section: 'Assistant',
+    label: 'Look at your reminders',
+    help: 'The assistant reads your reminders by itself, to notice what is due.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'sources.mail',
+    section: 'Assistant',
+    label: 'Look at your mail',
+    help: 'The assistant reads your mail by itself, to notice what needs an answer. Run quail mail setup first.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.quietHours',
+    section: 'Assistant',
+    label: 'Quiet hours',
+    help: 'When the assistant keeps quiet, such as 22:00-7:30. Empty means never.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.digests',
+    section: 'Assistant',
+    label: 'Summaries at',
+    help: 'When a summary of the day comes, such as 8:00, 18:00. Empty means none.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.spendPerDay',
+    section: 'Assistant',
+    label: 'Spend at most (dollars a day)',
+    help: "What the assistant's own work on hosted models may cost in a day. Then it stops there until midnight.",
+    kind: 'number',
+    ...limits('assistant.spendPerDay'),
+    applies: 'now',
+  },
+  {
+    key: 'assistant.noticeDetails',
+    section: 'Assistant',
+    label: 'Details in notifications',
+    help: 'Notifications say what they are about, also where others can see your screen. Off, they only say that something waits.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.phone',
+    section: 'Assistant',
+    label: 'Show it on your phone',
+    help: 'What waits for you also shows on your phone, through quail on the web. Run quail remote login first.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.openAtLogin',
+    section: 'Assistant',
+    label: 'Open Quail when you log in',
+    help: 'The assistant works only while Quail is open, so this opens it when you log in to your Mac.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'assistant.travelBy',
+    section: 'Assistant',
+    label: 'How you get around',
+    help: 'With car, bike or foot quail says when to leave for something in your calendar. With off it only says when that starts.',
+    kind: 'choice',
+    choices: ['off', 'car', 'bike', 'foot'],
+    applies: 'now',
+  },
+  {
+    key: 'assistant.travelFrom',
+    section: 'Assistant',
+    label: 'The address you leave from',
+    help: 'Where you usually set out. Empty uses your location, if that is an address.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'share.calendar',
+    section: 'Sharing',
+    label: 'Share your calendar',
+    help: "Your calendar may go to a model that isn't on this Mac, and into the words of a web search.",
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'share.mail',
+    section: 'Sharing',
+    label: 'Share your mail',
+    help: "Your mail may go to a model that isn't on this Mac.",
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
     key: 'share.toolPictures',
     section: 'Sharing',
     label: 'Share tools’ pictures',
     help: 'Pictures of web pages, mockups, 3D views and picture files may go to a hosted model. The screen tool’s never do.',
     kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'mail.address',
+    section: 'Mail',
+    label: 'Your mail address',
+    help: 'The address quail reads and sends mail with. quail mail setup fills in this section and asks for the password.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'mail.user',
+    section: 'Mail',
+    label: 'Sign in as',
+    help: 'The name to sign in with at your mail server. Empty uses the address.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'mail.imap',
+    section: 'Mail',
+    label: 'Incoming server',
+    help: 'The IMAP server that receives your mail, such as imap.example.com:993.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'mail.smtp',
+    section: 'Mail',
+    label: 'Outgoing server',
+    help: 'The SMTP server that sends your mail, such as smtp.example.com:465.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'mail.trust',
+    section: 'Mail',
+    label: 'Server that checks senders',
+    help: 'The server whose word quail takes on who sent a mail. quail mail setup finds it.',
+    kind: 'text',
     applies: 'now',
   },
   {
@@ -362,7 +558,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'voice.speak',
     section: 'Voice',
     label: 'Read answers aloud',
-    help: 'In the terminal, speak each answer with the Caramel-2 voice or macOS say (see Speech engine). The app and quail web read answers aloud on your device instead.',
+    help: 'In the terminal, speak each answer with the Qwen3-TTS voice or macOS say (see Speech engine). The app and quail web read answers aloud on your device instead.',
     kind: 'bool',
     applies: 'now',
   },
@@ -370,9 +566,9 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'voice.engine',
     section: 'Voice',
     label: 'Speech engine',
-    help: 'caramel makes a natural voice on this machine from the Caramel-2 model (macOS say stands in until it is set up). say always uses macOS say.',
+    help: 'qwen makes a natural voice on this machine with Qwen3-TTS (macOS say stands in until it is set up). say always uses macOS say.',
     kind: 'choice',
-    choices: ['caramel', 'say'],
+    choices: ['qwen', 'say'],
     applies: 'restart',
   },
   {
@@ -387,28 +583,18 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'voice.name',
     section: 'Voice',
     label: 'Voice name',
-    help: 'With caramel, a Caramel-2 voice: caramel-2-female or caramel-2-male. With say, a macOS voice such as Samantha; empty or a Caramel-2 name uses the system voice.',
+    help: "With qwen, a voice clip (a WAV with its transcript in a .txt beside it); empty uses quail's own voice. With say, a macOS voice such as Samantha.",
     kind: 'text',
     applies: 'restart',
   },
   {
-    key: 'voice.tone',
+    key: 'voice.speed',
     section: 'Voice',
-    label: 'Delivery tone',
-    help: 'With caramel, how the voice delivers: normal, thinking, happy, excited, serious or shout.',
-    kind: 'choice',
-    choices: ['normal', 'thinking', 'happy', 'excited', 'serious', 'shout'],
-    applies: 'restart',
-  },
-  {
-    key: 'voice.bestOf',
-    section: 'Voice',
-    label: 'Takes to pick from',
-    help: 'With caramel, how many takes to make and keep the cleanest of, from 1 to 4. 1 is one take, about twice as fast.',
+    label: 'Voice speed',
+    help: "With qwen, how fast the voice talks, from 0.8 to 1.3. 1.06 is a little quicker than the model's own pace.",
     kind: 'number',
-    min: 1,
-    max: 4,
-    integer: true,
+    min: 0.8,
+    max: 1.3,
     applies: 'restart',
   },
   {
@@ -424,8 +610,8 @@ export const CONFIG_FIELDS: ConfigField[] = [
   {
     key: 'voice.ttsModel',
     section: 'Voice',
-    label: 'Caramel-2 repo folder',
-    help: 'The caramel-2 folder (the repo with caramel.py and weights/). Empty looks for it in the voice folder of the data directory.',
+    label: 'Qwen3-TTS model folder',
+    help: 'The folder holding the downloaded model. Empty uses qwen3-tts/model in the voice folder of the data directory.',
     kind: 'text',
     applies: 'restart',
   },
@@ -616,12 +802,19 @@ function numberError(field: ConfigField, value: TomlScalar): string | undefined 
   return `Use a ${whole} from ${field.min} to ${field.max}.`;
 }
 
+/** The model settings that may be empty: another model then does that work. */
+const MAY_NAME_NO_MODEL = ['models.agent', 'models.assistant'];
+
 function textError(field: ConfigField, value: TomlScalar): string | undefined {
   if (typeof value !== 'string') return 'Use text.';
-  if (field.key.startsWith('models.') && field.key !== 'models.agent' && value.trim() === '')
+  if (field.key.startsWith('models.') && !MAY_NAME_NO_MODEL.includes(field.key) && value.trim() === '')
     return 'Name a model, such as local/ornith-35b-gguf.';
   if (field.key.startsWith('models.') && /\s/.test(value.trim()))
     return 'A model name has no spaces. Use one from /model, such as local/ornith-35b-gguf.';
   if (field.key === 'local.models' && value.trim() === '') return 'Name the folder of GGUF models, such as ~/models.';
+  if (field.key === 'images.model' && value.trim() === '')
+    return 'Name the folder of the picture model, such as ~/models-image/qwen-image-2.1-omni.';
+  if (field.key === 'images.server' && value.trim() === '')
+    return 'Name the sd-server program, such as ~/models-image/stable-diffusion.cpp/app/sd-server.';
   return undefined;
 }

@@ -47,7 +47,7 @@ import { chartReply, FakeYahoo } from './fake-yahoo';
 import { NO_LOCAL_SERVER, realTempDir, tempDir } from './helpers';
 
 /*
- * The Money page's requests (protocol 1.33). They are for the desktop app on the owner's Mac alone, whatever another
+ * The Money page's requests (protocol 1.36). They are for the desktop app on the owner's Mac alone, whatever another
  * client sends, and nothing of them reaches anyone else. All statements here are made up.
  */
 
@@ -143,7 +143,7 @@ function refusal(method: string, params: Record<string, unknown>): string | unde
 /** What the engine answers one client. */
 const ask = async (method: string, params: Record<string, unknown> = {}, who: Partial<DataContext> = APP) =>
   (await serveData(
-    { config, cwdOf: () => undefined, isLive: () => false, uploads, ...who },
+    { config, cwdOf: () => undefined, isLive: () => false, surface: () => 'desktop', uploads, ...who },
     frameOf(method, params) as Parameters<typeof serveData>[1],
   )) as Reply;
 const APP = { operator: true };
@@ -210,7 +210,7 @@ describe('who may ask', () => {
 
   it('refuses a method added later too, by the start of its name', async () => {
     const frame = { ...frameOf('money.rules', {}), method: 'money.later' } as never;
-    const reply = await serveData({ config, cwdOf: () => undefined, isLive: () => false }, frame);
+    const reply = await serveData({ config, cwdOf: () => undefined, isLive: () => false, surface: () => 'web' }, frame);
     expect(reply).toEqual({ ok: false, error: { code: 'untrusted', message: ONLY_THE_APP } });
   });
 

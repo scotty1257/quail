@@ -122,7 +122,8 @@ export class Viewer3d {
     this.pending = saved.file.path;
     this.droppedPath = undefined;
     this.restoring = this.reopen(saved, generation, signal).then((notices) => {
-      if (generation === this.generation) this.pending = undefined;
+      if (generation !== this.generation) return []; // another part is open or being opened, or forget() came
+      this.pending = undefined;
       this.notices.push(...notices);
       return notices;
     });
@@ -178,6 +179,17 @@ export class Viewer3d {
       ? `${name} changed since this conversation last had it open. The view is kept`
       : 'The view is kept';
     return [`${what}${dropped.length ? `; dropped ${dropped.join(', ')}, on pieces it no longer has` : ''}.`];
+  }
+
+  /** Closes the part, with its flags and all that was still to be told of it, as if none had ever been open. */
+  forget(): void {
+    this.generation++; // one that is still being opened again doesn't come back
+    this.pending = undefined;
+    this.dropped = false;
+    this.droppedPath = undefined;
+    this.ownerPicked = undefined;
+    this.notices = [];
+    if (this.current) this.set(undefined);
   }
 
   /** Resolves once a restore in progress has finished, to that restore's notices (none when there was none). */

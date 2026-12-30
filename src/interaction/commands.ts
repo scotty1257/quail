@@ -145,6 +145,15 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'none',
     destination: 'Tool row disclosure',
   }),
+  command('/image', {
+    title: 'Draw a picture',
+    help: 'draw a picture on this Mac: /image [--best] [--portrait | --landscape] <what to draw>; @photo.png to edit one',
+    needsWords: 'What to draw',
+    category: 'output',
+    args: 'text',
+    destination: 'Composer: /image, drawn in the conversation',
+    atThisMachine: true,
+  }),
   command('/auto', {
     title: 'Turn auto mode on or off',
     help: 'toggle auto mode (approve edits & commands)',
@@ -354,6 +363,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     category: 'personal',
     args: 'text',
     destination: 'Personal inspector',
+  }),
+  command('/assistant', {
+    title: 'Show what quail does by itself',
+    help: 'what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · did · may · pause 1h · resume)',
+    category: 'personal',
+    args: 'words',
+    destination: 'Assistant page',
   }),
   command('/config', {
     title: 'Show where the config files are',

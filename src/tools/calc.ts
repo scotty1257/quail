@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { QUAIL_SAID } from '../autonomy/label';
 import { buildCalcCard } from '../interaction/card';
 import {
   add,
@@ -286,6 +287,7 @@ export const calculateTool = defineTool({
   schema: z.object({ expression: z.string().describe('e.g. "(1200 * 0.15) + 42" or "sqrt(2); 3^10"') }),
   risk: 'safe',
   traits: traitsFor({ publicResult: () => true, readsOnly: () => true }),
+  brings: () => QUAIL_SAID,
   label: (a) => a.expression,
   async run({ expression }) {
     const parts = expression

@@ -10,7 +10,6 @@ import { CONFIG_FIELDS } from '../src/config/fields';
 import { LET_GO_MS } from '../src/interaction/heldkey';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
-import { CARAMEL_VOICES } from '../src/voice/tts';
 import { FakeOllama } from './fake-ollama';
 import { watchWrites } from './helpers';
 
@@ -101,26 +100,27 @@ const SIZES = [
 
 describe('/settings on a small terminal', { timeout: 60_000 }, () => {
   it.each(SIZES)(
-    'keeps a refused voice open with its text, the whole reason and the keys: %i×%i',
+    'keeps a refused rate open with its text, the whole reason and the keys: %i×%i',
     async (columns, rows, fullscreen) => {
-      const s = await opened(columns, rows, { fullscreen });
-      await s.goTo('voice.name');
+      const toml = '[voice]\nengine = "say"\n';
+      const s = await opened(columns, rows, { fullscreen, toml });
+      await s.goTo('voice.rate');
       await s.press(ENTER, EDIT_KEYS);
       await s.press(CTRL_U, EMPTIED);
-      await s.press('Samantha', 'Samantha█');
-      await s.press(ENTER, 'is not a Caramel-2 voice');
-      expect(s.last()).toContain('Samantha█');
+      await s.press('7', '7█');
+      await s.press(ENTER, 'is too slow');
+      expect(s.last()).toContain('7█');
       expect(s.last()).toContain(EDIT_KEYS);
       expect(s.words()).toContain(
-        `"Samantha" is not a Caramel-2 voice: use one of ${CARAMEL_VOICES.join(', ')}, or engine = "say" for a macOS voice.`,
+        '7 is too slow: with engine = "say", rate is words per minute (try 180), or below 2 for the system rate.',
       );
       if (fullscreen) expect(s.rows()).toBeLessThanOrEqual(rows);
-      expect(readFileSync(configFile, 'utf8')).toBe('');
+      expect(readFileSync(configFile, 'utf8')).toBe(toml);
       // The text can be corrected where it is.
       await s.press(CTRL_U, EMPTIED);
-      await s.press('caramel-2-male', 'caramel-2-male█');
-      await s.press(ENTER, 'Voice name → caramel-2-male.');
-      expect(readFileSync(configFile, 'utf8')).toContain('name = "caramel-2-male"');
+      await s.press('180', '180█');
+      await s.press(ENTER, 'Speaking rate → 180.');
+      expect(readFileSync(configFile, 'utf8')).toContain('rate = 180');
       s.app.unmount();
     },
   );
@@ -149,13 +149,13 @@ describe('/settings on a small terminal', { timeout: 60_000 }, () => {
   });
 
   it('says which saved voice a newly picked engine cannot use, and what it uses', async () => {
-    const s = await opened(80, 24, { toml: '[voice]\nengine = "say"\nname = "Samantha"\nrate = 180\n' });
+    const s = await opened(80, 24, { toml: '[voice]\nname = "/voices/me.wav"\n' });
     await s.goTo('voice.engine');
-    await s.press(ENTER, 'Speech engine → caramel.');
+    await s.press(ENTER, 'Speech engine → say.');
     expect(s.words()).toContain(
-      'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".',
+      'The saved voice name, "/voices/me.wav", can\'t be used with say: quail will use the system voice.',
     );
-    // Only say has a speaking rate, so one saved for it is not in the way.
+    // The usual speed is the system's, so none is in the way.
     expect(s.words()).not.toContain('The saved speaking rate');
     expect(s.last()).toContain(KEYS);
     s.app.unmount();

@@ -118,9 +118,10 @@ describe('AGENT-2: a key saved mid-session', () => {
     const ask = () =>
       drain(
         chatStream('http://unused', {
-          holdsMoney: false,
           model: 'stub/m',
           messages: [{ role: 'user', content: 'hi' }],
+          carries: undefined,
+          holdsMoney: false,
         }),
       );
 
@@ -164,9 +165,10 @@ describe('AGENT-3: warmup', () => {
     await warmup(s.base, 'm', '30m', requestCtx(config, 'm'));
     await drain(
       chatStream(s.base, {
-        holdsMoney: false,
         model: 'm',
         messages: [{ role: 'user', content: 'hi' }],
+        carries: undefined,
+        holdsMoney: false,
         numCtx: requestCtx(config, 'm'),
       }),
     );
@@ -227,9 +229,10 @@ describe('AGENT-4: a 4xx that mentions tools', () => {
     const ask = () =>
       drain(
         chatStream('http://unused', {
-          holdsMoney: false,
           model: 'ctx/overflow',
           messages: [{ role: 'user', content: 'x' }],
+          carries: undefined,
+          holdsMoney: false,
           tools,
         }),
       );

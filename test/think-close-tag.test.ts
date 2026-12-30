@@ -176,7 +176,7 @@ describe('a call written before a </think> that may end reasoning (#490)', () =>
     llama.script = [{ content, thinking }];
     let done: Extract<StreamEvent, { type: 'done' }> | undefined;
     const messages = [{ role: 'user', content: 'go' }];
-    for await (const ev of chatStream('', { holdsMoney: false, model: 'fake/m', messages, tools }))
+    for await (const ev of chatStream('', { model: 'fake/m', messages, carries: undefined, holdsMoney: false, tools }))
       if (ev.type === 'done') done = ev;
     return (done?.message.tool_calls ?? []).map((call) => call.function.arguments.path);
   }

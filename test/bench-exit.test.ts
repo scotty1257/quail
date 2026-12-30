@@ -96,6 +96,52 @@ describe('quail bench exit code', () => {
   });
 });
 
+describe('a fixture with what the owner keeps on this Mac', () => {
+  const HOSTED = 'openrouter/some/model';
+  /** Two fixtures: one from a conversation that has read their mail, and one that hasn't. */
+  function withMail(): string {
+    const dir = fixturesDir();
+    const label = JSON.stringify({ writers: ['unknown'], holds: { mail: [] } });
+    saveFixture(dir, { ...fixture, id: 'mailbox', label, system: 'marker-mail' });
+    return dir;
+  }
+
+  it.each(['forced', 'verify', 'resume'])('is left out of %s on a hosted model, which says so', async (sub) => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'test-key');
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', async (_: unknown, init?: RequestInit) => {
+      sent.push(String(init?.body ?? ''));
+      return new Response('{"error":{"message":"no"}}', { status: 400 });
+    });
+    await bench(sub, { fixtures: withMail(), model: HOSTED });
+    vi.unstubAllGlobals();
+    const said = vi.mocked(console.log).mock.calls.flat().map(String).map(stripVTControlCharacters);
+    expect([...said, ...errors].join('\n')).toContain(
+      "left out mailbox: this conversation has your mail in it, and you don't let mail go to some/model",
+    );
+    expect(sent.join('\n')).not.toContain('marker-mail');
+  });
+
+  it('is sent to a hosted model once the owner shares it', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'test-key');
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', async (_: unknown, init?: RequestInit) => {
+      sent.push(String(init?.body ?? ''));
+      return new Response('{"error":{"message":"no"}}', { status: 400 });
+    });
+    const shared = { ...config(), share: { calendar: true, mail: true, toolPictures: false } };
+    const how = { out: join(tmp, 'out.json'), fixtures: withMail(), model: HOSTED };
+    await benchCommand(shared, ['forced'], how);
+    vi.unstubAllGlobals();
+    expect(sent.join('\n')).toContain('marker-mail');
+  });
+
+  it('is run on a model on this Mac', async () => {
+    await bench('forced', { fixtures: withMail() });
+    expect(fake.requests.some((r) => JSON.stringify(r).includes('marker-mail'))).toBe(true);
+  });
+});
+
 describe('quail bench export', () => {
   /** Runs the export with process.exit made to throw, as it ends the run: the code it exited with. */
   async function exportSessions(ids: string[]): Promise<number | undefined> {
@@ -116,6 +162,13 @@ describe('quail bench export', () => {
       { role: 'user', content: 'hi' },
       { role: 'assistant', content: 'hello' },
     ]);
+  it('writes down what the conversation had read, so that no hosted model gets it later', async () => {
+    save('bbbb1111-0000-4000-8000-000000000000');
+    const label = JSON.stringify({ writers: ['unknown'], holds: { mail: [] } });
+    store.getDb().prepare('UPDATE sessions SET label = ?').run(label);
+    expect(await exportSessions(['bbbb1111'])).toBeUndefined();
+    expect(loadFixtures(userFixturesDir())).toMatchObject([{ label }]);
+  });
   const exported = () => (existsSync(userFixturesDir()) ? readdirSync(userFixturesDir()) : []);
 
   beforeEach(() => store.closeDb());
