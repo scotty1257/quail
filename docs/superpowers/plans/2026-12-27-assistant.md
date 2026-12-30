@@ -2932,6 +2932,10 @@ MainToEngine gains { type: 'noticed', row: number, ok: boolean }; EngineToMain's
 
 ### Wave 10: Setup, and what quail may do
 
+**Landed** 2026-12-29: A7 and IF2. Setup shows the mail form first, with only No beside it, until mail is connected
+(the drafts starter refuses without an address). Still to try: the first evening of core 1 in the installed app, Later
+and Not this kind on a signed app's notification, and no nudge in the first two minutes after a wake.
+
 Ends with: The first evening of core 1: **Turn on the assistant**, two questions, and the page says what quail looks at, may do and shares. A nudge comes at the next pause and never twice.
 
 #### A7. The Assistant page: what quail may do, and setup

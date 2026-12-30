@@ -780,6 +780,14 @@ mail is folded and can't be sent until you open it, and a button pressed the mom
 nothing. From a browser you can answer, stop, undo and pause; a standing yes ("Do it, and from now on", "Let quail do
 this by itself") is given only in Quail on the Mac.
 
+In Quail on the Mac, **Turn on the assistant** at the top of the page sets it up: the model it uses, then two questions,
+each saying what a yes gives (with "Only with the model on this Mac" when the model is hosted). The mail question shows
+the mail form first when no account is set up. **Turn on** comes once nothing is missing. In a browser the page says to
+turn it on in Quail on your Mac. Below, the page says what quail does by itself (each standing yes with its uses and end,
+with **End**, **Keep it** in its last 14 days, **Go on** and **Allow it again**), what it looks at (each source with its
+health and **Look now**), what of yours goes to which model, and what it spent today. Turning on a source or sharing
+from a browser asks for your passkey.
+
 Whatever allows something shows you all of it first and then asks you at the terminal. A script or a pipe can look, say
 no, undo, pause and switch off, but it can't say yes, and it can't end a pause sooner. When quail can't tell whether
 something was done, look there yourself and type `quail assistant settle 41 yes` or `no`. If you stopped it halfway, quail
@@ -800,7 +808,11 @@ notification can stop something, never allow it, and if Stop comes too late it s
 while something records. All of the assistant's interruptions share one limit: at most six in 24 hours, none in quiet
 hours, and none while you are in a meeting. Only something about to go out is always told, silently at night. An act you
 allowed by a trusted standing yes shows in the menu bar instead, as `Going out at 14:32` with **Stop**. `quail keep`
-shows them too, without buttons and naming nothing. An act you allowed waits while your Mac is locked or asleep, and once you are back it waits a
+shows them too, without buttons and naming nothing. What quail has to tell you by itself waits for your next pause
+(unless it can't wait) and comes once; its notification has **Later** (back in two hours, or in the next summary) and
+**Not this kind** (keeps things like it, from that sender when quail can tell who wrote it, for the summary). Mail you
+already read or put away on your phone doesn't interrupt you, and for two minutes after the Mac wakes quail tells you of
+nothing but what is about to go out. An act you allowed waits while your Mac is locked or asleep, and once you are back it waits a
 little longer so you can stop it. `assistant.openAtLogin = true` opens the app in the background when you log in, with
 `~/Library/LaunchAgents/fly.quail.open.plist`; setting it back to false removes that file. For Stop and Open on screen,
 set Quail to Alerts in System Settings, Notifications.
