@@ -169,6 +169,7 @@ enum Methods {
             opt("note", .anyOf([.text(min: 0, max: 1000), .null])), opt("always", .bool),
         ],
         "money.unpair": [req("id", .sequence)],
+        "money.pair": [req("id", .sequence), req("with", .sequence)],
         "money.account.save": [
             opt("id", .sequence), req("name", MoneyShapes.accountName), req("kind", MoneyShapes.accountKind),
             opt("currency", .matches("[A-Z]{3}")),

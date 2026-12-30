@@ -1,5 +1,5 @@
 import { localDay } from './dates';
-import { getMoneyDb, inMoneyTransaction } from './db';
+import { backUpMoney, getMoneyDb, inMoneyTransaction } from './db';
 import type { MoneyData } from './figures';
 import { MoneyRefusal } from './refusal';
 import {
@@ -58,35 +58,58 @@ interface TypedAccount {
   name: string;
   kind: AccountKind;
   balance?: { cents: number; on: string };
+  /** The one currency of all accounts, when it is chosen with the first of them. */
+  currency?: string;
 }
+
+/** An account as it was saved. */
+type SavedAccount = Pick<Account, 'id' | 'name' | 'kind'> & {
+  /** Its kind changed sides, and its imported transactions still have the sign that the old kind gave them. */
+  signsKept?: true;
+};
 
 /**
  * Adds an account, or changes the one with `id`, with the balance if there is one: all of it or nothing. A kind on the
- * other side, of what you own or of what you owe, makes the balances typed so far count the wrong way. So they go, and
- * one that has a balance needs a new one. How its files were read goes too (forgetMappings).
+ * other side, of what you own or of what you owe, makes the balances typed so far count the wrong way. So they go, after
+ * a backup, and one that has a balance needs a new one. How its files were read goes too (forgetMappings).
  */
-export function saveAccount({ id, name, kind, balance }: TypedAccount): Pick<Account, 'id' | 'name' | 'kind'> {
+export function saveAccount({ id, name, kind, balance, currency }: TypedAccount): SavedAccount {
+  const changesSides = id !== undefined && changesSide(id, kind, balance !== undefined);
+  if (changesSides && hasBalance(id)) backUpMoney();
   return inMoneyTransaction(() => {
-    const saved = id === undefined ? addAccount(name, kind) : changeAccount(id, name, kind, balance !== undefined);
+    if (currency !== undefined) setCurrency(currency);
+    const saved = id ?? addAccount(name, kind);
+    if (changesSides) {
+      removeTypedBalances(saved);
+      forgetMappings(saved);
+    }
+    if (id !== undefined) run('UPDATE accounts SET name = ?, kind = ? WHERE id = ?', name, kind, id);
     if (balance) setBalance(saved, balance.cents, balance.on);
-    return { id: saved, name, kind };
+    return { id: saved, name, kind, ...(changesSides && hasImported(saved) && { signsKept: true }) };
   });
 }
 
 const addAccount = (name: string, kind: AccountKind): number =>
   Number(run('INSERT INTO accounts(name, kind) VALUES (?, ?)', name, kind).lastInsertRowid);
 
-function changeAccount(id: number, name: string, kind: AccountKind, hasNewBalance: boolean): number {
-  const old = get<{ kind: AccountKind }>('SELECT kind FROM accounts WHERE id = ?', id);
+const hasBalance = (accountId: number) => get('SELECT 1 FROM balances WHERE account_id = ?', accountId) !== undefined;
+
+const hasImported = (accountId: number) =>
+  get(
+    'SELECT 1 FROM transactions t JOIN sightings s ON s.transaction_id = t.id WHERE t.account_id = ? LIMIT 1',
+    accountId,
+  ) !== undefined;
+
+/** Whether the change moves an account between owned and owed. Throws a sentence for one that can't be made. */
+function changesSide(id: number, kind: AccountKind, hasNewBalance: boolean): boolean {
+  const old = get<{ name: string; kind: AccountKind }>('SELECT name, kind FROM accounts WHERE id = ?', id);
   if (!old) throw new MoneyRefusal('That account is no longer there.');
-  if (isOwed(old.kind) !== isOwed(kind)) {
-    if (!hasNewBalance && get('SELECT 1 FROM balances WHERE account_id = ?', id))
-      throw new MoneyRefusal(balanceNeeded(kind));
-    removeTypedBalances(id);
-    forgetMappings(id);
-  }
-  run('UPDATE accounts SET name = ?, kind = ? WHERE id = ?', name, kind, id);
-  return id;
+  // The page shows holdings under an investment account only, so on another they would count and couldn't be changed.
+  if (kind !== 'investment' && get('SELECT 1 FROM holdings WHERE account_id = ?', id))
+    throw new MoneyRefusal(`Remove the holdings of ${old.name} under Investments first, then change its kind.`);
+  if (isOwed(old.kind) === isOwed(kind)) return false;
+  if (!hasNewBalance && hasBalance(id)) throw new MoneyRefusal(balanceNeeded(kind));
+  return true;
 }
 
 /**
@@ -120,8 +143,10 @@ function removeTypedBalances(accountId: number): void {
   );
 }
 
-/** Removes the account with its balances, transactions and holdings. */
+/** Removes the account with its balances, transactions and holdings, after a backup. Whether there was one. */
 export function removeAccount(id: number): boolean {
+  if (!get('SELECT 1 FROM accounts WHERE id = ?', id)) return false;
+  backUpMoney();
   return changed('DELETE FROM accounts WHERE id = ?', id);
 }
 
@@ -147,7 +172,7 @@ export interface TransactionFilter {
   /** Words to find in the description, merchant or note, ignoring case. */
   q?: string;
   accountId?: number;
-  /** Null for those without one, transfers aside, as the Overview counts them. */
+  /** Null for those without one. Transfers are left out either way, as the Overview leaves them out of its sums. */
   category?: string | null;
   /** The first and last day to include. */
   from?: string;
@@ -199,7 +224,7 @@ function conditionsOf(filter: Omit<TransactionFilter, 'limit'>): { sql: string; 
   }
   if (accountId !== undefined) where('account_id = ?', accountId);
   if (category === null) where('category IS NULL AND transfer_id IS NULL');
-  else if (category !== undefined) where('category = ?', category);
+  else if (category !== undefined) where('category = ? AND transfer_id IS NULL', category);
   if (from !== undefined) where('day >= ?', from);
   if (to !== undefined) where('day <= ?', to);
   if (before) where('(day, id) < (?, ?)', before.on, before.id);
@@ -303,6 +328,40 @@ export function unpairTransfer(id: number): boolean {
   });
 }
 
+/** A pair by what it is, as unpaired_transfers holds it: `o` is the side where money went out, `i` the other. */
+const SPLIT_OF = `out_account = o.account_id AND out_day = o.day AND out_description = o.description
+  AND in_account = i.account_id AND in_day = i.day AND in_description = i.description AND in_cents = i.cents`;
+
+/**
+ * Takes a split back: pairs the two again and forgets the split, so that an import would pair them too. Whether it did.
+ * Only two that were split from each other, and that nothing was paired with since, are taken.
+ */
+export function pairAgain(id: number, otherId: number): boolean {
+  return inMoneyTransaction(() => {
+    const isSplit = get(
+      `SELECT 1 FROM transactions o JOIN transactions i ON i.cents = -o.cents JOIN unpaired_transfers ON ${SPLIT_OF}
+       WHERE o.cents < 0 AND o.transfer_id IS NULL AND i.transfer_id IS NULL
+         AND ((o.id = ?1 AND i.id = ?2) OR (o.id = ?2 AND i.id = ?1))`,
+      id,
+      otherId,
+    );
+    if (!isSplit) return false;
+    run('UPDATE transactions SET transfer_id = CASE id WHEN ?1 THEN ?2 ELSE ?1 END WHERE id IN (?1, ?2)', id, otherId);
+    // Another pair can be just like this one, and it stays split.
+    run(
+      `DELETE FROM unpaired_transfers WHERE EXISTS (
+         SELECT 1 FROM transactions o JOIN transactions i ON i.id = o.transfer_id
+         WHERE o.cents < 0 AND o.id IN (?1, ?2) AND ${SPLIT_OF})
+       AND NOT EXISTS (
+         SELECT 1 FROM transactions o JOIN transactions i ON i.cents = -o.cents
+         WHERE o.cents < 0 AND o.transfer_id IS NULL AND i.transfer_id IS NULL AND ${SPLIT_OF})`,
+      id,
+      otherId,
+    );
+    return true;
+  });
+}
+
 /** Every rule, by merchant. */
 export function listRules(): Rule[] {
   return all<Rule>('SELECT id, merchant, category FROM rules ORDER BY merchant').map((row) => ({ ...row }));
@@ -357,14 +416,20 @@ export function uncategorisedMerchants(): MerchantMoves[] {
   ).map(({ merchant, out }) => ({ merchant, isOut: out === 1 }));
 }
 
-/** Gives the category as a suggestion to those of the transactions that still have none. Returns how many. */
+/**
+ * Gives the category as a suggestion to those of the transactions that still have none. Returns how many. Money in on an
+ * account you owe on is never suggested to be income: it is a payment of the card or a refund.
+ */
 export function suggestCategory({ merchant, isOut }: MerchantMoves, category: string): number {
+  const owedIds = listAccounts().flatMap(({ id, kind }) => (isOwed(kind) ? [id] : []));
   const { changes } = run(
-    `UPDATE transactions SET category = ?, suggested = 1
-     WHERE merchant = ? AND (cents < 0) = ? AND category IS NULL AND transfer_id IS NULL`,
+    `UPDATE transactions SET category = ?1, suggested = 1
+     WHERE merchant = ?2 AND (cents < 0) = ?3 AND category IS NULL AND transfer_id IS NULL
+       AND NOT (?1 = 'Income' AND cents > 0 AND account_id IN (SELECT value FROM json_each(?4)))`,
     category,
     merchant,
     Number(isOut),
+    JSON.stringify(owedIds),
   );
   return Number(changes);
 }

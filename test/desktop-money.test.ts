@@ -62,6 +62,7 @@ const REQUESTS: Record<MoneyMethod, Record<string, unknown>> = {
   'money.transactions': { q: 'secret' },
   'money.edit': { ids: [1], category: 'Travel' },
   'money.unpair': { id: 1 },
+  'money.pair': { id: 1, with: 2 },
   'money.account.save': { name: 'Mine', kind: 'cash' },
   'money.account.remove': { id: 1 },
   'money.balance': { accountId: 1, cents: 5, on: '2026-04-01' },
@@ -369,6 +370,34 @@ describe('accounts, balances, budgets, holdings and rules', () => {
     expect(await refused('money.account.save', { id, name: 'Visa', kind: 'card' })).toEqual(gone);
   });
 
+  it('says when a change of kind leaves imported transactions with the sign they had', async () => {
+    const id = await addAccount();
+    await importText(id);
+    expect(await answer('money.account.save', { id, name: 'Visa', kind: 'card' })).toMatchObject({ signsKept: true });
+    expect(await answer('money.account.save', { id, name: 'Visa', kind: 'loan' })).not.toHaveProperty('signsKept');
+  });
+
+  it('counts the moves that removing an account would leave as money in or out', async () => {
+    today('2026-05-10');
+    const [current, savings, card] = [
+      await addAccount(),
+      await addAccount('Savings', 'savings'),
+      await addAccount('Visa', 'card'),
+    ];
+    await importText(current, csv(['2026-04-01', 'TO SAVINGS', '-50.00'], ['2026-04-09', 'TO CARD', '-80.00']));
+    await importText(savings, csv(['2026-04-02', 'FROM CURRENT', '50.00'], ['2026-04-03', 'FEE', '-1.00']));
+    const text = csv(['2026-04-09', 'PAYMENT', '80.00'], ['2026-04-10', 'SHOP', '-3.00']);
+    const amounts = { date: 0, description: [1], dateOrder: 'ymd', decimal: '.', amount: { column: 2, flip: false } };
+    await answer('money.import', { upload: await upload(text), accountId: card, mapping: amounts });
+    const { overview } = await answer('money.overview');
+    // Without the current account, the card's payment has no category and so counts as nothing.
+    expect(overview?.accounts.map(({ id, moves }) => [id, moves])).toEqual([
+      [current, 1],
+      [savings, 1],
+      [card, 1],
+    ]);
+  });
+
   it('saves a balance with the account, and all of it or nothing', async () => {
     const balance = { cents: 5000, on: '2026-04-01' };
     const { account } = await answer('money.account.save', {
@@ -548,6 +577,11 @@ describe('transactions', () => {
     expect(row?.transferId).toBeDefined();
     expect(await answer('money.unpair', { id: row?.id })).toEqual({ done: true });
     expect(await answer('money.unpair', { id: row?.id })).toEqual({ done: false });
+    // And paired again, when that was a slip.
+    const both = { id: row?.id, with: row?.transferId };
+    expect(await answer('money.pair', both)).toEqual({ done: true });
+    expect(rows().find((t) => t.id === row?.id)?.transferId).toBe(row?.transferId);
+    expect(await answer('money.pair', both)).toEqual({ done: false });
   });
 });
 
@@ -874,7 +908,7 @@ describe('when something is wrong with the file', () => {
       const error = await refused(method, REQUESTS[method]);
       expect(error?.code).toBe('unavailable');
       expect(error?.message).toBe(
-        `Quail can't read your money records, and has left them as they are. To go back to the last backup, quit Quail, move ${db}, ${db}-wal and ${db}-shm to another folder, and copy the newest file in ${moneyBackupsDir()} to ${db}.`,
+        `Quail can't read your money records. To go back to the last backup, quit Quail and every quail in a terminal, move ${db}, ${db}-wal and ${db}-shm to another folder, and copy the newest file in ${moneyBackupsDir()} to ${db}.`,
       );
     }
     expect(readFileSync(moneyDbPath())).toEqual(damaged);
@@ -925,7 +959,7 @@ describe('when something is wrong with the file', () => {
     spoil(folder);
     expect(await refused('money.import', { upload: await upload(APRIL), accountId })).toEqual({
       code: 'invalid',
-      message: `Quail could not make a backup in ${folder}, so it imported nothing. Check that the folder can be written to and the disk has room, then import again.`,
+      message: `Quail could not make a backup in ${folder}, so it changed nothing. Check that the folder can be written to and the disk has room, then try again.`,
     });
     expect(rows()).toEqual([]);
     chmodSync(folder, 0o700);

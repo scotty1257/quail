@@ -6,7 +6,7 @@ import { fastModel } from '../models/providerstart';
 import { suggestCategories } from '../money/categorise';
 import { isCurrency } from '../money/cells';
 import { localDay, monthOf } from '../money/dates';
-import { hasMoney, inMoneyTransaction } from '../money/db';
+import { hasMoney } from '../money/db';
 import { investedByDay, overviewOf, usualSpending } from '../money/figures';
 import { applyImport, listImports, previewImport, undoImport } from '../money/import';
 import { addHolding, portfolio } from '../money/prices';
@@ -21,13 +21,13 @@ import {
   listRules,
   listTransactions,
   moneyData,
+  pairAgain,
   removeAccount,
   removeHolding,
   removeRule,
   saveAccount,
   setBalance,
   setBudget,
-  setCurrency,
   setLayout,
   unpairTransfer,
 } from '../money/records';
@@ -83,6 +83,7 @@ const HANDLERS: { [M in MoneyMethod]: (params: Params<M>, ctx: DataContext) => R
   'money.transactions': transactions,
   'money.edit': edit,
   'money.unpair': ({ id }) => ({ done: unpairTransfer(id) }),
+  'money.pair': ({ id, with: otherId }) => ({ done: pairAgain(id, otherId) }),
   'money.account.save': saveOneAccount,
   'money.account.remove': ({ id }) => ({ removed: removeAccount(id) }),
   'money.balance': ({ accountId, cents, on }) => {
@@ -165,16 +166,13 @@ function accountWith(id: number): Account {
 }
 
 function saveOneAccount(params: Params<'money.account.save'>): MethodResult<'money.account.save'> {
-  const { currency, ...account } = params;
+  const { currency, id: changed } = params;
   if (currency !== undefined && !isCurrency(currency))
     throw new MoneyRefusal(`Quail doesn't know the currency ${currency}. Use the code of one, like USD.`);
-  if (currency === undefined && account.id === undefined && !hasMoney())
+  if (currency === undefined && changed === undefined && !hasMoney())
     throw new MoneyRefusal('Choose the currency of your accounts.');
-  const { id } = inMoneyTransaction(() => {
-    if (currency !== undefined) setCurrency(currency);
-    return saveAccount(account);
-  });
-  return { account: accountWith(id) };
+  const { id, signsKept } = saveAccount(params);
+  return { account: accountWith(id), ...(signsKept && { signsKept }) };
 }
 
 const named = (holding: Holding) => ({ ...holding, name: getPrice(holding.symbol)?.name ?? holding.symbol });
@@ -250,9 +248,10 @@ function refusalFor(e: unknown): DataResult {
 
 /**
  * What to do about a file that can't be read. SQLite would write a log that was left beside it into the copy put in its
- * place, and ruin that too, so all three files go. The copy stays in its folder, in case this one goes wrong as well.
+ * place, and ruin that too, so all three files go. Any quail that still has the file open would write to it, so each
+ * has to quit first. The copy stays in its folder, in case this one goes wrong as well.
  */
 function howToGoBack(): string {
   const db = moneyDbPath();
-  return `Quail can't read your money records, and has left them as they are. To go back to the last backup, quit Quail, move ${db}, ${db}-wal and ${db}-shm to another folder, and copy the newest file in ${moneyBackupsDir()} to ${db}.`;
+  return `Quail can't read your money records. To go back to the last backup, quit Quail and every quail in a terminal, move ${db}, ${db}-wal and ${db}-shm to another folder, and copy the newest file in ${moneyBackupsDir()} to ${db}.`;
 }

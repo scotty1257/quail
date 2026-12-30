@@ -60,6 +60,7 @@ function addRow(merchant: string, cents = -1234, more: { on?: string; note?: str
   return Number(added.lastInsertRowid);
 }
 const row = (id: number) => listTransactions({ limit: 1000 }).find((t) => t.id === id)!;
+const asSuggested = (done: object) => (done as { suggested?: number }).suggested;
 const answer = (categories: Record<string, unknown>) => ({ content: JSON.stringify(categories) });
 
 type Sent = {
@@ -213,6 +214,20 @@ describe('what becomes of the answer', () => {
     expect(row(missing!).category).toBeUndefined();
   });
 
+  it('never gives Income to money in on an account you owe on', async () => {
+    const [salary, card] = [accountId, saveAccount({ name: 'Visa', kind: 'card' }).id];
+    const into = [salary, card].map((id) => {
+      accountId = id;
+      return addRow('Payment Received', 81240);
+    });
+    const refund = addRow('Lidl', 6000);
+    server.script = [answer({ 1: 'Groceries', 2: 'Income' })];
+    expect(asSuggested(await suggest())).toBe(2);
+    expect(asked()).toEqual(['1. "Lidl", in', '2. "Payment Received", in']);
+    expect(into.map((id) => row(id).category)).toEqual(['Income', undefined]);
+    expect(row(refund).category).toBe('Groceries');
+  });
+
   it('never replaces a category you chose, also while the model is answering', async () => {
     const [chosen, open] = [addRow('Lidl'), addRow('Lidl')];
     server.responder = () => {
@@ -238,6 +253,20 @@ describe('what becomes of the answer', () => {
     expect(await suggest()).toEqual({
       refused: "The model on this Mac didn't give an answer quail could use. Check that it runs, then try again.",
     });
+  });
+
+  it('says that the model can’t be reached, and to start it, and asks no more', async () => {
+    for (let i = 0; i < 26; i++) addRow(`Shop ${String.fromCharCode(65 + i)}`);
+    const c = config('local/small');
+    c.local = { ...c.local, port: 1, start: false };
+    c.providers = { ...c.providers, local: localProvider(1) };
+    setProviders(c.providers);
+    const fetched = vi.spyOn(globalThis, 'fetch');
+    expect(await suggest(c)).toEqual({
+      refused: "The model on this Mac can't be reached. Start it, then try again.",
+    });
+    expect(fetched.mock.calls.filter(([url]) => String(url).includes('chat'))).toHaveLength(1);
+    fetched.mockRestore();
   });
 
   it('stops at once when aborted, and keeps what was written', async () => {

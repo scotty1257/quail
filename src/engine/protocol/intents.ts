@@ -437,6 +437,8 @@ function moneyMethodSchemas() {
       .refine((p) => !p.always || typeof p.category === 'string', 'Choose a category to always use.'),
     /** Splits the transfer that the transaction is one side of. */
     'money.unpair': z.strictObject({ id }),
+    /** Takes that back: pairs the transaction again with the one it was split from. */
+    'money.pair': z.strictObject({ id, with: id }),
     /**
      * Adds an account, or changes the one with `id`, with its balance on a day: all of it or nothing. The first one
      * needs the `currency`, which then stays. When a change of `kind` goes from what you own to what you owe, or back,

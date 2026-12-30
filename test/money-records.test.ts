@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backUpMoney, closeMoneyDb, getMoneyDb, hasMoney } from '../src/money/db';
 import { overviewOf } from '../src/money/figures';
+import { applyImport } from '../src/money/import';
 import {
   alwaysCategorise,
   countTransactions,
@@ -17,6 +18,7 @@ import {
   listRules,
   listTransactions,
   moneyData,
+  pairAgain,
   removeAccount,
   removeHolding,
   removeRule,
@@ -30,7 +32,7 @@ import {
   unpairTransfer,
 } from '../src/money/records';
 import { DEFAULT_LAYOUT, type WidgetPlace } from '../src/money/types';
-import { moneyDbPath } from '../src/paths';
+import { moneyBackupsDir, moneyDbPath } from '../src/paths';
 
 let folder: string;
 beforeEach(() => {
@@ -136,6 +138,76 @@ describe('the money file', () => {
     backUpMoney();
     expect(readdirSync(folder)).toEqual([]);
   });
+
+  it('also keeps the last backup of each of the latest seven days that have one', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    account();
+    const day = (n: number) => `2026-05-${String(n).padStart(2, '0')}`;
+    // Two on each of nine days, then six on the tenth, as a batch of imports makes them.
+    for (let n = 1; n <= 9; n++)
+      for (const hour of [10, 15]) {
+        vi.setSystemTime(new Date(`${day(n)}T${hour}:00:00`));
+        saveAccount({ name: `Day ${n} at ${hour}`, kind: 'cash' });
+        backUpMoney();
+      }
+    for (let minute = 0; minute < 6; minute++) {
+      vi.setSystemTime(new Date(`${day(10)}T10:0${minute}:00`));
+      backUpMoney();
+    }
+    const kept = readdirSync(moneyBackupsDir()).sort();
+    // Days 4 to 9 have their last one, and the tenth is one of the seven.
+    expect(kept).toHaveLength(6 + 5);
+    vi.stubEnv('QUAIL_MONEY_DB', join(moneyBackupsDir(), kept[0]!));
+    expect(listAccounts().at(-1)?.name).toBe('Day 4 at 15');
+  });
+});
+
+describe('a change that takes records away', () => {
+  const backups = () => (existsSync(moneyBackupsDir()) ? readdirSync(moneyBackupsDir()).sort() : []);
+  /** The accounts that the newest backup holds. */
+  function inBackup() {
+    const db = moneyDbPath();
+    vi.stubEnv('QUAIL_MONEY_DB', join(folder, 'money-backups', backups().at(-1)!));
+    const held = listAccounts();
+    vi.stubEnv('QUAIL_MONEY_DB', db);
+    return held;
+  }
+
+  it('makes a backup first when an account is removed, and none when it is gone', () => {
+    const { id } = account();
+    setBalance(id, 5000, '2026-01-05');
+    const before = listAccounts();
+    expect(removeAccount(id)).toBe(true);
+    expect(inBackup()).toEqual(before);
+    removeAccount(id);
+    expect(backups()).toHaveLength(1);
+  });
+
+  it('makes one when a kind changes sides and there are balances, and for no other change', () => {
+    const { id } = saveAccount({ name: 'Current', kind: 'checking', currency: 'EUR' });
+    saveAccount({ id, name: 'Visa', kind: 'card' });
+    setBalance(id, -5, '2026-01-05');
+    saveAccount({ id, name: 'Visa', kind: 'loan' });
+    expect(() => saveAccount({ id, name: 'Mine', kind: 'cash' })).toThrow('Type the balance');
+    expect(backups()).toEqual([]);
+    const before = listAccounts();
+    saveAccount({ id, name: 'Mine', kind: 'cash', balance: { cents: 5, on: '2026-02-05' } });
+    expect(backups()).toHaveLength(1);
+    expect(inBackup()).toEqual(before);
+    expect(getCurrency()).toBe('EUR');
+  });
+
+  it('changes nothing when the copy fails, and names no import', () => {
+    const { id } = account();
+    setBalance(id, 5000, '2026-01-05');
+    writeFileSync(moneyBackupsDir(), '');
+    const before = [listAccounts(), listBalances()];
+    const why = `Quail could not make a backup in ${moneyBackupsDir()}, so it changed nothing. Check that the folder can be written to and the disk has room, then try again.`;
+    expect(() => removeAccount(id)).toThrow(why);
+    const asCard = { id, name: 'Visa', kind: 'card', balance: { cents: -1, on: '2026-02-05' } } as const;
+    expect(() => saveAccount({ ...asCard, currency: 'EUR' })).toThrow(why);
+    expect([listAccounts(), listBalances(), getCurrency()]).toEqual([...before, undefined]);
+  });
 });
 
 describe('accounts and balances', () => {
@@ -236,11 +308,46 @@ describe('an account that turns out to be on the other side, of what you own or 
     expect([listAccounts(), listBalances()]).toEqual(before);
   });
 
+  it('says that imported transactions keep their sign, when it has some', () => {
+    setCurrency('EUR');
+    const { id } = account();
+    addRow(id, '2026-03-10', {});
+    expect(saveAccount({ id, name: 'Visa', kind: 'card' })).toEqual({ id, name: 'Visa', kind: 'card' });
+    applyImport(id, 'Date,Description,Amount\n2026-04-01,LIDL,-1.00', {
+      date: 0,
+      description: [1],
+      dateOrder: 'ymd',
+      decimal: '.',
+      amount: { column: 2, flip: false },
+    });
+    expect(saveAccount({ id, name: 'Visa', kind: 'loan' })).not.toHaveProperty('signsKept');
+    expect(saveAccount({ id, name: 'Mine', kind: 'cash' })).toEqual({
+      id,
+      name: 'Mine',
+      kind: 'cash',
+      signsKept: true,
+    });
+  });
+
   it('keeps every balance when the kind stays on its side', () => {
     const { id } = account();
     setBalance(id, 5000, '2026-01-05');
     saveAccount({ id, name: 'Rainy day', kind: 'savings', balance: { cents: 6000, on: '2026-02-05' } });
     expect(listBalances().map((b) => b.cents)).toEqual([5000, 6000]);
+  });
+});
+
+describe('an investment account with holdings', () => {
+  it('stays one until they are removed', () => {
+    const { id } = saveAccount({ name: 'Brokerage', kind: 'investment' });
+    const holding = saveHolding({ accountId: id, symbol: 'VOD.L', units: '1', costCents: 900 });
+    const why = 'Remove the holdings of Brokerage under Investments first, then change its kind.';
+    for (const kind of ['savings', 'card'] as const)
+      expect(() => saveAccount({ id, name: 'Pot', kind, balance: { cents: 1, on: '2026-02-05' } })).toThrow(why);
+    expect(listAccounts()).toEqual([{ id, name: 'Brokerage', kind: 'investment' }]);
+    expect(saveAccount({ id, name: 'Pot', kind: 'investment' }).name).toBe('Pot');
+    removeHolding(holding.id);
+    expect(saveAccount({ id, name: 'Pot', kind: 'savings' }).kind).toBe('savings');
   });
 });
 
@@ -320,6 +427,16 @@ describe('transactions', () => {
     expect(ids(listTransactions({ limit: -1 }))).toContain(other);
   });
 
+  it('are left out of their category while they are paired as a transfer, as in its sum', () => {
+    const { id } = account();
+    const plain = addRow(id, '2026-03-01', { category: 'Travel' });
+    const pair = [addRow(id, '2026-03-03', { category: 'Travel' }), addRow(id, '2026-03-03', {})];
+    getMoneyDb().prepare('UPDATE transactions SET transfer_id = ? WHERE id = ?').run(pair[1]!, pair[0]!);
+    expect(ids(listTransactions({ category: 'Travel', limit: 10 }))).toEqual([plain]);
+    expect(countTransactions({ category: 'Travel' })).toBe(1);
+    expect(countTransactions({})).toBe(3);
+  });
+
   it('take a category for good when they are of one merchant, or change nothing', () => {
     const { id } = account();
     const [first, second] = [addRow(id, '2026-03-01', {}), addRow(id, '2026-03-02', {})];
@@ -347,6 +464,64 @@ describe('transactions', () => {
       expect(byId(pair[1]).transferId).toBeUndefined();
       expect(unpairTransfer(pair[side])).toBe(false);
     }
+  });
+});
+
+describe('a pair split by mistake', () => {
+  const splits = () => getMoneyDb().prepare('SELECT * FROM unpaired_transfers').all().length;
+  /** A move of 5.00 between two accounts, as a pair. */
+  function addPair(out: number, into: number): [number, number] {
+    const pair: [number, number] = [addRow(out, '2026-03-03', {}), addRow(into, '2026-03-03', {})];
+    getMoneyDb().prepare('UPDATE transactions SET cents = 500 WHERE id = ?').run(pair[1]);
+    for (const [a, b] of [pair, [pair[1], pair[0]]])
+      getMoneyDb().prepare('UPDATE transactions SET transfer_id = ? WHERE id = ?').run(b!, a!);
+    return pair;
+  }
+
+  it('is one again, from either side, and nothing is noted of the split', () => {
+    const [a, b] = addPair(account().id, account('Savings').id);
+    for (const [id, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      unpairTransfer(id);
+      expect(splits()).toBe(1);
+      expect(pairAgain(id, other)).toBe(true);
+      expect([byId(a).transferId, byId(b).transferId, splits()]).toEqual([b, a, 0]);
+      expect(pairAgain(id, other)).toBe(false);
+    }
+  });
+
+  it('pairs only two that were split from each other, and are both there and free', () => {
+    const [current, savings] = [account().id, account('Savings').id];
+    const [a, b] = addPair(current, savings);
+    const [c, d] = addPair(current, savings);
+    unpairTransfer(a);
+    // The other pair is just like it, so either of its sides is taken; and two of one account are no transfer.
+    for (const [id, other] of [
+      [a, d],
+      [c, b],
+      [a, a],
+      [a, addRow(current, '2026-03-03', {})],
+      [a, 999],
+    ] as const)
+      expect(pairAgain(id, other)).toBe(false);
+    const stranger = addRow(savings, '2026-03-04', {});
+    getMoneyDb().prepare('UPDATE transactions SET cents = 500 WHERE id = ?').run(stranger);
+    expect(pairAgain(a, stranger)).toBe(false);
+    expect([byId(c).transferId, splits()]).toEqual([d, 1]);
+  });
+
+  it('leaves the note while another pair just like it is still split', () => {
+    const [current, savings] = [account().id, account('Savings').id];
+    const [a, b] = addPair(current, savings);
+    const [c, d] = addPair(current, savings);
+    unpairTransfer(a);
+    unpairTransfer(c);
+    expect(pairAgain(a, b)).toBe(true);
+    expect(splits()).toBe(1);
+    expect(pairAgain(d, c)).toBe(true);
+    expect(splits()).toBe(0);
   });
 });
 

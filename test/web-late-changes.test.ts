@@ -144,6 +144,7 @@ const PRESSES: Partial<Record<Method, string>> = {
   'schedules.remove': late('remove the question', 'Press Remove again'),
   'money.edit': late('change the transactions', 'Change them again'),
   'money.unpair': late('split the transfer', 'Do it again'),
+  'money.pair': late('pair the two again', 'Do it again'),
   'money.account.save': late('save the account', 'Press Save again'),
   'money.account.remove': late('remove the account', 'Press Remove again'),
   'money.balance': late('save the balance', 'Press Save again'),

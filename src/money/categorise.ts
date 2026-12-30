@@ -1,4 +1,5 @@
 import type { Config } from '../config';
+import { BackendError } from '../llm/backend';
 import { runsOnThisMac } from '../llm/client';
 import { jsonObjectIn } from '../llm/nearjson';
 import { fastModel } from '../models/providerstart';
@@ -13,6 +14,7 @@ import { CATEGORIES } from './types';
 const BATCH = 25;
 
 const NOT_HERE = 'Categories are suggested only by a model on this Mac. Set models.fast to a local one.';
+const NOT_REACHED = "The model on this Mac can't be reached. Start it, then try again.";
 const NO_ANSWER = "The model on this Mac didn't give an answer quail could use. Check that it runs, then try again.";
 
 const PROMPT = [
@@ -59,19 +61,20 @@ function requestFor(batch: MerchantMoves[]) {
 }
 
 /**
- * The model's categories by number, as it wrote them; undefined when the request failed or the answer can't be read.
+ * The model's categories by number, as it wrote them; undefined when the request failed or the answer can't be read, and
+ * `unreachable` when nothing answers where the model should be.
  */
 async function answerFor(
   c: Config,
   batch: MerchantMoves[],
   signal: AbortSignal,
   inUse: string | undefined,
-): Promise<Record<string, unknown> | undefined> {
+): Promise<Record<string, unknown> | 'unreachable' | undefined> {
   try {
     const request = { ...requestFor(batch), carries: undefined, signal };
     return jsonObjectIn(await completeFast(c, request, { inUse, holdsMoney: true }));
-  } catch {
-    return undefined;
+  } catch (e) {
+    return e instanceof BackendError && e.kind === 'unavailable' ? 'unreachable' : undefined;
   }
 }
 
@@ -105,6 +108,10 @@ export async function suggestCategories(
     if (!(await runsOnThisMac(c.host, fastModel(c, inUse), signal))) return { refused: NOT_HERE };
     const batch = merchants.slice(start, start + BATCH);
     const answer = await answerFor(c, batch, signal, inUse);
+    if (answer === 'unreachable') {
+      if (hasAnswer) break;
+      return { refused: NOT_REACHED };
+    }
     if (!answer || signal.aborted) continue;
     hasAnswer = true;
     suggested += writeSuggestions(batch, answer);

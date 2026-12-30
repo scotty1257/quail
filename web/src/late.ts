@@ -113,6 +113,7 @@ export const LATE = {
   'money.transactions': 'reads',
   'money.edit': press('change the transactions', 'Change them again'),
   'money.unpair': press('split the transfer', 'Do it again'),
+  'money.pair': press('pair the two again', 'Do it again'),
   'money.account.save': press('save the account', 'Press Save again'),
   'money.account.remove': press('remove the account', 'Press Remove again'),
   'money.balance': press('save the balance', 'Press Save again'),

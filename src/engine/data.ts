@@ -102,6 +102,7 @@ export const DATA_METHODS = [
   'money.transactions',
   'money.edit',
   'money.unpair',
+  'money.pair',
   'money.account.save',
   'money.account.remove',
   'money.balance',

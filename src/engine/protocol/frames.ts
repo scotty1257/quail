@@ -82,6 +82,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('money.transactions'),
   requestFor('money.edit'),
   requestFor('money.unpair'),
+  requestFor('money.pair'),
   requestFor('money.account.save'),
   requestFor('money.account.remove'),
   requestFor('money.balance'),

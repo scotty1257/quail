@@ -558,7 +558,10 @@ export type MethodResults = {
   'money.edit': { changed: number };
   /** False when it was no transfer (any more). */
   'money.unpair': { done: boolean };
-  'money.account.save': { account: Account };
+  /** False when the two weren't split from each other, or one is gone or in another transfer by now. */
+  'money.pair': { done: boolean };
+  /** `signsKept`: the kind changed sides, and the imported transactions still have the sign of the old one. */
+  'money.account.save': { account: Account; signsKept?: true };
   /** False when it was gone already. */
   'money.account.remove': { removed: boolean };
   /** The account with its latest balance, which is another one when an earlier day's was set. */

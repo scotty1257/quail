@@ -25,6 +25,10 @@ export const isOwed = (kind: AccountKind): boolean => kind === 'card' || kind ==
 export const balanceNeeded = (kind: AccountKind): string =>
   `Type ${isOwed(kind) ? 'what you owe' : 'the balance'}, since it counts the other way now.`;
 
+/** Why a statement can't be imported whose transactions the account has already with the opposite sign. */
+export const READ_THE_OTHER_WAY =
+  'This looks like a statement that the account has already, read the other way round: what was money out is money in. Importing it would count it twice. If it is read right this time, undo the earlier import first, under Imports in Transactions.';
+
 export interface Account {
   id: number;
   name: string;
@@ -146,6 +150,8 @@ export interface Preview {
   skipped: SkippedLine[];
   /** The first rows. */
   sample: StatementRow[];
+  /** The account has them already with the opposite sign, so it can't be imported (READ_THE_OTHER_WAY). */
+  reversed?: true;
   /** The amounts have to be checked, as in Read. */
   uneven?: true;
   read: Read;

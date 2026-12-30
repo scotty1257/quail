@@ -168,6 +168,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-money-imports.json',
       'request-money-layout.json',
       'request-money-overview.json',
+      'request-money-pair.json',
       'request-money-preview.json',
       'request-money-rule-remove.json',
       'request-money-rules.json',
@@ -310,7 +311,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(129);
+    expect(Object.keys(methodSchemas)).toHaveLength(130);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -338,6 +339,7 @@ describe('request params are checked against their method', () => {
         'money.transactions',
         'money.edit',
         'money.unpair',
+        'money.pair',
         'money.account.save',
         'money.account.remove',
         'money.balance',

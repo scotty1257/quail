@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -489,6 +489,19 @@ describe('the balance of a statement of an account whose kind was wrong', () => 
 });
 
 describe('undoing an import', () => {
+  it('makes a backup first, and changes nothing when that fails', () => {
+    const { importId } = applyImport(current, csv(COFFEE));
+    undoImport(importId!);
+    expect(readdirSync(moneyBackupsDir())).toHaveLength(2);
+    undoImport(importId!);
+    expect(readdirSync(moneyBackupsDir())).toHaveLength(2);
+    const again = applyImport(current, csv(COFFEE)).importId!;
+    rmSync(moneyBackupsDir(), { recursive: true });
+    writeFileSync(moneyBackupsDir(), '');
+    expect(() => undoImport(again)).toThrow(/could not make a backup in .*, so it changed nothing/);
+    expect(all()).toHaveLength(1);
+  });
+
   it('removes exactly the rows it added', () => {
     applyImport(current, csv(COFFEE, APRIL));
     const { importId } = applyImport(current, csv(APRIL, MAY));
@@ -563,6 +576,57 @@ describe('undoing an import', () => {
   it('lets the file be imported again', () => {
     undoImport(applyImport(current, csv(COFFEE)).importId!);
     expect(applyImport(current, csv(COFFEE)).added).toBe(1);
+  });
+});
+
+describe('a statement read the other way round', () => {
+  const lines = (sign: '' | '-', ...days: number[]): Line[] =>
+    days.map((day) => [`2026-04-0${day}`, `SHOP ${day}`, `${sign}${day}.00`]);
+  const REVERSED = /read the other way round.*twice.*undo the earlier import first/i;
+
+  it('is refused and says so, whatever the page showed before', () => {
+    applyImport(current, csv(...lines('-', 1, 2, 3)));
+    const text = csv(...lines('', 1, 2, 3));
+    expect(previewImport(current, text)).toMatchObject({ fresh: 3, reversed: true });
+    const backups = readdirSync(moneyBackupsDir());
+    expect(() => applyImport(current, text)).toThrow(REVERSED);
+    expect(all()).toHaveLength(3);
+    expect(readdirSync(moneyBackupsDir())).toEqual(backups);
+    // Another account has none of them.
+    expect(previewImport(savings, text)).not.toHaveProperty('reversed');
+  });
+
+  it.each([
+    ['three of six new ones', [1, 2, 3], [1, 2, 3], [4, 5, 6], true],
+    ['three of seven', [1, 2, 3], [1, 2, 3], [4, 5, 6, 7], undefined],
+    ['two of two', [1, 2], [1, 2], [], undefined],
+  ])('wants at least three and half of the new ones: %s', (_, saved, opposite, other, reversed) => {
+    applyImport(current, csv(...lines('-', ...saved)));
+    expect(previewImport(current, csv(...lines('', ...opposite), ...lines('-', ...other))).reversed).toBe(reversed);
+  });
+
+  it('wants the same day and text, and takes each saved one once', () => {
+    applyImport(current, csv(...lines('-', 1, 2, 3)));
+    const texts = lines('', 1, 2, 3).map(([on, text, amount]): Line => [on, `${text} REFUND`, amount]);
+    const days = lines('', 1, 2, 3).map(([, text, amount]): Line => ['2026-04-09', text, amount]);
+    const [first] = lines('', 1);
+    for (const rows of [texts, days, [first!, first!, first!]])
+      expect(previewImport(current, csv(...rows))).not.toHaveProperty('reversed');
+  });
+
+  it('is not a statement that has both the purchases and their refunds', () => {
+    applyImport(current, csv(...lines('-', 1, 2, 3)));
+    expect(applyImport(current, csv(...lines('-', 1, 2, 3), ...lines('', 1, 2, 3))).added).toBe(3);
+  });
+
+  it('can be imported once the earlier import is undone', () => {
+    const asRead: Omit<CsvMapping, 'amount'> = { date: 0, description: [1], dateOrder: 'ymd', decimal: '.' };
+    const text = csv(...lines('', 1, 2, 3));
+    const { importId } = applyImport(current, text, { ...asRead, amount: { column: 2, flip: true } });
+    const right = { ...asRead, amount: { column: 2, flip: false } };
+    expect(() => applyImport(current, text, right)).toThrow(REVERSED);
+    undoImport(importId!);
+    expect(applyImport(current, text, right).added).toBe(3);
   });
 });
 

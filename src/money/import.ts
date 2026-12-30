@@ -4,7 +4,14 @@ import { backUpMoney, getMoneyDb, hasMoney, inMoneyTransaction } from './db';
 import { getCurrency, listAccounts, listRules, setBalance } from './records';
 import { MoneyRefusal } from './refusal';
 import { merchantOf, readStatement } from './statement';
-import type { CsvMapping, ImportRecord, Preview, Read, StatementRow } from './types';
+import {
+  type CsvMapping,
+  type ImportRecord,
+  type Preview,
+  READ_THE_OTHER_WAY,
+  type Read,
+  type StatementRow,
+} from './types';
 
 /** Importing a statement into an account: preview, apply, undo. An error's message never quotes the file. */
 
@@ -140,6 +147,31 @@ function withoutRepeats(rows: StatementRow[]): StatementRow[] {
 
 const freshCount = (matches: Match[]) => matches.filter((m) => m.savedId === undefined).length;
 
+/** From how many opposite rows on a statement looks like one read the other way round: fewer can be refunds. */
+const REVERSED_LEAST = 3;
+
+/**
+ * Whether at least half of the new rows, and three, are the opposite of one the account has: same day, same text. So it
+ * is when an account's kind was wrong at first, or a question about the sign was answered otherwise. The rows match
+ * nothing then, and importing them would count the whole statement twice.
+ */
+function isReversed(accountId: number, matches: Match[]): boolean {
+  const fresh = matches.filter((m) => m.savedId === undefined);
+  const byCents = savedByCents(accountId);
+  // One that is in this statement the right way too, beside its refund, was not read the other way.
+  const taken = new Set(matches.map((m) => m.savedId));
+  let opposite = 0;
+  for (const { row } of fresh) {
+    const saved = byCents
+      .get(-row.cents)
+      ?.find((s) => !taken.has(s.id) && s.sightings.some((x) => x.on === row.on && x.description === row.description));
+    if (!saved) continue;
+    taken.add(saved.id);
+    opposite++;
+  }
+  return opposite >= REVERSED_LEAST && opposite * 2 >= fresh.length;
+}
+
 /** How many rows a preview shows. */
 const PREVIEW_SAMPLE = 8;
 
@@ -147,12 +179,14 @@ const PREVIEW_SAMPLE = 8;
 export function previewImport(accountId: number, text: string, mapping?: CsvMapping): Preview {
   const read = readable(accountId, text, mapping);
   if (read.kind === 'ask') return { fresh: 0, known: 0, skipped: [], sample: [], read };
-  const fresh = freshCount(matchRows(accountId, withoutRepeats(read.rows)));
+  const matches = matchRows(accountId, withoutRepeats(read.rows));
+  const fresh = freshCount(matches);
   return {
     fresh,
     known: read.rows.length - fresh,
     skipped: read.skipped,
     sample: read.rows.slice(0, PREVIEW_SAMPLE),
+    ...(isReversed(accountId, matches) && { reversed: true }),
     ...(read.uneven && { uneven: read.uneven }),
     read,
   };
@@ -235,7 +269,9 @@ export function applyImport(
   const { balance } = read;
   const rows = withoutRepeats(read.rows);
   const newBalance = balance !== undefined && balanceOn(accountId, balance.on) !== balance.cents;
-  if (!newBalance && !freshCount(matchRows(accountId, rows))) return { added: 0 };
+  const found = matchRows(accountId, rows);
+  if (isReversed(accountId, found)) throw new MoneyRefusal(READ_THE_OTHER_WAY);
+  if (!newBalance && !freshCount(found)) return { added: 0 };
   backUpMoney();
   return inMoneyTransaction(() => {
     const importId = addImport(accountId, text, read);
@@ -335,10 +371,12 @@ export function listImports(): ImportRecord[] {
 }
 
 /**
- * Takes an import back: its rows, but for those that another import contained too, the balance it set and the columns
- * it remembered. Says how many rows went.
+ * Takes an import back, after a backup: its rows, but for those that another import contained too, the balance it set
+ * and the columns it remembered. Says how many rows went.
  */
 export function undoImport(importId: number): { removed: number } {
+  if (!getMoneyDb().prepare('SELECT 1 FROM imports WHERE id = ?').get(importId)) return { removed: 0 };
+  backUpMoney();
   return inMoneyTransaction(() => {
     const db = getMoneyDb();
     const row = db.prepare('SELECT * FROM imports WHERE id = ?').get(importId) as ImportRow | undefined;

@@ -5,6 +5,7 @@ import { moneyBackupsDir, moneyDbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 // Importing it also keeps node:sqlite's ExperimentalWarning off the terminal, so it comes before the import below.
 import { turnOnWal } from '../store/db';
+import { localDay } from './dates';
 import { MoneyRefusal } from './refusal';
 
 const sqlite = await import('node:sqlite');
@@ -128,8 +129,9 @@ function inTransactionOn<T>(handle: DatabaseSync, work: () => T): T {
   }
 }
 
-/** How many backups are kept. */
+/** How many backups are kept: the newest ones, and also the last of each of the latest days that have any. */
 const BACKUPS_KEPT = 5;
+const BACKUP_DAYS_KEPT = 7;
 
 /** A backup's file name, which is its time and so sorts by age. Other files in the folder are left alone. */
 const BACKUP_NAME = /^money-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z\.db$/;
@@ -145,9 +147,20 @@ const backupsIn = (folder: string) =>
     .sort();
 
 /**
- * Copy the database into money-backups/ beside it and drop all but the newest five: it is the only copy of what was
- * typed. Does nothing when there is no database yet. Call it before a transaction, not inside inMoneyTransaction:
- * SQLite refuses to VACUUM there. Throws a sentence that names the folder when the copy can't be written.
+ * Those of `names`, oldest first, that aren't kept. Every import and removal makes a backup, so twelve statements in a
+ * row would push out the state of the days before if only the newest were kept.
+ */
+function outdated(names: string[]): string[] {
+  const lastOfDay = new Map(names.map((name) => [localDay(backupTime(name)), name]));
+  const kept = new Set([...names.slice(-BACKUPS_KEPT), ...[...lastOfDay.values()].slice(-BACKUP_DAYS_KEPT)]);
+  return names.filter((name) => !kept.has(name));
+}
+
+/**
+ * Copy the database into money-backups/ beside it, and drop the outdated copies there: it is the only copy of what was
+ * typed. For before an import, and before anything that takes records away. Does nothing when there is no database yet.
+ * Call it before a transaction, not inside inMoneyTransaction: SQLite refuses to VACUUM there. Throws a sentence that
+ * names the folder when the copy can't be written.
  */
 export function backUpMoney(): void {
   if (!existsSync(moneyDbPath())) return;
@@ -158,7 +171,7 @@ export function backUpMoney(): void {
   } catch (e) {
     throw isAboutTheCopy(e)
       ? new MoneyRefusal(
-          `Quail could not make a backup in ${folder}, so it imported nothing. Check that the folder can be written to and the disk has room, then import again.`,
+          `Quail could not make a backup in ${folder}, so it changed nothing. Check that the folder can be written to and the disk has room, then try again.`,
           { cause: e },
         )
       : e;
@@ -189,7 +202,7 @@ function copyInto(folder: string, handle: DatabaseSync): void {
     rmSync(copy, { force: true }); // half a copy must not push a whole one out
     throw e;
   }
-  for (const name of backupsIn(folder).slice(0, -BACKUPS_KEPT)) rmSync(join(folder, name), { force: true });
+  for (const name of outdated(backupsIn(folder))) rmSync(join(folder, name), { force: true });
 }
 
 /** Whether an account exists. Never creates the file, so asking leaves no trace for someone without money records. */
