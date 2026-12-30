@@ -10,12 +10,14 @@ import {
 } from '../src/interaction/finance';
 import {
   fetchChart,
+  fetchReturn,
   fetchSummary,
   NotACompany,
   resetYahooSession,
   SymbolNotFound,
   searchSymbols,
 } from '../src/tools/finance/yahoo';
+import { dailyReply, type Session } from './fake-yahoo';
 
 /**
  * The Yahoo Finance client against trimmed live captures (2026-12-23), so nothing leaves the machine. Any host or path
@@ -768,5 +770,96 @@ describe('the cookie and crumb', () => {
     crumb = () => html();
     await expect(fetchSummary('AAPL', signal)).rejects.toThrow(UNREADABLE);
     expect(askedFor('/v10/')).toEqual([]);
+  });
+});
+
+describe('a return with dividends', () => {
+  const since = async (day: string, sessions: Session[], meta: Json = {}) => {
+    chart = () => json(dailyReply(sessions, meta));
+    return fetchReturn('FXAIX', day, signal);
+  };
+  /** The first four sessions of a week, with a dividend on the Thursday. */
+  const WEEK: Session[] = [
+    ['2026-12-14', 256, 255.2],
+    ['2026-12-15', 257.8, 256.94],
+    ['2026-12-16', 258, 257.13],
+    ['2026-12-17', 257.13, 257.13],
+  ];
+  beforeEach(() => vi.setSystemTime(Date.parse('2026-12-18T12:00:00Z')));
+
+  it('loses nothing to a dividend, which takes the price down', async () => {
+    expect(await since('2026-12-16', WEEK)).toMatchObject({
+      meta: { symbol: 'FXAIX', asset: 'fund', currency: 'USD', name: 'Fidelity 500 Index Fund' },
+      growth: 1,
+      until: '2026-12-17',
+    });
+    expect((await since('2026-12-15', WEEK))?.growth).toBeCloseTo(257.13 / 256.94, 12);
+  });
+
+  it('starts at the last close on or before the day, over a weekend too', async () => {
+    const sessions: Session[] = [
+      ['2026-12-10', 90],
+      ['2026-12-11', 100],
+      ['2026-12-14', 110],
+    ];
+    for (const day of ['2026-12-11', '2026-12-12', '2026-12-13'])
+      expect(await since(day, sessions), day).toMatchObject({ growth: 1.1, until: '2026-12-14' });
+  });
+
+  it('ends at the last close that has a figure', async () => {
+    const sessions: Session[] = [
+      ['2026-12-15', 100],
+      ['2026-12-16', 120],
+      ['2026-12-17', null],
+    ];
+    expect(await since('2026-12-15', sessions)).toMatchObject({ growth: 1.2, until: '2026-12-16' });
+  });
+
+  it('is 1 from the last close on', async () => {
+    for (const day of ['2026-12-17', '2026-12-18'])
+      expect(await since(day, WEEK), day).toMatchObject({ growth: 1, until: '2026-12-17' });
+  });
+
+  it('is unknown without a close by then', async () => {
+    expect(await since('2026-12-13', WEEK)).toBeUndefined();
+  });
+
+  it('dates the closes in the market’s zone', async () => {
+    const reply = dailyReply(
+      [
+        ['2026-12-15', 100],
+        ['2026-12-16', 105],
+      ],
+      { exchangeTimezoneName: 'Australia/Sydney' },
+    );
+    // 10 AM in Sydney is still the day before in UTC.
+    reply.chart.result[0].timestamp = ['2026-12-14T23:00:00Z', '2026-12-15T23:00:00Z'].map((t) => Date.parse(t) / 1000);
+    chart = () => json(reply);
+    expect(await fetchReturn('VAS.AX', '2026-12-14', signal)).toBeUndefined();
+    expect(await fetchReturn('VAS.AX', '2026-12-15', signal)).toMatchObject({ growth: 1.05, until: '2026-12-16' });
+  });
+
+  it('can’t be read without adjusted closes, and says when there is no such symbol', async () => {
+    chart = () => json(fixture('chart-aapl-1d'));
+    await expect(fetchReturn('AAPL', '2026-12-15', signal)).rejects.toThrow(UNREADABLE);
+    chart = () => json({}, 404);
+    await expect(fetchReturn('NOPE', '2026-12-15', signal)).rejects.toThrow(SymbolNotFound);
+  });
+
+  it.each([
+    ['2026-12-17', '1mo'],
+    ['2026-12-01', '1mo'],
+    ['2026-11-20', '3mo'],
+    ['2026-09-15', '6mo'],
+    ['2026-01-02', '1y'],
+    ['2025-12-12', '2y'],
+    ['2024-12-12', '5y'],
+    ['2021-12-20', '10y'],
+    ['2017-12-18', '10y'],
+  ])('since %s is asked for as %s, without the day', async (day, range) => {
+    await since(day, WEEK);
+    expect(asked.map((a) => String(a.url))).toEqual([
+      `https://query1.finance.yahoo.com/v8/finance/chart/FXAIX?range=${range}&interval=1d`,
+    ]);
   });
 });

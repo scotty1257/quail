@@ -225,7 +225,7 @@ function marketState(periods: unknown, now: number): MarketState {
  * whole range: a year ago on `1y`. So on a longer range it is worked out from the day's change, which goes with
  * `fulldayPrice` (after-hours trading included) and not with the regular price.
  */
-function previousClose(meta: unknown, range: FinanceRange, isPrice: (v: unknown) => number | undefined) {
+function previousClose(meta: unknown, range: FinanceRange | ReturnRange, isPrice: (v: unknown) => number | undefined) {
   const given = isPrice(at(meta, 'previousClose'));
   if (given !== undefined) return given;
   const beforeRange = isPrice(at(meta, 'chartPreviousClose'));
@@ -263,7 +263,7 @@ function priceDecimals(q: Omit<Meta, 'decimals'>, hint = 2): number {
   return Math.min(hint, FINANCE_MAX_DECIMALS);
 }
 
-function readMeta(meta: unknown, range: FinanceRange): Meta {
+function readMeta(meta: unknown, range: FinanceRange | ReturnRange): Meta {
   const asset = ASSETS.get(at(meta, 'instrumentType'));
   // Only a future's price can be zero or below. For anything else a zero is Yahoo's way of having no figure.
   const isPrice = asset === 'future' ? finite : positive;
@@ -345,6 +345,66 @@ export async function fetchChart(symbol: string, range: FinanceRange, signal: Ab
     kept.map((p) => p.close),
   );
   return { meta, ...series };
+}
+
+/** The ranges a return is read from, each with the fewest days it can reach back: a month can have 28. */
+const RETURN_RANGES = [
+  ['1mo', 28],
+  ['3mo', 89],
+  ['6mo', 181],
+  ['1y', 365],
+  ['2y', 730],
+  ['5y', 1825],
+  ['10y', 3650],
+] as const;
+type ReturnRange = (typeof RETURN_RANGES)[number][0];
+
+/** Days a range has to spare, so that the last close before a weekend or a run of holidays is in it. */
+const SPARE_DAYS = 10;
+const DAY_MS = 86_400_000;
+
+/** The shortest range that covers a day, or the longest there is. */
+function returnRange(since: string): ReturnRange {
+  const days = (Date.now() - Date.parse(since)) / DAY_MS + SPARE_DAYS;
+  return RETURN_RANGES.find(([, reach]) => days <= reach)?.[0] ?? '10y';
+}
+
+/** What an investment made of its money between two closes, with dividends and splits in it. */
+export interface Return {
+  meta: ChartData['meta'];
+  /** What one became: 1.02 is a gain of 2%. */
+  growth: number;
+  /** The day of the last close, in the market's zone. */
+  until: string;
+}
+
+/**
+ * A symbol's return from the end of the day `since` (`YYYY-MM-DD`) to its last close, or undefined when it has no close
+ * on or before that day. It is read from the adjusted closes: a fund's price falls by each dividend, and they don't.
+ * Yahoo is sent a standard range and never the day, which is that of a private balance.
+ */
+export async function fetchReturn(symbol: string, since: string, signal: AbortSignal): Promise<Return | undefined> {
+  const path = `/v8/finance/chart/${encodeURIComponent(symbol)}`;
+  const range = returnRange(since);
+  const body = await getJson(path, { range, interval: '1d' }, signal).catch(orNotFound(symbol));
+  const result = at(body, 'chart', 'result', 0);
+  const meta = readMeta(at(result, 'meta'), range);
+  // The Canadian way of writing a day is YYYY-MM-DD.
+  const days = new Intl.DateTimeFormat('en-CA', {
+    timeZone: marketZone(meta),
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const adjusted = listAt(result, 'indicators', 'adjclose', 0, 'adjclose');
+  const closes = listAt(result, 'timestamp').flatMap((v, i) => {
+    const close = positive(adjusted[i]); // today's is null until there is one
+    return isFinanceSeconds(v) && close !== undefined ? [{ on: days.format(v * 1000), close }] : [];
+  });
+  const last = closes.at(-1);
+  if (!last) throw unreadable();
+  const base = closes.findLast(({ on }) => on <= since);
+  return base && { meta, growth: last.close / base.close, until: last.on };
 }
 
 /** What Yahoo's search finds for a name, best first, leaving out kinds quail has no card for (options, for one). */

@@ -19,6 +19,24 @@ export function chartReply(meta: Json = {}, close?: (number | null)[], from = 'c
   return body;
 }
 
+/** A session of a daily chart: its day, its close and, after a dividend or a split, another adjusted close. */
+export type Session = [day: string, close: number | null, adjusted?: number | null];
+
+/** A daily chart reply with adjusted closes, each session stamped at the open in New York as Yahoo does: a fund's. */
+export function dailyReply(sessions: Session[], meta: Json = {}): Json {
+  const body = chartReply({
+    symbol: 'FXAIX',
+    longName: 'Fidelity 500 Index Fund',
+    instrumentType: 'MUTUALFUND',
+    ...meta,
+  });
+  const result = body.chart.result[0];
+  result.timestamp = sessions.map(([day]) => Date.parse(`${day}T14:30:00Z`) / 1000);
+  result.indicators.quote[0].close = sessions.map(([, close]) => close);
+  result.indicators.adjclose = [{ adjclose: sessions.map(([, close, adjusted = close]) => adjusted) }];
+  return body;
+}
+
 export class FakeYahoo {
   /** Every address asked for, in order. */
   asked: URL[] = [];
