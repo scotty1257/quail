@@ -112,6 +112,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-assistant-answer.json',
       'request-assistant-end.json',
       'request-assistant-get.json',
+      'request-assistant-go-on.json',
       'request-assistant-mail-setup.json',
       'request-assistant-not-now.json',
       'request-assistant-pause.json',
@@ -276,7 +277,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(103);
+    expect(Object.keys(methodSchemas)).toHaveLength(104);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -336,6 +337,7 @@ describe('request params are checked against their method', () => {
         'assistant.allow',
         'assistant.renew',
         'assistant.end',
+        'assistant.goOn',
         'assistant.refresh',
         'assistant.permission',
         'assistant.setUp',
@@ -508,8 +510,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.33 and offers viewer3d, voice, mockups and assistant from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 33 });
+  it('is 1.34 and offers viewer3d, voice, mockups and assistant from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 34 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

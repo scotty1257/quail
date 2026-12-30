@@ -2,7 +2,7 @@
  * The protocol version this build speaks. A hello with another major is refused, because the frame shapes differ
  * between majors; the minor only grows by adding optional fields.
  */
-export const PROTOCOL = { major: 1, minor: 33 } as const;
+export const PROTOCOL = { major: 1, minor: 34 } as const;
 
 /**
  * The largest frame, in UTF-8 bytes, newline excluded. Both ends refuse bigger lines (the app and the helper must
@@ -51,9 +51,10 @@ export const HELPER_CAPABILITIES = CAPABILITIES.filter((c) => !HUB_ONLY.includes
  * came late: a Stop that arrives after its turn stops the next one, a delete made again deletes a conversation that
  * was continued on another device meanwhile, an undo made again takes back the change before, and a scheduled question
  * added or run again (1.30) asks everything twice. So does what the owner says to the assistant (1.33): a yes made
- * again reads "already answered", as if something else had answered it. The hub remembers its reply to each, so a
- * client whose connection dropped before that reply asks for it (request.outcome) and never has to guess whether to ask
- * again. Shared by the hub and the browser client.
+ * again reads "already answered", as if something else had answered it, and a Go on made again (1.34) counts the
+ * owner's take-backs from then on. The hub remembers its reply to each, so a client whose connection dropped before
+ * that reply asks for it (request.outcome) and never has to guess whether to ask again. Shared by the hub and the
+ * browser client.
  */
 export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'turn.submit',
@@ -75,6 +76,7 @@ export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'assistant.wrong',
   'assistant.allow',
   'assistant.renew',
+  'assistant.goOn',
   'assistant.setUp',
   'assistant.mailSetup',
   'assistant.phone',

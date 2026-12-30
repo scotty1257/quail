@@ -259,6 +259,8 @@ enum Methods {
         ],
         "assistant.renew": [req("grant", .sequence)],
         "assistant.end": [req("grant", .sequence)],
+        // 1.34.
+        "assistant.goOn": [req("grant", .sequence)],
         "assistant.refresh": [req("source", .oneOf(sources))],
         "assistant.permission": [req("name", .oneOf(permissions))],
         "assistant.setUp": [

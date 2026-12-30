@@ -167,6 +167,8 @@ export const LATE = {
   // Each could undo the other, pressed on another device since.
   'assistant.pause': press('pause the assistant', 'Press Pause again'),
   'assistant.resume': press('start the assistant again', 'Press Resume again'),
+  // Late, it would count the take-backs from then on, and so pass over those made on another device meanwhile.
+  'assistant.goOn': press('note that it should go on', 'Press Go on again'),
   // What widens what quail may do goes while the owner is there, or not at all.
   'assistant.allow': press('allow it', 'Allow it again'),
   'assistant.renew': press('keep it', 'Press Keep again'),

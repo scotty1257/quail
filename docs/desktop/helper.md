@@ -971,3 +971,16 @@ the first one's answer. A check counts for five minutes (docs/web-seam.md). The 
   has an unknown key is refused.
 - A `tool_end` event's `result` may carry `effect`, the id of what the call did for the owner. Its row, under
   `assistant.receipts`, says what came of it and whether it can be undone.
+
+## Protocol 1.34
+
+1.34 changes no earlier shape. It adds one method for the assistant, which any client of the hub may send; the stdio
+helper answers it with `unavailable`, as it does the others.
+
+- `assistant.goOn` takes `{ grant }`, a standing yes from `assistant.get`, and replies with `{ text }`. It is the
+  owner's answer to the question a grant's `takenBack` asks ("You took back 3 of the last 10. Go on?"): it gives nothing
+  new, and only what they take back after it counts towards asking again. A grant that has ended is refused as
+  `invalid`.
+- Like `assistant.answer`, it is done once for one request id, and `request.outcome` has its reply: made again later,
+  it would pass over what was taken back meanwhile. For the same reason a client sends it within a minute of the press
+  or not at all.

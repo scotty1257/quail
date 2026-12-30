@@ -156,6 +156,7 @@ const PRESSES: Partial<Record<Method, string>> = {
   'assistant.resume': late('start the assistant again', 'Press Resume again'),
   'assistant.allow': late('allow it', 'Allow it again'),
   'assistant.renew': late('keep it', 'Press Keep again'),
+  'assistant.goOn': late('note that it should go on', 'Press Go on again'),
   'assistant.permission': late('ask macOS', 'Press Allow again'),
   'assistant.setUp': late('set this up', 'Answer again'),
   'assistant.mailSetup': late('set up mail', 'Press Connect again'),

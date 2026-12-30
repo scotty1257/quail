@@ -41,6 +41,8 @@ export const assistantClient = {
   notNow: ask('assistant.notNow'),
   /** Ends a standing yes. */
   end: ask('assistant.end'),
+  /** Go on, for a standing yes whose acts the owner often takes back: only those taken back after it count then. */
+  goOn: ask('assistant.goOn'),
   /** Looks at a source again now. */
   refresh: ask('assistant.refresh'),
 

@@ -129,6 +129,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('assistant.allow'),
   requestFor('assistant.renew'),
   requestFor('assistant.end'),
+  requestFor('assistant.goOn'),
   requestFor('assistant.refresh'),
   requestFor('assistant.permission'),
   requestFor('assistant.setUp'),

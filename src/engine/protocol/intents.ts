@@ -621,6 +621,11 @@ function assistantMethodSchemas() {
     ),
     'assistant.renew': z.strictObject({ grant: id }),
     'assistant.end': z.strictObject({ grant: id }),
+    /**
+     * The owner was asked about a standing yes whose acts they often take back, and wants it to go on (1.34). It gives
+     * nothing new: only what they take back after it counts towards asking again.
+     */
+    'assistant.goOn': z.strictObject({ grant: id }),
     /** Looks at a source again now. */
     'assistant.refresh': z.strictObject({ source }),
     /** Has macOS ask the owner for a permission, or opens its settings where it asks no more. */
