@@ -44,7 +44,7 @@ import { pastReload } from './reloadgate';
 import { onceThereIsRoom } from './routerbusy';
 import { type Carried, KeptBack, keptBack } from './share';
 import { MONEY_STAYS_HERE, mustStayHere } from './stayshere';
-import { THINK_CLOSE } from './thinktag';
+import { splitSecondReasoning, THINK_CLOSE } from './thinktag';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
 import { extractEditBlocks, extractToolCalls, ToolCallFilter, withoutCalls } from './toolparse';
 
@@ -542,8 +542,10 @@ function assistantMessage(
     } else if (!thinking && content.includes(THINK_CLOSE)) thoughtOf = writtenCalls(content, known, { ended }).calls;
   }
   const left = ended || recovered || !known.size ? content : withoutCalls(content, known, { mayReason: !thinking });
-  const message: Message = { role: 'assistant', content: left };
-  if (thinking) message.thinking = thinking;
+  // After the calls were read, since the arguments of one can hold the tag.
+  const split = thinking ? splitSecondReasoning(left) : { thinking: '', answer: left };
+  const message: Message = { role: 'assistant', content: split.answer };
+  if (thinking) message.thinking = split.thinking ? `${thinking.trimEnd()}\n\n${split.thinking}` : thinking;
   if (toolCalls.length) message.tool_calls = toolCalls;
   return { message, recovered, thoughtOf, leftOutCall: left === content ? undefined : true };
 }
