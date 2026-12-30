@@ -1106,3 +1106,15 @@ What the owner can put right is refused as `invalid`, with the sentence to show,
 damaged file is `unavailable`, with a sentence that says how to go back to the last backup.
 `money.import`, `money.account.save` and `money.holding.save` are among the requests that must not be made twice: after a
 dropped connection, a client asks `request.outcome` what became of one. Only a client that is the desktop app too is told.
+
+## Protocol 1.37
+
+1.37 adds funds without a ticker, like those of a workplace plan, to the requests of the Money page. They are for the
+desktop app alone, as all of those are.
+
+- `money.holding.save` takes either `units`, as before, or `fund`: `{ name, balanceCents, on, fee, followedFee }`. `on`
+  is the day the balance is from, at its end. The fees are percent a year, as decimal text from 0 to 10 with at most 4
+  decimals. `symbol` is then the public fund that this one follows. A request with both or neither is refused.
+- A holding in a reply has `fund` in place of `units` when it is one, and its `name` is the fund's own.
+- In `money.overview`, such a holding has no `price`. Its `cents` are an estimate: the balance, moved by the return of
+  what it follows, with dividends, less the difference between the fees.

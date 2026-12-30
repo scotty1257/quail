@@ -23,6 +23,7 @@ import type { MethodResult } from '../src/engine/protocol/results';
 import { MAX_FRAME_BYTES, MONEY_LIMITS, PROTOCOL, UPLOAD_LIMITS } from '../src/engine/protocol/version';
 import { StatementUploads } from '../src/engine/uploads';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { localDay } from '../src/money/dates';
 import { closeMoneyDb, getMoneyDb } from '../src/money/db';
 import { resetPrices } from '../src/money/prices';
 import {
@@ -43,7 +44,7 @@ import * as surfaces from '../src/util/surface';
 import { serveSocket } from '../src/web/wschannel';
 import { FakeOllama } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
-import { chartReply, FakeYahoo } from './fake-yahoo';
+import { chartReply, dailyReply, FakeYahoo } from './fake-yahoo';
 import { NO_LOCAL_SERVER, realTempDir, tempDir } from './helpers';
 
 /*
@@ -470,6 +471,37 @@ describe('accounts, balances, budgets, holdings and rules', () => {
       code: 'invalid',
       message: 'That holding is no longer there.',
     });
+  });
+
+  it('saves a fund without a ticker with its own name, and gives it back as it is removed', async () => {
+    const accountId = await addAccount('Plan', 'investment');
+    const today = localDay(Date.now());
+    yahoo.charts.FXAIX = dailyReply([[today, 250]], { currency: 'GBP' });
+    const fund = { name: 'Spartan 500', balanceCents: 5_000_000, on: today, fee: '0.10', followedFee: '0.015' };
+    const saved = await answer('money.holding.save', { accountId, symbol: 'FXAIX', costCents: 100, fund });
+    expect(saved).toEqual({ id: saved.id, accountId, symbol: 'FXAIX', costCents: 100, fund, name: 'Spartan 500' });
+    expect((await answer('money.overview')).overview?.investments).toMatchObject({
+      cents: 5_000_000,
+      holdings: [{ name: 'Spartan 500', symbol: 'FXAIX', fund }],
+    });
+    expect(await answer('money.holding.remove', { id: saved.id })).toEqual(saved);
+  });
+
+  it('takes a holding with either its units or the fund that it is', () => {
+    const holding = { accountId: 1, symbol: 'FXAIX', costCents: 1 };
+    const fund = { name: 'Spartan 500', balanceCents: 1, on: '2026-03-02', fee: '0.10', followedFee: '0.015' };
+    expect(refusal('money.holding.save', { ...holding, units: '1' })).toBeUndefined();
+    expect(refusal('money.holding.save', { ...holding, fund })).toBeUndefined();
+    expect(refusal('money.holding.save', holding)).toMatch(/either units or fund/);
+    expect(refusal('money.holding.save', { ...holding, units: '1', fund })).toMatch(/either units or fund/);
+    expect(refusal('money.holding.save', { ...holding, fund: { ...fund, units: '1' } })).toMatch(/units/);
+    expect(refusal('money.holding.save', { ...holding, fund: { ...fund, on: '2026-02-30' } })).toMatch(
+      /^A date has to be a day/,
+    );
+    expect(refusal('money.holding.save', { ...holding, fund: { ...fund, balanceCents: MAX_CENTS + 1 } })).toBe(
+      'An amount can be at most 10 billion.',
+    );
+    expect(refusal('money.holding.save', { ...holding, fund: { ...fund, fee: '0'.repeat(50) } })).toMatch(/^A fee/);
   });
 
   it('passes on nothing about a price that was not written for the owner', async () => {

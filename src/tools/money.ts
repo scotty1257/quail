@@ -209,15 +209,19 @@ function transactions(asked: Asked): string[] {
 
 type Point = Overview['netWorth'][number];
 
-/** What to know about the prices behind a value: those that are missing, and those that are old. */
+type Held = Portfolio['holdings'][number];
+
+/** What to know about the prices behind a value: those that are missing, those that are old, and what is estimated. */
 function priceNotes(investments: Portfolio | undefined): string[] {
-  const named = (isSo: (h: Portfolio['holdings'][number]) => boolean) =>
-    (investments?.holdings ?? []).filter(isSo).map((h) => quoted(h.symbol));
+  const named = (isSo: (h: Held) => boolean) =>
+    (investments?.holdings ?? []).filter(isSo).map((h) => quoted(h.fund?.name ?? h.symbol));
   const missing = named((h) => h.cents === undefined);
   const old = named((h) => h.stale === true);
+  const estimated = named((h) => h.fund !== undefined && h.cents !== undefined);
   return [
     ...(missing.length ? [`Left out, since there is no price for it: ${missing.join(', ')}.`] : []),
     ...(old.length ? [`An old price was used, since a new one couldn't be had: ${old.join(', ')}.`] : []),
+    ...(estimated.length ? [`An estimate, by the fund it follows: ${estimated.join(', ')}.`] : []),
   ];
 }
 
@@ -299,16 +303,24 @@ function bills({ currency, today }: Asked): string[] {
   ];
 }
 
+/** One holding. A fund without a ticker has no units: its value is an estimate, and the line says from what. */
+function holdingLine(h: Held, currency: string): string {
+  const cost = `cost ${amount(h.costCents, currency)}`;
+  if (h.fund) {
+    const value = h.cents === undefined ? 'no value, as it' : `${amount(h.cents, currency)}, an estimate that`;
+    return `- ${quoted(h.fund.name)}: ${value} follows ${quoted(h.symbol)} from its balance on ${h.fund.on}, ${cost}`;
+  }
+  const value = h.cents === undefined ? 'no price' : amount(h.cents, currency);
+  return `- ${quoted(h.symbol)} ${quoted(h.name)}: ${h.units} units, ${value}, ${cost}`;
+}
+
 async function investments({ currency, signal }: Asked): Promise<string[]> {
   const held = await portfolio(signal, PRICES_WAIT_MS);
   if (!held) return ['No holdings are entered. They are added on the Money page.'];
   return [
     `Investments${held.asOf === undefined ? '' : `, with prices from ${localDay(held.asOf)} or later`}.`,
     `Total value: ${amount(held.cents, currency)}. They cost ${amount(held.costCents, currency)}, so the gain is ${amount(held.cents - held.costCents, currency)}.`,
-    ...held.holdings.map((h) => {
-      const value = h.cents === undefined ? 'no price' : amount(h.cents, currency);
-      return `- ${quoted(h.symbol)} ${quoted(h.name)}: ${h.units} units, ${value}, cost ${amount(h.costCents, currency)}`;
-    }),
+    ...held.holdings.map((h) => holdingLine(h, currency)),
     ...priceNotes(held),
   ];
 }

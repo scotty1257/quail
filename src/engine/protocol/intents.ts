@@ -409,6 +409,14 @@ function moneyMethodSchemas() {
     decimal: z.enum(['.', ',']),
     amount: z.union([z.strictObject({ column, flip: z.boolean() }), z.strictObject({ debit: column, credit: column })]),
   });
+  /** A fund without a ticker (1.37), with yearly fees in percent, as decimal text. */
+  const fund = z.strictObject({
+    name: typed('A name', MONEY_LIMITS.nameChars),
+    balanceCents: cents,
+    on: day,
+    fee: typed('A fee', MONEY_LIMITS.feeChars),
+    followedFee: typed('A fee', MONEY_LIMITS.feeChars),
+  });
   const statement = z.strictObject({ upload, accountId: id, mapping: mapping.optional() });
   return {
     /** The month to show, `YYYY-MM`; this one by default. */
@@ -462,14 +470,21 @@ function moneyMethodSchemas() {
     'money.balance': z.strictObject({ accountId: id, cents, on: balanceDay }),
     /** The limit for a month; null removes it. */
     'money.budget': z.strictObject({ category, cents: notNegative.nullable() }),
-    /** Adds a holding, or changes the one with `id`. `symbol` can be a name. `units` is a decimal number as text. */
-    'money.holding.save': z.strictObject({
-      id: id.optional(),
-      accountId: id,
-      symbol: typed('A symbol', MONEY_LIMITS.nameChars),
-      units: typed('An amount', MONEY_LIMITS.unitsChars),
-      costCents: notNegative,
-    }),
+    /**
+     * Adds a holding, or changes the one with `id`. `symbol` can be a name. `units` is a decimal number as text. A fund
+     * without a ticker has `fund` in its place (1.37), and `symbol` is what it follows. It is no union of the two, since
+     * that would lose the sentences written for the owner.
+     */
+    'money.holding.save': z
+      .strictObject({
+        id: id.optional(),
+        accountId: id,
+        symbol: typed('A symbol', MONEY_LIMITS.nameChars),
+        units: typed('An amount', MONEY_LIMITS.unitsChars).optional(),
+        costCents: notNegative,
+        fund: fund.optional(),
+      })
+      .refine((p) => (p.units === undefined) !== (p.fund === undefined), 'must have either units or fund'),
     'money.holding.remove': z.strictObject({ id }),
     'money.rules': z.strictObject({}),
     'money.rule.remove': z.strictObject({ id }),

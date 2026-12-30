@@ -162,6 +162,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-money-budget.json',
       'request-money-edit.json',
       'request-money-holding-remove.json',
+      'request-money-holding-save-fund.json',
       'request-money-holding-save.json',
       'request-money-import-two-columns.json',
       'request-money-import.json',
@@ -570,8 +571,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.36, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 36 });
+  it('is 1.37, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 37 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

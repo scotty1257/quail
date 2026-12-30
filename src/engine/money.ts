@@ -32,7 +32,7 @@ import {
   unpairTransfer,
 } from '../money/records';
 import { MoneyRefusal } from '../money/refusal';
-import { type Account, DEFAULT_LAYOUT, type Holding, type Preview } from '../money/types';
+import { type Account, DEFAULT_LAYOUT, type Holding, type Preview, type TypedHolding } from '../money/types';
 import { moneyBackupsDir, moneyDbPath } from '../paths';
 import { noSchedulesHere } from '../schedule/manage';
 import { surface } from '../util/surface';
@@ -95,7 +95,7 @@ const HANDLERS: { [M in MoneyMethod]: (params: Params<M>, ctx: DataContext) => R
     setBudget(category, cents);
     return { category, cents };
   },
-  'money.holding.save': async (holding) => named(await addHolding(holding, new AbortController().signal)),
+  'money.holding.save': async (typed) => named(await addHolding(holdingOf(typed), new AbortController().signal)),
   'money.holding.remove': ({ id }) => {
     const holding = listHoldings().find((h) => h.id === id);
     if (!holding || !removeHolding(id)) throw new MoneyRefusal('That holding is no longer there.');
@@ -175,7 +175,14 @@ function saveOneAccount(params: Params<'money.account.save'>): MethodResult<'mon
   return { account: accountWith(id), ...(signsKept && { signsKept }) };
 }
 
-const named = (holding: Holding) => ({ ...holding, name: getPrice(holding.symbol)?.name ?? holding.symbol });
+/** The holding that was typed: the protocol lets through one with either its units or its fund. */
+const holdingOf = ({ units = '', fund, ...rest }: Params<'money.holding.save'>): TypedHolding =>
+  fund ? { ...rest, fund } : { ...rest, units };
+
+const named = (holding: Holding) => ({
+  ...holding,
+  name: holding.fund?.name ?? getPrice(holding.symbol)?.name ?? holding.symbol,
+});
 
 function uploadsOf(ctx: DataContext): StatementUploads {
   if (!ctx.uploads) throw new Error('This client can send no statement.');

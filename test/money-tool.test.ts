@@ -21,7 +21,7 @@ import { moneyDbPath } from '../src/paths';
 import * as store from '../src/store/db';
 import * as surfaces from '../src/util/surface';
 import { FakeOllama } from './fake-ollama';
-import { chartReply, FakeYahoo } from './fake-yahoo';
+import { chartReply, dailyReply, FakeYahoo } from './fake-yahoo';
 import { NO_LOCAL_SERVER, realTempDir } from './helpers';
 import { addAccount, addMove, stubDataFolder } from './money-fixture';
 
@@ -453,6 +453,29 @@ describe('what is owned and owed', () => {
     expect(text).toContain(`Total value: ${money(investments!.cents)}`);
     expect(text).toContain('AAPL');
     expect(text).toMatch(/GONE.*no price/);
+  });
+
+  it('says of a fund without a ticker that it is an estimate, what it follows and since when', async () => {
+    const accountId = addAccount('Plan', 'investment');
+    const fund = { name: 'Spartan 500', balanceCents: 5_000_000, on: TODAY, fee: '0.10', followedFee: '0.015' };
+    saveHolding({ accountId, symbol: 'FXAIX', costCents: 4_000_000, fund });
+    yahoo.charts = { FXAIX: dailyReply([[TODAY, 250]], { currency: 'EUR' }) };
+    const text = await answer({ report: 'investments' });
+    expect(text).toContain(
+      `- "Spartan 500": 50,000.00 EUR, an estimate that follows "FXAIX" from its balance on ${TODAY}, cost 40,000.00 EUR`,
+    );
+    expect(text).not.toMatch(/undefined|units/);
+    expect(await answer({ report: 'net_worth' })).toContain('An estimate, by the fund it follows: "Spartan 500".');
+  });
+
+  it('names a fund whose value is unknown by its own name', async () => {
+    const accountId = addAccount('Plan', 'investment');
+    const fund = { name: 'Spartan 500', balanceCents: 5_000_000, on: TODAY, fee: '0.10', followedFee: '0.015' };
+    saveHolding({ accountId, symbol: 'GONE', costCents: 4_000_000, fund });
+    const text = await answer({ report: 'investments' });
+    expect(text).toContain('"Spartan 500": no value, as it follows "GONE"');
+    expect(text).toContain('Left out, since there is no price for it: "Spartan 500".');
+    expect(text).not.toContain('An estimate, by');
   });
 
   it('says when there is nothing to tell', async () => {

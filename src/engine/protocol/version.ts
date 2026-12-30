@@ -2,7 +2,7 @@
  * The protocol version this build speaks. A hello with another major is refused, because the frame shapes differ
  * between majors; the minor only grows by adding optional fields.
  */
-export const PROTOCOL = { major: 1, minor: 36 } as const;
+export const PROTOCOL = { major: 1, minor: 37 } as const;
 
 /**
  * The largest frame, in UTF-8 bytes, newline excluded. Both ends refuse bigger lines (the app and the helper must
@@ -141,4 +141,11 @@ export const UPLOAD_LIMITS = {
 } as const;
 
 /** What the Money page may send at most (1.36): characters of the texts typed there, and transactions of one edit. */
-export const MONEY_LIMITS = { nameChars: 100, noteChars: 1000, searchChars: 200, unitsChars: 40, ids: 1000 } as const;
+export const MONEY_LIMITS = {
+  nameChars: 100,
+  noteChars: 1000,
+  searchChars: 200,
+  unitsChars: 40,
+  feeChars: 20,
+  ids: 1000,
+} as const;

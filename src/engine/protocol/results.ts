@@ -413,8 +413,8 @@ export type ExtensionDetail =
   | { kind: 'skill'; name: string; description: string; body: string; file: string; editable: boolean }
   | { kind: 'server'; name: string; server: McpServerDefinition };
 
-/** A holding of the Money page, with the name of what is held. */
-type HoldingRow = Pick<Holding, keyof Holding> & { name: string };
+/** A holding of the Money page, with the name of what is held: a fund without a ticker (1.37) has its own. */
+type HoldingRow = Holding & { name: string };
 
 /** Methods whose reply says nothing beyond ok. */
 type Empty = Record<string, never>;
