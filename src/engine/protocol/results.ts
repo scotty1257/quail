@@ -609,9 +609,9 @@ export type MethodResults = {
   'assistant.phone': AssistantTold;
   /**
    * The newest first. `more`: there are older ones, for which one frame has no room. `jobs` are those of the `pictures`
-   * frame, and `missing` the whole paths of the files that drawing needs and that aren't there.
+   * frame, and `missing` the whole paths of the files that drawing needs and that aren't there. `folder` is where the
+   * pictures are kept, with `~` for the home folder.
    */
-  /** `folder` is where they are kept, with `~` for the home folder. */
   'pictures.list': {
     pictures: PictureView[];
     jobs: PictureJobView[];
