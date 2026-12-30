@@ -941,6 +941,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # speak = false
 # engine = "qwen"     # qwen (Qwen3-TTS, made on this machine with MLX) | say (macOS say; also the fallback)
 # name = ""           # qwen: a voice clip, with its transcript in a .txt beside it (empty = quail's own) | say: say -v '?'
+# speed = 1.06        # qwen: how fast the voice talks, 0.8–1.3
 # rate = 1            # say: words per minute (below 50 = the system rate)
 # ttsModel = ""       # Qwen3-TTS model folder (empty = ~/.local/share/quail/voice/qwen3-tts/model)
 #                      # voice input: ctrl+t in the prompt records, ctrl+t or enter transcribes (brew install sox whisper-cpp)

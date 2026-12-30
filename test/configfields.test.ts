@@ -206,7 +206,7 @@ describe('saveField', () => {
   });
 
   /** The settings of voice after saving `value`, or the sentence that refused it, for a file holding `text`. */
-  const saveVoice = (text: string, key: 'voice.name' | 'voice.rate', value: string | number) => {
+  const saveVoice = (text: string, key: 'voice.name' | 'voice.rate' | 'voice.speed', value: string | number) => {
     const p = tempFile(text);
     try {
       saveField(p, structuredClone(DEFAULTS), field(key), value);
@@ -216,16 +216,18 @@ describe('saveField', () => {
     }
     // What was saved is what the next start uses.
     const { voice } = readConfig(p);
-    expect(voice[key.slice('voice.'.length) as 'name' | 'rate']).toBe(value);
+    expect(voice[key.slice('voice.'.length) as 'name' | 'rate' | 'speed']).toBe(value);
     return 'saved';
   };
-  it('refuses a rate the speech engine would not use at the next start, and takes any clip as a name', () => {
+  it('refuses a rate the speech engine would not use at the next start, and a speed out of range', () => {
+    expect(saveVoice('', 'voice.speed', 2)).toContain('0.8 to 1.3');
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 7)).toMatch(/^7 is too slow: .*words per minute/);
   });
   it('takes the ones it would use, going by the engine that is saved, not the one that runs', () => {
     // With qwen the name is a voice clip, which resolveSpeech looks at when it is to speak.
     expect(saveVoice('', 'voice.name', '~/voices/me.wav')).toBe('saved');
     expect(saveVoice('', 'voice.name', '')).toBe('saved');
+    expect(saveVoice('', 'voice.speed', 1.2)).toBe('saved');
     // Qwen3-TTS has no rate, so one meant for say can wait in the file.
     expect(saveVoice('', 'voice.rate', 180)).toBe('saved');
     // The engine was changed in the settings a moment ago; this quail still speaks with qwen.

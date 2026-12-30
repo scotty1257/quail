@@ -1496,6 +1496,20 @@
     }
   },
   {
+    "id": "config:voice.speed",
+    "kind": "config",
+    "label": "voice.speed",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:voice.ttsModel",
     "kind": "config",
     "label": "voice.ttsModel",

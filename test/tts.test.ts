@@ -161,6 +161,12 @@ describe('voice output config', () => {
     expect(check({ engine: 'qwen' }).issues).toEqual([]);
     expect(check({ engine: 'espeak' }).issues[0].path).toBe('voice.engine');
   });
+  it('checks speed is a number from 0.8 to 1.3', () => {
+    expect(check({ speed: 0.8 }).issues).toEqual([]);
+    expect(check({ speed: 1.3 }).issues).toEqual([]);
+    expect(check({ speed: 0.5 }).issues[0].path).toBe('voice.speed');
+    expect(check({ speed: 2 }).issues[0].path).toBe('voice.speed');
+  });
   it('warns of tone and bestOf as of any unknown setting', () => {
     expect(check({ tone: 'happy', bestOf: 2 }).issues.map((i) => [i.path, i.message.slice(0, 15)])).toEqual([
       ['voice.tone', 'unknown setting'],

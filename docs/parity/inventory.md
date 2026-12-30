@@ -173,6 +173,7 @@ Classifications:
 | config:voice.name | config | voice.name |  |
 | config:voice.rate | config | voice.rate |  |
 | config:voice.speak | config | voice.speak |  |
+| config:voice.speed | config | voice.speed |  |
 | config:voice.ttsModel | config | voice.ttsModel |  |
 | config:warmup | config | warmup |  |
 | config:web.provider | config | web.provider |  |
@@ -415,6 +416,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:ui.notifyAfter | config | Settings page, generated from config.fields |
 | config:userName | config | Settings page, generated from config.fields |
 | config:voice.engine | config | Settings page, generated from config.fields |
+| config:voice.speed | config | Settings page, generated from config.fields |
 | config:voice.ttsModel | config | Settings page, generated from config.fields |
 | config:web.provider | config | Settings page, generated from config.fields |
 | config:web.searxngUrl | config | Settings page, generated from config.fields |

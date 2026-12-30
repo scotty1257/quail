@@ -588,6 +588,16 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
+    key: 'voice.speed',
+    section: 'Voice',
+    label: 'Voice speed',
+    help: "With qwen, how fast the voice talks, from 0.8 to 1.3. 1.06 is a little quicker than the model's own pace.",
+    kind: 'number',
+    min: 0.8,
+    max: 1.3,
+    applies: 'restart',
+  },
+  {
     key: 'voice.rate',
     section: 'Voice',
     label: 'Speaking rate',
