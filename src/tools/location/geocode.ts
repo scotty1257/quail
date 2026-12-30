@@ -11,6 +11,8 @@ export interface Place {
   town?: string;
   /** How we know: the config, an IP lookup (approximate) or a geocoded name. */
   source: 'config' | 'ip' | 'geocoded';
+  /** The street and number, or the place's own name, when the geocoder gives one: "Kungsgatan 12". */
+  street?: string;
 }
 
 /** One row of a Nominatim search reply (the fields quail reads). */
@@ -20,8 +22,19 @@ export type Nominatim = {
   display_name: string;
   type?: string;
   class?: string;
+  /** The place's own name, for a shop or a practice. */
+  name?: string;
   address?: Record<string, string>;
 };
+
+/** Nominatim found nothing for the words. Anything else that goes wrong is the network's or the server's. */
+export class NotOnMap extends Error {}
+
+/** "Kungsgatan 12" for an address with a number, else the place's name, else its road. */
+function streetOf({ name, address = {} }: Nominatim): string | undefined {
+  if (address.road && address.house_number) return `${address.road} ${address.house_number}`;
+  return name || address.road || undefined;
+}
 
 /** The town, state and country of a Nominatim address, or undefined for a place in no town (a county, a park). */
 function townOf(address: Record<string, string> = {}): string | undefined {
@@ -42,14 +55,16 @@ export async function geocode(query: string, signal: AbortSignal, near?: Place):
   // Prefer matches around the user ("Main Street" means the nearby one), without excluding the rest of the world.
   if (near) params.set('viewbox', `${near.lon - 0.5},${near.lat + 0.5},${near.lon + 0.5},${near.lat - 0.5}`);
   const hits = await getJson<Nominatim[]>(`https://nominatim.openstreetmap.org/search?${params}`, signal);
-  if (!hits.length) throw new Error(`Couldn't find "${query}" on the map. Try adding the city or country.`);
+  if (!hits.length) throw new NotOnMap(`Couldn't find "${query}" on the map. Try adding the city or country.`);
   const h = hits[0];
   const town = townOf(h.address);
+  const street = streetOf(h);
   return {
     lat: +h.lat,
     lon: +h.lon,
     label: h.display_name,
     ...(town ? { town } : {}),
+    ...(street ? { street } : {}),
     source: 'geocoded',
     kind: h.type && h.type !== 'yes' ? h.type : h.class,
   };

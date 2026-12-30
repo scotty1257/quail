@@ -319,6 +319,9 @@ const MEETING = z
   })
   .transform((m): Meeting => ({ ...m, accepted: m.accepted }));
 
+/** An event as a row of the inbox or a cursor keeps it; undefined when it can't be read, and then nothing is said of it. */
+export const parseMeeting = (value: unknown): Meeting | undefined => MEETING.safeParse(value).data;
+
 const CALENDAR_SEEN = z.object({
   /** When quail looked. */
   looked: z.int(),

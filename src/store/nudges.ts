@@ -3,8 +3,9 @@ import type { Surface } from '../autonomy/desk';
 import type { Json } from '../autonomy/digest';
 import type { EffectState } from '../autonomy/effect';
 import type { Label, Writer } from '../autonomy/label';
-import type { Way } from '../initiative/gate';
+import type { Way as NoticeWay } from '../initiative/gate';
 import { NUDGE_KINDS, type NudgeKind } from '../initiative/kinds';
+import type { Way } from '../initiative/travel';
 import type { Reason, Said, Tone } from '../initiative/weigh';
 import { CHANNELS, type Channel } from '../initiative/when';
 import type { WishChannel } from '../initiative/whose';
@@ -184,6 +185,8 @@ export interface About {
   events: readonly { external: string; rev: string | null }[];
   /** For a way: what else it was worked out from (wayKey). */
   way?: string;
+  /** For a way: what the map found, for whyWords(). isStill() doesn't look at it. */
+  travel?: Way;
 }
 
 /** The calendar as quail last saw it, by the events' lasting names. A Meeting has more, which nobody needs here. */
@@ -239,6 +242,9 @@ export interface Nudge extends NewNudge {
 const ABOUT = z.object({
   events: z.array(z.object({ external: z.string(), rev: z.string().nullable() })),
   way: z.string().optional(),
+  travel: z
+    .object({ from: z.string(), to: z.string(), seconds: z.number(), by: z.enum(['car', 'bike', 'foot']) })
+    .optional(),
 }) satisfies z.ZodType<About>;
 
 const YES = z.literal(true).optional();
@@ -378,7 +384,7 @@ export function chooseChannel(id: number, channel: Channel, weighed: NudgeWeighe
  * Notes that the owner is told, before they are: the nudge is `shown` and its row in `notices` is written in one
  * transaction. False: somebody else showed it, it is too late or too early, or it waits for a pause.
  */
-export function showNudge(id: number, o: { now: number; digest?: number; way: Way; counts: boolean }): boolean {
+export function showNudge(id: number, o: { now: number; digest?: number; way: NoticeWay; counts: boolean }): boolean {
   if (o.way === 'wait') return false;
   return inTransaction(() => {
     const nudge = readNudge(id);
@@ -603,7 +609,7 @@ export const lastNotice = (name: string): NoticeRow | undefined =>
   );
 
 /** Notes how a waiting notification goes out, before it does. False: it went already. */
-export function endNotice(id: number, o: { way: Exclude<Way, 'wait'>; counts: boolean; now: number }): boolean {
+export function endNotice(id: number, o: { way: Exclude<NoticeWay, 'wait'>; counts: boolean; now: number }): boolean {
   return (
     getDb()
       .prepare(WENT)

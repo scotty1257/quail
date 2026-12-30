@@ -1,7 +1,7 @@
 import type { Surface, Told } from '../autonomy/desk';
 import type { Writer } from '../autonomy/label';
 import { type Config, digestTimes, quietAt } from '../config';
-import { agendaNow } from '../keeper/agenda';
+import { agendaNow, type Meeting, parseMeeting } from '../keeper/agenda';
 import { type AssistantNotice, type InboxItem, isOld, type KeeperParts } from '../keeper/types';
 import { mailIn } from '../mail/data';
 import { nextRun } from '../schedule/when';
@@ -114,15 +114,39 @@ function senderOf(mail: InboxItem, tones: readonly Tone[]): Facts['sender'] {
   };
 }
 
-/** Whether the owner said yes to every event a nudge is about, or pressed to hear sooner of it. */
+/** The events a nudge's rows say went, as they were: the calendar has them no more. */
+function goneOf(n: Nudge): Map<string, Meeting> {
+  if (!n.woke.length) return new Map();
+  const rows = getDb()
+    .prepare(
+      `SELECT * FROM inbox WHERE id IN (SELECT value FROM json_each(?)) AND source = 'calendar'
+       AND kind = 'event.gone'`,
+    )
+    .all(JSON.stringify(n.woke))
+    .flatMap((row) => parseInbox(row) ?? []);
+  return new Map(
+    rows.flatMap(({ external, data }) => {
+      const was = parseMeeting((data as { was?: unknown } | undefined)?.was);
+      return was ? [[external, was] as const] : [];
+    }),
+  );
+}
+
+/**
+ * Whether the owner said yes to every event a nudge is about, or pressed to hear sooner of it. Of one that is gone, what
+ * it was when it went counts: the row of the look that saw it go says so.
+ */
 function acceptedOf(n: Nudge, tones: readonly Tone[]): boolean | undefined {
   const events = n.about?.events ?? [];
   if (!events.length) return undefined;
   const agenda = agendaNow({ from: Number.NEGATIVE_INFINITY, to: Number.POSITIVE_INFINITY });
   const meetings = new Map(agenda?.meetings.map((m) => [m.external, m]) ?? []);
+  const gone = events.some((e) => e.rev === null) ? goneOf(n) : new Map<string, Meeting>();
   const sooner = (external: string) =>
     tones.some((t) => t.say === 'sooner' && t.person === `event:${external.split('/')[0]}`);
-  return events.every((e) => meetings.get(e.external)?.accepted === true || sooner(e.external));
+  const said = (e: { external: string; rev: string | null }) =>
+    (e.rev === null ? gone.get(e.external) : meetings.get(e.external))?.accepted === true;
+  return events.every((e) => said(e) || sooner(e.external));
 }
 
 /**
@@ -227,7 +251,28 @@ function planFor(n: Nudge, at: GateAt): Plan {
     const because = moment.quietUntil !== undefined ? 'quiet-hours' : 'day-limit';
     return { do: 'demote', weighed: { ...weighed, because } };
   }
+  if (isNewerWordOn(n, at.now)) return { do: 'show', way: 'silent', counts: false };
   return { do: 'show', way, counts: counts(asks, way) };
+}
+
+/** A `moved` of an event the owner heard of in this time is one interruption; ten updates of an invitation are too. */
+const MOVED_ONCE_MS = DAY_MS;
+/** A reminder to leave that says the same as one shown this recently takes its place. */
+const SAME_WORDS_MS = 3_600_000;
+
+/**
+ * Whether a nudge says anew what the owner was just told (2.2, 3.3): a `moved` of an event they heard of in the last
+ * day, or a reminder to leave with the words of one shown in the last hour. It takes that one's place without sound,
+ * and doesn't count, so they see the newest state and are interrupted once.
+ */
+function isNewerWordOn(n: Nudge, now: number): boolean {
+  if (n.said.by !== 'rule' || (n.kind !== 'moved' && n.kind !== 'leave')) return false;
+  const since = now - (n.kind === 'moved' ? MOVED_ONCE_MS : SAME_WORDS_MS);
+  const same = n.kind === 'leave' ? 'AND title = :title AND body = :body' : '';
+  const row = getDb()
+    .prepare(`SELECT 1 FROM nudges WHERE topic = :topic AND kind = :kind AND id <> :id AND shown > :since ${same}`)
+    .get({ topic: n.topic, kind: n.kind, id: n.id, since, ...(same && { title: n.title, body: n.body ?? '' }) });
+  return row !== undefined;
 }
 
 /**

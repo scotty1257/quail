@@ -52,15 +52,24 @@ const FEW = ['no', 'a', 'two', 'three', 'four', 'five', 'six'];
 /** Of more mails than this only the last one's time is given. */
 const MOST_TIMES = 6;
 
-/**
- * "13:30" for a time on the same day as `day`, else "31 December, 13:30". Made by hand: toLocaleString() gives another
- * text under another language, and the page and the terminal have to say the same.
- */
-function timeSaid(at: number, day: number): string {
+/** "13:30" on this Mac's clock. Made by hand: toLocaleString() gives another text under another language. */
+export function clockSaid(at: number): string {
   const d = new Date(at);
-  const clock = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const isSameDay = d.toDateString() === new Date(day).toDateString();
-  return isSameDay ? clock : `${d.getDate()} ${MONTHS[d.getMonth()]}, ${clock}`;
+  return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** "31 December". */
+export function daySaid(at: number): string {
+  const d = new Date(at);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+/** Whether two times are on one day of this Mac's calendar. */
+export const isSameDay = (a: number, b: number): boolean => new Date(a).toDateString() === new Date(b).toDateString();
+
+/** "13:30" for a time on the same day as `day`, else "31 December, 13:30": the page and the terminal say the same. */
+function timeSaid(at: number, day: number): string {
+  return isSameDay(at, day) ? clockSaid(at) : `${daySaid(at)}, ${clockSaid(at)}`;
 }
 
 /** "9:12 and 10:00", "7:12, 9:12 and 10:12". */

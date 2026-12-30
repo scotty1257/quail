@@ -3,7 +3,7 @@ import { fromSite } from '../../autonomy/label';
 import { buildMapDisplay, MAP_MAX_STEPS, type MapStep } from '../../interaction/map';
 import { defineTool, traitsFor } from '../registry';
 import { routeProfile } from './elevation';
-import { resolvePlace, sourceNote } from './geocode';
+import { type Place, resolvePlace, sourceNote } from './geocode';
 import { getJson } from './http';
 import { fmtDistance, fmtDuration } from './units';
 
@@ -151,6 +151,35 @@ export function decodePolyline(encoded: unknown): [number, number][] {
   return out;
 }
 
+/** How the owner gets there, as the routing server names its profiles. */
+export type TravelBy = 'car' | 'bike' | 'foot';
+
+/**
+ * Asks the public OSRM server of openstreetmap.de for a way between two points. `line` adds the route's line for the
+ * map: overview=full, and geometries=polyline names the format decodePolyline reads (the server's default, said
+ * aloud). Only the two coordinates go to the server.
+ */
+function askRoute(a: Place, b: Place, by: TravelBy, o: { line: boolean; steps: boolean }, signal: AbortSignal) {
+  const overview = o.line ? 'overview=full&geometries=polyline' : 'overview=false';
+  const url = `https://routing.openstreetmap.de/routed-${by}/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?${overview}&steps=${o.steps}`;
+  return getJson<Osrm>(url, signal);
+}
+
+/**
+ * How many seconds the way from one point to another takes at the map's normal speeds, without traffic; undefined when
+ * the server finds no way. What `route` asks, without the line and the steps: when to leave needs only the time.
+ */
+export async function travelSeconds(
+  from: Place,
+  to: Place,
+  by: TravelBy,
+  signal: AbortSignal,
+): Promise<number | undefined> {
+  const j = await askRoute(from, to, by, { line: false, steps: false }, signal);
+  const route = j.routes?.[0];
+  return j.code === 'Ok' && route ? route.duration : undefined;
+}
+
 /** `route`: distance, time and directions between two places. */
 export const routeTool = defineTool({
   name: 'route',
@@ -171,11 +200,7 @@ export const routeTool = defineTool({
       resolvePlace(ctx.config, from, ctx.signal),
       resolvePlace(ctx.config, to, ctx.signal),
     ]);
-    // overview=full adds the route's line to the reply for the map, and geometries=polyline names the format
-    // decodePolyline reads (the server's default, said aloud). The text below is built from the same fields as
-    // before, and the request goes to the same server with the same two coordinates.
-    const url = `https://routing.openstreetmap.de/routed-${mode}/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=polyline&steps=${steps}`;
-    const j = await getJson<Osrm>(url, ctx.signal);
+    const j = await askRoute(a, b, mode, { line: true, steps }, ctx.signal);
     const route = j.routes?.[0];
     if (j.code !== 'Ok' || !route)
       return {

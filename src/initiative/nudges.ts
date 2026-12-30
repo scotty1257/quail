@@ -1,14 +1,15 @@
 import type { Config } from '../config';
-import type { InboxItem, KeeperParts, Runner, Wake } from '../keeper/types';
+import type { InboxItem, Job, KeeperParts, Runner, Wake } from '../keeper/types';
 import { ofLiveMission } from '../store/assistant';
 import { deliver, deliverDue, seen } from './deliver';
+import { AGENDA, agendaJob, bounceJob, followJob, refFor, sentJob, wayJob, waysDue } from './jobs';
 import { anyToTell, type GateAt, meetingsAt, tellNotices } from './notices';
 
 /**
  * The runner `nudges` (docs/superpowers/specs/2026-12-27-assistant/spec-initiative.md, 10): code alone, so it waits
  * neither for room() nor for the owner's chats, and "leave now" never waits for a model. `notices` is the one gate
  * every interruption of every feature goes through (notices.ts), and is on whenever the assistant is. The rest is what
- * quail says by itself (deliver.ts), and only with assistant.initiative on.
+ * quail says by itself (deliver.ts, and the rules' jobs in jobs.ts), and only with assistant.initiative on.
  */
 
 /** The ref of the gate's job. */
@@ -17,19 +18,33 @@ export const NOTICES = 'notices';
 export const DELIVER = 'deliver';
 /** What the owner did with a mail on another device. */
 export const SEEN = 'seen';
+export { AGENDA };
 
 /** What a job of this runner has to work with. */
 interface Work {
   config: Config;
   now: number;
   gate: { at(): GateAt; show: KeeperParts['show'] };
+  job: Job;
+  signal: AbortSignal;
 }
 
-/** What each ref does, one line each. A ref that isn't here is one a later feature brings. */
-const JOBS: ReadonlyMap<string, (w: Work) => string> = new Map([
+/**
+ * What each ref does, one line each, by the name before its colon: `way:<event>|<rev>|<key>` is a job of `way`. A ref
+ * that isn't here is one a later feature brings.
+ */
+const JOBS: ReadonlyMap<string, (w: Work) => string | Promise<string>> = new Map<
+  string,
+  (w: Work) => string | Promise<string>
+>([
   [NOTICES, ({ gate }: Work) => tellNotices(gate)],
   [DELIVER, ({ gate }: Work) => deliver(gate)],
   [SEEN, ({ config, now }: Work) => seen(config, now)],
+  [AGENDA, ({ job, now }: Work) => agendaJob(job, now)],
+  ['way', ({ config, job, now, signal }: Work) => wayJob(config, job.ref, now, signal)],
+  ['sent', ({ job, now }: Work) => sentJob(job, now)],
+  ['follow', ({ job, now }: Work) => followJob(job, now)],
+  ['bounce', ({ job, now }: Work) => bounceJob(job, now)],
 ]);
 
 /**
@@ -44,9 +59,24 @@ function deliverIsDue(at: GateAt): boolean {
   }
 }
 
-/** Rows that say the owner read a mail elsewhere, or put it away. A mission's mail is the mission's. */
-const isSeenElsewhere = ({ id, kind, source }: InboxItem): boolean =>
-  source === 'mail' && (kind === 'mail.read' || kind === 'mail.gone') && !ofLiveMission(id);
+/** The ways to work out. One that can't be read now is asked at a later pass: the gate's job never waits for it. */
+function waysAreDue(config: Config, now: number): string[] {
+  try {
+    return waysDue(config, now);
+  } catch {
+    return [];
+  }
+}
+
+/** Rows that say the owner read a mail elsewhere, or put it away. */
+const isSeenElsewhere = ({ kind, source }: InboxItem): boolean =>
+  source === 'mail' && (kind === 'mail.read' || kind === 'mail.gone');
+
+/** The job a row wakes, if any. A mission's rows are the mission's. */
+function refOf(item: InboxItem): string | undefined {
+  if (ofLiveMission(item.id)) return undefined;
+  return isSeenElsewhere(item) ? SEEN : refFor(item);
+}
 
 export function nudgesRunner(config: Config, parts: Pick<KeeperParts, 'now' | 'presence' | 'show'>): Runner {
   const at = (now = parts.now()): GateAt => ({ config, now, presence: parts.presence(), meetings: meetingsAt(now) });
@@ -58,17 +88,22 @@ export function nudgesRunner(config: Config, parts: Pick<KeeperParts, 'now' | 'p
     on: () => config.assistant.on,
     onInbox: (items: readonly InboxItem[], wake: Wake) => {
       if (!initiative()) return;
-      for (const item of items.filter(isSeenElsewhere)) wake({ ref: SEEN, inbox: item.id });
+      for (const item of items) {
+        const ref = refOf(item);
+        if (ref) wake({ ref, inbox: item.id });
+      }
     },
     // The notices never wait: a held act is told of in the pass that held it. Delivering does, while the sources catch
-    // up (9b): its tidying ends cards by age, and a line may be one the owner has read on the phone meanwhile.
+    // up (9b): its tidying ends cards by age, and a line may be one the owner has read on the phone meanwhile. So does
+    // working out when to leave: the calendar may bring a change to the event first.
     due: (now, { catchingUp } = { catchingUp: false }) => [
       ...(anyToTell(at(now)) ? [NOTICES] : []),
       ...(initiative() && !catchingUp && deliverIsDue(at(now)) ? [DELIVER] : []),
+      ...(initiative() && !catchingUp ? waysAreDue(config, now) : []),
     ],
-    run: async (job) => {
-      const work = JOBS.get(job.ref);
-      return work ? work({ config, now: parts.now(), gate }) : `Nothing is done for ${job.ref} yet.`;
+    run: async (job, { signal }) => {
+      const work = JOBS.get(job.ref.split(':', 1)[0]);
+      return work ? work({ config, now: parts.now(), gate, job, signal }) : `Nothing is done for ${job.ref} yet.`;
     },
     // That quail isn't sure something was sent is said in a pause too.
     whilePaused: () => void tellNotices(gate),
