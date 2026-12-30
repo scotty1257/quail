@@ -578,7 +578,7 @@ describe('toneFor', () => {
 /** So the page, a test or a second process can ask the same questions and get the same answers. */
 it('works from its arguments alone: the files load each other, types, and zod for the shape of an answer', () => {
   const folder = join(__dirname, '..', 'src', 'initiative');
-  const pure = ['kinds', 'when', 'moment', 'gate', 'whose', 'weigh', 'why'];
+  const pure = ['kinds', 'when', 'moment', 'gate', 'whose', 'weigh', 'why', 'sort'];
   expect(readdirSync(folder)).toEqual(expect.arrayContaining(pure.map((name) => `${name}.ts`)));
   const loads = pure.flatMap((name) =>
     [...readFileSync(join(folder, `${name}.ts`), 'utf8').matchAll(/^(?:import|export)(?! type)[^;]*? from '([^']+)'/gm)]

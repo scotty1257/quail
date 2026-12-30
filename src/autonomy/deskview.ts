@@ -1,6 +1,8 @@
 import { homedir } from 'node:os';
 import { dayNow } from '../background/budget';
+import { fastMayReadMail, NOT_SORTED_HERE } from '../background/triage';
 import { type Config, sharedKinds } from '../config';
+import { sortingTrouble } from '../initiative/initiative';
 import type {
   AssistantView,
   GrantView,
@@ -327,6 +329,12 @@ function statusSaid(state: KeeperState, saved: AssistantState, sources: readonly
   }
 }
 
+/** Why new mail isn't sorted, while quail should sort it: the fast model may not read it, or didn't answer. */
+function sortingSaid(config: Config, now: number): string | undefined {
+  if (!config.assistant.initiative || !config.sources.mail) return undefined;
+  return fastMayReadMail(config) ? sortingTrouble(now) : NOT_SORTED_HERE;
+}
+
 const phoneView = (): AssistantView['phone'] => {
   const keys = getDb().prepare('SELECT device FROM phone_keys ORDER BY made').all();
   // Only the doorbell knows whether it can be reached, and there is none in this process.
@@ -344,6 +352,7 @@ export function viewNow(look: LookAtRows, keeper: KeeperState | undefined): Omit
   const model = placed(config, assistantModel(config));
   const world = worldNow(now, model.name);
   const grants = grantRecords(now).filter((grant) => !endOf(grant, now));
+  const sorting = state === 'off' ? undefined : sortingSaid(config, now);
   return {
     ...{ now, on: config.assistant.on, state, paused: saved.paused, recordsReplaced: saved.replaced },
     status: statusSaid(state, saved, sources, now),
@@ -357,6 +366,7 @@ export function viewNow(look: LookAtRows, keeper: KeeperState | undefined): Omit
     offers: offerViews(look),
     starters: startersNow(look).map((starter) => starterView(starter, look)),
     ...{ sources, outcomes: outcomeViews(look, sources), model, mailSetUp: Boolean(config.mail.address) },
+    ...(sorting && { sorting }),
     spending: spendingToday(config, now),
     recording: recordingNow(),
     phone: config.assistant.phone ? phoneView() : undefined,

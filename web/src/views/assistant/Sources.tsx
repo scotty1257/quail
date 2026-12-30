@@ -131,7 +131,10 @@ function SourceRow({ s, now, ctx }: { s: SourceView; now: number; ctx: CardConte
   );
 }
 
-/** What it looks at: the questions of setup with what is missing for each, then a switch per source. */
+/**
+ * What it looks at: the questions of setup with what is missing for each, a switch per source, and why new mail isn't
+ * sorted while it can't be.
+ */
 export function LooksAt({
   view,
   now,
@@ -172,6 +175,7 @@ export function LooksAt({
           <SourceRow key={s.name} s={s} now={now} ctx={ctx} />
         ))}
       </ul>
+      <Line text={view.sorting} className="assistant-heed" />
     </>
   );
 }

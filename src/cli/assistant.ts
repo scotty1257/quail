@@ -279,6 +279,7 @@ async function printStatus({ desk }: My): Promise<void> {
   const today = desk.receipts({}).filter(({ at }) => at >= midnight);
   const how = [
     statusLine(view, HOW),
+    ...(view.sorting ? [inOneLine(view.sorting)] : []),
     ...(view.on ? [] : [`${HOW} setup asks what you want from it.`]),
     ...(lists.length ? [] : ['Nothing waits for you.']),
   ];
@@ -301,8 +302,13 @@ const receiptsSaid = (heading: string, list: readonly EffectView[]): string | un
 /** How many receipts `did` lists. */
 const LISTED = 20;
 
-const printDid = ({ desk }: My): void =>
-  say(receiptsSaid('What quail did', desk.receipts({}).slice(0, LISTED)) ?? 'Quail has not done anything yet.');
+async function printDid({ desk }: My): Promise<void> {
+  const { sortedToday } = await import('../initiative/initiative');
+  const { sortedSaid } = await import('../initiative/sort');
+  const receipts = receiptsSaid('What quail did', desk.receipts({}).slice(0, LISTED));
+  const sorted = sortedSaid(sortedToday(Date.now()));
+  sayApart(receipts ?? (sorted ? undefined : 'Quail has not done anything yet.'), sorted);
+}
 
 function printAllowed({ desk }: My): void {
   const { grants, offers, starters, ended } = desk.view();

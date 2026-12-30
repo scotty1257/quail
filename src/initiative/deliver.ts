@@ -101,7 +101,7 @@ function elsewhereOf(mail: InboxItem): Facts['elsewhere'] {
 }
 
 /** Who wrote a mail, as far as code can stand behind it. None when its data can't be read: then nothing interrupts. */
-function senderOf(mail: InboxItem, tones: readonly Tone[]): Facts['sender'] {
+export function senderOf(mail: InboxItem, tones: readonly Tone[]): Facts['sender'] {
   const data = mailIn.safeParse(mail.data).data;
   if (!data?.from) return undefined;
   const address = data.from.toLowerCase();

@@ -528,8 +528,8 @@ describe('the gate in the keeper', () => {
     parts.notify = (n) => askNotice(n, parts.now());
     const config = readConfig(configPath());
     const withAll = withFeatures(config, parts);
-    expect(withAll.runners.map((r) => r.name)).toEqual(['nudges']);
-    expect(RUNNERS).toHaveLength(1);
+    expect(withAll.runners.map((r) => r.name)).toEqual(['nudges', 'initiative']);
+    expect(RUNNERS).toHaveLength(2);
     keeper = createKeeper(config, { ...parts, sources: [], runners: withAll.runners });
     keeper.start();
     await parts.clock.advance(0);
