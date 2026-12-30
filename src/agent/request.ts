@@ -10,6 +10,7 @@ import { takesReasoningBack } from '../llm/providers';
 import type { ReasoningDetail } from '../llm/reasoningdetails';
 import type { ShownImage } from '../tools/registry';
 import { asSent, canonicalArguments } from './callargs';
+import type { AgentEvent } from './events';
 import type { MessageKind } from './kind';
 import { leftOutNote, type PicturesLeftOut } from './refusedpicture';
 import type { Owed } from './steer';
@@ -171,6 +172,23 @@ export function withoutReasoning<M extends Message>(m: M): M {
   if (!('ownReasoning' in m)) return m;
   const { ownReasoning: _, ...rest } = m as M & StoredMessage;
   return rest as unknown as M;
+}
+
+/**
+ * A stored message as a program outside quail reads it (quail serve, an eval report): without the reasoning that only its
+ * own model gets back, and without the row of `effects` it names, whose id and key are for quail's own clients alone.
+ */
+export function forOutside(m: StoredMessage): StoredMessage {
+  if (!('ownReasoning' in m) && !('effect' in m) && !('effectKey' in m)) return m;
+  const { ownReasoning: _reasoning, effect: _effect, effectKey: _key, ...rest } = m;
+  return rest;
+}
+
+/** An event as `quail serve` streams it: a tool's result carries no row of `effects`, as in forOutside. */
+export function eventForOutside(event: AgentEvent): AgentEvent {
+  if (event.type !== 'tool_end') return event;
+  const { effect: _effect, effectKey: _key, ...result } = event.result;
+  return { ...event, result };
 }
 
 /** `m` with the reasoning kept for its model marked as gone, if it has any: no request sends it again. */

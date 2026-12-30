@@ -84,7 +84,7 @@ export function takeBackHint(effect: number | undefined, key: string | undefined
   if (effect === undefined) return undefined;
   try {
     const row = readEffect(effect);
-    if (!row || row.key !== key) return undefined;
+    if (!key || !row || row.key !== key) return undefined;
     if (row.state === 'held') return `stop: /assistant back ${effect}`;
     return row.state === 'done' && specOf(row.kind)?.tier === 'undo' ? `undo: /assistant back ${effect}` : undefined;
   } catch {
