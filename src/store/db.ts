@@ -234,6 +234,12 @@ function initSchema(handle: DB): void {
     handle.exec('CREATE TABLE IF NOT EXISTS pinned_projects (name TEXT PRIMARY KEY, pinned_at INTEGER NOT NULL)');
     // The eggs their owner chose for clones on that page, each an EggLook as JSON.
     handle.exec('CREATE TABLE IF NOT EXISTS project_eggs (name TEXT PRIMARY KEY, look TEXT NOT NULL)');
+    // quail web's push subscriptions, one a phone or browser, with the sign-in that made it (src/web/push.ts); the row
+    // whose endpoint is `vapid` holds the server's own key pair. Empty on the Mac. The doorbell's cards are never here.
+    handle.exec(
+      `CREATE TABLE IF NOT EXISTS web_push (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+       sign_in TEXT NOT NULL, made INTEGER NOT NULL, ok INTEGER)`,
+    );
     // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
     journal.migrateMemorySchema(handle, addColumn);
     handle.exec('COMMIT');

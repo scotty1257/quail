@@ -28,7 +28,7 @@ slash command typed in the composer, every page and every approval, is in the br
 | Schedules | `cli:schedule` `slash:/schedule` | launchd, a part of macOS, starts each one. The cloud engine's container has none, and a page open on the Mac's own engine may be anyone's, so it can't make one there either: the hub refuses `schedules.list`, `schedules.add`, `schedules.run` and `schedules.remove` from any client but Quail.app's own windows, and Settings in the browser has no section for them. | Use Settings ▸ Scheduled questions in Quail.app, type `/schedule` there or in the terminal, or run `quail schedule` in a shell on the Mac. `/schedule` in the browser says so. |
 | Your mail account | `cli:mail` `flag:--send` | It asks for the password of your mail and keeps it on the Mac, where the assistant reads the mail. A server must not hold it, and a stolen session cookie must not be enough to swap it. | Run `quail mail setup` in a terminal on the Mac. |
 | The assistant's background work | `cli:keep` | It looks at the calendar, the mail and the messages of the Mac it runs on, and does what is due there. A server has none of them, so `quail web` does no such work. | Leave the Quail app open, or run `quail keep` in a terminal on the Mac. |
-| What Quail does by itself | `cli:assistant` `flag:--from-now-on` `flag:--for-good` | It is done on the Mac it runs on, and allowed there: a server does none of it for you, and a line of text in a page never gives a yes. The browser's Assistant page (`/assistant` opens it) answers a card, stops, undoes, says This was wrong and pauses. For the assistant on the Mac it goes through the doorbell: a yes and an answer are signed with a passkey, each time. To turn something on or let data leave, it needs a passkey check from the last five minutes. It can't give quail a standing yes: the page has no Do it, and from now on, and no Let quail do this by itself. That is done in Quail on the Mac. The doorbell is still being built. | Use the Assistant page in Quail on the Mac, type `/assistant` in quail in a terminal there, or run `quail assistant` in a shell on the Mac. |
+| What Quail does by itself | `cli:assistant` `flag:--from-now-on` `flag:--for-good` | It is done on the Mac it runs on, and allowed there: a server does none of it for you, and a line of text in a page never gives a yes. The browser's Assistant page (`/assistant` opens it) answers a card, stops, undoes, says This was wrong and pauses. For the assistant on the Mac it goes through the doorbell: a yes and an answer are signed with a passkey, each time. To turn something on or let data leave, it needs a passkey check from the last five minutes. It can't give quail a standing yes: the page has no Do it, and from now on, and no Let quail do this by itself. That is done in Quail on the Mac. On quail web the page shows what the Mac posted through the doorbell, below. | Use the Assistant page in Quail on the Mac, type `/assistant` in quail in a terminal there, or run `quail assistant` in a shell on the Mac. |
 | The local HTTP API | `cli:serve` | A local API on 127.0.0.1 for scripts on the Mac. | `quail web` is the browser's server. Scripts on the Mac keep using `quail serve`. |
 | Working in a git worktree | `flag:--worktree` | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. | Clone the repository again under another name on the Projects page for a second working copy. |
 | `!cmd` in the message box | (none: an input rule, not an inventory id) | The terminal runs it in your shell; the Mac app has no `!` handling either. The cloud engine has no way to run a shell line you typed, and sending it to the model as a message would pass it off as one. The page keeps your text and says so. | Ask Quail to run the command: it asks before it does. Or run it in the terminal. |
@@ -43,6 +43,37 @@ answer to `session.live`, and from `unseen` on the `live` frame after that (prot
 A page counts as shown only while the browser says it is visible (not in a background tab, and not on a phone that is
 locked) and it holds the whole conversation: one that could not open it, or lost the connection half way, has shown no
 reply.
+
+## The doorbell
+
+The assistant acts on the Mac alone. quail web shows its cards to the owner's phone and rings it: the routes are in
+`src/web/doorbell.ts`, plain HTTP rather than protocol methods, since no window of the app uses them.
+
+| Route | Who | Does |
+|---|---|---|
+| `PUT /api/doorbell/cards` | the Mac | The whole list, `{ cards: Posted[] }` (`src/doorbell/types.ts`), in place of the last one. At most 30 cards and 200,000 bytes; more is refused whole with 413, and anything not in the shape quail sends with 400. Answers `{ taken, phones }`. |
+| `GET /api/doorbell/answers?after=<n>` | the Mac | The phone's answers numbered above `n`, at once, or within 25 seconds when one comes, else none: `{ answers: [{ n, at, answer }], next, phones }`. Numbers start at the server's clock, so they go on rising after a restart. |
+| `GET /api/doorbell/keys` | the Mac | The owner's passkeys: id, public key (COSE, base64url), the device it was made on and when. The Mac believes a yes from one only after the owner said so there. |
+| `GET /api/doorbell/cards` | the phone | The cards whose `until` is still ahead, without `ring`, and `posted`, `heard` and the server's `now`. |
+| `POST /api/doorbell/answer` | the phone | A `PhoneAnswer`, for a card on the list that takes it (yes: waiting; reply: question; stop: held; no: waiting, question or told). 200 `The Mac has it.` when a Mac waiting for answers took it within 3 seconds, else 202 `Your Mac is asleep. It does this when it wakes.` |
+| `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | the phone | The VAPID key, and the subscription from `window.pushManager` (`{ subscription }`, `{ endpoint }`). A new one is rung once, to know it is reached. |
+
+- **Who asks.** The Mac's routes take only its device token from `quail remote login`, from a program: a request with a
+  cookie or an `Origin` is a browser's and refused with 403. The phone's take only a passkey sign-in, a POST only from
+  the page's own `Origin`. A cookie, token, `Origin` or body that can't be read is a refusal.
+- **What is kept.** The list and the answers are in the server's memory alone: never in its database, a log or a file.
+  A restart empties both, and the Mac sends the list again. The one table is `web_push`: each subscription's endpoint,
+  its two keys, the sign-in that made it (a hash), when, and when a push last got through; and the server's VAPID key
+  pair. A subscription goes on 404 or 410 from its push service and with its sign-in (signed out, revoked or expired).
+- **The push.** RFC 8291 and 8292 with `node:crypto` (`src/web/push.ts`), to `https://*.push.apple.com`,
+  `fcm.googleapis.com` or `updates.push.services.mozilla.com` only, never following a redirect. The body is Apple's
+  declarative form, `{ "web_push": 8030, "notification": { "title", "body", "navigate": "<origin>/assistant" } }`:
+  two lines and the Assistant page, no buttons and nothing of the card. The server rings at a card's `ring` while its
+  `until` is ahead, once a card, and at most once in 10 minutes for cards; each nudge rings on its own. A leave nudge
+  is named `nudge:leave:<id>`, and says `Time to leave`. A held card's time is said in the server's time zone (`TZ`).
+- **The page.** `/assistant` on quail web draws the cards the Mac posted, whole, and says when the Mac was last heard.
+  A yes and a reply are signed with the passkey on that press: a WebAuthn assertion whose challenge is the SHA-256 of
+  `signedText(card, say, text)`, passed on to the Mac unjudged. No, Stop, Put away and Pause need the sign-in alone.
 
 ## The Projects page
 

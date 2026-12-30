@@ -141,7 +141,7 @@ describe('the browser client', () => {
     expect([...VIEWER_FONT_PATHS].sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
   });
 
-  it('imports only from src/interaction, src/engine/protocol, src/art, src/autonomy/said, words, offer, starters and numbers, src/mail/address, src/store/match, src/util/count, src/util/duration, src/util/exif, src/util/flowchart, src/util/latex, src/util/literalmarkdown, src/util/mathsyntax, src/util/mdtext, src/util/modelname, src/util/text, src/model3d (not its readers), src/mockup/limits and src/mockup/picture, and the packages it needs', () => {
+  it('imports only from src/interaction, src/engine/protocol, src/art, src/autonomy/said, words, offer, starters and numbers, src/doorbell/types, src/mail/address, src/store/match, src/util/count, src/util/duration, src/util/exif, src/util/flowchart, src/util/latex, src/util/literalmarkdown, src/util/mathsyntax, src/util/mdtext, src/util/modelname, src/util/text, src/model3d (not its readers), src/mockup/limits and src/mockup/picture, and the packages it needs', () => {
     const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(files.length).toBeGreaterThan(0);
     const stray: string[] = [];
@@ -164,6 +164,9 @@ describe('the browser client', () => {
             target === 'src/autonomy/offer' ||
             target === 'src/autonomy/starters' ||
             target === 'src/autonomy/numbers' ||
+            // What a phone's passkey signs (signedText) and the doorbell's types: the page must build the very text
+            // the Mac checks. It imports only a type of src/autonomy/effect.
+            target === 'src/doorbell/types' ||
             target === 'src/mail/address' ||
             target === 'src/store/match' ||
             target === 'src/util/count' ||

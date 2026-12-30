@@ -168,6 +168,17 @@ export function isFresh(signIn: string, now: number): boolean {
 /** A check from later than now is none: the clock was set back, and it would count for longer than it should. */
 const isRecent = (at: number, now: number): boolean => at <= now && now - at < FRESH_MS;
 
+/**
+ * Whether a sign-in, named as signInOf names it (the hash of its cookie), is still live: what a push subscription it
+ * made needs. Only a lookup: it doesn't slide the expiry.
+ */
+export function signInLive(signIn: string, now: number): boolean {
+  const row = db().prepare('SELECT expires FROM web_sessions WHERE hash = ?').get(signIn) as
+    | { expires: number }
+    | undefined;
+  return row !== undefined && row.expires > now;
+}
+
 export function endSession(id: string): void {
   db().prepare('DELETE FROM web_sessions WHERE hash = ?').run(hashSecret(id));
 }

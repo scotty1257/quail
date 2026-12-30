@@ -27,6 +27,7 @@ import {
   spendEnrolment,
   startSession,
 } from './passkeys';
+import { dropSignIn } from './push';
 
 export interface AuthOptions {
   /** The page's origin, exactly as the browser sends it: https://quail.example. */
@@ -319,9 +320,13 @@ async function passkeyThatSigned(
   return passkey;
 }
 
+/** Ends this sign-in, and with it the push subscriptions it made: a phone signed out is rung no more. */
 function logout(req: IncomingMessage, res: ServerResponse) {
   const cookie = cookieValue(req.headers.cookie, COOKIE);
-  if (cookie && SECRET_SHAPE.test(cookie)) endSession(cookie);
+  if (cookie && SECRET_SHAPE.test(cookie)) {
+    endSession(cookie);
+    dropSignIn(hashSecret(cookie));
+  }
   res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`);
   return answer(res, 200, { signedOut: true });
 }
