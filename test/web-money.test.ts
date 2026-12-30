@@ -305,28 +305,24 @@ describe('an account that began with holdings', () => {
 
   it('is named with the day it counts from, where that is inside the range shown', () => {
     const points = netWorthPoints(o.netWorth, '1Y');
-    const { cents, notes } = joinedOver(o, points);
+    const notes = joinedOver(o, points);
     expect(points[0].on < '2026-12-10').toBe(true);
-    expect(cents).toBe(values[0].cents);
     expect(notes).toEqual([
-      `Brokerage counts from 10 Dec 2026, with ${money(cents, 'GBP')}. The change leaves that out.`,
+      `Brokerage counts from 10 Dec 2026, with ${money(values[0].cents ?? 0, 'GBP')}, which is part of the change.`,
     ]);
     expect(summaryOf('networth', { ...o, netWorth: points })).toContain(notes[0]);
     const later = points.filter((p) => p.on >= '2026-12-10');
-    expect(joinedOver(o, later)).toEqual({ cents: 0, notes: [] });
-    expect(joinedOver(o, [])).toEqual({ cents: 0, notes: [] });
+    expect(joinedOver(o, later)).toEqual([]);
+    expect(joinedOver(o, [])).toEqual([]);
   });
 
   it('is named with the step from its balance, when it had one before', () => {
     const data = { ...DATA, investmentValues: values };
     data.balances = [...DATA.balances, { accountId: 4, cents: (values[0].cents ?? 0) + 5000, on: '2025-11-01' }];
     const had = shownFor(data);
-    expect(joinedOver(had, had.netWorth)).toEqual({
-      cents: -5000,
-      notes: [
-        'Brokerage counts by its holdings from 10 Dec 2026, £50.00 less than its balance. The change leaves that out.',
-      ],
-    });
+    expect(joinedOver(had, had.netWorth)).toEqual([
+      'Brokerage counts by its holdings from 10 Dec 2026, £50.00 less than its balance, which is part of the change.',
+    ]);
   });
 });
 

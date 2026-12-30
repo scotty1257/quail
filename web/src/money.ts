@@ -369,22 +369,18 @@ export function netWorthPoints(all: DayValue[], range: NetWorthRange): DayValue[
   });
 }
 
-/**
- * What accounts brought into net worth as they began to count by their holdings, after the first of `points`: how much
- * in all, which is no change of what you have, and a sentence about each.
- */
-export function joinedOver(o: Overview, points: DayValue[]): { cents: number; notes: string[] } {
+/** A sentence about each account that began to count by its holdings after the first of `points`. */
+export function joinedOver(o: Overview, points: DayValue[]): string[] {
   const [first, last] = [points[0], points.at(-1)];
   const joined = first && last ? o.joined.filter(({ on }) => on > first.on && on <= last.on) : [];
   const names = new Map(o.accounts.map((a) => [a.id, shownName(a.name)]));
-  const notes = joined.map(({ accountId, on, cents, hadBalance }) => {
+  return joined.map(({ accountId, on, cents, hadBalance }) => {
     const size = money(Math.abs(cents), o.currency);
     const how = hadBalance
       ? `counts by its holdings from ${dayText(on)}, ${size} ${cents < 0 ? 'less' : 'more'} than its balance`
       : `counts from ${dayText(on)}, with ${money(cents, o.currency)}`;
-    return `${names.get(accountId)} ${how}. The change leaves that out.`;
+    return `${names.get(accountId)} ${how}, which is part of the change.`;
   });
-  return { cents: sumOf(joined), notes };
 }
 
 /**
@@ -786,7 +782,7 @@ export function summaryOf(id: WidgetId, o: Shown): string {
       const [first, last] = [o.netWorth[0], o.netWorth.at(-1)];
       if (!first || !last || first === last) return '';
       const moved = `From ${exact(first.cents)} on ${dayText(first.on)} to ${exact(last.cents)} on ${dayText(last.on)}.`;
-      return [moved, ...joinedOver(o, o.netWorth).notes].join(' ');
+      return [moved, ...joinedOver(o, o.netWorth)].join(' ');
     }
     case 'in':
     case 'out':

@@ -12,6 +12,7 @@ import {
   listTransactions,
   moneyData,
   saveHolding,
+  saveInvestmentValue,
   setBalance,
   setBudget,
 } from '../src/money/records';
@@ -324,7 +325,7 @@ describe('what is owned and owed', () => {
     }
   });
 
-  it('says when an account began to count by its holdings, and gives the change without that', async () => {
+  it('says when an account began to count by its holdings, as a part of the change', async () => {
     const { current, savings } = twoMonths();
     setBalance(current, 100000, '2026-11-30');
     setBalance(savings, 700000, '2026-11-30');
@@ -336,11 +337,69 @@ describe('what is owned and owed', () => {
     const [first, last] = [netWorth.find((p) => p.on === '2026-12-01')!, netWorth.at(-1)!];
     const text = await answer({ report: 'net_worth' });
     expect(text).toContain(
-      `"Brokerage" counts from ${TODAY}, when its holdings were first valued: 400.00 EUR. That is no gain.`,
+      `"Brokerage" counts from ${TODAY}, when its holdings were first valued, with 400.00 EUR, which is part of the change.`,
     );
-    expect(text).toContain(`Without that, the change is ${money(last.cents - first.cents - 40000)}.`);
-    expect(last.cents - first.cents - 40000).toBe(-1200);
+    expect(text).toContain(`The change is ${money(last.cents - first.cents)}.`);
+    expect(last.cents - first.cents).toBe(38800);
     expect(await answer({ report: 'net_worth', ...NOVEMBER })).not.toContain('counts from');
+  });
+
+  describe('gives the change as the last point less the first, whatever became of the holdings', () => {
+    const LONG_AGO = '2026-11-20';
+    const PART = 'which is part of the change';
+    const buy = (accountId: number, symbol: string, id?: number) =>
+      saveHolding({ ...(id !== undefined && { id }), accountId, symbol, units: '1', costCents: 10000 });
+    let current: number;
+    beforeEach(() => {
+      current = addAccount();
+      setBalance(current, 100000, '2026-11-01');
+      yahoo.charts = {
+        AAPL: chartReply({ currency: 'EUR', regularMarketPrice: 400 }),
+        MSFT: chartReply({ currency: 'EUR', regularMarketPrice: 300 }),
+      };
+    });
+
+    it('nothing for shares bought from an account it has', async () => {
+      addMove(current, TODAY, -40000, 'Broker');
+      buy(addAccount('Brokerage', 'investment'), 'AAPL');
+      const text = await answer({ report: 'net_worth' });
+      expect(text).toContain('The change is 0.00 EUR.');
+      expect(text).toContain(`"Brokerage" counts from ${TODAY}`);
+      expect(text).toContain(`with 400.00 EUR, ${PART}.`);
+    });
+
+    it('nothing for a holding moved to another account', async () => {
+      const [old, other] = [addAccount('Old', 'investment'), addAccount('New', 'investment')];
+      const { id } = buy(old, 'AAPL');
+      buy(old, 'MSFT');
+      saveInvestmentValue(old, LONG_AGO, 70000);
+      buy(other, 'AAPL', id);
+      const text = await answer({ report: 'net_worth' });
+      expect(text).toContain('The change is 0.00 EUR.');
+      expect(text).toContain(`"New" counts from ${TODAY}`);
+      expect(text).not.toContain('"Old" counts');
+    });
+
+    it('all of a second holding, with no word of an account that counted before', async () => {
+      const id = addAccount('Brokerage', 'investment');
+      saveInvestmentValue(id, LONG_AGO, 40000);
+      buy(id, 'AAPL');
+      buy(id, 'MSFT');
+      const text = await answer({ report: 'net_worth' });
+      expect(text).toContain('The change is 300.00 EUR.');
+      expect(text).not.toContain(PART);
+    });
+
+    it('the step from a balance to the holdings', async () => {
+      const id = addAccount('Brokerage', 'investment');
+      setBalance(id, 45000, '2026-11-01');
+      buy(id, 'AAPL');
+      const text = await answer({ report: 'net_worth' });
+      expect(text).toContain('The change is -50.00 EUR.');
+      expect(text).toContain(
+        `"Brokerage" counts by its holdings from ${TODAY}, and by its balance before: a step of -50.00 EUR, ${PART}.`,
+      );
+    });
   });
 
   it('gives no sum without the balance of an account, and names the account', async () => {

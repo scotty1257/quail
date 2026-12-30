@@ -53,7 +53,10 @@ export interface Overview {
   investments?: Portfolio;
 }
 
-/** The first day an account's holdings have a value, which is no gain: they were there, or were paid for elsewhere. */
+/**
+ * The first day an account's holdings have a value. It is a part of the change in net worth like any other, since quail
+ * can't tell a holding that is new to it from one paid for with money it knows of. It is told beside the change.
+ */
 export interface Joined {
   accountId: number;
   on: string;

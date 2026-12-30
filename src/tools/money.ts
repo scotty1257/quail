@@ -221,19 +221,20 @@ function priceNotes(investments: Portfolio | undefined): string[] {
   ];
 }
 
-/** The accounts that began to count by their holdings between two points, and what the change is without them. */
-function joinNotes({ joined, accounts }: Overview, first: Point, last: Point, currency: string): string[] {
+/**
+ * The change between two points, and the accounts that began to count by their holdings in it. The change is always the
+ * one less the other: quail can't tell a holding that is new to it from one paid for with money it knows of.
+ */
+function changeNotes({ joined, accounts }: Overview, first: Point, last: Point, currency: string): string[] {
   const between = joined.filter(({ on }) => on > first.on && on <= last.on);
-  if (!between.length) return [];
-  const rest = last.cents - first.cents - between.reduce((sum, { cents }) => sum + cents, 0);
   return [
+    `The change is ${amount(last.cents - first.cents, currency)}.`,
     ...between.map(({ accountId, on, cents, hadBalance }) => {
       const name = quoted(accounts.find(({ id }) => id === accountId)?.name ?? '');
       return hadBalance
-        ? `${name} counts by its holdings from ${on}, and by its balance before: a step of ${amount(cents, currency)}. That is no gain or loss.`
-        : `${name} counts from ${on}, when its holdings were first valued: ${amount(cents, currency)}. That is no gain.`;
+        ? `${name} counts by its holdings from ${on}, and by its balance before: a step of ${amount(cents, currency)}, which is part of the change.`
+        : `${name} counts from ${on}, when its holdings were first valued, with ${amount(cents, currency)}, which is part of the change.`;
     }),
-    `Without that, the change is ${amount(rest, currency)}.`,
   ];
 }
 
@@ -250,7 +251,7 @@ async function netWorth({ from, to, currency, today, signal }: Asked): Promise<s
       ? `Net worth on ${last.on}: ${amount(last.cents, currency)}.`
       : `Net worth can't be worked out ${covered({ from, to })}: that needs a balance of every account.`,
     ...(first && last && first.on !== last.on
-      ? [`On ${first.on} it was ${amount(first.cents, currency)}.`, ...joinNotes(overview, first, last, currency)]
+      ? [`On ${first.on} it was ${amount(first.cents, currency)}.`, ...changeNotes(overview, first, last, currency)]
       : []),
     ...(unknown.length ? [`Accounts with no known balance: ${unknown.join(', ')}.`] : []),
     `Accounts today (${today}):`,
