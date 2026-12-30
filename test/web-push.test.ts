@@ -221,8 +221,8 @@ describe('a subscription', () => {
     });
     expect(text).toBe(pushPayload(n, ORIGIN));
     expect(rows()).toEqual([{ endpoint: phone.sub.endpoint, ok: NOW }]);
-    expect(phonesReached(NOW)).toBe(1);
-    expect(phonesReached(NOW + 15 * 24 * 3600_000)).toBe(0);
+    expect(phonesReached(NOW)).toEqual([{ passkey: null, reached: NOW }]);
+    expect(phonesReached(NOW + 15 * 24 * 3600_000)).toEqual([]);
   });
 
   it.each([404, 410])('is dropped when the push service answers %i', async (status) => {

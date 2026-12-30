@@ -51,16 +51,16 @@ The assistant acts on the Mac alone. quail web shows its cards to the owner's ph
 
 | Route | Who | Does |
 |---|---|---|
-| `PUT /api/doorbell/cards` | the Mac | The whole list, `{ cards: Posted[] }` (`src/doorbell/types.ts`), in place of the last one. At most 30 cards and 200,000 bytes; more is refused whole with 413, and anything not in the shape quail sends with 400. Answers `{ taken, phones }`. |
-| `GET /api/doorbell/answers?after=<n>` | the Mac | The phone's answers numbered above `n`, at once, or within 25 seconds when one comes, else none: `{ answers: [{ n, at, answer }], next, phones }`. Numbers start at the server's clock, so they go on rising after a restart. |
+| `PUT /api/doorbell/cards` | the Mac | The whole list, `{ cards: Posted[] }` (`src/doorbell/types.ts`), in place of the last one. At most 30 cards and 200,000 bytes; more is refused whole with 413, and anything not in the shape quail sends with 400. Answers `{ taken, phones }`, where `phones` lists each phone of a live sign-in that took a push in the last 14 days, as `{ passkey, reached }`: the passkey that sign-in was made with (null when it wasn't recorded), so the Mac counts only phones whose passkey it believes. |
+| `GET /api/doorbell/answers?after=<n>` | the Mac | The phone's answers numbered above `n`, at once, or within 25 seconds when one comes, else none: `{ answers: [{ n, at, answer }], next, phones }`. An answer counts as had only once that response was written whole. At most 4 of these are open for one token; a fifth ends the oldest with none. Numbers start at the server's clock, so they go on rising after a restart. |
 | `GET /api/doorbell/keys` | the Mac | The owner's passkeys: id, public key (COSE, base64url), the device it was made on and when. The Mac believes a yes from one only after the owner said so there. |
 | `GET /api/doorbell/cards` | the phone | The cards whose `until` is still ahead, without `ring`, and `posted`, `heard` and the server's `now`. |
-| `POST /api/doorbell/answer` | the phone | A `PhoneAnswer`, for a card on the list that takes it (yes: waiting; reply: question; stop: held; no: waiting, question or told). 200 `The Mac has it.` when a Mac waiting for answers took it within 3 seconds, else 202 `Your Mac is asleep. It does this when it wakes.` |
+| `POST /api/doorbell/answer` | the phone | A `PhoneAnswer`, for a card on the list that takes it (yes: waiting; reply: question; stop: held; no: waiting, question or told). 200 `The Mac has it.` when a response carrying it reached a Mac within 3 seconds, else 202 `Your Mac is asleep. It does this when it wakes.` An answer no Mac had is never dropped: with 200 of those waiting, a new one gets 503 `Too many answers wait for your Mac. Try again when it is awake.` |
 | `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | the phone | The VAPID key, and the subscription from `window.pushManager` (`{ subscription }`, `{ endpoint }`). A new one is rung once, to know it is reached. |
 
 - **Who asks.** The Mac's routes take only its device token from `quail remote login`, from a program: a request with a
   cookie or an `Origin` is a browser's and refused with 403. The phone's take only a passkey sign-in, a POST only from
-  the page's own `Origin`. A cookie, token, `Origin` or body that can't be read is a refusal.
+  the page's own `Origin`. A cookie, token, `Origin` or body that can't be read is a refusal, given before a body is read.
 - **What is kept.** The list and the answers are in the server's memory alone: never in its database, a log or a file.
   A restart empties both, and the Mac sends the list again. The one table is `web_push`: each subscription's endpoint,
   its two keys, the sign-in that made it (a hash), when, and when a push last got through; and the server's VAPID key
@@ -70,7 +70,9 @@ The assistant acts on the Mac alone. quail web shows its cards to the owner's ph
   declarative form, `{ "web_push": 8030, "notification": { "title", "body", "navigate": "<origin>/assistant" } }`:
   two lines and the Assistant page, no buttons and nothing of the card. The server rings at a card's `ring` while its
   `until` is ahead, once a card, and at most once in 10 minutes for cards; each nudge rings on its own. A leave nudge
-  is named `nudge:leave:<id>`, and says `Time to leave`. A held card's time is said in the server's time zone (`TZ`).
+  is named `nudge:leave:<id>`, and says `Time to leave`. A held card says how long until it goes out (`It goes out in 12
+  minutes.`), never a clock time, since the server's time zone isn't the owner's. A ring more than 10 minutes past, as
+  in a list the Mac sends again after a restart, is not rung.
 - **The page.** `/assistant` on quail web draws the cards the Mac posted, whole, and says when the Mac was last heard.
   A yes and a reply are signed with the passkey on that press: a WebAuthn assertion whose challenge is the SHA-256 of
   `signedText(card, say, text)`, passed on to the Mac unjudged. No, Stop, Put away and Pause need the sign-in alone.

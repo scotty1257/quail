@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { PhoneAnswer, Posted } from '../../src/doorbell/types';
-import { Doorbell, handleDoorbell } from '../../src/web/doorbell';
+import { Doorbell, type Given, handleDoorbell } from '../../src/web/doorbell';
 import { issueDeviceToken } from '../../src/web/passkeys';
 import type { PushNote } from '../../src/web/push';
 
@@ -58,7 +58,7 @@ export class FakeDoorbellServer {
         return true;
       },
       answerWaitMs: this.o.answerWaitMs,
-      pickupMs: 0,
+      pickupMs: 500,
     });
   }
 
@@ -67,8 +67,11 @@ export class FakeDoorbellServer {
     return this.bell.list();
   }
 
-  /** Answers as the phone would, with none of the server's checks: whether a Mac that waited took it at once. */
-  answer(a: PhoneAnswer): Promise<boolean> {
+  /**
+   * Answers as the phone would, with none of the server's checks: `had` when a Mac that waits had it within half a
+   * second, else `waits`.
+   */
+  answer(a: PhoneAnswer): Promise<Given> {
     return this.bell.give(a);
   }
 

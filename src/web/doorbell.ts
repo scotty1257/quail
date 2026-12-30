@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import type { PhoneAnswer, Posted } from '../doorbell/types';
 import { answer, passkeyPrincipal, principalOf, signInOf } from './auth';
-import { listPasskeys, passkeyById } from './passkeys';
+import { hashSecret, listPasskeys, passkeyById } from './passkeys';
 import {
   type PushNote,
   type PushOptions,
@@ -37,8 +37,13 @@ const MAX_REPLY = 4000;
 export const ANSWER_WAIT_MS = 25_000;
 /** How long the phone's answer waits for the Mac to take it before the phone is told the Mac is asleep. */
 export const PICKUP_MS = 3000;
-/** The answers kept for a Mac that sleeps. Older ones go first; the Mac asks for what it missed when it wakes. */
-const MAX_ANSWERS = 200;
+/**
+ * The answers kept for a Mac that sleeps. One the Mac took goes first to make room; one it hasn't is never dropped, so
+ * with this many waiting a new one is refused.
+ */
+export const MAX_ANSWERS = 200;
+/** The Mac's requests for answers open at once for one token: a fifth ends the oldest, so none can pile up. */
+export const MAX_POLLS = 4;
 /** At most one push for cards in this long: a second card a minute later rings no more. */
 export const CARD_RING_GAP_MS = 10 * 60_000;
 /** setTimeout's longest wait; a ring further away is looked at again then. */
@@ -48,6 +53,8 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 export const MAC_HAS_IT = 'The Mac has it.';
 /** What the phone is told when no Mac took its answer: it waits here for the Mac. */
 export const MAC_ASLEEP = 'Your Mac is asleep. It does this when it wakes.';
+/** What the phone is told when MAX_ANSWERS wait that the Mac hasn't taken. */
+export const ANSWERS_FULL = 'Too many answers wait for your Mac. Try again when it is awake.';
 
 /**
  * A told card whose name begins so is a nudge that it is time to leave (spec-initiative), and its push says so. Posted
@@ -121,8 +128,13 @@ export interface Answered {
 
 interface Waiter {
   after: number;
+  /** Whose request it is: the hash of the Mac's token. */
+  who: string;
   done: (answers: Answered[]) => void;
 }
+
+/** What became of an answer from the phone: a Mac had it, it waits for one, or there was no room for it. */
+export type Given = 'had' | 'waits' | 'full';
 
 export interface DoorbellOptions {
   /** The page's origin, exactly as the browser sends it. */
@@ -133,19 +145,20 @@ export interface DoorbellOptions {
   ring?: (n: PushNote, endpoint?: string) => Promise<unknown>;
   /** How push sends; the tests give a fake fetch. */
   push?: Omit<PushOptions, 'origin'>;
-  /** ANSWER_WAIT_MS and PICKUP_MS, shorter in the tests. */
+  /** ANSWER_WAIT_MS, PICKUP_MS and MAX_ANSWERS, smaller in the tests. */
   answerWaitMs?: number;
   pickupMs?: number;
+  maxAnswers?: number;
 }
 
-/** The text of a push for these due cards. The card's own words never stand on a locked phone. */
-export function ringNote(card: Pick<Posted, 'name' | 'what' | 'due'>): PushNote {
+/**
+ * The text of a push for a due card, at `now`. The card's own words never stand on a locked phone. A held card says how
+ * long until it goes out, not at what clock time: the server's time zone isn't the owner's.
+ */
+export function ringNote(card: Pick<Posted, 'name' | 'what' | 'due'>, now: number): PushNote {
   switch (card.what) {
     case 'held':
-      return {
-        title: 'Quail is about to send something',
-        body: card.due === undefined ? 'It goes out soon.' : `It goes out at ${clockTime(card.due)}.`,
-      };
+      return { title: 'Quail is about to send something', body: goesOutIn(card.due, now) };
     case 'told':
       return card.name.startsWith(LEAVE_PREFIX)
         ? { title: 'Time to leave', body: 'Open quail to see where.' }
@@ -155,9 +168,15 @@ export function ringNote(card: Pick<Posted, 'name' | 'what' | 'due'>): PushNote 
   }
 }
 
-/** A time of day, as the server's clock (TZ) reads it: 14:32. */
-const clockTime = (at: number): string =>
-  new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+/** How long until a held card goes out, from `now`: in minutes up to an hour and a half, then in hours. */
+function goesOutIn(due: number | undefined, now: number): string {
+  if (due === undefined) return 'It goes out soon.';
+  const minutes = Math.round((due - now) / 60_000);
+  if (minutes <= 0) return 'It goes out now.';
+  if (minutes === 1) return 'It goes out in 1 minute.';
+  if (minutes < 90) return `It goes out in ${minutes} minutes.`;
+  return `It goes out in about ${Math.round(minutes / 60)} hours.`;
+}
 
 /**
  * The doorbell's state: the list, the answers, who waits for them and what was rung. In memory alone; a new one, as at
@@ -172,6 +191,7 @@ export class Doorbell {
   private readonly waiters = new Set<Waiter>();
   private answers: (Answered & { taken: boolean })[] = [];
   private nextAnswer: number;
+  private readonly maxAnswers: number;
   /** The `ring` each card was rung for, by name, so a list sent again rings nothing twice. */
   private readonly rung = new Map<string, number>();
   private lastCardRing = Number.NEGATIVE_INFINITY;
@@ -180,6 +200,7 @@ export class Doorbell {
 
   constructor(readonly o: DoorbellOptions) {
     this.nextAnswer = this.now() + 1;
+    this.maxAnswers = o.maxAnswers ?? MAX_ANSWERS;
   }
 
   now(): number {
@@ -224,31 +245,42 @@ export class Doorbell {
   }
 
   /**
-   * Keeps the phone's answer for the Mac, and resolves once the Mac took it, or after `pickupMs` with none: whether a
-   * Mac had it.
+   * Keeps the phone's answer for the Mac, and resolves once a Mac had it (the response that carried it was written), or
+   * after `pickupMs` with none. `full` when MAX_ANSWERS wait that no Mac had: then it is not kept.
    */
-  async give(a: PhoneAnswer): Promise<boolean> {
+  async give(a: PhoneAnswer): Promise<Given> {
+    if (this.answers.length >= this.maxAnswers) {
+      // Only one a Mac had may go to make room.
+      const had = this.answers.findIndex((x) => x.taken);
+      if (had === -1) return 'full';
+      this.answers.splice(had, 1);
+    }
     const entry = { n: this.nextAnswer++, at: this.now(), answer: a, taken: false };
     this.answers.push(entry);
-    if (this.answers.length > MAX_ANSWERS) this.answers.splice(0, this.answers.length - MAX_ANSWERS);
     for (const w of [...this.waiters]) this.answerWaiter(w);
-    if (entry.taken) return true;
     const pickupMs = this.o.pickupMs ?? PICKUP_MS;
     const deadline = Date.now() + pickupMs;
     while (!entry.taken && Date.now() < deadline && !this.stopped) {
-      await new Promise((r) => setTimeout(r, Math.min(50, pickupMs)));
+      await new Promise((r) => setTimeout(r, Math.min(20, pickupMs)));
     }
-    return entry.taken;
+    return entry.taken ? 'had' : 'waits';
   }
 
-  /** The answers after `after`, at once when there are some, else when one comes or the wait is over. */
-  answersAfter(after: number, gone: AbortSignal): Promise<Answered[]> {
+  /**
+   * The answers after `after`, at once when there are some, else when one comes or the wait is over. They count as
+   * had only when the caller says they were written (`delivered`). `who` is whose request it is: past MAX_POLLS open
+   * for one, the oldest ends with none.
+   */
+  answersAfter(after: number, gone: AbortSignal, who: string): Promise<Answered[]> {
     this.heard = this.now();
     const ready = this.after(after);
-    if (ready.length || this.stopped) return Promise.resolve(this.take(ready));
+    if (ready.length || this.stopped) return Promise.resolve(ready.map(plain));
+    const theirs = [...this.waiters].filter((w) => w.who === who);
+    if (theirs.length >= MAX_POLLS) theirs[0].done([]);
     return new Promise((resolve) => {
       const waiter: Waiter = {
         after,
+        who,
         done: (answers) => {
           clearTimeout(timeout);
           this.waiters.delete(waiter);
@@ -262,20 +294,19 @@ export class Doorbell {
     });
   }
 
+  /** Notes that these answers reached a Mac: the response that carried them was written whole. */
+  delivered(answers: readonly Answered[]): void {
+    const ns = new Set(answers.map((a) => a.n));
+    for (const a of this.answers) if (ns.has(a.n)) a.taken = true;
+  }
+
   private after(n: number) {
     return this.answers.filter((a) => a.n > n);
   }
 
-  private take(answers: (Answered & { taken: boolean })[]): Answered[] {
-    return answers.map((a) => {
-      a.taken = true;
-      return { n: a.n, at: a.at, answer: a.answer };
-    });
-  }
-
   private answerWaiter(w: Waiter) {
     const ready = this.after(w.after);
-    if (ready.length) w.done(this.take(ready));
+    if (ready.length) w.done(ready.map(plain));
   }
 
   /**
@@ -287,16 +318,18 @@ export class Doorbell {
     if (this.stopped) return;
     const now = this.now();
     const due = this.cards.filter((c) => c.ring !== undefined && c.ring <= now && c.until > now);
-    const fresh = due.filter((c) => this.rung.get(c.name) !== c.ring);
-    for (const c of fresh) this.rung.set(c.name, c.ring as number);
+    const unrung = due.filter((c) => this.rung.get(c.name) !== c.ring);
+    for (const c of unrung) this.rung.set(c.name, c.ring as number);
+    // A ring long past was rung before this process started, or was missed: after a restart it is old news.
+    const fresh = unrung.filter((c) => now - (c.ring as number) <= CARD_RING_GAP_MS);
     const send = this.o.ring ?? ((n: PushNote) => pushToAll(n, { ...this.o.push, origin: this.o.origin }));
     const ring = (n: PushNote) => Promise.resolve().then(() => send(n));
-    const rings: Promise<unknown>[] = fresh.filter((c) => c.what === 'told').map((c) => ring(ringNote(c)));
+    const rings: Promise<unknown>[] = fresh.filter((c) => c.what === 'told').map((c) => ring(ringNote(c, now)));
     const cards = fresh.filter((c) => c.what !== 'told');
     if (cards.length && now - this.lastCardRing >= CARD_RING_GAP_MS) {
       this.lastCardRing = now;
       // What needs an answer rings before what only goes out.
-      rings.push(ring(ringNote(cards.find((c) => c.what !== 'held') ?? cards[0])));
+      rings.push(ring(ringNote(cards.find((c) => c.what !== 'held') ?? cards[0], now)));
     }
     this.schedule();
     await Promise.allSettled(rings);
@@ -329,6 +362,9 @@ export class Doorbell {
   }
 }
 
+/** An answer as it is handed on, without what the doorbell keeps of it. */
+const plain = ({ n, at, answer }: Answered): Answered => ({ n, at, answer });
+
 /** The routes, by who may use them. Anything else under the doorbell's paths is not found. */
 const MAC_ROUTES = new Set(['PUT /api/doorbell/cards', 'GET /api/doorbell/answers', 'GET /api/doorbell/keys']);
 const PHONE_ROUTES = new Set([
@@ -357,7 +393,7 @@ export async function handleDoorbell(req: IncomingMessage, res: ServerResponse, 
     case 'PUT /api/doorbell/cards':
       return putCards(req, res, bell);
     case 'GET /api/doorbell/answers':
-      return getAnswers(res, bell, query);
+      return getAnswers(req, res, bell, query);
     case 'GET /api/doorbell/keys':
       return answer(res, 200, { keys: passkeysForTheMac() });
     case 'GET /api/doorbell/cards':
@@ -454,7 +490,12 @@ async function putCards(req: IncomingMessage, res: ServerResponse, bell: Doorbel
   return answer(res, 200, { taken: parsed.data.cards.length, phones: phonesReached(bell.now()) });
 }
 
-async function getAnswers(res: ServerResponse, bell: Doorbell, query: URLSearchParams): Promise<true> {
+async function getAnswers(
+  req: IncomingMessage,
+  res: ServerResponse,
+  bell: Doorbell,
+  query: URLSearchParams,
+): Promise<true> {
   const raw = query.get('after') ?? '';
   const after = Number(raw);
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(after)) {
@@ -462,8 +503,12 @@ async function getAnswers(res: ServerResponse, bell: Doorbell, query: URLSearchP
   }
   const gone = new AbortController();
   res.on('close', () => gone.abort());
-  const answers = await bell.answersAfter(after, gone.signal);
+  // macRefusal let only a bearer token through: its hash says whose request this is.
+  const who = hashSecret(req.headers.authorization ?? '');
+  const answers = await bell.answersAfter(after, gone.signal, who);
   if (res.destroyed) return true;
+  // Had only once written whole: a socket that went meanwhile leaves them waiting for the next request.
+  res.once('finish', () => bell.delivered(answers));
   return answer(res, 200, { answers, next: answers.at(-1)?.n ?? after, phones: phonesReached(bell.now()) });
 }
 
@@ -480,8 +525,9 @@ async function postAnswer(req: IncomingMessage, res: ServerResponse, bell: Doorb
       return answer(res, 409, { error: 'That card does not take this answer. Reload the page.' });
     }
   }
-  const taken = await bell.give(a);
-  return answer(res, taken ? 200 : 202, { text: taken ? MAC_HAS_IT : MAC_ASLEEP });
+  const given = await bell.give(a);
+  if (given === 'full') return answer(res, 503, { error: ANSWERS_FULL });
+  return answer(res, given === 'had' ? 200 : 202, { text: given === 'had' ? MAC_HAS_IT : MAC_ASLEEP });
 }
 
 async function pushRoute(req: IncomingMessage, res: ServerResponse, bell: Doorbell, route: string): Promise<true> {

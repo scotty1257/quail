@@ -9,11 +9,13 @@ import type { SessionHub } from '../src/engine/hub';
 import * as store from '../src/store/db';
 import {
   CARD_RING_GAP_MS,
+  Doorbell,
   LEAVE_PREFIX,
   MAC_ASLEEP,
   MAC_HAS_IT,
   MAX_CARDS,
   MAX_CARDS_BYTES,
+  ringNote,
 } from '../src/web/doorbell';
 import { issueDeviceToken, savePasskey, startSession } from '../src/web/passkeys';
 import type { PushNote } from '../src/web/push';
@@ -37,7 +39,7 @@ let rung: { note: PushNote; endpoint?: string }[] = [];
 let mac = '';
 let phone = '';
 
-async function start() {
+async function start(o: { maxAnswers?: number } = {}) {
   server = await startWebServer({} as never, {
     port: 0,
     origin: ORIGIN,
@@ -51,6 +53,7 @@ async function start() {
       },
       answerWaitMs: 300,
       pickupMs: 100,
+      ...o,
     },
   });
   port = (server.address() as AddressInfo).port;
@@ -139,7 +142,7 @@ const shown = async () => (await fromPhone('GET', '/api/doorbell/cards')).body;
 describe('the list', () => {
   it('the Mac puts it, and the phone reads it whole, with when the Mac sent it', async () => {
     const ring = card({ ring: clock + 5 * MINUTE });
-    expect(await put([ring])).toEqual({ status: 200, body: { taken: 1, phones: 0 } });
+    expect(await put([ring])).toEqual({ status: 200, body: { taken: 1, phones: [] } });
     const { ring: _ring, ...noRing } = ring;
     expect(await shown()).toEqual({ cards: [noRing], posted: clock, heard: clock, now: clock });
   });
@@ -191,14 +194,25 @@ describe('the list', () => {
 
   it('never reaches the disk: not the database, its journal or any other file', async () => {
     const secret = 'Quarterly numbers for the board, private';
-    await put([card({ shown: { title: secret, rows: [], body: secret } })]);
+    const words = 'Tell Ana the deal is off, privately';
+    const signature = 'c2lnbmF0dXJlLW9mLXRoZS1vd25lcnMtcGFzc2tleQ';
+    await put([
+      card({ shown: { title: secret, rows: [], body: secret } }),
+      card({ name: 'question:9', what: 'question', shown: { title: secret, rows: [] } }),
+    ]);
     await fromPhone('POST', '/api/doorbell/answer', { name: 'digest-1', say: 'no' });
+    const signed = { id: 'cred', response: { signature }, type: 'public-key' };
+    await fromPhone('POST', '/api/doorbell/answer', { name: 'question:9', say: 'reply', text: words, signed });
+    await fromPhone('POST', '/api/doorbell/answer', { name: 'digest-1', say: 'yes', signed });
+    await fromMac('GET', '/api/doorbell/answers?after=0');
     store.closeDb();
     const files = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
         e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)],
       );
-    for (const file of files(data)) expect(readFileSync(file).includes(secret), file).toBe(false);
+    for (const file of files(data)) {
+      for (const text of [secret, words, signature]) expect(readFileSync(file).includes(text), file).toBe(false);
+    }
     expect(files(data).some((f) => f.endsWith('t.db'))).toBe(true);
   });
 });
@@ -247,6 +261,30 @@ describe('who may ask', () => {
     });
     expect(cross.status).toBe(403);
     expect(await fromMac('GET', '/api/doorbell/answers?after=0')).toMatchObject({ body: { answers: [] } });
+  });
+
+  it('answers an unauthenticated PUT of several MB with 401 before a byte of it is read', async () => {
+    const reply = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest({
+        host: '127.0.0.1',
+        port,
+        path: '/api/doorbell/cards',
+        method: 'PUT',
+        headers: {
+          host: 'quail.example',
+          'content-type': 'application/json',
+          'content-length': String(5 * 1024 * 1024),
+        },
+      });
+      req.on('response', (res) => {
+        resolve(res.statusCode ?? 0);
+        req.destroy();
+      });
+      req.on('error', reject);
+      // Only the headers go: the body is never sent, so a server that waited to read it would never answer.
+      req.flushHeaders();
+    });
+    expect(reply).toBe(401);
   });
 
   it('a route it does not have is not found, and the rest of /api is not reached', async () => {
@@ -305,7 +343,62 @@ describe('answers', () => {
     await new Promise((r) => setTimeout(r, 30));
     clock += 5 * MINUTE;
     expect((await shown()).heard).toBe(clock);
-    expect((await waiting).body).toEqual({ answers: [], next: 0, phones: 0 });
+    expect((await waiting).body).toEqual({ answers: [], next: 0, phones: [] });
+  });
+
+  it('an answer whose long poll lost its socket is not "had": the phone hears the Mac sleeps, and the Mac gets it next', async () => {
+    await put([card()]);
+    await new Promise<void>((resolve) => {
+      const req = httpRequest({
+        host: '127.0.0.1',
+        port,
+        path: '/api/doorbell/answers?after=0',
+        headers: { host: 'quail.example', authorization: `Bearer ${mac}` },
+      });
+      req.on('error', () => {});
+      req.end();
+      setTimeout(() => {
+        req.destroy();
+        setTimeout(resolve, 30);
+      }, 30);
+    });
+    const reply = await fromPhone('POST', '/api/doorbell/answer', { name: 'digest-1', say: 'no' });
+    expect(reply).toEqual({ status: 202, body: { text: MAC_ASLEEP } });
+    expect((await fromMac('GET', '/api/doorbell/answers?after=0')).body.answers).toHaveLength(1);
+  });
+
+  it('never drops an answer the Mac has not taken: with the queue full of those, a new one is refused', async () => {
+    await stop();
+    await start({ maxAnswers: 2 });
+    await put([card()]);
+    const no = () => fromPhone('POST', '/api/doorbell/answer', { name: 'digest-1', say: 'no' });
+    expect((await no()).status).toBe(202);
+    // The Mac takes the first: it may go to make room.
+    const first = (await fromMac('GET', '/api/doorbell/answers?after=0')).body.next as number;
+    expect((await no()).status).toBe(202);
+    expect((await no()).status).toBe(202);
+    expect(await no()).toEqual({
+      status: 503,
+      body: { error: 'Too many answers wait for your Mac. Try again when it is awake.' },
+    });
+    expect((await fromMac('GET', `/api/doorbell/answers?after=${first}`)).body.answers).toHaveLength(2);
+  });
+
+  it('keeps at most 4 requests for answers open for one token: a fifth ends the oldest with none', async () => {
+    await put([]);
+    const ended: number[] = [];
+    const polls = [0, 1, 2, 3].map((i) =>
+      fromMac('GET', '/api/doorbell/answers?after=0').then((r) => {
+        ended.push(i);
+        return r;
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    const fifth = fromMac('GET', '/api/doorbell/answers?after=0');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ended).toEqual([0]);
+    expect((await polls[0]).body.answers).toEqual([]);
+    await Promise.all([...polls, fifth]);
   });
 
   it('takes each answer only for the card that takes it', async () => {
@@ -375,9 +468,20 @@ describe('ringing', () => {
     await put([card({ name: 'a', ring: clock - MINUTE }), card({ name: 'b', ring: clock })]);
     await put([card({ name: 'b', ring: clock }), card({ name: `${LEAVE_PREFIX}7`, what: 'told', ring: clock })]);
     clock += CARD_RING_GAP_MS;
-    await put([card({ name: 'c', what: 'held', due: Date.UTC(2026, 11, 30, 14, 32), ring: clock })]);
+    await put([card({ name: 'c', what: 'held', due: clock + 22 * MINUTE, ring: clock })]);
     expect(titles()).toEqual(['Quail is waiting for you', 'Time to leave', 'Quail is about to send something']);
-    expect(rung[2].note.body).toMatch(/^It goes out at \d\d:32\.$/);
+    expect(rung[2].note.body).toBe('It goes out in 22 minutes.');
+  });
+
+  it('after a restart, rings no card whose time to ring is more than ten minutes past', async () => {
+    const ringAt = clock;
+    await put([card({ name: 'a', ring: ringAt }), card({ name: 'b', ring: ringAt + 9 * MINUTE })]);
+    expect(rung).toHaveLength(1);
+    await stop();
+    await start();
+    clock += CARD_RING_GAP_MS + 9 * MINUTE + MINUTE;
+    await put([card({ name: 'a', ring: ringAt }), card({ name: 'b', ring: ringAt + 9 * MINUTE })]);
+    expect(rung).toHaveLength(1);
   });
 
   it('rings at the time it was given, while the Mac sleeps', async () => {
@@ -433,6 +537,25 @@ describe('push subscriptions', () => {
     });
   });
 
+  it('tells the Mac each phone that was reached, with the passkey its sign-in was made with', async () => {
+    const withKey = `__Host-quail=${startSession('iPhone', clock, 'passkey-of-the-iphone')}`;
+    const subscription = {
+      endpoint: 'https://web.push.apple.com/abc',
+      keys: {
+        p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',
+        auth: 'BTBZMqHH6r4Tts7J_aSIgg',
+      },
+    };
+    const subscribed = await call('POST', '/api/push/subscribe', {
+      headers: { cookie: withKey, origin: ORIGIN },
+      body: { subscription },
+    });
+    expect(subscribed.status).toBe(200);
+    expect((await put([])).body.phones).toEqual([]);
+    store.getDb().prepare('UPDATE web_push SET ok = ? WHERE endpoint = ?').run(clock, subscription.endpoint);
+    expect((await put([])).body.phones).toEqual([{ passkey: 'passkey-of-the-iphone', reached: clock }]);
+  });
+
   it('signing out drops what that sign-in subscribed', async () => {
     const subscription = {
       endpoint: 'https://web.push.apple.com/abc',
@@ -470,5 +593,42 @@ describe("the fake server the Mac's tests talk to", () => {
     expect(fake.cards()).toEqual([]);
     await fake.goAway();
     await expect(asMac('GET', '/api/doorbell/keys')).rejects.toThrow();
+  });
+});
+
+describe('what a push says of a held card', () => {
+  it('says how long until it goes out, the same in every time zone of the server', () => {
+    const now = Date.UTC(2026, 11, 30, 13, 20);
+    const said = (due: number) => ringNote({ name: 'c', what: 'held', due }, now).body;
+    const all = () => [said(now + 12 * MINUTE), said(now + MINUTE), said(now), said(now + 3 * 60 * MINUTE)];
+    vi.stubEnv('TZ', 'Pacific/Kiritimati');
+    const there = all();
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    expect(all()).toEqual(there);
+    expect(there).toEqual([
+      'It goes out in 12 minutes.',
+      'It goes out in 1 minute.',
+      'It goes out now.',
+      'It goes out in about 3 hours.',
+    ]);
+  });
+});
+
+describe('the doorbell in memory', () => {
+  it('counts an answer as had only once the response that carries it was written', async () => {
+    const bell = new Doorbell({ origin: ORIGIN, now: () => clock, pickupMs: 100, answerWaitMs: 1000 });
+    bell.put([card()]);
+    const open = new AbortController().signal;
+    // A response that was never written: the phone is not told the Mac has it.
+    const lost = bell.answersAfter(0, open, 'mac');
+    const first = bell.give({ name: 'digest-1', say: 'no' });
+    const [unwritten] = await lost;
+    expect(await first).toBe('waits');
+    // Written: it is.
+    const written = bell.answersAfter(unwritten.n, open, 'mac');
+    const second = bell.give({ name: 'digest-1', say: 'no' });
+    bell.delivered(await written);
+    expect(await second).toBe('had');
+    bell.stop();
   });
 });

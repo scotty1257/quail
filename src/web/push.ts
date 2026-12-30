@@ -10,7 +10,7 @@ import {
 } from 'node:crypto';
 import { note } from '../cli/print';
 import { getDb } from '../store/db';
-import { signInLive } from './passkeys';
+import { liveSignIn } from './passkeys';
 
 /**
  * Web push from quail web to the owner's phone: RFC 8291 (the message's encryption) and RFC 8292 (VAPID, who sends it),
@@ -231,17 +231,21 @@ interface Subscription {
   p256dh: string;
   auth: string;
   sign_in: string;
+  ok: number | null;
+  /** The passkey the sign-in that made it was made with; null when that wasn't recorded. */
+  passkey: string | null;
 }
 
 /** Forgets every subscription whose sign-in ended (signed out, revoked, expired), and returns the rest. */
 function dropEnded(now: number): Subscription[] {
   const db = getDb();
   const rows = db
-    .prepare('SELECT endpoint, p256dh, auth, sign_in FROM web_push WHERE endpoint <> ?')
-    .all(VAPID_ROW) as unknown as Subscription[];
+    .prepare('SELECT endpoint, p256dh, auth, sign_in, ok FROM web_push WHERE endpoint <> ?')
+    .all(VAPID_ROW) as unknown as Omit<Subscription, 'passkey'>[];
   const live: Subscription[] = [];
   for (const row of rows) {
-    if (signInLive(row.sign_in, now)) live.push(row);
+    const signIn = liveSignIn(row.sign_in, now);
+    if (signIn) live.push({ ...row, passkey: signIn.passkey });
     else db.prepare('DELETE FROM web_push WHERE endpoint = ?').run(row.endpoint);
   }
   return live;
@@ -250,16 +254,20 @@ function dropEnded(now: number): Subscription[] {
 /** How long ago a push that a service took still counts as a phone that can be rung (Doorbell.reaches). */
 export const REACHED_MS = 14 * 24 * 60 * 60_000;
 
+/** A phone that can be rung: the passkey its sign-in was made with (null when not recorded), and when it last took one. */
+export interface PhoneReached {
+  passkey: string | null;
+  reached: number;
+}
+
 /**
- * How many phones of live sign-ins took a push in the last 14 days. The Mac reads it for `Doorbell.reaches`: with
- * none, Stop is not in the owner's pocket.
+ * The phones of live sign-ins that took a push in the last 14 days. The Mac reads them for `Doorbell.reaches`, and
+ * counts only those whose passkey it believes (phone_keys): with none, Stop is not in the owner's pocket.
  */
-export function phonesReached(now = Date.now()): number {
-  const live = new Set(dropEnded(now).map((s) => s.endpoint));
-  const rows = getDb()
-    .prepare('SELECT endpoint FROM web_push WHERE endpoint <> ? AND ok > ?')
-    .all(VAPID_ROW, now - REACHED_MS) as { endpoint: string }[];
-  return rows.filter((r) => live.has(r.endpoint)).length;
+export function phonesReached(now = Date.now()): PhoneReached[] {
+  return dropEnded(now).flatMap(({ passkey, ok }) =>
+    ok !== null && ok > now - REACHED_MS ? [{ passkey, reached: ok }] : [],
+  );
 }
 
 /** How push sends, for the tests: `fetch`, and the clock. */

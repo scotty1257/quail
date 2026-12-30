@@ -169,14 +169,15 @@ export function isFresh(signIn: string, now: number): boolean {
 const isRecent = (at: number, now: number): boolean => at <= now && now - at < FRESH_MS;
 
 /**
- * Whether a sign-in, named as signInOf names it (the hash of its cookie), is still live: what a push subscription it
- * made needs. Only a lookup: it doesn't slide the expiry.
+ * A sign-in that is still live, named as signInOf names it (the hash of its cookie), with the passkey it was made with
+ * (null for one saved before that was recorded); undefined when it ended or expired. What a push subscription it made
+ * needs. Only a lookup: it doesn't slide the expiry.
  */
-export function signInLive(signIn: string, now: number): boolean {
-  const row = db().prepare('SELECT expires FROM web_sessions WHERE hash = ?').get(signIn) as
-    | { expires: number }
+export function liveSignIn(signIn: string, now: number): { passkey: string | null } | undefined {
+  const row = db().prepare('SELECT passkey, expires FROM web_sessions WHERE hash = ?').get(signIn) as
+    | { passkey: string | null; expires: number }
     | undefined;
-  return row !== undefined && row.expires > now;
+  return row !== undefined && row.expires > now ? { passkey: row.passkey } : undefined;
 }
 
 export function endSession(id: string): void {
