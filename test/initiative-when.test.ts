@@ -310,10 +310,13 @@ describe('weigh', () => {
       expect(said(row(), facts())).toEqual(['break', 'worth']);
     });
 
-    it('may interrupt at once on the word of the sorting alone, and is a line in the summary at least', () => {
+    it('never interrupts on the word of the sorting, and is a line in the summary at least', () => {
       const urgent: Said = { by: 'sort', welcome: 'sure', loss: 'serious', fades: 'minutes' };
-      expect(weigh(row({ said: urgent }), facts())).toMatchObject({ most: 'now', least: 'digest', pressing: false });
-      expect(said(row({ said: urgent }), facts())).toEqual(['now', 'worth']);
+      expect(weigh(row({ said: urgent }), facts())).toMatchObject({ most: 'digest', least: 'digest', pressing: false });
+      expect(said(row({ said: urgent }), facts())[0]).toBe('digest');
+      // Not when the owner asked to hear sooner of the sender either: a look may, sorting doesn't.
+      const sooner = facts({ tones: [{ kind: '', person: FROM_ANA, say: 'sooner' }] });
+      expect(said(row({ said: urgent }), sooner)[0]).toBe('digest');
     });
 
     it.each<[Reason, Partial<Facts>]>([
@@ -435,7 +438,8 @@ describe('weigh', () => {
       const soon = facts({ wish: { ...wish, channel: 'break' } });
       expect(said(row({ kind: 'want', said: little }), soon)).toEqual(['break', 'asked']);
       expect(said(row({ kind: 'want', said: little }), soon, night)[0]).toBe('digest');
-      expect(said(row({ kind: 'want', said: { ...little, by: 'sort' } }), soon)).toEqual(['break', 'asked']);
+      // What sorting wrote is no reason to interrupt, wish or not: the look into it is.
+      expect(said(row({ kind: 'want', said: { ...little, by: 'sort' } }), soon)[0]).toBe('digest');
     });
 
     it('stays in the summary when they asked for the summary, and says that this was their wish', () => {
@@ -578,7 +582,7 @@ describe('toneFor', () => {
 /** So the page, a test or a second process can ask the same questions and get the same answers. */
 it('works from its arguments alone: the files load each other, types, and zod for the shape of an answer', () => {
   const folder = join(__dirname, '..', 'src', 'initiative');
-  const pure = ['kinds', 'when', 'moment', 'gate', 'whose', 'weigh', 'why', 'rules'];
+  const pure = ['kinds', 'when', 'moment', 'gate', 'whose', 'weigh', 'why', 'rules', 'sort'];
   expect(readdirSync(folder)).toEqual(expect.arrayContaining(pure.map((name) => `${name}.ts`)));
   const loads = pure.flatMap((name) =>
     [...readFileSync(join(folder, `${name}.ts`), 'utf8').matchAll(/^(?:import|export)(?! type)[^;]*? from '([^']+)'/gm)]

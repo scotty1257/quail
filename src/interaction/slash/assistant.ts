@@ -246,10 +246,14 @@ async function askAgain(at: At, e: EffectView): Promise<void> {
 /** How many receipts /assistant did lists. */
 const LISTED = 20;
 
-function listReceipts({ host, desk }: At) {
+async function listReceipts({ host, desk }: At): Promise<void> {
+  const { sortedToday } = await import('../../initiative/initiative');
+  const { sortedSaid } = await import('../../initiative/sort');
   const all = desk.receipts({}).slice(0, LISTED);
-  if (!all.length) return host.notice('Quail has not done anything yet.');
-  host.say(`**What quail did**\n\n${all.map(receiptItem).join('\n')}`);
+  const sorted = sortedSaid(sortedToday(Date.now()));
+  if (!all.length && !sorted) return host.notice('Quail has not done anything yet.');
+  if (all.length) host.say(`**What quail did**\n\n${all.map(receiptItem).join('\n')}`);
+  if (sorted) host.notice(sorted);
 }
 
 function receiptItem(e: EffectView): string {

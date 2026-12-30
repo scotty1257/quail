@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Label } from '../src/autonomy/label';
 import { NUMBERS } from '../src/autonomy/numbers';
-import { PER_REQUEST, triage } from '../src/background/triage';
+import { PER_REQUEST, triage, triaged } from '../src/background/triage';
 import type { Config } from '../src/config';
 import type { InboxItem } from '../src/keeper/types';
 import { setProviders } from '../src/llm/providers';
@@ -183,6 +183,26 @@ describe('triage', () => {
     expect([all[0], all.at(-1)]).toEqual([
       { id: 1, worth: 'now', about: 'reply' },
       { id: PER_REQUEST + 1, worth: 'digest', about: 'other' },
+    ]);
+  });
+
+  it('says why what it did not sort was not: kept from the model, the day’s money, or no answer', async () => {
+    const ask = (config: Config, items: InboxItem[]) => triaged(config, items, [], new AbortController().signal);
+    toFake(hosted);
+    const config = backgroundConfigFor(near);
+    config.models.fast = HOSTED;
+    config.share = { ...config.share, mail: false };
+    expect(await ask(config, [mailOf(1)])).toEqual({ said: new Map(), left: new Map([[1, 'kept']]) });
+    config.share = { ...config.share, mail: true };
+    getDb().prepare("INSERT INTO spending (at, run, what, model, usd) VALUES (?, 'r', 'run', 'm', 99)").run(NOW);
+    expect(await ask(config, [mailOf(1)])).toEqual({ said: new Map(), left: new Map([[1, 'limit']]) });
+    const burst = Array.from({ length: PER_REQUEST + 1 }, (_, i) => mailOf(i + 1));
+    near.script = [sorted([{ id: 1, worth: 'now', about: 'reply' }]), { error: { status: 500, message: 'Broke.' } }];
+    const { said, left } = await ask(backgroundConfigFor(near), burst);
+    expect([said.size, said.get(2), [...left]]).toEqual([
+      PER_REQUEST,
+      { id: 2, worth: 'digest', about: 'other' },
+      [[PER_REQUEST + 1, 'down']],
     ]);
   });
 });

@@ -37,6 +37,8 @@ export interface AssistantView {
   model: { name: string; hosted: boolean };
   /** Whether the owner's mail account is set up. Setup shows its mail form while it isn't. */
   mailSetUp: boolean;
+  /** Why new mail isn't sorted, while quail should sort it and can't: ready to show. */
+  sorting?: string;
   spending: { today: number; most: number; unknown: number };
   recording: ('screen' | 'demonstration' | 'call' | 'live')[];
   /** Set while assistant.phone is on. */

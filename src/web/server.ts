@@ -8,6 +8,7 @@ import type { SessionHub } from '../engine/hub';
 import { MAX_FRAME_BYTES } from '../engine/protocol';
 import { handleApi } from './api';
 import { type AuthOptions, handleAuth, overLimitFor, passkeyPrincipal, signInOf } from './auth';
+import { Doorbell, type DoorbellOptions, handleDoorbell } from './doorbell';
 import { isFresh } from './passkeys';
 import { MOCKUP_FRAME_PATH, mockupFrameHeaders, resolveStatic, SECURITY_HEADERS } from './static';
 import { parseTilePath, TILE_HEADERS, TileSource } from './tiles';
@@ -26,6 +27,8 @@ export interface WebOptions {
   trustProxy?: boolean;
   /** Where street map tiles come from; tests pass one with a fake tile server. */
   tiles?: TileSource;
+  /** How the doorbell rings and waits; tests pass a fake push service and short waits. */
+  doorbell?: Omit<DoorbellOptions, 'origin'>;
 }
 
 /**
@@ -54,11 +57,13 @@ export async function startWebServer(_config: Config, o: WebOptions): Promise<Se
     throw new Error(`the browser client is missing from ${o.staticDir}. Run npm run build.`);
   }
   const tiles = o.tiles ?? new TileSource();
+  // The doorbell's list lives here, in this process alone: a restart empties it (src/web/doorbell.ts).
+  const bell = new Doorbell({ ...o.doorbell, origin: url.origin });
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES * 2 });
 
   const server = createServer((req, res) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
-    route(req, res, { host: url.host, auth, staticRoot, tiles }).catch((e) => abandon(res, e));
+    route(req, res, { host: url.host, auth, staticRoot, tiles, bell }).catch((e) => abandon(res, e));
   });
   server.on('upgrade', (req, socket, head) => {
     // Node leaves an upgraded socket without an error listener, so a reset during a refusal would end the process.
@@ -76,7 +81,10 @@ export async function startWebServer(_config: Config, o: WebOptions): Promise<Se
       ),
     );
   });
-  server.on('close', () => wss.close());
+  server.on('close', () => {
+    wss.close();
+    bell.stop();
+  });
   return new Promise((ok, fail) => {
     server.once('error', fail);
     server.listen(o.port ?? 0, o.host ?? '127.0.0.1', () => {
@@ -94,9 +102,10 @@ interface RouteContext {
   auth: AuthOptions;
   staticRoot: string;
   tiles: TileSource;
+  bell: Doorbell;
 }
 
-async function route(req: IncomingMessage, res: ServerResponse, { host, auth, staticRoot, tiles }: RouteContext) {
+async function route(req: IncomingMessage, res: ServerResponse, { host, auth, staticRoot, tiles, bell }: RouteContext) {
   const path = (req.url ?? '/').split('?')[0];
   // The health check is answered on any Host: Fly's checker calls the machine's own address, and it says nothing.
   if (path === HEALTH_CHECK_PATH) return json(res, 200, { ok: true });
@@ -104,6 +113,8 @@ async function route(req: IncomingMessage, res: ServerResponse, { host, auth, st
     return json(res, 403, { error: `This server answers only at ${host}.` });
   }
   if (await handleAuth(req, res, auth)) return;
+  // Before handleApi: the Mac puts its list with PUT, which the other /api routes refuse.
+  if (await handleDoorbell(req, res, bell)) return;
   if (await handleApi(req, res, { origin: auth.origin, overLimit: (r) => overLimitFor(r, auth) })) return;
   if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Use GET.' });
   if (path.startsWith('/tiles/')) return serveTile(req, res, path, auth, tiles);

@@ -20,6 +20,7 @@ import { InOrder } from '../inorder';
 import { noteAssistant } from '../sidebar';
 import { ButtonRow } from './assistant/ButtonRow';
 import { type CardContext, EffectCard, HeldCard, QuestionCard } from './assistant/Cards';
+import { Phone, showsPhone, usePhone } from './assistant/Phone';
 import { Receipts } from './assistant/Receipts';
 import { Setup } from './assistant/Setup';
 import { LooksAt, Sharing, Spending } from './assistant/Sources';
@@ -32,6 +33,8 @@ import { LoadError, Loading, Page, type Request, ResultLine, useBackInView, useB
  * done, what goes out with the time left, and what it did, each with its Undo. A standing yes is given in Quail on the
  * Mac alone; a browser answers, stops, undoes and pauses. Below: what quail does by itself, what it looks at, what of
  * the owner's goes to which model, and what it spent; and setup, which Turn on the assistant opens in Quail on the Mac.
+ * In a browser it also shows what the assistant on the Mac posted to quail web (the doorbell), and on quail web, where
+ * the engine has no assistant of its own, only that.
  */
 
 /** The connection as the page needs it: what changed about the assistant, and the link coming back. */
@@ -283,15 +286,25 @@ export function AssistantPage({
   atTheMac: boolean;
 }): ReactNode {
   const viewed = useAssistant(request, connection);
+  // In a browser, quail web may hold what the assistant on the Mac posted through the doorbell (Phone.tsx).
+  const phone = usePhone(!atTheMac);
   const [said, setSaid] = useState({ text: '', nth: 0 });
   const say = useCallback((text: string) => setSaid((was) => ({ text, nth: was.nth + 1 })), []);
   const ctx = useMemo<CardContext>(() => ({ request, atTheMac, say }), [request, atTheMac, say]);
+  const onThePhone = showsPhone(phone.list, viewed.view?.on);
+  // Where the engine here has no assistant, as on quail.fly, the Mac's cards are the page: its own would only say off.
+  const engineParts = viewed.view && !(onThePhone && !viewed.view.on);
   return (
     <Page title="Assistant" page="assistant">
       <ResultLine text={said.text} nth={said.nth} />
-      <LoadError what="the assistant" error={viewed.view ? undefined : viewed.error} onRetry={viewed.reload} />
-      {!viewed.view && !viewed.error && <Loading text="Loading the assistant…" />}
-      {viewed.view && <AssistantParts view={viewed.view} cameAt={viewed.cameAt} ctx={ctx} reload={viewed.reload} />}
+      {onThePhone && phone.list && <Phone list={phone.list} say={say} reload={phone.reload} />}
+      {!onThePhone && (
+        <LoadError what="the assistant" error={viewed.view ? undefined : viewed.error} onRetry={viewed.reload} />
+      )}
+      {!viewed.view && !viewed.error && !onThePhone && <Loading text="Loading the assistant…" />}
+      {engineParts && viewed.view && (
+        <AssistantParts view={viewed.view} cameAt={viewed.cameAt} ctx={ctx} reload={viewed.reload} />
+      )}
     </Page>
   );
 }
