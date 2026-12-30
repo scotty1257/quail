@@ -826,6 +826,24 @@ little longer so you can stop it. `assistant.openAtLogin = true` opens the app i
 `~/Library/LaunchAgents/fly.quail.open.plist`; setting it back to false removes that file. For Stop and Open on screen,
 set Quail to Alerts in System Settings, Notifications.
 
+With `assistant.initiative` on, quail also speaks up by itself, with no model: `Leave by 13:20 for Dentist.` for an
+event you accepted, once when a meeting moves or is no longer in your calendar, and once when two overlap. Changes you
+or quail made say nothing, and a second word on the same thing replaces the first notification without a sound. For
+leaving times set `assistant.travelBy` (`car`, `bike` or `foot`) and `assistant.travelFrom` (`quail config set
+assistant.travelFrom "Storgatan 1"`); without a start address quail says when a thing starts, not when to leave. It sets
+out from the event before when that ends less than two hours earlier. Only the place of an event you said yes to, and
+the start address, go to OpenStreetMap, at most 20 times a day; traffic and public transport aren't counted. The summary
+also says when nobody answered your question in three working days and when a mail came back, naming who it bounced
+from. New mail is sorted by `models.fast` (a hosted one needs `share.mail`) into now, the summary or left out; sorting
+never interrupts you, trusts a sender only when the mail proves that address, and the Assistant page says when it can't
+sort. `quail assistant did` counts what was sorted today.
+
+On your phone, quail web's Assistant page shows what the Mac waits on, whole, and when the Mac was last heard. Add it to
+the Home Screen on the iPhone, open it from there and press **Allow notifications** so quail rings the phone when it
+needs you; the push only opens the page. **Yes** asks for your passkey; **No**, **Stop** and **Pause** don't. The cards
+live only in the server's memory; what stays on its disk is each phone's push address and keys, until you sign out.
+The Mac's side arrives in a later wave.
+
 With the assistant on, a new chat also has the tool `assistant`: it says what waits for your answer and what goes out
 soon, stops something held before it goes out, and writes a mail you ask for, shown to you on a card first. A rule that
 denies or asks for `mail` covers the mail it writes too. Whether a chat has it is decided when the chat starts.

@@ -3053,6 +3053,16 @@ export function askNotice(n: AssistantNotice): void;   // src/initiative/notices
 
 ### Wave 11: Time to leave
 
+**Landed** 2026-12-30: C13a, IG and IH1. Decided: a held card's push says a relative time ("in 12 minutes"), not the
+server's clock; `phones` lists `{ passkey, reached }` and C13b counts only phones whose passkey is in phone_keys (a
+`null` passkey never counts); a change is the owner's when the event has no other guests and is accepted (a shared,
+writable calendar's change to such an event stays quiet: Calendar doesn't say it is shared); sort-made lines are capped
+at digest whatever tones say; a wish naming a sender keeps only on a `sure` fit (II: store addresses or domains, not
+names); `src/initiative/sender.ts` is the one label-checked sender, and deliver uses it (IH2's look must too). Not built:
+"Snow is forecast." on a leave reminder; IH2 must take back a sort line of `mail:<thread>` on tell/finish. Still to
+try: three leaving times (17.4), the phone page after a deploy (TZ no longer needed), sorting with Ornith and with it
+stopped.
+
 Ends with: Quail says by itself when to leave, that a meeting moved and that two overlap, with no model. New mail is sorted. The phone's page shows what the Mac posted.
 
 #### C13a. The doorbell on the server, and the push
