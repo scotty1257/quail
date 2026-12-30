@@ -33,6 +33,8 @@ export const mailIn = z.strictObject({
   list: flag,
   /** This mail says that another one came back: that one's Message-ID, without the angle brackets. */
   bounced: z.string().optional(),
+  /** Whom the report says the mail didn't reach, as it names them. Anyone can write one: compare with whom it went to. */
+  bouncedTo: z.array(z.string()).optional(),
   /** What sorting found. It is written into the row afterwards, and never by the source. */
   sorted: z.enum(['drop', 'digest', 'now']).optional(),
 });

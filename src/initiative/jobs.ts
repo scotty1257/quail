@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { FROM_THE_APPS } from '../apple';
 import { fromSite, join, type Label, savable } from '../autonomy/label';
+import { stampOf } from '../calendar';
 import type { Config } from '../config';
 import { agendaNow, type Meeting, parseMeeting } from '../keeper/agenda';
 import type { InboxItem, Job, Match } from '../keeper/types';
@@ -23,10 +24,11 @@ import {
   bounceRule,
   type EventChange,
   followRule,
+  isOwnersChange,
   leaveKey,
   leaveRule,
-  type Made,
   noWayRule,
+  type Made as Said,
   workingDaysAfter,
 } from './rules';
 import { fromFor, isAddress, wayKey, wayTo } from './travel';
@@ -71,7 +73,7 @@ const labelOf = (...labels: readonly Label[]): Label =>
   savable(labels.length ? join(labels[0], ...labels.slice(1)) : FROM_THE_APPS);
 
 /** Writes what a rule made; whether it is new. */
-const write = (made: Made, label: Label, now: number): boolean =>
+const write = (made: Said, label: Label, now: number): boolean =>
   addNudge({ ...made, label } as NewNudge, now) !== undefined;
 
 // --- The calendar ------------------------------------------------------------------------------------------------
@@ -87,56 +89,88 @@ export const isEventChange = ({ source, kind }: Pick<InboxItem, 'source' | 'kind
 const cleaned = (m: Meeting | undefined): Meeting | undefined =>
   m && { ...m, title: plainLine(m.title), place: plainLine(m.place) };
 
-/** The uid a calendar knows an event by: its name without the number a copy gets. */
-const uidOf = (external: string): string => external.replace(/#\d+$/, '');
+/**
+ * The uids a receipt of quail's may name an event by: the one Calendar keeps a changed date of a series under
+ * (Occurrence.ownUid, which `idOf` gives an act), the series' own, or the event's name without a copy's number.
+ */
+const uidsOf = (m: Meeting): string[] => [
+  ...(m.ownUid ? [m.ownUid] : []),
+  m.external.split('/')[0],
+  m.external.replace(/#\d+$/, ''),
+];
 
-/** What quail's own acts left in the calendar: the uid and the start a receipt names. */
+/** What quail's own acts did in the calendar, by their receipts: the uid, where it went to, and where from. */
 const MADE = z.union([
-  z.object({ uid: z.string(), start: z.string() }).transform(({ uid, start }) => ({ uid, to: start, back: undefined })),
+  z
+    .object({ uid: z.string(), start: z.string(), place: z.string().optional() })
+    .transform(({ uid, start, place }) => ({ uid, to: start, back: undefined as string | undefined, place })),
   z
     .object({ uid: z.string(), from: z.object({ start: z.string() }), to: z.object({ start: z.string() }) })
-    .transform(({ uid, from, to }) => ({ uid, to: to.start, back: from.start })),
+    .transform(({ uid, from, to }) => ({
+      uid,
+      to: to.start,
+      back: from.start as string | undefined,
+      place: undefined,
+    })),
 ]);
+type Made = z.infer<typeof MADE>;
+
+const stamp = (at: number): string => stampOf(new Date(at));
 
 /**
- * Whether quail moved or made this event as the row has it, in the day before the look: an act of the owner's that
- * quail did, or its undo. Its receipt names the uid and the start, in the same form as the row's `start`.
+ * Whether a change is exactly one of quail's acts, or its undo: the same event, from the start the receipt names to
+ * the one it names, its place as it was. Anything else, such as the organiser moving it on later, or back to where quail
+ * put it, or a new place at the same time, is somebody else's.
  */
-function quailDid(row: InboxItem, kind: EventKind, external: string): boolean {
-  const start = (row.data as { start?: unknown } | undefined)?.start;
+function isTheAct(kind: EventKind, was: Meeting | undefined, now: Meeting | undefined, made: Made, undone: boolean) {
+  if (!was)
+    return kind === 'event.new' && !!now && stamp(now.start) === made.to && (made.place ?? now.place) === now.place;
+  if (!now) return kind === 'event.gone' && undone && made.back === undefined && stamp(was.start) === made.to;
+  if (made.back === undefined || was.place !== now.place) return false;
+  const forth = stamp(was.start) === made.back && stamp(now.start) === made.to;
+  const back = stamp(was.start) === made.to && stamp(now.start) === made.back;
+  return forth || (undone && back);
+}
+
+/** Whether quail did this change, for the owner, in the day before the look: an act of its own, or its undo. */
+function quailDid(row: InboxItem, kind: EventKind, was: Meeting | undefined, now: Meeting | undefined): boolean {
+  const m = now ?? was;
+  if (!m) return false;
+  const uids = uidsOf(m);
   const effects = getDb()
     .prepare(
       `SELECT * FROM effects WHERE kind IN ('event.add', 'event.move') AND state IN ('done', 'undone')
-       AND changed > ? AND changed <= ?`,
+       AND made <= :at AND changed > :since`,
     )
-    .all(row.at - DAY, row.at);
+    // Proposed before the look, and done or undone in the day before it, or since: an undo comes later.
+    .all({ at: row.at, since: row.at - DAY });
   return effects.some((one) => {
     const effect = parseEffect(one);
     const made = MADE.safeParse(effect?.receipt?.ref).data;
-    if (!effect || made?.uid !== uidOf(external)) return false;
-    // An event quail added and then took back is gone by the owner's own Undo.
-    if (kind === 'event.gone') return effect.kind === 'event.add' && effect.state === 'undone';
-    return start === (effect.state === 'undone' ? made.back : made.to);
+    return !!effect && !!made && uids.includes(made.uid) && isTheAct(kind, was, now, made, effect.state === 'undone');
   });
 }
 
-/** Whose change it is: only the owner's words, or an act of quail's. */
-const isOwn = (row: InboxItem, kind: EventKind, external: string): boolean =>
-  (row.label.writers.length > 0 && row.label.writers.every((w) => w === 'owner')) || quailDid(row, kind, external);
+/**
+ * Whose change it is. Every row of the calendar's has the same label (FROM_THE_APPS: Calendar says nobody's name), so
+ * the owner's own is told by the event: theirs alone before and after (isOwnersChange). Quail's is told by its receipt.
+ */
+const isOwn = (row: InboxItem, kind: EventKind, was: Meeting | undefined, now: Meeting | undefined): boolean =>
+  isOwnersChange(was, now) || quailDid(row, kind, was, now);
 
 /** A row of the calendar's as the rules read it; undefined for one that isn't, or can't be read. */
 function changeOf(row: InboxItem): EventChange | undefined {
   if (!isEventChange(row) || ofLiveMission(row.id)) return undefined;
   const data = row.data as { now?: unknown; was?: unknown } | undefined;
-  const now = cleaned(parseMeeting(data?.now));
-  const was = cleaned(parseMeeting(data?.was));
+  const [rawNow, rawWas] = [parseMeeting(data?.now), parseMeeting(data?.was)];
+  const [now, was] = [cleaned(rawNow), cleaned(rawWas)];
   if (!now && !was) return undefined;
   const kind = row.kind as EventKind;
   return {
     ...{ id: row.id, at: row.at, kind, external: row.external, rev: row.rev ?? '' },
     ...(now && { now }),
     ...(was && { was }),
-    own: isOwn(row, kind, row.external),
+    own: isOwn(row, kind, rawWas, rawNow),
   };
 }
 
@@ -181,12 +215,35 @@ function waysAhead(meetings: readonly Meeting[], now: number): Meeting[] {
 
 const hasNudge = (key: string): boolean => getDb().prepare('SELECT 1 FROM nudges WHERE key = ?').get(key) !== undefined;
 
+/**
+ * How often the map was asked in the 24 hours before: a row for each way it answered, and a failed job for each it
+ * didn't, which would otherwise be asked again every hour and never be counted.
+ */
+const WAYS_ASKED = `SELECT (SELECT count(*) FROM nudges WHERE key LIKE 'leave|%' AND made > :since)
+  + (SELECT count(*) FROM jobs WHERE runner = 'nudges' AND ref LIKE 'way:%' AND state = 'failed' AND changed > :since)
+  AS n`;
+
 const waysToday = (now: number): number =>
   Number(
     getDb()
-      .prepare("SELECT count(*) AS n FROM nudges WHERE key LIKE 'leave|%' AND made > ?")
-      .get(now - DAY)?.n ?? 0,
+      .prepare(WAYS_ASKED)
+      .get({ since: now - DAY })?.n ?? 0,
   );
+
+/**
+ * Whether the way to this state of an event was worked out from the event before it, which is over now: the calendar
+ * may no longer have that one, and to work it out anew would be to set out from home instead.
+ */
+function setOutBefore(m: Meeting, now: number): boolean {
+  const prefix = `leave|${m.external}|${m.rev}|`;
+  return getDb()
+    .prepare('SELECT * FROM nudges WHERE substr(key, 1, length(?)) = ?')
+    .all(prefix, prefix)
+    .some((row) => {
+      const end = parseNudge(row)?.about?.setOut?.end;
+      return end !== undefined && end <= now;
+    });
+}
 
 /** The meetings around the next 18 hours, the one before an event included. */
 const meetingsNear = (now: number): Meeting[] | undefined =>
@@ -203,6 +260,7 @@ export function waysDue(config: Config, now: number): string[] {
   if (!meetings) return [];
   const room = WAYS_A_DAY - waysToday(now);
   const refs = waysAhead(meetings, now).flatMap((m) => {
+    if (setOutBefore(m, now)) return [];
     const from = fromFor(config, meetings, m);
     if (!from) return [];
     const key = wayKey(from.from, by);
@@ -279,7 +337,7 @@ const openAbout = (topic: string): Nudge[] =>
 /** A held mail that would answer them too: the owner did, so it doesn't go. */
 const heldMails = (cause: string): number[] =>
   getDb()
-    .prepare("SELECT id FROM effects WHERE cause = ? AND state = 'held' AND kind LIKE 'mail.%'")
+    .prepare("SELECT id FROM effects WHERE cause = ? AND state = 'held' AND kind IN ('mail.send', 'mail.sendFiles')")
     .all(cause)
     .map(({ id }) => Number(id));
 
@@ -315,7 +373,8 @@ export function sentJob(job: Job, now: number): string {
   let waits = 0;
   for (const row of job.woke) {
     const mail = sentOf(row);
-    if (!mail || ofLiveMission(row.id)) continue;
+    // A mail quail sent is no answer the owner wrote themselves, and no question of theirs.
+    if (!mail || ofLiveMission(row.id) || (mail.messageId && sentByQuail(mail.messageId))) continue;
     const people = [...new Set([...mail.to, ...mail.cc].map((a) => a.toLowerCase()))];
     ended += answeredYourself(row.thread, people, now);
     if (!mail.messageId || !asksOne(people, row.body)) continue;
@@ -379,6 +438,10 @@ export function bounceJob(job: Job, now: number): string {
   const mail = row && sentOf(row);
   const theirs = mail ? { to: [...mail.to, ...mail.cc], label: (row as InboxItem).label } : sentByQuail(messageId);
   if (!theirs?.to.length) return 'Bounce: no mail of yours has that id.';
-  const made = bounceRule({ row: report.id, at: report.at, messageId, to: theirs.to, thread: row?.thread });
+  // The report may say whom it couldn't reach; only those of whom the mail really went to count.
+  const unreached = mailIn.safeParse(report.data).data?.bouncedTo ?? [];
+  const named = theirs.to.filter((address) => unreached.includes(address.toLowerCase()));
+  const to = named.length ? named : theirs.to;
+  const made = bounceRule({ row: report.id, at: report.at, messageId, to, thread: row?.thread });
   return write(made, labelOf(theirs.label), now) ? 'Bounce: said.' : 'Bounce: said already.';
 }

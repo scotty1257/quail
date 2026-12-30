@@ -7,6 +7,7 @@ import { mailIn, mailOut } from '../src/mail/data';
 import { connectMail, type Fetched, type MailLink } from '../src/mail/imap';
 import {
   bouncedOf,
+  bouncedTo,
   type Earlier,
   headerLines,
   headerText,
@@ -736,6 +737,11 @@ it('knows a mail that came back, and one a program sent', () => {
   expect(bouncedOf('text/plain', report, back)).toBeUndefined();
   expect(bouncedOf(type.replace('delivery-status', 'disposition-notification'), report, back)).toBeUndefined();
   expect(bouncedOf(type, report, 'From: me@example.com\r\n')).toBeUndefined();
+  // Whom it couldn't reach: each recipient whose block says failed, and not one that was only delayed.
+  const two = `${report}\r\nFinal-Recipient: rfc822; Late@Example.com\r\nAction: delayed\r\n`;
+  expect(bouncedTo(two)).toEqual(['gone@example.com']);
+  expect(bouncedTo('Original-Recipient: rfc822;a@example.com\nAction: failed')).toEqual(['a@example.com']);
+  expect(bouncedTo('Action: failed')).toEqual([]);
   const by = (raw: string) => sentBy(headerLines(raw));
   expect(by('Auto-Submitted: auto-replied\nList-Id: x')).toEqual({ auto: true, list: true });
   expect(by('Auto-Submitted: no\nSubject: x')).toEqual({});

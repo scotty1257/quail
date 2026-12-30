@@ -223,7 +223,8 @@ type Plan =
   | { do: 'wait' }
   /** It may not interrupt any more: the summary has it. */
   | { do: 'demote'; weighed: NudgeWeighed }
-  | { do: 'show'; way: Exclude<Way, 'wait' | 'bar' | 'summary'>; counts: boolean };
+  /** `replaces`: the nudge whose notification it takes the place of. */
+  | { do: 'show'; way: Exclude<Way, 'wait' | 'bar' | 'summary'>; counts: boolean; replaces?: number };
 
 /**
  * What comes of a ready nudge. It is weighed again, since the owner may have read the mail or said something meanwhile,
@@ -251,7 +252,8 @@ function planFor(n: Nudge, at: GateAt): Plan {
     const because = moment.quietUntil !== undefined ? 'quiet-hours' : 'day-limit';
     return { do: 'demote', weighed: { ...weighed, because } };
   }
-  if (isNewerWordOn(n, at.now)) return { do: 'show', way: 'silent', counts: false };
+  const replaces = newerWordOn(n, at.now);
+  if (replaces !== undefined) return { do: 'show', way: 'silent', counts: false, replaces };
   return { do: 'show', way, counts: counts(asks, way) };
 }
 
@@ -261,18 +263,24 @@ const MOVED_ONCE_MS = DAY_MS;
 const SAME_WORDS_MS = 3_600_000;
 
 /**
- * Whether a nudge says anew what the owner was just told (2.2, 3.3): a `moved` of an event they heard of in the last
- * day, or a reminder to leave with the words of one shown in the last hour. It takes that one's place without sound,
- * and doesn't count, so they see the newest state and are interrupted once.
+ * The nudge whose notification a newer one takes the place of (2.2, 3.3): a `moved` of an event the owner was
+ * interrupted about in the last day, or a reminder to leave with the words of one they were interrupted with in the
+ * last hour. Only one that went out and counted: one that was only in the summary never told them. The newer one goes
+ * up under the same notification, without sound, and doesn't count, so they see the newest state and are interrupted
+ * once.
  */
-function isNewerWordOn(n: Nudge, now: number): boolean {
-  if (n.said.by !== 'rule' || (n.kind !== 'moved' && n.kind !== 'leave')) return false;
+function newerWordOn(n: Nudge, now: number): number | undefined {
+  if (n.said.by !== 'rule' || (n.kind !== 'moved' && n.kind !== 'leave')) return undefined;
   const since = now - (n.kind === 'moved' ? MOVED_ONCE_MS : SAME_WORDS_MS);
-  const same = n.kind === 'leave' ? 'AND title = :title AND body = :body' : '';
+  const same = n.kind === 'leave' ? 'AND e.title = :title AND e.body = :body' : '';
   const row = getDb()
-    .prepare(`SELECT 1 FROM nudges WHERE topic = :topic AND kind = :kind AND id <> :id AND shown > :since ${same}`)
+    .prepare(
+      `SELECT e.id FROM notices o JOIN nudges e ON o.name = 'nudge:' || e.id
+       WHERE e.topic = :topic AND e.kind = :kind AND e.id <> :id AND o.counts = 1 AND o.went > :since ${same}
+       ORDER BY o.went DESC LIMIT 1`,
+    )
     .get({ topic: n.topic, kind: n.kind, id: n.id, since, ...(same && { title: n.title, body: n.body ?? '' }) });
-  return row !== undefined;
+  return row ? Number(row.id) : undefined;
 }
 
 /**
@@ -308,9 +316,10 @@ export function deliverDue(at: GateAt): boolean {
 }
 
 /** How a nudge looks in a notification. `more`: how many others went up with it. */
-const noticeOf = (n: Nudge, more = 0): AssistantNotice => ({
+const noticeOf = (n: Nudge, more = 0, replaces?: number): AssistantNotice => ({
   ...{ what: 'nudge', nudge: n.id, kind: n.kind, title: n.title, text: n.body ?? '' },
   ...(more > 0 && { more }),
+  ...(replaces !== undefined && { replaces }),
 });
 
 type Deliverer = Pick<KeeperParts, 'show'> & { at(): GateAt };
@@ -346,7 +355,7 @@ function showEach(nudges: readonly Nudge[], d: Deliverer): number {
     const plan = planFor(nudge, at);
     if (plan.do === 'demote') demoteNudge(nudge.id, plan.weighed, at.now);
     if (plan.do !== 'show') continue;
-    if (showOne(nudge, { way: plan.way, counts: plan.counts, now: at.now }, d)) shown++;
+    if (showOne(nudge, { way: plan.way, counts: plan.counts, now: at.now, replaces: plan.replaces }, d)) shown++;
   }
   return shown;
 }
@@ -373,13 +382,17 @@ function showTogether(nudges: readonly Nudge[], d: Deliverer): number {
   return claimed.length;
 }
 
-function showOne(n: Nudge, o: { way: 'sound' | 'silent'; counts: boolean; now: number }, d: Deliverer): boolean {
+function showOne(
+  n: Nudge,
+  o: { way: 'sound' | 'silent'; counts: boolean; now: number; replaces?: number },
+  d: Deliverer,
+): boolean {
   if (!showNudge(n.id, o)) return false;
-  tell(noticeOf(n), o.way, n.id, d);
+  tell(noticeOf(n, 0, o.replaces), o.way, o.replaces ?? n.id, d);
   return true;
 }
 
-/** Has the app put it up. One it couldn't be asked to show was no interruption. */
+/** Has the app put it up, under the name of `nudge`. One it couldn't be asked to show was no interruption. */
 function tell(notice: AssistantNotice, way: 'sound' | 'silent', nudge: number, d: Deliverer): void {
   const row = lastNotice(`nudge:${nudge}`)?.id;
   if (row === undefined) return;

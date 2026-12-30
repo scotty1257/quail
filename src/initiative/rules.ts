@@ -41,8 +41,11 @@ const rule = (welcome: NudgeSaid['welcome'], loss: NudgeSaid['loss'], fades: Nud
   fades,
 });
 
-/** The uid an event's name begins with: a date of a series is `<uid>/<date>`, and moves with the others of its series. */
-const uidOf = (external: string): string => external.split('/')[0];
+/**
+ * The uid an event's name begins with: a date of a series is `<uid>/<date>`, and moves with the others of its series.
+ * Copies of one event in two calendars are `<uid>` and `<uid>#2`: they share a key and a topic, so they are said once.
+ */
+export const uidOf = (external: string): string => external.split('/')[0].replace(/#\d+$/, '');
 
 /** "15:00", or "15:00 on 4 January" when that is another day than `today`. */
 const whenSaid = (at: number, today: number): string =>
@@ -53,6 +56,18 @@ const nameOf = (m: Meeting): string => m.title.trim() || 'An event';
 /** What an event says that the owner plans by: when and where. A new title or guest moves nothing. */
 const hasMoved = (was: Meeting, now: Meeting): boolean =>
   was.start !== now.start || was.place.trim() !== now.place.trim();
+
+/**
+ * Whether an event is the owner's alone: nobody else is invited, as far as the calendar could read, and it is in a
+ * calendar they can change (acceptedOf says undefined for one they only subscribe to). A change to it is then theirs:
+ * Calendar can't say who made it, and whether a calendar is shared with somebody it doesn't say either.
+ */
+const isOwnersAlone = (m: Meeting | undefined): boolean =>
+  m === undefined || (m.accepted === true && !m.guestsUnread && m.people !== undefined && m.people.length === 0);
+
+/** Pure: whether a change is the owner's own: the event is theirs alone before and after it. */
+export const isOwnersChange = (was: Meeting | undefined, now: Meeting | undefined): boolean =>
+  (was !== undefined || now !== undefined) && isOwnersAlone(was) && isOwnersAlone(now);
 
 /** It takes the owner's time: not a day out, not shown as free, and not said no to. */
 const takesTime = (m: Meeting): boolean => !m.allDay && !m.free && m.accepted !== false;
@@ -179,9 +194,16 @@ export function agendaRules(changes: readonly EventChange[], agenda: readonly Me
 export const leaveKey = (m: Pick<Meeting, 'external' | 'rev'>, way: string): string =>
   `leave|${m.external}|${m.rev}|${way}`;
 
-/** The events a reminder to leave is about: the one it is for, and the one it sets out from. */
-const leaveAbout = (m: Meeting, prior: Meeting | undefined) =>
-  [m, ...(prior ? [prior] : [])].map(({ external, rev }) => ({ external, rev }));
+/**
+ * What a reminder to leave is about: only the event it is for. The place of the one before it is in the way's key, so a
+ * new place there gives a new reminder, and a new title, guest or end there changes nothing. That one, and when it
+ * ends, is kept, so that the start isn't worked out anew once it is over and the calendar no longer has it.
+ */
+const leaveAbout = (m: Meeting, key: string, prior: Meeting | undefined) => ({
+  events: [{ external: m.external, rev: m.rev }],
+  way: key,
+  ...(prior && { setOut: { external: prior.external, end: prior.end } }),
+});
 
 const howSaid = (by: Way['by']): string => (by === 'foot' ? 'on foot' : `by ${by}`);
 
@@ -197,7 +219,7 @@ export function leaveRule(m: Meeting, o: { way: Way; key: string; prior?: Meetin
     ...{ key: leaveKey(m, o.key), topic: `event:${uidOf(m.external)}`, kind: 'leave' },
     title: `Leave by ${clockSaid(leave)} for ${nameOf(m)}.`,
     body: `${minutes} minute${minutes === 1 ? '' : 's'} ${howSaid(o.way.by)} to ${o.way.to}.${traffic}`,
-    about: { events: leaveAbout(m, o.prior), way: o.key, travel: o.way },
+    about: { ...leaveAbout(m, o.key, o.prior), travel: o.way },
     woke: [],
     said: rule('sure', 'serious', 'minutes'),
     ...{ at: tell, after: tell, by: leave + 10 * MINUTE },
@@ -210,7 +232,7 @@ export function noWayRule(m: Meeting, o: { key: string; prior?: Meeting; now: nu
     ...{ key: leaveKey(m, o.key), topic: `event:${uidOf(m.external)}`, kind: 'leave' },
     title: `Quail couldn't work out the way to ${m.place.trim()}.`,
     body: `The map doesn’t know the place, or it is too near or too far. ${nameOf(m)} starts at ${whenSaid(m.start, o.now)}.`,
-    about: { events: leaveAbout(m, o.prior), way: o.key },
+    about: leaveAbout(m, o.key, o.prior),
     woke: [],
     said: rule('unlikely', 'nothing', 'hours'),
     at: o.now,

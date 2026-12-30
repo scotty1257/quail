@@ -35,12 +35,13 @@ function peopleOf(guests: readonly Guest[] | undefined, own: readonly string[]):
 
 function meetingsOf(events: readonly Occurrence[], own: readonly string[]): Seen[] {
   const names = namesOf(events);
-  return events.map(({ title, place, start, end, allDay, guests, writable }, i) => {
+  return events.map(({ title, place, start, end, allDay, guests, writable, ownUid }, i) => {
     const people = peopleOf(guests, own);
     return {
       ...{ external: names[i], title, place, start: start.getTime(), end: end.getTime(), allDay },
       ...{ accepted: acceptedOf(guests, own, writable), ...(people && { people }), free: false },
       ...(!guests && { guestsUnread: true }),
+      ...(ownUid && { ownUid }),
     };
   });
 }

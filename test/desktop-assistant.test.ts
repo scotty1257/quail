@@ -122,6 +122,16 @@ describe('a notification of the assistant (core 16.7)', () => {
     expect(said).toMatchObject({ nudge: 31, id: 'nudge-31', row: 7 });
   });
 
+  it('puts a newer word on what the owner was just told up in the place of that notification', () => {
+    const said = noticeSaid({ ...NUDGE, replaces: 30 }, { way: 'silent', row: 8 }, settings(), HERE);
+    const read = asEngineToMain(structuredClone({ type: 'notice', ...said }));
+    if (read?.type !== 'notice') throw new Error('the main process dropped the notice');
+    expect(read.notice).toMatchObject({ nudge: 31, replaces: 30 });
+    expect(assistantNotification(read)).toMatchObject({ nudge: 31, id: 'nudge-30', silent: true, row: 8 });
+    const odd = asEngineToMain({ type: 'notice', notice: { ...NUDGE, replaces: 'x' }, way: 'silent', row: 8 });
+    expect(odd?.type === 'notice' && odd.notice).not.toHaveProperty('replaces');
+  });
+
   it('offers only Open on several things at once, since a press would not say which it was about', () => {
     expect(shown({ ...NUDGE, more: 2 })).toBe(
       'Quail has 3 things for you / Open the Assistant page to see them. [Open]',

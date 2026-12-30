@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { fromFor, isAddress, wayKey, wayTo } from '../src/initiative/travel';
+import { fromFor, isAddress, MAP_PACE, wayKey, wayTo } from '../src/initiative/travel';
 import type { Meeting } from '../src/keeper/agenda';
 import { travelSeconds } from '../src/tools/location/route';
 
@@ -20,14 +20,17 @@ const MAP: Record<string, { lat: number; lon: number; road?: string; number?: st
   'Avenyn 1, Göteborg': { lat: 57.7, lon: 11.97, road: 'Kungsportsavenyen', number: '1' },
 };
 
-/** What the map was asked, as URLs. */
+/** What the map was asked, as URLs, and when. */
 let asked: URL[] = [];
+let askedAt: number[] = [];
 
 function fakeMap(o: { down?: boolean; seconds?: number } = {}) {
   asked = [];
+  askedAt = [];
   vi.stubGlobal('fetch', async (input: string | URL) => {
     const url = new URL(String(input));
     asked.push(url);
+    askedAt.push(Date.now());
     if (o.down) throw new TypeError('fetch failed');
     if (url.host === 'nominatim.openstreetmap.org') {
       const hit = MAP[url.searchParams.get('q') ?? ''];
@@ -55,7 +58,14 @@ function fakeMap(o: { down?: boolean; seconds?: number } = {}) {
   });
 }
 
-afterEach(() => vi.unstubAllGlobals());
+// Nominatim allows a question a second; the tests don't wait for it, but the one that checks the pace.
+beforeEach(() => {
+  MAP_PACE.gapMs = 0;
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  MAP_PACE.gapMs = 1000;
+});
 
 const config = (assistant: Partial<Config['assistant']>, location = ''): Config => ({
   ...structuredClone(DEFAULTS),
@@ -139,6 +149,21 @@ describe('fromFor', () => {
 
 describe('wayTo', () => {
   const signal = new AbortController().signal;
+
+  it('works out one way after another, its questions to Nominatim at least the pace apart', async () => {
+    MAP_PACE.gapMs = 40;
+    fakeMap();
+    const settings = config({ travelFrom: 'Storgatan 1' });
+    const ways = await Promise.all([
+      wayTo(settings, 'Kungsgatan 12', undefined, signal),
+      wayTo(settings, 'Folktandvården Odenplan', undefined, signal),
+    ]);
+    expect(ways.map((way) => way?.to)).toEqual(['Kungsgatan 12, Stockholm', 'Folktandvården Odenplan, Stockholm']);
+    const hosts = asked.map(({ host }) => host.split('.')[0]);
+    expect(hosts).toEqual(['nominatim', 'nominatim', 'routing', 'nominatim', 'nominatim', 'routing']);
+    const geocoded = askedAt.filter((_, i) => hosts[i] === 'nominatim');
+    for (let i = 1; i < geocoded.length; i++) expect(geocoded[i] - geocoded[i - 1]).toBeGreaterThanOrEqual(38);
+  });
 
   it('gives the way the map found, with the address it found, by the owner’s way of travel', async () => {
     fakeMap();

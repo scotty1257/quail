@@ -187,6 +187,8 @@ export interface About {
   way?: string;
   /** For a way: what the map found, for whyWords(). isStill() doesn't look at it. */
   travel?: Way;
+  /** For a way from the event before: that one, and when it ends. isStill() doesn't look at it either. */
+  setOut?: { external: string; end: number };
 }
 
 /** The calendar as quail last saw it, by the events' lasting names. A Meeting has more, which nobody needs here. */
@@ -245,6 +247,7 @@ const ABOUT = z.object({
   travel: z
     .object({ from: z.string(), to: z.string(), seconds: z.number(), by: z.enum(['car', 'bike', 'foot']) })
     .optional(),
+  setOut: z.object({ external: z.string(), end: z.number() }).optional(),
 }) satisfies z.ZodType<About>;
 
 const YES = z.literal(true).optional();
@@ -382,9 +385,14 @@ export function chooseChannel(id: number, channel: Channel, weighed: NudgeWeighe
 
 /**
  * Notes that the owner is told, before they are: the nudge is `shown` and its row in `notices` is written in one
- * transaction. False: somebody else showed it, it is too late or too early, or it waits for a pause.
+ * transaction. False: somebody else showed it, it is too late or too early, or it waits for a pause. `replaces`: the
+ * nudge whose notification this one takes the place of; its row in `notices` has that one's name, and the notice says
+ * so, so the app puts it up under the same notification.
  */
-export function showNudge(id: number, o: { now: number; digest?: number; way: NoticeWay; counts: boolean }): boolean {
+export function showNudge(
+  id: number,
+  o: { now: number; digest?: number; way: NoticeWay; counts: boolean; replaces?: number },
+): boolean {
   if (o.way === 'wait') return false;
   return inTransaction(() => {
     const nudge = readNudge(id);
@@ -394,13 +402,17 @@ export function showNudge(id: number, o: { now: number; digest?: number; way: No
       .run({ id, digest: o.digest ?? null, now: o.now });
     if (claimed.changes === 0) return false;
     const { kind, title, body = '' } = nudge;
-    const notice: AssistantNotice = { what: 'nudge', nudge: id, kind, title, text: body };
+    const notice: AssistantNotice = {
+      ...{ what: 'nudge', nudge: id, kind, title, text: body },
+      ...(o.replaces !== undefined && { replaces: o.replaces }),
+    };
+    const name = `nudge:${o.replaces ?? id}`;
     getDb()
       .prepare(
         `INSERT INTO notices (name, notice, way, counts, made, went)
          VALUES (:name, :notice, :way, :counts, :now, :now)`,
       )
-      .run({ name: `nudge:${id}`, notice: JSON.stringify(notice), way: o.way, counts: Number(o.counts), now: o.now });
+      .run({ name, notice: JSON.stringify(notice), way: o.way, counts: Number(o.counts), now: o.now });
     return true;
   });
 }
@@ -563,6 +575,7 @@ const NOTICE = z.discriminatedUnion('what', [
     title: z.string(),
     text: z.string(),
     more: z.int().optional(),
+    replaces: z.int().optional(),
   }),
   z.object({ what: z.literal('digest'), digest: z.int(), count: z.int(), events: z.boolean() }),
   z.object({

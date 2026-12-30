@@ -165,8 +165,9 @@ export function assistantNotification({ notice, details, way, row }: NoticeSaid)
   const silent = way !== 'sound';
   if (notice.what === 'held') return { title, body, silent, buttons: ['Stop', 'Open'], stop: notice.effect, row };
   if (notice.what === 'nudge' && !notice.more) {
-    const { nudge } = notice;
-    return { title, body, silent, buttons: ['Later', 'Not this kind'], nudge, id: `nudge-${nudge}`, row };
+    // A newer word on what the owner was just told goes up in the place of that notification.
+    const { nudge, replaces } = notice;
+    return { title, body, silent, buttons: ['Later', 'Not this kind'], nudge, id: `nudge-${replaces ?? nudge}`, row };
   }
   return { title, body, silent, buttons: ['Open'], row };
 }

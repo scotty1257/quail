@@ -358,10 +358,14 @@ function noticeFrom(value: unknown): AssistantNotice | undefined {
     case 'source':
       return isSource(n.source) ? { what: 'source', source: n.source } : undefined;
     case 'nudge': {
-      const { nudge, kind, text, more } = n;
+      const { nudge, kind, text, more, replaces } = n;
       if (!isId(nudge) || typeof kind !== 'string' || typeof n.title !== 'string' || typeof text !== 'string')
         return undefined;
-      return { what: 'nudge', nudge, kind, title: n.title, text, ...(isCount(more) && { more }) };
+      return {
+        ...{ what: 'nudge', nudge, kind, title: n.title, text },
+        ...(isCount(more) && { more }),
+        ...(isId(replaces) && { replaces }),
+      };
     }
     case 'digest':
       if (!isId(n.digest) || !isCount(n.count) || typeof n.events !== 'boolean') return undefined;

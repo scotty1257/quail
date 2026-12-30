@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FROM_THE_APPS } from '../src/apple';
 import type { EffectDraft } from '../src/autonomy/effect';
 import { type Label, OWNER_SAID } from '../src/autonomy/label';
 import { stampOf } from '../src/calendar';
@@ -11,12 +12,13 @@ import {
   bounceRule,
   type EventChange,
   followRule,
+  isOwnersChange,
   leaveKey,
   leaveRule,
   noWayRule,
   workingDaysAfter,
 } from '../src/initiative/rules';
-import { wayKey } from '../src/initiative/travel';
+import { MAP_PACE, wayKey } from '../src/initiative/travel';
 import type { CalendarSeen, Meeting } from '../src/keeper/agenda';
 import type { AssistantNotice, InboxItem, Job, Presence } from '../src/keeper/types';
 import type { MailIn, MailOut } from '../src/mail/data';
@@ -143,6 +145,26 @@ describe('moved', () => {
     for (const one of none) expect(agendaRules([one], [one.now ?? DENTIST], NOW), JSON.stringify(one)).toEqual([]);
   });
 
+  it('says copies of one event in two calendars under one key and topic', () => {
+    const copy = { ...LATER, external: 'D#2' };
+    const [made] = agendaRules([change('event.changed', { ...DENTIST, external: 'D#2' }, copy)], [copy], NOW);
+    expect(made).toMatchObject({ key: 'moved|D|2', topic: 'event:D' });
+  });
+
+  it('takes a change to an event nobody else is invited to, in a calendar the owner can change, for theirs', () => {
+    const alone = { ...DENTIST, people: [] };
+    expect(isOwnersChange(alone, { ...alone, start: at(15) })).toBe(true);
+    expect(isOwnersChange(alone, undefined)).toBe(true);
+    expect(isOwnersChange(undefined, alone)).toBe(true);
+    // Somebody else is invited, before or after; who is couldn't be read; a calendar the owner only subscribes to.
+    expect(isOwnersChange(alone, { ...alone, people: ['jonas@example.com'] })).toBe(false);
+    expect(isOwnersChange({ ...alone, people: ['jonas@example.com'] }, alone)).toBe(false);
+    expect(isOwnersChange(DENTIST, DENTIST)).toBe(false);
+    expect(isOwnersChange(alone, { ...alone, guestsUnread: true })).toBe(false);
+    expect(isOwnersChange({ ...alone, accepted: undefined }, { ...alone, accepted: undefined })).toBe(false);
+    expect(isOwnersChange(undefined, undefined)).toBe(false);
+  });
+
   it('says nothing of a state the calendar no longer has, nor of what is over', () => {
     const corrected = { ...LATER, rev: '3', start: at(16), end: at(17) };
     expect(agendaRules([change('event.changed', DENTIST, LATER)], [corrected], NOW)).toEqual([]);
@@ -229,14 +251,11 @@ describe('leave', () => {
     expect(leaveKey(DENTIST, key)).toBe(made.key);
   });
 
-  it('names how, and the event it sets out from, so that a change to that one ends it too', () => {
+  it('names how, and keeps the event it sets out from beside it, not among what it is about', () => {
     const lunch = meeting('L', { title: 'Lunch', place: 'Odenplan 1', start: at(12), end: at(13) });
     const made = leaveRule(DENTIST, { way: { ...way, by: 'foot', seconds: 60 }, key: 'k', prior: lunch });
     expect(made.body).toBe('1 minute on foot to Kungsgatan 12, Stockholm.');
-    expect(made.about?.events).toEqual([
-      { external: 'D', rev: '1' },
-      { external: 'L', rev: '1' },
-    ]);
+    expect(made.about).toMatchObject({ events: [{ external: 'D', rev: '1' }], setOut: { external: 'L', end: at(13) } });
   });
 
   it('keeps it to itself when the map knows no way', () => {
@@ -283,6 +302,7 @@ describe('follow', () => {
 // The runner `nudges`, with the inbox, the calendar's cursor and the map of the test.
 
 const ANA = 'ana@example.com';
+const JONAS = 'jonas@example.com';
 const OWN = 'owner@home.example';
 
 function settings(lines: string[] = []) {
@@ -310,14 +330,17 @@ beforeEach(() => {
   mkdirSync(dirname(configPath()), { recursive: true });
   settings();
   vi.mocked(store.ofLiveMission).mockImplementation(() => false);
+  MAP_PACE.gapMs = 0;
 });
 afterEach(() => {
+  MAP_PACE.gapMs = 1000;
   closeDb();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
-const FROM_CALENDAR: Label = { writers: ['unknown'], holds: { calendar: [] } };
+/** What the calendar's source labels every row it writes with: Calendar says nobody's name. */
+const FROM_CALENDAR: Label = FROM_THE_APPS;
 
 /** The calendar as its source keeps it after a look at `looked`. */
 function calendarHas(looked: number, ...window: Meeting[]) {
@@ -328,6 +351,49 @@ function calendarHas(looked: number, ...window: Meeting[]) {
   getDb()
     .prepare("INSERT OR REPLACE INTO sources (name, state, cursor, looked, changed) VALUES ('calendar', 'ok', ?, 1, 1)")
     .run(JSON.stringify(seen));
+}
+
+/** An act of quail's, as far as `state`: held, or done with a receipt that names `ref`. Gives its id. */
+function quailActed(
+  draft: EffectDraft,
+  o: { cause: string; when: number; state: 'held' | 'done'; ref?: unknown; key?: string },
+): number {
+  const { id } = store.proposeRow(
+    draft,
+    {
+      ...{ tool: 'test', args: {}, key: o.key ?? `act-${o.when}-${draft.kind}`, cause: o.cause, model: 'ornith-35b' },
+      ...{ origin: 'chat', control: OWNER_SAID, content: OWNER_SAID, state: 'waiting' },
+    } as store.NewEffect,
+    o.when,
+  );
+  for (const state of o.state === 'held' ? ['held'] : ['held', 'sending'])
+    getDb()
+      .prepare("UPDATE effects SET state = ?, decided_by = 'owner', decided = ? WHERE id = ?")
+      .run(state, o.when, id);
+  if (o.state === 'done')
+    getDb()
+      .prepare("UPDATE effects SET state = 'done', receipt = ?, changed = ? WHERE id = ?")
+      .run(JSON.stringify({ text: 'Done.', ref: o.ref }), o.when + MINUTE, id);
+  return id;
+}
+
+/** An act of quail's that moved an event, done, with its receipt. */
+function quailMoved(uid: string, from: number, to: number, when: number): number {
+  const span = (at: number) => ({ start: stampOf(new Date(at)), end: stampOf(new Date(at + HOUR)) });
+  const ref = { uid, calendar: 'Home', allDay: false, from: span(from), to: span(to) };
+  const draft: EffectDraft = {
+    kind: 'event.move',
+    scope: 'calendar:Home',
+    recipients: [],
+    shown: { title: uid, rows: [] },
+  };
+  return quailActed(draft, { cause: 'chat:1', when, state: 'done', ref, key: `move-${uid}-${to}` });
+}
+
+/** A mail quail sent for the owner, done, with the Message-ID its receipt names. */
+function quailSent(to: string, messageId: string, when: number): number {
+  const draft: EffectDraft = { kind: 'mail.send', scope: `to:${to}`, recipients: [to], shown: { title: to, rows: [] } };
+  return quailActed(draft, { cause: 'chat:1', when, state: 'done', ref: { messageId }, key: `send-${messageId}` });
 }
 
 /** A row of the calendar's, as agendaDiff writes it. Gives its id. */
@@ -522,7 +588,49 @@ describe('the runner, from the calendar', () => {
       ['Dentist is at 16:00 now.', 'silent'],
     ]);
     expect(toldSince(k.now)).toHaveLength(1);
-    expect(nudgesAbout('event:D').map(({ state }) => state)).toEqual(['ended', 'shown']);
+    const [first, second] = nudgesAbout('event:D');
+    expect([first.state, second.state]).toEqual(['ended', 'shown']);
+    // It goes up in the place of the first: the same name, so the same notification.
+    expect(k.shown[1].notice).toMatchObject({ nudge: second.id, replaces: first.id });
+    const names = getDb().prepare("SELECT name, counts FROM notices WHERE name LIKE 'nudge:%' ORDER BY id").all();
+    expect(names).toEqual([
+      { name: `nudge:${first.id}`, counts: 1 },
+      { name: `nudge:${first.id}`, counts: 0 },
+    ]);
+  });
+
+  it('interrupts for a move after one that was only in the summary', async () => {
+    // The morning's summary said that the dentist had moved to 13:30: no notification that counted went up.
+    const earlier = addNudge(
+      {
+        ...{
+          key: 'moved|D|1',
+          topic: 'event:D',
+          kind: 'moved',
+          title: 'Dentist is at 13:30 now.',
+          label: FROM_CALENDAR,
+        },
+        ...{ woke: [], said: { by: 'rule', welcome: 'sure', loss: 'real', fades: 'hours' }, at: NOW - HOUR },
+      },
+      NOW - HOUR,
+    );
+    if (earlier === undefined) throw new Error('nothing was written');
+    getDb().prepare("UPDATE nudges SET state = 'ready', channel = 'digest' WHERE id = ?").run(earlier);
+    getDb()
+      .prepare("UPDATE nudges SET state = 'shown', shown = ? WHERE id = ?")
+      .run(NOW - HOUR, earlier);
+    // Nor did one that went up without counting, such as one in the bar.
+    getDb()
+      .prepare("INSERT INTO notices (name, notice, way, counts, made, went) VALUES (?, '{}', 'silent', 0, ?, ?)")
+      .run(`nudge:${earlier}`, NOW - HOUR, NOW - HOUR);
+    calendarHas(NOW, LATER);
+    eventRow('event.changed', DENTIST, LATER);
+    const k = keeper();
+    await k.pass();
+    await k.pass();
+    expect(k.shown.map(({ notice }) => titleOf(notice))).toEqual(['Dentist is at 15:00 now.']);
+    expect(k.shown[0].notice).not.toHaveProperty('replaces');
+    expect(toldSince(k.now)).toHaveLength(1);
   });
 
   it('may interrupt for an accepted event that is gone, never for an invitation the owner hasn’t answered', async () => {
@@ -540,50 +648,57 @@ describe('the runner, from the calendar', () => {
     ]);
   });
 
-  it('says nothing of a change quail made, nor of one whose words are only the owner’s', async () => {
-    calendarHas(NOW, LATER);
-    const draft: EffectDraft = {
-      kind: 'event.move',
-      scope: 'calendar:Home',
-      recipients: [],
-      shown: { title: 'Move an event: Dentist', rows: [] },
-    };
-    const { id } = store.proposeRow(
-      draft,
-      {
-        tool: 'reminders',
-        args: {},
-        key: 'move-1',
-        cause: 'chat:1',
-        model: 'ornith-35b',
-        origin: 'chat',
-        control: OWNER_SAID,
-        content: OWNER_SAID,
-        state: 'waiting',
-      } as store.NewEffect,
-      NOW - 5 * MINUTE,
-    );
-    const ref = {
-      uid: 'D',
-      calendar: 'Home',
-      allDay: false,
-      from: { start: stampOf(new Date(at(14))), end: '' },
-      to: { start: stampOf(new Date(at(15))), end: '' },
-    };
-    for (const state of ['held', 'sending'])
-      getDb()
-        .prepare("UPDATE effects SET state = ?, decided_by = 'owner', decided = ? WHERE id = ?")
-        .run(state, NOW - 5 * MINUTE, id);
-    getDb()
-      .prepare("UPDATE effects SET state = 'done', receipt = ?, changed = ? WHERE id = ?")
-      .run(JSON.stringify({ text: 'Moved.', ref }), NOW - 4 * MINUTE, id);
-    eventRow('event.changed', DENTIST, LATER);
-    const planning = meeting('P', { title: 'Planning', start: at(15, 30), end: at(16, 30) });
-    calendarHas(NOW, LATER, planning);
-    eventRow('event.new', null, planning, { writers: ['owner'], holds: { calendar: [] } });
+  it('says nothing of the owner’s change to an event that is theirs alone, as the calendar labels its rows', async () => {
+    const alone = { ...DENTIST, people: [] };
+    const moved = { ...alone, rev: '2', start: at(15), end: at(16) };
+    const withJonas = meeting('J', { title: 'Coffee', people: [JONAS] });
+    const movedJonas = { ...withJonas, rev: '2', start: at(16), end: at(16, 30) };
+    calendarHas(NOW, moved, movedJonas);
+    eventRow('event.changed', alone, moved, FROM_THE_APPS);
+    eventRow('event.changed', withJonas, movedJonas, FROM_THE_APPS);
+    await keeper().pass();
+    expect(openOf('moved').map(({ key }) => key)).toEqual(['moved|J|2']);
+  });
+
+  it('says nothing of a move quail made, but of what somebody did to the event after it', async () => {
+    const coffee = meeting('C', { title: 'Coffee', people: [JONAS] });
+    calendarHas(NOW, coffee);
+    quailMoved('C', at(14), at(15), NOW - 5 * MINUTE);
+    const there = { ...coffee, rev: '2', start: at(15), end: at(16) };
+    calendarHas(NOW, there);
+    eventRow('event.changed', coffee, there, FROM_THE_APPS);
     const k = keeper();
     await k.pass();
-    expect(getDb().prepare('SELECT count(*) AS n FROM nudges').get()?.n).toBe(0);
+    expect(openOf('moved')).toEqual([]);
+
+    // Jonas gives it another place at the same time: that is his.
+    const elsewhere = { ...there, rev: '3', place: 'Odenplan 1' };
+    calendarHas(NOW, elsewhere);
+    eventRow('event.changed', there, elsewhere, FROM_THE_APPS);
+    await k.pass();
+    expect(openOf('moved').map(({ key }) => key)).toEqual(['moved|C|3']);
+
+    // He moves it away, and back to where quail had put it: both are his.
+    const away = { ...elsewhere, rev: '4', start: at(17), end: at(18) };
+    const back = { ...elsewhere, rev: '5', start: at(15), end: at(16) };
+    calendarHas(NOW, away);
+    eventRow('event.changed', elsewhere, away, FROM_THE_APPS);
+    await k.pass();
+    calendarHas(NOW, back);
+    eventRow('event.changed', away, back, FROM_THE_APPS);
+    await k.pass();
+    const keys = getDb().prepare("SELECT key FROM nudges WHERE kind = 'moved' ORDER BY id").all();
+    expect(keys.map(({ key }) => key)).toEqual(['moved|C|3', 'moved|C|4', 'moved|C|5']);
+  });
+
+  it('knows quail’s move of one date of a series by the uid Calendar keeps that date under', async () => {
+    const date = meeting('S/2026-12-28', { title: 'Therapy', people: [JONAS], ownUid: 'S-28' });
+    const there = { ...date, rev: '2', start: at(15), end: at(16) };
+    calendarHas(NOW, there);
+    quailMoved('S-28', at(14), at(15), NOW - 5 * MINUTE);
+    eventRow('event.changed', date, there, FROM_THE_APPS);
+    await keeper().pass();
+    expect(openOf('moved')).toEqual([]);
   });
 
   it('says that two overlap once, and nothing of rows a live mission has', async () => {
@@ -673,6 +788,77 @@ describe('the runner, on the way', () => {
     expect(keeper().runner.due?.(NOW, { catchingUp: false })).toEqual([]);
   });
 
+  it('keeps the way from the event before once that one is over, and when only its title, guests or end change', async () => {
+    settings(['travelBy = "car"', 'travelFrom = "Storgatan 1"']);
+    fakeMap();
+    const lunch = meeting('L', { title: 'Lunch', place: 'Odenplan 1', start: at(12), end: at(13) });
+    calendarHas(NOW, lunch, DENTIST);
+    const k = keeper();
+    // Lunch has a way of its own, from home; the dentist's sets out from lunch.
+    expect(k.runner.due?.(NOW, { catchingUp: false })).toContain(`way:D|1|${wayKey('Odenplan 1', 'car')}`);
+    await k.pass();
+    const dentist = () => openOf('leave').filter(({ key }) => String(key).startsWith('leave|D|'));
+    const [first] = dentist();
+
+    // Lunch gets another name, Ana, and a later end: the reminder stays.
+    k.now = at(9, 5);
+    const longer = { ...lunch, rev: '2', title: 'Lunch with Ana', people: [ANA], end: at(13, 15) };
+    calendarHas(k.now, longer, DENTIST);
+    eventRow('event.changed', lunch, longer);
+    await k.pass();
+    expect(dentist()).toEqual([first]);
+
+    // Lunch is over, and the calendar no longer has it: the reminder still leaves from there.
+    k.now = at(13, 20);
+    calendarHas(k.now, DENTIST);
+    expect(k.runner.due?.(k.now, { catchingUp: false }).filter((ref) => ref.startsWith('way:'))).toEqual([]);
+    await k.pass();
+    expect(dentist()).toMatchObject([
+      { key: first.key, state: 'shown', body: "24 minutes by car to Kungsgatan 12, Stockholm. Traffic isn't counted." },
+    ]);
+  });
+
+  it('says a reminder with the words of one shown in the last hour again in its place, without counting', async () => {
+    settings(['travelBy = "car"', 'travelFrom = "Storgatan 1"']);
+    fakeMap();
+    calendarHas(NOW, DENTIST);
+    const k = keeper();
+    await k.pass();
+    k.now = at(13, 11);
+    await k.pass();
+    // The dentist's notes change: a new rev, the same time and place.
+    k.now = at(13, 13);
+    const noted = { ...DENTIST, rev: '2' };
+    calendarHas(k.now, noted);
+    eventRow('event.changed', DENTIST, noted);
+    await k.pass();
+    await k.pass();
+    const leaves = k.shown.filter(({ notice }) => 'kind' in notice && notice.kind === 'leave');
+    expect(leaves.map(({ notice }) => titleOf(notice))).toEqual([
+      'Leave by 13:20 for Dentist.',
+      'Leave by 13:20 for Dentist.',
+    ]);
+    expect(leaves[1].way).toBe('silent');
+    const [one, two] = getDb().prepare("SELECT id FROM nudges WHERE kind = 'leave' ORDER BY id").all();
+    expect(leaves[1].notice).toMatchObject({ nudge: Number(two.id), replaces: Number(one.id) });
+    expect(toldSince(k.now)).toHaveLength(1);
+  });
+
+  it('counts a way the map failed to give among the 20 a day', () => {
+    settings(['travelBy = "car"', 'travelFrom = "Storgatan 1"']);
+    calendarHas(NOW, DENTIST);
+    const failed = getDb().prepare(
+      "INSERT INTO jobs (runner, ref, due, state, tries, made, changed) VALUES ('nudges', ?, ?, 'failed', 3, ?, ?)",
+    );
+    for (let i = 0; i < 19; i++) failed.run(`way:x${i}|1|k`, NOW - HOUR, NOW - HOUR, NOW - HOUR);
+    // One failed more than a day ago doesn't count.
+    failed.run('way:old|1|k', NOW - 30 * HOUR, NOW - 30 * HOUR, NOW - 30 * HOUR);
+    const k = keeper();
+    expect(k.runner.due?.(NOW, { catchingUp: false })).toHaveLength(1);
+    failed.run('way:x19|1|k', NOW - HOUR, NOW - HOUR, NOW - HOUR);
+    expect(k.runner.due?.(NOW, { catchingUp: false })).toEqual([]);
+  });
+
   it('throws when the map doesn’t answer, so the job is tried again, and asks at most 20 a day', async () => {
     settings(['travelBy = "car"', 'travelFrom = "Storgatan 1"']);
     fakeMap({ down: true });
@@ -745,6 +931,30 @@ describe('the runner, from mail', () => {
     expect(getDb().prepare('SELECT count(*) AS n FROM waits').get()?.n).toBe(0);
   });
 
+  it('takes a mail quail sent for no answer of the owner’s, nor a question they wait on, and ends no other held act', async () => {
+    const { nudge, card } = lookedAtAna();
+    const filing: EffectDraft = {
+      kind: 'mail.file',
+      scope: 'mail:t1',
+      recipients: [],
+      shown: { title: 'x', rows: [] },
+    };
+    const file = quailActed(filing, { cause: 'mail:t1#1', when: NOW - HOUR, state: 'held' });
+    quailSent(ANA, 'qs1@home.example', NOW - 30 * MINUTE);
+    sent({ to: [ANA], thread: 't1', text: 'Where are the keys?', messageId: 'qs1@home.example' });
+    const k = keeper();
+    await k.pass();
+    expect(readNudge(nudge)?.state).not.toBe('ended');
+    expect(getDb().prepare('SELECT state FROM effects WHERE id = ?').get(card)?.state).toBe('waiting');
+    expect(getDb().prepare('SELECT count(*) AS n FROM waits').get()?.n).toBe(0);
+
+    // The owner's own answer ends the line and its card, and leaves the filing that is held.
+    sent({ to: [ANA], thread: 't1', text: 'Under the mat.', messageId: 'a1@home.example' });
+    await k.pass();
+    expect(readNudge(nudge)).toMatchObject({ state: 'ended' });
+    expect(getDb().prepare('SELECT state FROM effects WHERE id = ?').get(file)?.state).toBe('held');
+  });
+
   it('waits three working days for an answer to a question to one person, and says when none came', async () => {
     const row = sent({ to: [ANA], thread: 't2', text: 'Where are the keys?', messageId: 'q1@home.example' });
     sent({ to: [ANA, 'bo@example.com'], thread: 't3', text: 'Who has the keys?', messageId: 'q2@home.example' });
@@ -780,6 +990,28 @@ describe('the runner, from mail', () => {
       { key: 'bounce|g1@home.example', title: 'Your mail to gone@example.com came back.' },
     ]);
     expect(k.shown.map(({ notice }) => titleOf(notice))).toEqual(['Your mail to gone@example.com came back.']);
+  });
+
+  it('names only whom a mail couldn’t reach, when the report says so', async () => {
+    sent({ to: [ANA, 'gone@example.com'], thread: 't4', text: 'Hello.', messageId: 'g2@home.example' });
+    const report = came({
+      from: 'mailer-daemon@home.example',
+      thread: 't5',
+      at: NOW + MINUTE,
+      bounced: 'g2@home.example',
+    });
+    const data = { ...JSON.parse(String(getDb().prepare('SELECT data FROM inbox WHERE id = ?').get(report)?.data)) };
+    getDb()
+      .prepare('UPDATE inbox SET data = ? WHERE id = ?')
+      .run(JSON.stringify({ ...data, bouncedTo: ['gone@example.com', 'else@example.com'] }), report);
+    sent({ to: [ANA, 'bo@example.com'], thread: 't6', text: 'Hello.', messageId: 'g3@home.example' });
+    came({ from: 'mailer-daemon@home.example', thread: 't7', at: NOW + MINUTE, bounced: 'g3@home.example' });
+    const k = keeper(NOW + 2 * MINUTE);
+    await k.pass();
+    expect(openOf('follow').map(({ title }) => title)).toEqual([
+      'Your mail to gone@example.com came back.',
+      `Your mail to ${ANA}, bo@example.com came back.`,
+    ]);
   });
 
   it('wakes nothing with initiative off', async () => {

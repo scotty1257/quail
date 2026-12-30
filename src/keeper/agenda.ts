@@ -42,6 +42,11 @@ export interface Meeting {
   guestsUnread?: boolean;
   /** Shown as free: it takes no time. */
   free: boolean;
+  /**
+   * The uid Calendar keeps a changed date of a series under, when it isn't the series' own (Occurrence.ownUid): what a
+   * receipt of quail's names it by. No change in itself: what the event says is the same.
+   */
+  ownUid?: string;
 }
 
 /** A row of the inbox that has no label yet: the source knows whose words it holds. */
@@ -316,6 +321,7 @@ const MEETING = z
     people: z.array(z.string()).optional(),
     guestsUnread: z.boolean().optional(),
     free: z.boolean(),
+    ownUid: z.string().optional(),
   })
   .transform((m): Meeting => ({ ...m, accepted: m.accepted }));
 

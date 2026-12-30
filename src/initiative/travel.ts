@@ -95,9 +95,26 @@ function shortName(p: Place): string {
   return p.street ? [p.street, town].filter(Boolean).join(', ') : p.label;
 }
 
+/**
+ * How far apart the questions to Nominatim are: its usage policy allows one a second. A test sets it lower. The ways
+ * themselves are worked out one after another (wayTo), so the keeper's jobs never ask at once.
+ */
+export const MAP_PACE = { gapMs: 1000 };
+let lastAsked = 0;
+let ways: Promise<unknown> = Promise.resolve();
+
+/** Waits until the last question to Nominatim is `gapMs` ago, or the signal ends. */
+async function inTurn(signal: AbortSignal): Promise<void> {
+  const wait = lastAsked + MAP_PACE.gapMs - Date.now();
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  signal.throwIfAborted();
+  lastAsked = Date.now();
+}
+
 /** The place the map finds for the words, or undefined when it knows none. A server that doesn't answer throws. */
 async function onMap(words: string, signal: AbortSignal, near?: Place): Promise<Place | undefined> {
   try {
+    await inTurn(signal);
     return await geocode(words, signal, near);
   } catch (e) {
     if (e instanceof NotOnMap) return undefined;
@@ -110,7 +127,18 @@ async function onMap(words: string, signal: AbortSignal, near?: Place): Promise<
  * assistant.travelBy. Undefined when the place is a link, a room or something the map doesn't know, or is under 300 m
  * or over 300 km away. It throws when the map doesn't answer, so the job is tried again.
  */
-export async function wayTo(
+export function wayTo(
+  config: Config,
+  place: string,
+  from: string | undefined,
+  signal: AbortSignal,
+): Promise<Way | undefined> {
+  const asked = ways.then(() => findWay(config, place, from, signal));
+  ways = asked.catch(() => undefined);
+  return asked;
+}
+
+async function findWay(
   config: Config,
   place: string,
   from: string | undefined,

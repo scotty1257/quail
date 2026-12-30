@@ -353,6 +353,29 @@ export function bouncedOf(type: string, report: string, returned: string): strin
   return idsIn(valuesOf(headerLines(returned), 'message-id'))[0];
 }
 
+/**
+ * Whom a delivery report says it couldn't reach (RFC 3464): the Final-Recipient, else the Original-Recipient, of each
+ * block that says `Action: failed`, in lower case. Empty when it names nobody.
+ */
+export function bouncedTo(report: string): string[] {
+  const failed: string[] = [];
+  let recipient: { final?: string; original?: string } = {};
+  for (const [name, value] of headerLines(report)) {
+    const address = value
+      .slice(value.indexOf(';') + 1)
+      .trim()
+      .toLowerCase();
+    if (name === 'final-recipient') recipient = { ...recipient, final: address };
+    else if (name === 'original-recipient') recipient = { ...recipient, original: address };
+    else if (name === 'action') {
+      const who = recipient.final ?? recipient.original;
+      if (/^failed\b/i.test(value) && who?.includes('@')) failed.push(who);
+      recipient = {};
+    }
+  }
+  return [...new Set(failed)];
+}
+
 /** Whether a program sent it (RFC 3834), or it is one of many. */
 export function sentBy(headers: readonly Header[]): Pick<MailIn, 'auto' | 'bulk' | 'list'> {
   const of = (name: string) => valuesOf(headers, name)[0]?.trim().toLowerCase();
@@ -490,6 +513,7 @@ export function receivedRow(
   const isSure = sure && !mail.files.some(({ type }) => type === 'message/rfc822');
   const bounced =
     mail.report && bouncedOf(valuesOf(mail.headers, 'content-type')[0] ?? '', mail.report.text, mail.report.returned);
+  const unreached = bounced && mail.report ? bouncedTo(mail.report.text) : [];
   const data: MailIn = {
     ...{ uid: mail.uid, validity: o.validity, from },
     ...(sender?.name && { name: sender.name }),
@@ -498,6 +522,7 @@ export function receivedRow(
     ...(mail.read && { read: true }),
     ...sentBy(mail.headers),
     ...(bounced && { bounced }),
+    ...(unreached.length > 0 && { bouncedTo: unreached }),
   };
   const readers = new Set([...(from ? [from] : []), ...data.to, ...data.cc]);
   const label: Label = {
