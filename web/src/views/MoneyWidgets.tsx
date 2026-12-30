@@ -14,6 +14,7 @@ import {
   isKnown,
   isUnderWay,
   isUnknown,
+  joinedOver,
   type MoneyReply,
   money,
   monthName,
@@ -192,18 +193,27 @@ function NetWorth({ o, range, onRange, deeds }: WidgetProps): ReactNode {
   }
   // The newest day every account is known may be some days back: the figure is that day's, so it says so.
   const isToday = last.on === o.today;
+  const joined = joinedOver(o, points);
   return (
     <>
       <div className="money-hero-row">
         <div>
           <p className="money-hero">{money(last.cents, o.currency, { short: true })}</p>
           {!isToday && <p className="money-note">On {dayText(last.on)}, the last day it is known for</p>}
+          {isToday && !isUnderWay(o) && <p className="money-note">Today’s figure, not that of {monthTitle(o.month)}</p>}
           {points.length > 1 && (
-            <ChangeText change={movedOver(first.cents, last.cents, o.currency, `since ${dayText(first.on)}`)} />
+            <ChangeText
+              change={movedOver(first.cents, last.cents - joined.cents, o.currency, `since ${dayText(first.on)}`)}
+            />
           )}
         </div>
         <FinanceTabs label="Range" tabs={NET_WORTH_RANGES} chosen={range} onChoose={onRange} />
       </div>
+      {joined.notes.map((note) => (
+        <p key={note} className="money-note">
+          {note}
+        </p>
+      ))}
       {points.length > 1 ? (
         <NetWorthChart points={points} known={o.netWorth} range={range} currency={o.currency} />
       ) : (

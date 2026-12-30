@@ -6,10 +6,12 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { localDay } from '../../../src/money/dates';
 import type { Overview } from '../../../src/money/figures';
 import { type Account, type AccountKind, balanceNeeded, FIRST_BALANCE_DAY, isOwed } from '../../../src/money/types';
+import { countOf } from '../../../src/util/count';
 import { type Next, useFocusAfterRow } from '../focus';
 import { amountHelp, dayText, KIND_NAMES, money, parseAmount, shownName, storedBalance, typedBalance } from '../money';
 import { rowAction, rowSubjects } from '../rowname';
 import { Confirm, useConfirmedDelete } from './Confirm';
+import { useStatus } from './MoneyStatus';
 import { type Request, ResultLine, RowForm, usePending } from './page';
 
 /* The accounts of the Money page: the Accounts widget's list, and the forms that add, change and remove one. */
@@ -36,6 +38,25 @@ export const addAccountButton: Next = () =>
   document.querySelector('.money-controls')?.querySelector<HTMLElement>('button');
 
 const NAME_CHARS = 100;
+
+/** An account as the Overview has it. */
+type Listed = Overview['accounts'][number];
+
+/** What to do about the transactions of an account whose kind was wrong when they came in, once it is changed. */
+const signsKeptText = (name: string): string =>
+  `${shownName(name)} is changed. Its imported transactions keep the sign they came in with. To put them right, go to Transactions: Undo their import under Imports, then import the file again.`;
+
+/** What goes with an account, asked before it does. */
+function removalQuestion({ name, moves }: Listed): string {
+  return [
+    `Remove ${shownName(name)}?`,
+    'Its transactions, balances and holdings go with it.',
+    moves && `${countOf(moves, 'move')} between it and your other accounts will count as money in or out.`,
+    'This can’t be undone.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 
 /** What is wrong with an account's name, if anything. */
 function nameProblem(name: string): string | undefined {
@@ -247,13 +268,15 @@ function AccountForm({
   deeds,
   opener,
   onClose,
+  say,
 }: {
-  account: Account;
+  account: Listed;
   isHeld: boolean;
   currency: string;
   deeds: AccountDeeds;
   opener: React.RefObject<HTMLElement | null>;
   onClose: () => void;
+  say: (text: string) => void;
 }): ReactNode {
   const { request, onChanged, now } = deeds;
   const today = localDay(now());
@@ -271,12 +294,13 @@ function AccountForm({
     onChanged();
   };
   const save = useSave(async () => {
-    await request('money.account.save', {
+    const { signsKept } = await request('money.account.save', {
       id: account.id,
       name: name.trim(),
       kind,
       ...(cents !== undefined && { balance: { cents: storedBalance(kind, cents), on } }),
     });
+    if (signsKept) say(signsKeptText(name));
   }, done);
   const submit = () => {
     const problem = nameProblem(name);
@@ -316,7 +340,7 @@ function AccountForm({
       )}
       {removal.confirming ? (
         <Confirm
-          question={`Remove ${shownName(account.name)}? Its transactions, balances and holdings go with it. This can’t be undone.`}
+          question={removalQuestion(account)}
           action="Remove"
           doing="Removing…"
           subject={shownName(account.name)}
@@ -347,13 +371,15 @@ function AccountRow({
   isHeld,
   currency,
   deeds,
+  say,
 }: {
-  account: Account;
+  account: Listed;
   subject: string;
   /** Its value is that of its holdings, so a typed balance would not count. */
   isHeld: boolean;
   currency: string;
   deeds: AccountDeeds;
+  say: (text: string) => void;
 }): ReactNode {
   const [form, setForm] = useState<'balance' | 'account'>();
   const [balanceButton, editButton] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
@@ -394,6 +420,7 @@ function AccountRow({
               deeds={deeds}
               opener={editButton}
               onClose={close}
+              say={say}
             />
           )}
         </div>
@@ -405,11 +432,13 @@ function AccountRow({
 /** Every account with its balance today, and the ways to add, change and remove one. */
 export function AccountList({ o, deeds }: { o: Overview; deeds: AccountDeeds }): ReactNode {
   const [isAdding, setAdding] = useState(false);
+  const { status, say } = useStatus();
   const addButton = useRef<HTMLButtonElement>(null);
   const held = new Set(o.investments?.holdings.map((h) => h.accountId));
   const subjects = rowSubjects(o.accounts.map((a) => ({ name: a.name, more: KIND_NAMES[a.kind] })));
   return (
     <>
+      <ResultLine text={status.text} nth={status.nth} />
       <ul className="money-rows">
         {o.accounts.map((account, i) => (
           <AccountRow
@@ -419,6 +448,7 @@ export function AccountList({ o, deeds }: { o: Overview; deeds: AccountDeeds }):
             isHeld={held.has(account.id)}
             currency={o.currency}
             deeds={deeds}
+            say={say}
           />
         ))}
       </ul>

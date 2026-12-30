@@ -8383,6 +8383,11 @@ button.row-title:disabled {
 
 .money-import-results,
 .money-import-part,
+/* A message over a list, with room between the two while there is one. */
+:where(.field-line:not(:empty)) + .money-rows {
+  margin-block-start: var(--spacing-3);
+}
+
 .money-stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

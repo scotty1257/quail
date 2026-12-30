@@ -104,13 +104,26 @@ describe('transactionsCsv', () => {
 
   it('has a header and a line for each transaction, with the sign on the amount', () => {
     expect(transactionsCsv([row({ category: 'Groceries', note: 'party' })], ACCOUNTS)).toBe(
-      'Date,Account,Description,Merchant,Category,Suggested,Own transfer,Note,Amount\r\n' +
-        '2026-12-01,Everyday,LIDL 0423,Lidl,Groceries,,,party,-12.50\r\n',
+      'Date,Account,Description,Merchant,Category,Suggested,Own transfer,Counts as,Note,Amount\r\n' +
+        '2026-12-01,Everyday,LIDL 0423,Lidl,Groceries,,,Money out,party,-12.50\r\n',
     );
     expect(cells({ cents: 5 })).toMatch(/,0\.05$/);
     expect(cells({ cents: -5 })).toMatch(/,-0\.05$/);
     expect(cells({ cents: 123456789 })).toMatch(/,1234567\.89$/);
     expect(cells({ category: 'Other', suggested: true, transferId: 4 })).toContain(',Other,yes,yes,');
+  });
+
+  it('says what each counts as, so that its sums are those of the Overview', () => {
+    const accounts = [...ACCOUNTS, { id: 2, name: 'Card', kind: 'card' as const }];
+    const countsAs = (over: Partial<Transaction>) => {
+      const [head, line] = transactionsCsv([row(over)], accounts).split('\r\n');
+      return line.split(',')[head.split(',').indexOf('Counts as')];
+    };
+    expect(countsAs({ cents: 5000 })).toBe('Money in');
+    expect(countsAs({ accountId: 2, cents: 81240 })).toBe('Nothing');
+    expect(countsAs({ accountId: 2, cents: 6000, category: 'Shopping' })).toBe('Money out');
+    expect(countsAs({ accountId: 2, cents: -9500 })).toBe('Money out');
+    expect(countsAs({ transferId: 4 })).toBe('Nothing');
   });
 
   it('keeps text that starts as a formula does from running as one', () => {

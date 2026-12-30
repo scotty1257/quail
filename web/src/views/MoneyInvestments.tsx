@@ -25,6 +25,7 @@ import { Confirm, useConfirmedDelete } from './Confirm';
 import { FinanceTabs } from './FinanceParts';
 import { type AccountDeeds, BalanceForm, FormEnd, NewAccountForm, useFirstField, useSave } from './MoneyAccounts';
 import { FigureTable, HoldingsBar, NetWorthChart } from './MoneyCharts';
+import { OF_THE_MESSAGE, useStatus } from './MoneyStatus';
 import { ChangeText, movedOver, UnsurePrices } from './MoneyWidgets';
 import { ResultLine, RowForm, usePending } from './page';
 
@@ -56,13 +57,12 @@ export function MoneyInvestments({
   const root = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const [isAdding, setAdding] = useState(false);
-  const [saved, setSaved] = useState<Saved>();
-  const [note, setNote] = useState({ text: '', nth: 0 });
+  const { status, say } = useStatus<Saved>();
+  const saved = status.about;
   /** The account whose last holding went, and whose balance is asked for. */
   const [emptied, setEmptied] = useState<number>();
   const holdings = o.investments?.holdings ?? [];
   const emptiedAccount = o.accounts.find((a) => a.id === emptied);
-  const say = (text: string) => setNote((last) => ({ text, nth: last.nth + 1 }));
 
   /** Asks for the account's balance when no holding but `goneId` was in it: nothing else says what it is worth now. */
   const leftBy = (goneId: number, accountId: number) => {
@@ -71,13 +71,11 @@ export function MoneyInvestments({
   const onSaved = (holding: Saved, from?: number) => {
     if (from !== undefined && from !== holding.accountId) leftBy(holding.id, from);
     setEmptied((id) => (id === holding.accountId ? undefined : id));
-    setSaved(holding);
-    say(`Saved as ${shownName(holding.name)} (${holding.symbol}).`);
+    say(`Saved as ${shownName(holding.name)} (${holding.symbol}).`, holding);
     deeds.onChanged();
   };
   const onRemoved = (id: number, accountId: number, name: string) => {
     leftBy(id, accountId);
-    setSaved(undefined);
     say(`Removed ${shownName(name)}.`);
     deeds.onChanged();
   };
@@ -93,7 +91,7 @@ export function MoneyInvestments({
             Holdings
           </h2>
         </div>
-        <ResultLine text={note.text} nth={note.nth} />
+        <ResultLine text={status.text} nth={status.nth} />
         {saved?.isNew && (
           <TakeBack
             key={saved.id}
@@ -221,7 +219,7 @@ function TakeBack({
       (e: Error) => setError((last) => ({ text: e.message, nth: last.nth + 1 })),
     );
   return (
-    <div ref={box} className="money-lead">
+    <div ref={box} className="money-lead" {...OF_THE_MESSAGE}>
       <div className="row-actions">
         <span className="money-note">Not the one you meant?</span>
         <Button size="sm" label={pending ? 'Removing…' : 'Remove it'} isDisabled={pending} onClick={remove} />

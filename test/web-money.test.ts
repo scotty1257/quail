@@ -13,6 +13,7 @@ import {
   gridColumns,
   holdingShares,
   isKnown,
+  joinedOver,
   lineRuns,
   meter,
   money,
@@ -23,6 +24,7 @@ import {
   paceWords,
   parseAmount,
   placesByDay,
+  roseText,
   shownName,
   smoothPath,
   sparkOf,
@@ -297,7 +299,44 @@ describe('an axis', () => {
   });
 });
 
+describe('an account that began with holdings', () => {
+  const values = DATA.investmentValues!.filter((v) => v.on >= '2026-12-10');
+  const o = shownFor({ ...DATA, investmentValues: values });
+
+  it('is named with the day it counts from, where that is inside the range shown', () => {
+    const points = netWorthPoints(o.netWorth, '1Y');
+    const { cents, notes } = joinedOver(o, points);
+    expect(points[0].on < '2026-12-10').toBe(true);
+    expect(cents).toBe(values[0].cents);
+    expect(notes).toEqual([
+      `Brokerage counts from 10 Dec 2026, with ${money(cents, 'GBP')}. The change leaves that out.`,
+    ]);
+    expect(summaryOf('networth', { ...o, netWorth: points })).toContain(notes[0]);
+    const later = points.filter((p) => p.on >= '2026-12-10');
+    expect(joinedOver(o, later)).toEqual({ cents: 0, notes: [] });
+    expect(joinedOver(o, [])).toEqual({ cents: 0, notes: [] });
+  });
+
+  it('is named with the step from its balance, when it had one before', () => {
+    const data = { ...DATA, investmentValues: values };
+    data.balances = [...DATA.balances, { accountId: 4, cents: (values[0].cents ?? 0) + 5000, on: '2025-11-01' }];
+    const had = shownFor(data);
+    expect(joinedOver(had, had.netWorth)).toEqual({
+      cents: -5000,
+      notes: [
+        'Brokerage counts by its holdings from 10 Dec 2026, £50.00 less than its balance. The change leaves that out.',
+      ],
+    });
+  });
+});
+
 describe('the words of a month', () => {
+  it('gives a bill that rose the amount it usually takes, which need not be its last', () => {
+    const bill = { merchant: 'Northern Power', on: '2027-01-04', cents: 12074, roseFrom: 11279 };
+    expect(roseText(bill as Parameters<typeof roseText>[0], 'USD')).toBe('usually $112.79');
+    expect(roseText({ ...bill, roseFrom: undefined } as Parameters<typeof roseText>[0], 'USD')).toBeUndefined();
+  });
+
   it('compares with the same days of the month before, and says which direction is good', () => {
     expect(changeOf('out', full)).toMatchObject({ tone: 'up', isGood: false, when: 'vs 1–22 Nov' });
     expect(changeOf('in', full)).toMatchObject({ tone: 'flat', text: 'Same as 1–22 Nov' });

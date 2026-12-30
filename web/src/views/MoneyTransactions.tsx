@@ -4,7 +4,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { MONEY_LIMITS } from '../../../src/engine/protocol/version';
-import { UNCATEGORISED } from '../../../src/money/figures';
+import { countingIn, UNCATEGORISED } from '../../../src/money/figures';
 import { type Account, CATEGORIES, type Rule, type Transaction } from '../../../src/money/types';
 import { countOf } from '../../../src/util/count';
 import { type MethodResult, untilAnswered } from '../connection';
@@ -17,6 +17,7 @@ import { useWidth } from '../usewidth';
 import { type AccountDeeds, FormEnd, useFirstField, useSave } from './MoneyAccounts';
 import type { Imports } from './MoneyImport';
 import { ImportList } from './MoneyImports';
+import { OF_THE_MESSAGE, useStatus } from './MoneyStatus';
 import { ErrorLine, Loading, type Request, ResultLine, RowForm, usePending } from './page';
 
 /*
@@ -25,6 +26,12 @@ import { ErrorLine, Loading, type Request, ResultLine, RowForm, usePending } fro
  */
 
 type Filter = Omit<TransactionParams, 'before'>;
+
+/** Two transactions that were a move between your own accounts until the owner said otherwise. */
+interface Split {
+  id: number;
+  with: number;
+}
 
 /** What the filter `key` finds, as far as it was asked for. */
 interface Found {
@@ -140,10 +147,9 @@ export function MoneyTransactions({
   const isFiltered = Object.keys(filter).length > 0;
   const { found, isStale, key, error, more, isReading, isLoadingMore } = useTransactions(request, filter, version);
   const [picked, setPicked] = useState<{ key: string; ids: ReadonlySet<number> }>({ key, ids: new Set() });
-  const [note, setNote] = useState({ text: '', nth: 0 });
+  const { status, say } = useStatus<Split>();
   const [showsRules, setShowsRules] = useState(false);
   const [showsImports, setShowsImports] = useState(false);
-  const say = (text: string) => setNote((last) => ({ text, nth: last.nth + 1 }));
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
 
@@ -170,8 +176,8 @@ export function MoneyTransactions({
     filterBy({});
     search.current?.focus();
   };
-  const changed = (text: string) => {
-    say(text);
+  const changed = (text: string, split?: Split) => {
+    say(text, split);
     onChanged();
   };
 
@@ -219,7 +225,16 @@ export function MoneyTransactions({
           <ExportButton request={request} filter={filter} accounts={o.accounts} say={say} />
         </div>
       </div>
-      <ResultLine text={note.text} nth={note.nth} />
+      <ResultLine text={status.text} nth={status.nth} />
+      {status.about && (
+        <UndoSplit
+          key={status.nth}
+          split={status.about}
+          request={request}
+          onDone={changed}
+          next={() => search.current}
+        />
+      )}
       {showsRules && <Rules request={request} version={version} say={say} />}
       {showsImports && <ImportList o={o} request={request} version={version} say={say} onUndo={onUndo} />}
       <ErrorLine text={error} />
@@ -466,12 +481,13 @@ function TransactionList({
   deeds: AccountDeeds;
   onSelect: (id: number, isOn: boolean) => void;
   onSelectAll: (isOn: boolean) => void;
-  onChanged: (text: string) => void;
+  onChanged: (text: string, split?: Split) => void;
   /** Takes the focus when the last row goes. */
   last: () => HTMLElement | null;
 }): ReactNode {
   const subjects = rowSubjects(rows.map((t) => ({ name: shownName(t.merchant), more: dayText(t.on) })));
   const accounts = new Map(o.accounts.map((a) => [a.id, shownName(a.name)]));
+  const countsAs = countingIn(o.accounts);
   const state = selected.size === 0 ? false : selected.size === rows.length ? true : 'indeterminate';
   return (
     <div className="money-widget money-list" data-list="transactions" inert={isStale} aria-busy={isStale}>
@@ -489,6 +505,7 @@ function TransactionList({
             subject={subjects[i]}
             account={o.accounts.length > 1 ? accounts.get(t.accountId) : undefined}
             currency={o.currency}
+            isCounted={countsAs(t) !== 'neither'}
             isSelected={selected.has(t.id)}
             deeds={deeds}
             onSelect={(isOn) => onSelect(t.id, isOn)}
@@ -512,10 +529,13 @@ function aboutOf(t: Transaction, account: string | undefined): string {
   return [dayText(t.on), account, !isSame && shownName(t.description)].filter(Boolean).join(' · ');
 }
 
-/** The category as its row shows it: suggested or accepted. A move between your own accounts counts under none. */
-function stateOf({ category, suggested, transferId }: Transaction): string {
+/**
+ * The category as its row shows it: suggested or accepted. A move between your own accounts counts under none, and
+ * money that came into a card or a loan counts once it has one.
+ */
+function stateOf({ category, suggested, transferId }: Transaction, isCounted: boolean): string {
   if (transferId !== undefined) return 'Between your own accounts, so not counted';
-  if (!category) return 'No category';
+  if (!category) return isCounted ? 'No category' : 'No category, so not counted';
   return suggested ? `Suggested: ${category}` : category;
 }
 
@@ -524,6 +544,7 @@ function TransactionRow({
   subject,
   account,
   currency,
+  isCounted,
   isSelected,
   deeds,
   onSelect,
@@ -534,10 +555,11 @@ function TransactionRow({
   subject: string;
   account?: string;
   currency: string;
+  isCounted: boolean;
   isSelected: boolean;
   deeds: AccountDeeds;
   onSelect: (isOn: boolean) => void;
-  onChanged: (text: string) => void;
+  onChanged: (text: string, split?: Split) => void;
   last: () => HTMLElement | null;
 }): ReactNode {
   const { request } = deeds;
@@ -548,13 +570,13 @@ function TransactionRow({
   const edit = useRef<HTMLButtonElement>(null);
   useFocusAfterRow(row, last);
   const action = (label: string) => ({ label, 'aria-label': rowAction(label, subject), isDisabled: pending });
-  const start = (deed: () => Promise<string>) =>
+  const start = (deed: () => Promise<{ text: string; split?: Split }>) =>
     void run(deed).then(
-      (text) => text && onChanged(text),
+      (done) => done && onChanged(done.text, done.split),
       (e: Error) => setError((before) => ({ text: e.message, nth: before.nth + 1 })),
     );
-  const { category } = t;
-  const isTransfer = t.transferId !== undefined;
+  const { category, transferId } = t;
+  const isTransfer = transferId !== undefined;
   const isSuggested = t.suggested && category !== undefined && !isTransfer;
   return (
     <li ref={row} className="money-row" data-row="transaction">
@@ -564,7 +586,7 @@ function TransactionRow({
         <span className="money-row-note">{aboutOf(t, account)}</span>
         {t.note && <span className="money-row-note">Note: {t.note}</span>}
         <span className="money-row-note" data-suggested={isSuggested ? '' : undefined}>
-          {stateOf(t)}
+          {stateOf(t, isCounted)}
         </span>
       </div>
       <span className="money-row-amount">{money(t.cents, currency)}</span>
@@ -574,7 +596,9 @@ function TransactionRow({
             <HandedButton
               {...action('Accept')}
               next={edit}
-              onClick={() => start(async () => categorised(await categorise(request, [t.id], category), category))}
+              onClick={() =>
+                start(async () => ({ text: categorised(await categorise(request, [t.id], category), category) }))
+              }
             />
           )}
           {isTransfer && (
@@ -585,8 +609,11 @@ function TransactionRow({
                 start(async () => {
                   const { done } = await request('money.unpair', { id: t.id });
                   return done
-                    ? 'Both sides count as money in and out again.'
-                    : 'It was no transfer between your accounts any more.';
+                    ? {
+                        text: 'Not a transfer any more. Each side is a transaction of its own.',
+                        split: { id: t.id, with: transferId },
+                      }
+                    : { text: 'It was no transfer between your accounts any more.' };
                 })
               }
             />
@@ -601,6 +628,43 @@ function TransactionRow({
       )}
       <ResultLine text={error.text} nth={error.nth} />
     </li>
+  );
+}
+
+/** Pairs the two sides again that were just split. It is there as long as the message about them. */
+function UndoSplit({
+  split,
+  request,
+  onDone,
+  next,
+}: {
+  split: Split;
+  request: Request;
+  onDone: (text: string) => void;
+  /** Takes the focus once the button has gone. */
+  next: () => HTMLElement | null;
+}): ReactNode {
+  const [pending, run] = usePending();
+  const [error, setError] = useState({ text: '', nth: 0 });
+  const box = useRef<HTMLDivElement>(null);
+  useFocusAfter(box, next);
+  const undo = () =>
+    void run(() => request('money.pair', { ...split })).then(
+      (reply) => {
+        if (!reply) return;
+        onDone(
+          reply.done
+            ? 'A move between your own accounts again, so neither side counts.'
+            : 'The two can’t be paired again, since one of them has changed.',
+        );
+      },
+      (e: Error) => setError((last) => ({ text: e.message, nth: last.nth + 1 })),
+    );
+  return (
+    <div ref={box} className="money-lead" {...OF_THE_MESSAGE}>
+      <Button size="sm" label={pending ? 'Undoing…' : 'Undo'} isDisabled={pending} onClick={undo} />
+      <ResultLine text={error.text} nth={error.nth} />
+    </div>
   );
 }
 

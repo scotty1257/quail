@@ -19,6 +19,7 @@ import {
 import { rowAction } from '../rowname';
 import { useWidth } from '../usewidth';
 import { type AccountDeeds, FormEnd, useFirstField, useSave } from './MoneyAccounts';
+import { useStatus } from './MoneyStatus';
 import { ResultLine, RowForm } from './page';
 
 /* The Budgets tab: every category with what it took in the month, its limit, and what it usually takes. */
@@ -57,7 +58,7 @@ export function MoneyBudgets({
   deeds: AccountDeeds;
 }): ReactNode {
   const root = useRef<HTMLDivElement>(null);
-  const [note, setNote] = useState({ text: '', nth: 0 });
+  const { status, say } = useStatus();
   const average = new Map(usual.map((u) => [u.category, u.cents]));
   const left = daysLeft(o);
   return (
@@ -70,7 +71,7 @@ export function MoneyBudgets({
           </span>
         )}
       </div>
-      <ResultLine text={note.text} nth={note.nth} />
+      <ResultLine text={status.text} nth={status.nth} />
       {o.uncategorised > 0 && (
         <p className="money-note money-lead">
           {countOf(o.uncategorised, 'transaction')} in {monthName(o.month)}{' '}
@@ -93,7 +94,7 @@ export function MoneyBudgets({
               currency={o.currency}
               deeds={deeds}
               onSaved={(text) => {
-                setNote((last) => ({ text, nth: last.nth + 1 }));
+                say(text);
                 deeds.onChanged();
               }}
             />

@@ -5,7 +5,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { UPLOAD_LIMITS } from '../../../src/engine/protocol/version';
 import { largest } from '../../../src/money/extremes';
-import type { Account, CsvMapping, StatementRow } from '../../../src/money/types';
+import { type Account, type CsvMapping, READ_THE_OTHER_WAY, type StatementRow } from '../../../src/money/types';
 import { countOf } from '../../../src/util/count';
 import { connectionDropped } from '../connection';
 import { useFocusAfter } from '../focus';
@@ -1001,7 +1001,7 @@ function PreviewOf({
 }): ReactNode {
   const box = useRef<HTMLDivElement>(null);
   useFocusAfter(box, () => title.current);
-  const { fresh, known, read, uneven } = preview;
+  const { fresh, known, read, uneven, reversed } = preview;
   const counts = previewCounts(preview);
   const said = [
     `${fresh} new`,
@@ -1016,6 +1016,7 @@ function PreviewOf({
   const { rows, mapping, balance } = read;
   return (
     <div ref={box} className="money-import-part">
+      {reversed && <Banner status="warning" title={READ_THE_OTHER_WAY} collapsible={false} />}
       {uneven && (
         <Banner
           status="warning"
@@ -1044,12 +1045,14 @@ function PreviewOf({
         </dl>
       )}
       <div className="row-actions">
-        <Button
-          variant="primary"
-          label={pending ? 'Importing…' : fresh > 0 ? `Import ${countOf(fresh, 'transaction')}` : 'Import'}
-          isDisabled={pending}
-          onClick={onImport}
-        />
+        {!reversed && (
+          <Button
+            variant="primary"
+            label={pending ? 'Importing…' : fresh > 0 ? `Import ${countOf(fresh, 'transaction')}` : 'Import'}
+            isDisabled={pending}
+            onClick={onImport}
+          />
+        )}
         {onChange && <Button label="Change how it’s read" isDisabled={pending} onClick={onChange} />}
         {leave}
       </div>

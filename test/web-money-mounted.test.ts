@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_LAYOUT, type WidgetId, type WidgetPlace } from '../src/money/types';
-import { WIDGET_NAMES } from '../web/src/money';
+import { money, WIDGET_NAMES } from '../web/src/money';
 import * as widths from '../web/src/usewidth';
 import { FakeEvent, type FakeNode } from './fake-dom';
 import { engine, moneyPage, NOW, type Params } from './money-mounted';
@@ -102,7 +102,7 @@ describe('the overview', () => {
       for (const name of ['d', 'x', 'y', 'cx', 'cy', 'width', 'height', 'x1', 'x2', 'y1', 'y2'])
         expect(path.getAttribute(name) ?? '').not.toMatch(/NaN|Infinity|undefined|^-.*(?=height)/);
     expect(widget('budgets').textContent).toContain('£10.00 over');
-    expect(widget('upcoming').textContent).toContain('was £14.99');
+    expect(widget('upcoming').textContent).toContain('usually £14.99');
     expect(widget('investments').textContent).toContain('World index fund');
   });
 
@@ -443,7 +443,81 @@ describe('edit mode', () => {
   });
 });
 
+describe('net worth', () => {
+  const values = DATA.investmentValues!.filter((v) => v.on >= '2026-12-10');
+
+  it('says which account counts from a day in the range, and takes what it came with for no gain', async () => {
+    const grown = DATA.investments!.cents - (values[0].cents ?? 0);
+    await open(engine({ 'money.overview': () => replyFor({ ...DATA, investmentValues: values }) }).request);
+    expect(widget('networth').textContent).toContain('Brokerage counts from 10 Dec 2026');
+    const { netWorth } = replyFor({
+      ...DATA,
+      investments: undefined,
+      investmentValues: [],
+      accounts: DATA.accounts.slice(0, 3),
+    }).overview!;
+    // The same year without that account, and what its holdings gained since.
+    const start = netWorth.find((p) => p.on >= '2025-12-22')!.cents;
+    const moved = netWorth.at(-1)!.cents - start + grown;
+    expect(widget('networth').querySelector('.money-change')?.textContent).toContain(
+      money(Math.abs(moved), 'GBP', { short: true }),
+    );
+  });
+
+  it('says that its figure is today’s when another month is chosen', async () => {
+    await open(engine().request);
+    expect(widget('networth').textContent).not.toContain('Today’s figure');
+    await page.press('Earlier month');
+    expect(widget('networth').textContent).toContain('Today’s figure, not that of November 2026');
+  });
+});
+
 describe('the accounts', () => {
+  it('say, after one is put on the other side, what its imported transactions still need', async () => {
+    let signsKept = true;
+    const { request } = engine({
+      'money.account.save': (p) => ({ account: { ...DATA.accounts[0], ...p }, ...(signsKept && { signsKept }) }),
+    });
+    const SIGNS = 'Its imported transactions keep the sign they came in with.';
+    await open(request);
+    const change = async () => {
+      await page.press('Edit: Everyday checking');
+      await choose('Kind', 'Credit card');
+      await type('What you owe', '500');
+      await page.submit();
+    };
+    await change();
+    expect(said()).toContain(SIGNS);
+    expect(said()).toContain('Undo their import under Imports, then import the file again.');
+    signsKept = false;
+    await change();
+    expect(said()).not.toContain(SIGNS);
+  });
+
+  it('ask before one goes what becomes of the moves to and from it', async () => {
+    let moves: number | undefined = 3;
+    const { request } = engine({
+      'money.overview': () => {
+        const reply = fullReply();
+        reply.overview!.accounts[1].moves = moves;
+        return reply;
+      },
+    });
+    const question = async () => {
+      await open(request);
+      await page.press('Edit: Savings');
+      await page.press('Remove…');
+      const text = widget('accounts').textContent;
+      await page.close();
+      return text;
+    };
+    expect(await question()).toContain('3 moves between it and your other accounts will count as money in or out.');
+    moves = 1;
+    expect(await question()).toContain('1 move between it and your other accounts will count as money in or out.');
+    moves = undefined;
+    expect(await question()).not.toContain('will count as money');
+  });
+
   it('store what is owed as less than nothing, and ask for the figures again', async () => {
     const { request, asked } = engine({ 'money.balance': () => ({ account: DATA.accounts[2] }) });
     await open(request);

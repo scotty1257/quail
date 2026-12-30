@@ -3,7 +3,7 @@ import { UPLOAD_LIMITS } from '../../src/engine/protocol/version';
 import { isBalance, isDate, parseCents, parseDate, tellingDate, yearDigits } from '../../src/money/cells';
 import { csvStart } from '../../src/money/csv';
 import { addMonths, dayIn, monthOf } from '../../src/money/dates';
-import { UNCATEGORISED } from '../../src/money/figures';
+import { type CountsAs, countingIn, UNCATEGORISED } from '../../src/money/figures';
 import type { Account, CsvMapping, Read, StatementRow, Transaction } from '../../src/money/types';
 import type { MethodParams } from './connection';
 import { dayLong, money, shownName } from './money';
@@ -275,8 +275,14 @@ function amountCell(cents: number): string {
   return `${cents < 0 ? '-' : ''}${Math.floor(size / 100)}.${String(size % 100).padStart(2, '0')}`;
 }
 
-/** Transactions as a CSV file, each with the name of its account when `accounts` has it. */
-export function transactionsCsv(rows: Transaction[], accounts: readonly Account[] = []): string {
+const COUNTS_AS: Record<CountsAs, string> = { in: 'Money in', out: 'Money out', neither: 'Nothing' };
+
+/**
+ * Transactions as a CSV file, each with the name of its account, and with what it counts as on the page, so that a
+ * spreadsheet can add up the same figures.
+ */
+export function transactionsCsv(rows: Transaction[], accounts: readonly Account[]): string {
+  const countsAs = countingIn(accounts);
   const names = new Map(accounts.map(({ id, name }) => [id, name]));
   const lines = rows.map((t) =>
     [
@@ -284,10 +290,11 @@ export function transactionsCsv(rows: Transaction[], accounts: readonly Account[
       ...[names.get(t.accountId) ?? '', t.description, t.merchant, t.category ?? ''].map(textCell),
       t.suggested ? 'yes' : '',
       t.transferId === undefined ? '' : 'yes',
+      COUNTS_AS[countsAs(t)],
       textCell(t.note ?? ''),
       amountCell(t.cents),
     ].join(','),
   );
-  const head = 'Date,Account,Description,Merchant,Category,Suggested,Own transfer,Note,Amount';
+  const head = 'Date,Account,Description,Merchant,Category,Suggested,Own transfer,Counts as,Note,Amount';
   return [head, ...lines, ''].join('\r\n');
 }

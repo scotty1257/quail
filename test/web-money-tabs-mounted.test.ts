@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { UPLOAD_LIMITS } from '../src/engine/protocol/version';
-import type { CsvMapping, Holding, Rule, StatementRow, Transaction } from '../src/money/types';
+import {
+  type CsvMapping,
+  type Holding,
+  READ_THE_OTHER_WAY,
+  type Rule,
+  type StatementRow,
+  type Transaction,
+} from '../src/money/types';
 import { timeOfDay } from '../web/src/sessions';
 import { FakeEvent, type FakeNode } from './fake-dom';
 import { type Answers, engine, moneyPage, type Params } from './money-mounted';
@@ -412,6 +419,16 @@ describe('importing a statement', () => {
     expect(asked('money.import')).toHaveLength(2);
     // The file itself was not sent again.
     expect(asked('money.upload')).toHaveLength(2);
+  });
+
+  it('offers no Import for a statement read the other way round, until the earlier one is undone', async () => {
+    const { request, asked } = importer({ 'money.preview': () => preview({ reversed: true }) });
+    await open(request);
+    await drop(file('april.csv'));
+    expect(panel().textContent).toContain(READ_THE_OTHER_WAY);
+    expect(page.controls('Import 2 transactions')).toHaveLength(0);
+    expect(page.controls('Change how it’s read')).toHaveLength(1);
+    expect(asked('money.import')).toEqual([]);
   });
 
   it('says that amounts have to be checked when the lines are uneven, and still imports', async () => {
@@ -957,6 +974,59 @@ describe('the transactions', () => {
     expect(asked('money.overview')).toHaveLength(2);
   });
 
+  it('take a split between your own accounts back, for as long as nothing else is done', async () => {
+    let answer: () => unknown = refuse('The disk is full.');
+    const { request, asked } = book([row(1, { transferId: 9, merchant: 'To savings' })], {
+      'money.unpair': () => ({ done: true }),
+      'money.pair': () => answer(),
+    });
+    await open(request, TRANSACTIONS);
+    expect(page.controls('Undo')).toHaveLength(0);
+    await page.press('Not a transfer: To savings');
+    expect(said()).toContain('Not a transfer any more.');
+    await page.press('Undo');
+    expect(asked('money.pair')).toEqual([{ id: 1, with: 9 }]);
+    expect(said()).toContain('The disk is full.');
+    answer = () => ({ done: true });
+    await page.press('Undo');
+    expect(said()).toContain('A move between your own accounts again, so neither side counts.');
+    expect(said()).not.toContain('The disk is full.');
+    expect(page.controls('Undo')).toHaveLength(0);
+    expect(page.focused()).not.toBe('nothing');
+    expect(asked('money.transactions')).toHaveLength(3);
+    await page.press('Not a transfer: To savings');
+    await page.press('Rules');
+    expect(page.controls('Undo')).toHaveLength(0);
+    expect(said()).not.toContain('Not a transfer any more.');
+  });
+
+  it('say of money into a card without a category that it isn’t counted', async () => {
+    const { request } = book([
+      row(1, { accountId: 3, cents: 81240, merchant: 'Payment received' }),
+      row(2, { cents: 5000, merchant: 'Salary' }),
+    ]);
+    await open(request, TRANSACTIONS);
+    expect(rowOf('Payment received').textContent).toContain('No category, so not counted');
+    expect(rowOf('Salary').textContent).not.toContain('not counted');
+  });
+
+  it('take a message away as soon as the next thing is done', async () => {
+    const { request } = book([row(1)]);
+    await open(request, TRANSACTIONS);
+    await page.press('Edit: Lidl');
+    await type('Note', 'party');
+    await send('Save');
+    expect(said()).toContain('The note is saved.');
+    await type('Search', 'li');
+    expect(said()).not.toContain('The note is saved.');
+    await page.press('Edit: Lidl');
+    await type('Note', '');
+    await send('Save');
+    expect(said()).toContain('The note is removed.');
+    await page.press('Edit: Lidl');
+    expect(said()).not.toContain('The note is removed.');
+  });
+
   it('list the rules, and remove one', async () => {
     const { request, asked } = book([row(1)]);
     await open(request, TRANSACTIONS);
@@ -1146,6 +1216,7 @@ describe('the budgets', () => {
     expect(said()).toContain('Housing has a limit of £1,500.00 a month.');
     expect(asked('money.overview')).toHaveLength(2);
     await page.press('Change: Groceries');
+    expect(said()).not.toContain('Housing has a limit');
     expect(typed('Limit a month')).toBe('600.00');
     await type('Limit a month', '');
     await page.submit();
@@ -1193,6 +1264,20 @@ describe('the investments', () => {
     expect(asked('money.overview')).toHaveLength(2);
     await page.press('Remove it');
     expect(asked('money.holding.remove')).toEqual([{ id: 9 }]);
+    expect(page.controls('Remove it')).toHaveLength(0);
+  });
+
+  it('take “Saved as” and its way back away with the next action', async () => {
+    const { request } = engine({ 'money.holding.save': () => APPLE });
+    await open(request, INVESTMENTS);
+    await page.press('Add a holding');
+    await type('Symbol or name', 'apple');
+    await type('How many', '10');
+    await type('What you paid in all', '1,000');
+    await page.submit();
+    expect(said()).toContain('Saved as Apple Inc. (AAPL).');
+    await page.press('Add a holding');
+    expect(said()).not.toContain('Saved as');
     expect(page.controls('Remove it')).toHaveLength(0);
   });
 
