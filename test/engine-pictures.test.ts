@@ -258,6 +258,8 @@ describe('drawing', () => {
     const kept = listPictures().find((p) => p.id === id);
     expect(kept).toMatchObject({ hasSource: true });
     expect(kept).not.toHaveProperty('from');
+    // The page must not draw one that failed again from its words alone.
+    expect((await app.want('pictures.list', {})).jobs[0]).toMatchObject({ isEdit: true });
 
     const letter = Buffer.from('Dear Ana,').toString('base64');
     expect(refusal(await app.askFor('pictures.draw', wanted('x', { from: { image: letter } })))).toEqual({

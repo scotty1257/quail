@@ -1,5 +1,15 @@
+import { PICTURE_LIMITS } from '../../src/engine/protocol/version';
 import type { Size } from './annotate';
-import { bytesBase64, dataUrl, type Encoding, pickExport, sentSize, VECTOR_MIME, vectorSize } from './attachment';
+import {
+  bytesBase64,
+  dataUrl,
+  type Encoding,
+  MAX_SENT_PIXELS,
+  pickExport,
+  sentSize,
+  VECTOR_MIME,
+  vectorSize,
+} from './attachment';
 import type { Shrink } from './fitpictures';
 
 /*
@@ -91,9 +101,17 @@ function scaledCanvas(canvas: HTMLCanvasElement, scale: number): HTMLCanvasEleme
  * then encoded as sharp as `room` allows (pickExport). White, because a JPEG has no see-through pixels, and
  * llama-server reads those of a PNG as black.
  */
-export const shrinkPicture: Shrink = async (file, mime, room) => {
+export const shrinkPicture: Shrink = (file, mime, room) => drawnWithin(MAX_SENT_PIXELS, file, mime, room);
+
+/** Makes a picture ready to be edited: the image model works on a megapixel, so more would only take longer to send. */
+export const pictureToEdit = (file: File) =>
+  drawnWithin(MAX_EDITED_PIXELS, file, file.type || 'image/*', PICTURE_LIMITS.imageChars);
+
+const MAX_EDITED_PIXELS = 1024 * 1024;
+
+async function drawnWithin(pixels: number, file: Blob, mime: string, room: number): ReturnType<Shrink> {
   const decoded = await decodePicture(file);
-  const size = sentSize(decoded);
+  const size = sentSize(decoded, pixels);
   const { canvas, ctx } = canvasOf(size);
   try {
     ctx.fillStyle = '#ffffff';
@@ -108,4 +126,4 @@ export const shrinkPicture: Shrink = async (file, mime, room) => {
     return saved.length;
   });
   return encoding && { mime: encoding.mime, data: bytesBase64(saved) };
-};
+}

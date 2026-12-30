@@ -118,7 +118,7 @@ public enum FrameDecoder {
     ]
     private static let pictureJobFields: [Field] = [
         req("id", .nonEmptyString), req("prompt", .string), opt("promptCut", .trueValue),
-        req("shape", Methods.pictureShape), req("quality", Methods.pictureQuality),
+        req("shape", Methods.pictureShape), req("quality", Methods.pictureQuality), opt("isEdit", .trueValue),
         req("state", .oneOf(["waiting", "drawing", "done", "failed", "stopped"])),
         opt("progress", .strict(pictureProgressFields)), opt("error", .string), opt("picture", .strict(pictureFields)),
     ]

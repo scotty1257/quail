@@ -1642,7 +1642,7 @@ describe('the surfaces and the one column', () => {
   });
 
   describe("the pages' colours in the sidebar", () => {
-    const PAGES = ['home', 'sessions', 'projects', 'extensions'];
+    const PAGES = ['home', 'sessions', 'projects', 'pictures', 'extensions'];
     const ROW = '.astryx-side-nav-item[data-page]';
     /** Everything a sidebar row sits on: a browser's fill, the drawer's and the panel's, and the app's glass. */
     const grounds = (theme: Theme): [string, string][] => [
@@ -1925,6 +1925,9 @@ describe('the surfaces and the one column', () => {
       'button.talk-speaking',
       // The weather card's range bars: the track the warm fill runs along, as a chip sits on the surface.
       '.weather-bar',
+      // A picture's box while there is none in it, and the picture to edit, a control among the box's choices.
+      '.picture-frame',
+      '.picture-source',
     ];
 
     it('paints code and output in the code colour and chips in the muted fill, which differ', () => {

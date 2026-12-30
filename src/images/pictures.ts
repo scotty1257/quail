@@ -25,6 +25,8 @@ export interface Job {
   prompt: string;
   quality: Quality;
   shape: Shape;
+  /** It changes a picture that was given with it: its words alone would draw something else. */
+  isEdit?: true;
   state: 'waiting' | 'drawing' | 'done' | 'failed' | 'stopped';
   /** While it is drawn. */
   progress?: Progress;
@@ -68,12 +70,13 @@ export class Pictures {
 
   /** Puts a picture in the line. Throws a sentence when there is nothing to draw. */
   draw(wanted: Wanted): Asked {
-    const { prompt, quality, shape, from } = wanted;
+    const { prompt, quality, shape, source, from } = wanted;
     if (!prompt.trim()) throw new Error('Say what to draw.');
     // The library would keep the picture and never list it.
     if (from !== undefined && !isPictureId(from))
       throw new Error('The picture to edit is not from the library. Choose it again.');
-    const job: Job = { id: randomUUID(), prompt, quality, shape, state: 'waiting' };
+    const about = { prompt, quality, shape, ...(source && { isEdit: true as const }) };
+    const job: Job = { id: randomUUID(), ...about, state: 'waiting' };
     const done = new Promise<Picture>((resolve, reject) => {
       this.entries.push({ job, wanted, stop: new AbortController(), resolve, reject });
     });

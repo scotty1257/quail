@@ -266,6 +266,8 @@ const pictureJobView = z.strictObject({
   ...words,
   shape: pictureShape,
   quality: pictureQuality,
+  /** It changes a picture that was given with it, so its words alone would draw something else. */
+  isEdit: z.literal(true).optional(),
   state: z.enum(['waiting', 'drawing', 'done', 'failed', 'stopped']),
   /** Only while it is drawn. `preview` is the picture as far as it is, a small PNG in base64. */
   progress: z

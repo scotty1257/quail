@@ -989,11 +989,13 @@ the client can put the line and its pictures back in the box: anyone else asked,
 are no PNG, JPEG, WebP or GIF, a file named with an `@` that isn't there, or one named beside an attached picture.
 
 The `pictures` frame is `{ kind: "pictures", jobs }`. The hub sends it at most twice a second when a job changed, and
-always once one ended. A job is `{ id, prompt, promptCut?, shape, quality, state, progress?, error?, picture? }`:
+always once one ended. A job is `{ id, prompt, promptCut?, shape, quality, isEdit?, state, progress?, error?,
+picture? }`:
 
 - `state` is `waiting`, `drawing`, `done`, `failed` or `stopped`. One job is drawn at a time. The frame has that one
   first, then those that wait, in their order, then those that ended in the last hour, the latest first. A picture that
   a conversation asked for (`generate_image`, `/image`) is a job too.
+- `isEdit` is `true` when it changes a picture that was given with it: its words alone would draw something else.
 - `progress` is there only for the one that is drawn: `{ stage, step?, steps?, secondsLeft?, preview? }`. `stage` is
   `starting`, `reading`, `drawing` or `finishing`, `step` counts the steps that are done, `secondsLeft` is an estimate
   from the second step on, and `preview` is the picture as far as it is, a small PNG in base64.

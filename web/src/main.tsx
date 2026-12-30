@@ -37,6 +37,7 @@ import { lastList } from './lastlist';
 import { type Activities, liveActivity } from './live';
 import { endMorph, morphPage, type PageContent, pageTurn } from './morph';
 import { tabHistory } from './pagehistory';
+import { PicturesStore } from './pictures';
 import { portSocket } from './portsocket';
 import { nothingFocused } from './questionfocus';
 import { canQuoteAt, quoteInMessage } from './quote';
@@ -53,6 +54,7 @@ import { pageName, TabTitle } from './tabtitle';
 import { homeFolder, noteReported, subscribeHomeFolder } from './terminal/home';
 import { browserStorage, startTheme } from './theme';
 import { forgetUnsentOnSignOut } from './unsent';
+import { usePicturesOffered } from './usepictures';
 import { trackViewport } from './viewport';
 import { ActionSearch, dialogHolds } from './views/ActionSearch';
 import { Announcements } from './views/Announcements';
@@ -65,8 +67,9 @@ import { FindBar } from './views/Find';
 import { HealthPage } from './views/Health';
 import { type Handover, HomePage, type StartOptions, startConversation } from './views/Home';
 import { MemoryPage } from './views/Memory';
+import { PicturesPage } from './views/Pictures';
 import { LocalProjectsPage, ProjectsPage } from './views/Projects';
-import { Page } from './views/page';
+import { Loading, Page } from './views/page';
 import { useRecentMenu } from './views/RecentMenu';
 import { Root } from './views/Root';
 import { SessionsPage } from './views/Sessions';
@@ -117,6 +120,9 @@ const seen = watchSeen({
     void connection.request('sessions.seen', { sessionId, ...(turnId ? { turnId } : {}) }).catch(() => {}),
 });
 document.addEventListener('visibilitychange', seen.check);
+/** The pictures drawn on this Mac, which only the app has. The terminal adds to them, so coming back reads them again. */
+const pictures = bridge && new PicturesStore(connection);
+if (pictures) addEventListener('focus', pictures.refresh);
 /** Tells a screen reader what happens in the conversation on screen, and when the page is offline. */
 const announcer = new Announcer(conversations);
 
@@ -355,6 +361,7 @@ function App() {
     return neighbours(recent, current.page === 'conversation' ? current.id : undefined, Date.now());
   };
   const menu = useDesktopWindow({ route, go, open, fail: setError, beside });
+  const drawsPictures = usePicturesOffered(connection) === true;
   const signedIn = () => {
     connection.connect();
     go(appChallenge.current ? { page: 'app-signin' } : { page: 'home' });
@@ -393,6 +400,7 @@ function App() {
       working={working}
       title={title}
       client={bridge ? 'desktop' : 'browser'}
+      pictures={drawsPictures}
       onSignOut={signOutAndLeave}
     >
       <Body
@@ -601,6 +609,7 @@ function OpenConversation({ sessionId, onGo }: { sessionId: string; onGo: (route
       stopped={stopped}
       unsure={unsure}
       onGo={onGo}
+      pictures={pictures}
     />
   );
 }
@@ -621,6 +630,7 @@ function Body({
   appChallenge: string | undefined;
 }) {
   const voice = useVoiceAvailable(connection);
+  const isDrawnHere = usePicturesOffered(connection);
   switch (route.page) {
     case 'conversation':
       return <OpenConversation sessionId={route.id} onGo={go} />;
@@ -647,6 +657,16 @@ function Body({
           onOpen={(cwd, mode) => open({ cwd, mode })}
         />
       );
+    case 'pictures':
+      if (!pictures || isDrawnHere === false) return <NoPage />;
+      // Opened by its address, before the engine has said what it offers.
+      if (isDrawnHere === undefined)
+        return (
+          <Page title="Pictures" page="pictures" width="wide">
+            <Loading text="Loading pictures…" />
+          </Page>
+        );
+      return <PicturesPage store={pictures} show={route.show} edit={route.edit} bridge={bridge} />;
     case 'memory':
       return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;
     case 'settings':
@@ -670,11 +690,7 @@ function Body({
     // A document opens only as its own window's first page (the root render), never inside the app's shell.
     case 'document':
     case 'notFound':
-      return (
-        <Page title="Not found">
-          <EmptyState title="There is no page here." headingLevel={2} />
-        </Page>
-      );
+      return <NoPage />;
     default:
       return (
         <HomePage
@@ -687,6 +703,12 @@ function Body({
       );
   }
 }
+
+const NoPage = () => (
+  <Page title="Not found">
+    <EmptyState title="There is no page here." headingLevel={2} />
+  </Page>
+);
 
 /** A Markdown document the app opened shows in a window of its own, with no sidebar and no engine. */
 const startRoute = routeFor(location.pathname + location.search);

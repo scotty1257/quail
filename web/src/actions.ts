@@ -62,6 +62,8 @@ export interface ActionView {
   hasBox: boolean;
   /** The page runs in the desktop app, which has shortcuts, a terminal and Finder. */
   app: boolean;
+  /** Pictures are drawn on this Mac, which only the app can show. */
+  pictures?: boolean;
   /** Words of an answer were selected as the search opened, and the message box takes them (quote.ts). */
   canQuote?: boolean;
   /** The commands the engine lists here, or the built-ins until it has. */
@@ -151,6 +153,13 @@ const PAGE_ACTIONS: readonly PageAction[] = [
   },
   { name: 'Conversations', about: 'Find, open or delete an earlier one.', does: { go: { page: 'sessions' } } },
   { name: 'Projects', about: 'Open a project to work in.', does: { go: { page: 'projects' } } },
+  {
+    name: 'Pictures',
+    about: 'Draw a picture on this Mac, or change one.',
+    also: 'image images drawing',
+    does: { go: { page: 'pictures' } },
+    when: (v) => v.app && v.pictures === true,
+  },
   { name: 'Extensions', about: 'Skills, plugins and MCP servers.', does: { go: { page: 'extensions' } } },
   ...GEAR_MENU.map(({ page, label }) => ({ name: label, does: { go: { page } }, ...GEAR_ROWS[page] })),
   {

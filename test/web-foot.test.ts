@@ -62,7 +62,15 @@ describe('the gear', () => {
     expect(gearHolds('settings')).toBe(true);
     expect(gearHolds('memory')).toBe(true);
     expect(gearHolds('health')).toBe(true);
-    for (const page of ['home', 'sessions', 'projects', 'extensions', 'conversation', 'notFound'] as const) {
+    for (const page of [
+      'home',
+      'sessions',
+      'projects',
+      'pictures',
+      'extensions',
+      'conversation',
+      'notFound',
+    ] as const) {
       expect(gearHolds(page), page).toBe(false);
     }
   });

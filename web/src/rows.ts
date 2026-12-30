@@ -150,6 +150,8 @@ export interface OutputRow {
   id: string;
   turnId: string;
   markdown: string;
+  /** The job of the picture /image asked for (Block.drawing). */
+  drawing?: string;
 }
 
 /**
@@ -1018,7 +1020,13 @@ function blockRow(block: Exclude<Block, ToolBlock>, ctx: Context): TranscriptRow
     case 'approval':
       return { kind: 'approval', id, turnId, block, focused: id === ctx.waiting };
     case 'output':
-      return { kind: 'output', id, turnId, markdown: block.markdown };
+      return {
+        kind: 'output',
+        id,
+        turnId,
+        markdown: block.markdown,
+        ...(block.drawing !== undefined && { drawing: block.drawing }),
+      };
   }
 }
 

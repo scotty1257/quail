@@ -21,10 +21,11 @@ describe("the page's name", () => {
   });
 
   it('is what the sidebar calls the page', () => {
-    const pages = ['sessions', 'projects', 'extensions', 'memory', 'settings', 'health'] as const;
+    const pages = ['sessions', 'projects', 'pictures', 'extensions', 'memory', 'settings', 'health'] as const;
     expect(pages.map((page) => named({ page }))).toEqual([
       'Conversations',
       'Projects',
+      'Pictures',
       'Extensions',
       'Memory',
       'Settings',
