@@ -129,7 +129,7 @@ describe('the app shell', () => {
   });
 
   it('names its page on each row, for the page colour, in the rail and in the drawer', () => {
-    const pages = ['home', 'sessions', 'projects', 'extensions'];
+    const pages = ['home', 'sessions', 'projects', 'assistant', 'extensions'];
     for (const html of [render({ current: 'home' }), drawer({ current: 'home' })]) {
       const named = [...html.matchAll(/<(?:a|button)\b[^>]*\bastryx-side-nav-item\b[^>]*>/g)]
         .map((m) => m[0].match(/data-page="([^"]*)"/)?.[1])
@@ -196,12 +196,12 @@ describe('the app shell', () => {
   });
 
   describe('on a wide window, the icon rail', () => {
-    it('lists New, Conversations, Projects and Extensions, each an icon named by its label, its tooltip', () => {
+    it('lists New, Conversations, Projects, Assistant and Extensions, each an icon named by its label, its tooltip', () => {
       const html = render({ current: 'extensions' });
       const items = navItems(html);
-      expect(items.map((i) => i.href)).toEqual(['/', '/projects', '/extensions']);
+      expect(items.map((i) => i.href)).toEqual(['/', '/projects', '/assistant', '/extensions']);
       for (const item of items) {
-        expect(item.tag).toMatch(/aria-label="(New|Projects|Extensions)"/);
+        expect(item.tag).toMatch(/aria-label="(New|Projects|Assistant|Extensions)"/);
         expect(item.inner).toMatch(/^<svg\b[\s\S]*<\/svg>$/);
       }
       const button = conversationsButton(html) ?? '';
@@ -287,8 +287,14 @@ describe('the app shell', () => {
       expect(out).not.toMatch(/astryx-side-nav-collapsed|aria-label="(Collapse|Expand)/i);
       expect(conversationsButton(out)).toBeUndefined();
       const items = navItems(out);
-      expect(items.map((i) => i.href).slice(0, 4)).toEqual(['/', '/sessions', '/projects', '/extensions']);
-      for (const label of ['New', 'Conversations', 'Projects', 'Extensions'])
+      expect(items.map((i) => i.href).slice(0, 5)).toEqual([
+        '/',
+        '/sessions',
+        '/projects',
+        '/assistant',
+        '/extensions',
+      ]);
+      for (const label of ['New', 'Conversations', 'Projects', 'Assistant', 'Extensions'])
         expect(out, label).toContain(`>${label}<`);
     });
 
@@ -344,11 +350,11 @@ describe('the app shell', () => {
   });
 
   describe("in the phone's drawer", () => {
-    it('lists the four pages as links with their labels, the open one marked', () => {
+    it('lists the five pages as links with their labels, the open one marked', () => {
       const html = drawer({ current: 'sessions' });
       const items = navItems(html);
-      expect(items.map((i) => i.href)).toEqual(['/', '/sessions', '/projects', '/extensions']);
-      const labels = ['New', 'Conversations', 'Projects', 'Extensions'];
+      expect(items.map((i) => i.href)).toEqual(['/', '/sessions', '/projects', '/assistant', '/extensions']);
+      const labels = ['New', 'Conversations', 'Projects', 'Assistant', 'Extensions'];
       items.forEach((item, i) => {
         expect(item.inner, item.href).toMatch(/<svg\b[^>]*aria-hidden="true"/);
         expect(item.inner, item.href).toContain(`>${labels[i]}<`);
@@ -378,7 +384,7 @@ describe('the app shell', () => {
 
   describe('the page marked current', () => {
     it('is the page itself, and in the rail Conversations for an open conversation too', () => {
-      const pages: NavPage[] = ['home', 'sessions', 'projects', 'extensions'];
+      const pages: NavPage[] = ['home', 'sessions', 'projects', 'assistant', 'extensions'];
       for (const isRail of [true, false]) {
         for (const page of pages) {
           expect(marksPage(page, page, isRail), `${page} ${isRail}`).toBe(true);

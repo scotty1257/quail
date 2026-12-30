@@ -7,6 +7,8 @@ export type Route =
   | { page: 'conversation'; id: string }
   | { page: 'sessions'; q?: string; folder?: string }
   | { page: 'projects' }
+  /** What quail waits for, sends and did for the owner. */
+  | { page: 'assistant' }
   | { page: 'memory'; q?: string }
   /** `section` is the section to open it at, by its title; it is not in the address, so a reload starts at the top. */
   | { page: 'settings'; section?: string }
@@ -22,6 +24,7 @@ export type Route =
 const PAGES = [
   'sessions',
   'projects',
+  'assistant',
   'memory',
   'settings',
   'extensions',

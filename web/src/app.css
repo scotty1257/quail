@@ -1048,6 +1048,10 @@ button.shell-account:focus-visible {
   --quail-page: var(--quail-page-projects);
 }
 
+[data-page="assistant"] {
+  --quail-page: var(--quail-page-assistant);
+}
+
 [data-page="extensions"] {
   --quail-page: var(--quail-page-extensions);
 }
@@ -1058,6 +1062,30 @@ button.shell-account:focus-visible {
  */
 :where(.astryx-side-nav-item)[data-page] > .astryx-icon {
   color: var(--quail-page);
+}
+
+/*
+ * The number of what waits on the Assistant page, on the row's top corner: beside the icon in the rail, at the end of
+ * the row in the full sidebar and the drawer. The row's name says it too (Shell's PageItem), so this is decoration.
+ */
+.astryx-side-nav-item[data-count] {
+  position: relative;
+}
+
+.astryx-side-nav-item[data-count]::after {
+  content: attr(data-count);
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  min-width: var(--spacing-4);
+  padding: 0 var(--spacing-1);
+  border-radius: var(--radius-element);
+  background-color: var(--quail-page);
+  color: var(--color-background-surface);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--spacing-4);
+  text-align: center;
 }
 
 .astryx-side-nav-item[data-page][data-selected] {
@@ -12262,4 +12290,179 @@ button.talk-speaking:focus-visible {
 ::highlight(quail-find-current) {
   background-color: var(--color-accent);
   color: var(--color-on-accent);
+}
+
+/*
+ * The Assistant page (web/src/views/Assistant.tsx): its parts one under the other, each card a box, and other people's
+ * words in a box of their own inside it, drawn as they are written.
+ */
+.assistant-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  margin-block-end: var(--spacing-6);
+}
+
+.assistant-status {
+  gap: var(--spacing-2);
+}
+
+.assistant-recording {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin: 0;
+}
+
+.assistant-recording-dot {
+  width: var(--spacing-2);
+  height: var(--spacing-2);
+  border-radius: 50%;
+  background-color: var(--color-error);
+}
+
+.assistant-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.assistant-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-surface);
+}
+
+.assistant-shown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.assistant-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--spacing-1) var(--spacing-4);
+  margin: 0;
+}
+
+.assistant-rows > dt {
+  color: var(--color-text-secondary);
+}
+
+.assistant-rows > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Somebody else's text: in a bordered box, set off from every line of quail's own, as it is written. */
+.assistant-body {
+  margin: 0;
+  padding: var(--spacing-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-element);
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Folded at 20 lines; all of it is still in the page, for a screen reader and for a search. */
+.assistant-body[data-folded] {
+  max-height: calc(20lh + 2 * var(--spacing-3));
+  overflow: hidden;
+}
+
+.assistant-line,
+.assistant-offer,
+.assistant-question,
+.assistant-countdown {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.assistant-offer {
+  color: var(--color-text-secondary);
+}
+
+.assistant-countdown {
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-heed {
+  margin: 0;
+  color: var(--color-text-error);
+  font-weight: var(--font-weight-medium);
+}
+
+.assistant-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.assistant-told {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.assistant-told:empty {
+  display: none;
+}
+
+.assistant-said {
+  color: var(--color-text-primary);
+}
+
+.assistant-reply,
+.assistant-edit,
+.assistant-allow,
+.assistant-opened {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.assistant-search {
+  max-width: var(--quail-page-width);
+}
+
+.assistant-day {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.assistant-receipts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.assistant-receipt-line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.assistant-receipt-meta {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.assistant-undo-all {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
 }

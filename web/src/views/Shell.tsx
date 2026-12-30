@@ -34,7 +34,15 @@ import type { Mode } from '../pickers';
 import { foldedDayLabel, type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { modeLabel, renameBlurCancels } from '../sessions';
-import { disclosure, marksPage, type NavPage, PAGE_ICON, setCollapsed, useCollapsible } from '../sidebar';
+import {
+  disclosure,
+  marksPage,
+  type NavPage,
+  PAGE_ICON,
+  setCollapsed,
+  useAssistantCount,
+  useCollapsible,
+} from '../sidebar';
 import { ACTIVITY_TEXT, ActivityMark } from './ActivityMark';
 import { Logo, type LogoSize } from './Logo';
 import { onEscape, RisingBanner, saveAndClose, usePending } from './page';
@@ -51,6 +59,7 @@ const NAV: [NavPage, string][] = [
   ['home', 'New'],
   ['sessions', 'Conversations'],
   ['projects', 'Projects'],
+  ['assistant', 'Assistant'],
   ['extensions', 'Extensions'],
 ];
 
@@ -501,7 +510,7 @@ type PanelTrigger = Pick<UsePopoverReturn, 'toggle' | 'triggerRef' | 'triggerPro
  * One of the pages, its icon beside its label; in the rail the label names the icon and is its tooltip, and the icon
  * is Astryx's large row (36px). There Conversations is the button that opens Recent over the chat, and it stands for
  * the open conversation too, whose own row is out of sight (marksPage). In the drawer, where Recent is listed under
- * the pages, it links to its page as every other page does.
+ * the pages, it links to its page as every other page does. Assistant carries the number of what waits there.
  */
 function PageItem({
   page,
@@ -516,7 +525,17 @@ function PageItem({
 }): ReactNode {
   const isRail = useSideNavCollapse().isCollapsed;
   const isSelected = marksPage(page, current, isRail);
-  const row = { label, icon: PAGE_ICON[page], size: isRail ? 'lg' : 'md', isSelected, 'data-page': page } as const;
+  const waits = useAssistantCount();
+  const count = page === 'assistant' && waits > 0 ? waits : undefined;
+  const row = {
+    label,
+    icon: PAGE_ICON[page],
+    size: isRail ? 'lg' : 'md',
+    isSelected,
+    'data-page': page,
+    // The number is drawn from data-count (app.css), in the rail and beside the label alike, and said in the name.
+    ...(count !== undefined && { 'data-count': String(count), 'aria-label': `${label}, ${count} waiting` }),
+  } as const;
   if (isRail && page === 'sessions' && panel) {
     return <SideNavItem ref={panel.triggerRef} {...row} onClick={panel.toggle} {...panel.triggerProps} />;
   }

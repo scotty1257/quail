@@ -216,7 +216,10 @@ const WEB: Record<string, WebMapping> = {
   ),
   'slash:/connect': notInBrowser(PROVIDER_KEY),
   'slash:/schedule': notInBrowser(SCHEDULES),
-  'slash:/assistant': notInBrowser(ASSISTANT),
+  'slash:/assistant': native(
+    'Assistant page: what waits, what goes out and what quail did, each with Undo; /assistant opens it',
+    'test/web-assistant.test.ts',
+  ),
   'slash:/unload': notInBrowser(LOCAL_SERVER),
   'slash:/edit': native(
     'Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one',

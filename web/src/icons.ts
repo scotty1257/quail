@@ -57,6 +57,7 @@ import {
   ShareIos as ShareIosGlyph,
   Sparks as SparksGlyph,
   SunLight as SunLightGlyph,
+  TaskList as TaskListGlyph,
   Terminal as TerminalGlyph,
   TextBox as TextBoxGlyph,
   Text as TextGlyph,
@@ -156,6 +157,7 @@ export const ShareAndroid = iconoir(ShareAndroidGlyph, 'share-android');
 export const ShareIos = iconoir(ShareIosGlyph, 'share-ios');
 export const Sparks = iconoir(SparksGlyph, 'sparks');
 export const SunLight = iconoir(SunLightGlyph, 'sun-light');
+export const TaskList = iconoir(TaskListGlyph, 'task-list');
 export const Terminal = iconoir(TerminalGlyph, 'terminal');
 export const Text = iconoir(TextGlyph, 'text');
 export const TextBox = iconoir(TextBoxGlyph, 'text-box');

@@ -4,8 +4,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   disclosure,
+  forgetAssistant,
   getCollapsed,
   loadSidebar,
+  noteAssistant,
   readCollapsed,
   setCollapsed,
   subscribeSidebar,
@@ -201,5 +203,24 @@ describe("the shell's sidebar", () => {
     handed.recentLabel?.onClick();
     expect(storage.values['quail.sidebar.recentCollapsed']).toBe('true');
     expect(drawer()).toMatch(/aria-expanded="false"[^>]*>Today<span class="sr-only">, recent conversations/);
+  });
+
+  it('lists Assistant after Projects, with the number of what waits there in its name and on the row', () => {
+    const html = (client: 'browser' | 'desktop') =>
+      renderToStaticMarkup(createElement(Shell, { current: 'home', client } as Parameters<typeof Shell>[0], 'body'));
+    const pages = (markup: string) => [...markup.matchAll(/data-page="([^"]*)"/g)].map((m) => m[1]);
+    for (const client of ['browser', 'desktop'] as const) {
+      expect(pages(html(client)).slice(0, 5)).toEqual(['home', 'sessions', 'projects', 'assistant', 'extensions']);
+      expect(html(client)).not.toContain('data-count');
+    }
+    noteAssistant(3, 2, 1);
+    try {
+      for (const client of ['browser', 'desktop'] as const) {
+        expect(html(client)).toMatch(/<a [^>]*data-page="assistant"[^>]*data-count="3"/);
+        expect(html(client)).toMatch(/<a [^>]*aria-label="Assistant, 3 waiting"/);
+      }
+    } finally {
+      forgetAssistant();
+    }
   });
 });
