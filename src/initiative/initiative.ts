@@ -8,14 +8,7 @@ import { type MailIn, mailIn, mailOut } from '../mail/data';
 import { fastModel } from '../models/providerstart';
 import { dropStateRow, ofLiveMission, parseInbox, putStateRow, stateRows, wake } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
-import {
-  addNudge,
-  liveTones,
-  type NewNudge,
-  type NudgeSaid,
-  openWants,
-  type Want,
-} from '../store/nudges';
+import { addNudge, liveTones, type NewNudge, type NudgeSaid, openWants, type Want } from '../store/nudges';
 import { headText, plainLine } from '../util/text';
 import type { NudgeKind } from './kinds';
 import { isFromAddress, personOf, senderOf } from './sender';
