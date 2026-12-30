@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { localDay } from './dates';
 import { backUpMoney, getMoneyDb, inMoneyTransaction } from './db';
 import type { MoneyData } from './figures';
@@ -72,11 +73,23 @@ type SavedAccount = Pick<Account, 'id' | 'name' | 'kind'> & {
  * Adds an account, or changes the one with `id`, with the balance if there is one: all of it or nothing. A kind on the
  * other side, of what you own or of what you owe, makes the balances typed so far count the wrong way. So they go, after
  * a backup, and one that has a balance needs a new one. How its files were read goes too (forgetMappings).
+ *
+ * The backup can't be made inside the transaction, so another quail can write in between. What was looked at before is
+ * looked at again there, since a balance typed in that moment would go and be in no backup.
  */
 export function saveAccount({ id, name, kind, balance, currency }: TypedAccount): SavedAccount {
-  const changesSides = id !== undefined && changesSide(id, kind, balance !== undefined);
-  if (changesSides && hasBalance(id)) backUpMoney();
+  const look = () => {
+    const changesSides = id !== undefined && changesSide(id, kind, balance !== undefined);
+    return { changesSides, lost: changesSides ? listBalances().filter((b) => b.accountId === id) : [] };
+  };
+  const seen = look();
+  const { changesSides, lost } = seen;
+  if (lost.length > 0) backUpMoney();
   return inMoneyTransaction(() => {
+    if (!isStill(seen, look))
+      throw new MoneyRefusal(
+        `${name} was changed in another window or terminal just now, so nothing was saved. Try again.`,
+      );
     if (currency !== undefined) setCurrency(currency);
     const saved = id ?? addAccount(name, kind);
     if (changesSides) {
@@ -87,6 +100,16 @@ export function saveAccount({ id, name, kind, balance, currency }: TypedAccount)
     if (balance) setBalance(saved, balance.cents, balance.on);
     return { id: saved, name, kind, ...(changesSides && hasImported(saved) && { signsKept: true }) };
   });
+}
+
+/** Whether `look` finds what was `seen` before. A refusal is another answer too: trying again gives its sentence. */
+function isStill<T>(seen: T, look: () => T): boolean {
+  try {
+    return isDeepStrictEqual(look(), seen);
+  } catch (e) {
+    if (e instanceof MoneyRefusal) return false;
+    throw e;
+  }
 }
 
 const addAccount = (name: string, kind: AccountKind): number =>
@@ -418,14 +441,15 @@ export function uncategorisedMerchants(): MerchantMoves[] {
 
 /**
  * Gives the category as a suggestion to those of the transactions that still have none. Returns how many. Money in on an
- * account you owe on is never suggested to be income: it is a payment of the card or a refund.
+ * account you owe on is a payment of the card or a refund. It is never suggested to be income, nor Other, which would
+ * lower spending by a payment. A refund's shop has a category of its own.
  */
 export function suggestCategory({ merchant, isOut }: MerchantMoves, category: string): number {
   const owedIds = listAccounts().flatMap(({ id, kind }) => (isOwed(kind) ? [id] : []));
   const { changes } = run(
     `UPDATE transactions SET category = ?1, suggested = 1
      WHERE merchant = ?2 AND (cents < 0) = ?3 AND category IS NULL AND transfer_id IS NULL
-       AND NOT (?1 = 'Income' AND cents > 0 AND account_id IN (SELECT value FROM json_each(?4)))`,
+       AND NOT (?1 IN ('Income', 'Other') AND cents > 0 AND account_id IN (SELECT value FROM json_each(?4)))`,
     category,
     merchant,
     Number(isOut),

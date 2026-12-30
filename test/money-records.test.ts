@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backUpMoney, closeMoneyDb, getMoneyDb, hasMoney } from '../src/money/db';
 import { overviewOf } from '../src/money/figures';
@@ -195,6 +196,60 @@ describe('a change that takes records away', () => {
     expect(backups()).toHaveLength(1);
     expect(inBackup()).toEqual(before);
     expect(getCurrency()).toBe('EUR');
+  });
+
+  describe('and another quail writes between the backup and the change', () => {
+    const AGAIN = 'Visa was changed in another window or terminal just now, so nothing was saved. Try again.';
+    /** Has another process run `sql` as soon as this one starts its change. */
+    const meanwhile = (sql: string) => {
+      const exec = vi.spyOn(getMoneyDb(), 'exec').mockImplementationOnce((begin) => {
+        const other = new DatabaseSync(moneyDbPath());
+        other.exec(sql);
+        other.close();
+        exec.mockRestore();
+        getMoneyDb().exec(begin);
+      });
+    };
+    const kept = () => [listAccounts(), listBalances(), listHoldings()];
+    const asCard = { name: 'Visa', kind: 'card', balance: { cents: -1, on: '2026-02-05' } } as const;
+
+    it.each([
+      ['a balance of another day', "INSERT INTO balances VALUES (1, '2026-01-09', 700)"],
+      ['a balance in place of one', 'UPDATE balances SET cents = 700'],
+    ])('keeps %s, which is in no backup', (_, sql) => {
+      const { id } = saveAccount({ name: 'Visa', kind: 'checking' });
+      setBalance(id, 5000, '2026-01-05');
+      meanwhile(sql);
+      expect(() => saveAccount({ id, ...asCard })).toThrow(AGAIN);
+      expect(listAccounts()[0].kind).toBe('checking');
+      expect(listBalances().map((b) => b.cents)).toContain(700);
+      saveAccount({ id, ...asCard });
+      expect(inBackup()[0].balance?.cents).toBe(700);
+    });
+
+    it('keeps the first balance of an account that had none', () => {
+      const { id } = saveAccount({ name: 'Visa', kind: 'checking' });
+      meanwhile("INSERT INTO balances VALUES (1, '2026-01-09', 700)");
+      expect(() => saveAccount({ id, ...asCard })).toThrow(AGAIN);
+      expect(listBalances()).toEqual([{ accountId: id, cents: 700, on: '2026-01-09' }]);
+    });
+
+    it('does not put a balance on the wrong side when the kind was changed there', () => {
+      const { id } = saveAccount({ name: 'Visa', kind: 'checking' });
+      setBalance(id, 5000, '2026-01-05');
+      meanwhile("UPDATE accounts SET kind = 'card'");
+      expect(() => saveAccount({ id, name: 'Visa', kind: 'savings' })).toThrow(AGAIN);
+      expect(listAccounts()[0].kind).toBe('card');
+    });
+
+    it('keeps the kind of an account that got a holding there, and says what to do the next time', () => {
+      const { id } = saveAccount({ name: 'Visa', kind: 'investment' });
+      meanwhile("INSERT INTO holdings(account_id, symbol, units, cost_cents) VALUES (1, 'AAPL', '1', 1)");
+      const toCard = () => saveAccount({ id, name: 'Visa', kind: 'card' });
+      expect(toCard).toThrow(AGAIN);
+      expect(toCard).toThrow('Remove the holdings of Visa');
+      expect(kept()).toMatchObject([[{ kind: 'investment' }], [], [{ symbol: 'AAPL' }]]);
+    });
   });
 
   it('changes nothing when the copy fails, and names no import', () => {

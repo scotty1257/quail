@@ -228,6 +228,18 @@ describe('what becomes of the answer', () => {
     expect(row(refund).category).toBe('Groceries');
   });
 
+  it('never gives Other to money in on an account you owe on, where it would lower what was spent', async () => {
+    const [own, card] = [accountId, saveAccount({ name: 'Visa', kind: 'card' }).id];
+    const into = [own, card].map((id) => {
+      accountId = id;
+      return addRow('Payment Received', 81240);
+    });
+    const bought = addRow('Payment Received', -500);
+    server.script = [answer({ 1: 'Other', 2: 'Other' })];
+    expect(asSuggested(await suggest())).toBe(2);
+    expect([...into, bought].map((id) => row(id).category)).toEqual(['Other', undefined, 'Other']);
+  });
+
   it('never replaces a category you chose, also while the model is answering', async () => {
     const [chosen, open] = [addRow('Lidl'), addRow('Lidl')];
     server.responder = () => {
