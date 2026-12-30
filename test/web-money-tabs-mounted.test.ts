@@ -1281,6 +1281,54 @@ describe('the investments', () => {
     expect(page.text()).toContain('For all of them together. That is £100.00 each.');
   });
 
+  const FUND = { name: 'Spartan 500', balanceCents: 5_000_000, on: '2026-12-21', fee: '0.10', followedFee: '0.015' };
+  const SPARTAN = { id: 9, accountId: 4, symbol: 'FXAIX', costCents: 4_000_000, fund: FUND, name: 'Spartan 500' };
+
+  it('add a fund without a ticker, by what it follows', async () => {
+    const { request, asked } = engine({ 'money.holding.save': () => SPARTAN });
+    await open(request, INVESTMENTS);
+    await page.press('Add an investment');
+    expect(chosen('Share or fund with a ticker')).toBe(true);
+    expect(fields('Name of the fund')).toHaveLength(0);
+    await tick('Fund without a ticker');
+    expect(fields('How many you own')).toHaveLength(0);
+    await type('Name of the fund', 'Spartan 500');
+    await type('Fund it follows', 'FXAIX');
+    await type('Balance', '50,000');
+    await type('Total you paid', '40,000');
+    await type('Its fee, % a year', '0.10');
+    await page.submit();
+    expect(said()).toContain('Type the fee of the fund it follows.');
+    expect(asked('money.holding.save')).toEqual([]);
+    await type('Fee of the fund it follows, % a year', '0.015');
+    await page.submit();
+    // The balance is yesterday's unless another day is chosen.
+    expect(asked('money.holding.save')).toEqual([{ accountId: 4, symbol: 'FXAIX', costCents: 4_000_000, fund: FUND }]);
+    expect(said()).toContain('Saved Spartan 500. It follows FXAIX.');
+  });
+
+  it('show a fund without a ticker as an estimate, and change it as the kind that it is', async () => {
+    const holdings = [{ ...SPARTAN, cents: 5_095_665 }];
+    const { request, asked } = engine({
+      'money.overview': () => replyFor({ ...DATA, investments: { ...DATA.investments!, holdings } }),
+      'money.holding.save': () => SPARTAN,
+    });
+    await open(request, INVESTMENTS);
+    const [row] = names('[data-row="holding"]');
+    expect(row).toContain('Follows FXAIX · estimate · Brokerage');
+    expect(row).toContain('Balance from 21 Dec 2026 · fee costs about £43 a year more than FXAIX');
+    expect(row).toContain('Paid £40,000.00');
+    expect(row).not.toMatch(/undefined|held/);
+    await page.press('Edit: Spartan 500');
+    expect(fields('Fund without a ticker')).toHaveLength(0);
+    expect(typed('Its fee, % a year')).toBe('0.10');
+    await type('Balance', '60,000');
+    await page.submit();
+    expect(asked('money.holding.save')).toEqual([
+      { id: 9, accountId: 4, symbol: 'FXAIX', costCents: 4_000_000, fund: { ...FUND, balanceCents: 6_000_000 } },
+    ]);
+  });
+
   it('take “Saved as” and its way back away with the next action', async () => {
     const { request } = engine({ 'money.holding.save': () => APPLE });
     await open(request, INVESTMENTS);

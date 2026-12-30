@@ -85,7 +85,8 @@ export function useSave(save: () => Promise<void>, done: () => void) {
   return { pending, error, start, fail };
 }
 
-function DayField({ value, onChange, today }: { value: string; onChange: (on: string) => void; today: string }) {
+/** The day that a typed balance is from, today at the latest. */
+export function DayField({ value, onChange, today }: { value: string; onChange: (on: string) => void; today: string }) {
   type Day = NonNullable<Parameters<typeof DateInput>[0]['value']>;
   return (
     <DateInput

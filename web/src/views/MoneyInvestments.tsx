@@ -1,30 +1,42 @@
 import { Button } from '@astryxdesign/core/Button';
+import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList';
 import { Selector } from '@astryxdesign/core/Selector';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import { localDay } from '../../../src/money/dates';
-import type { Account, Portfolio } from '../../../src/money/types';
+import type { Account, FollowedFund, Portfolio } from '../../../src/money/types';
 import { useFocusAfter, useFocusAfterRow } from '../focus';
 import {
-  amountHelp,
   type DayValue,
   dayText,
+  draftOf,
+  feeCostText,
+  type HoldingDraft,
   money,
   NET_WORTH_RANGES,
   type NetWorthRange,
   netWorthPoints,
   paidHelp,
+  paidInHelp,
   parseAmount,
   type Shown,
   shownName,
-  typedAmount,
+  typedHolding,
 } from '../money';
 import { rowAction, rowSubjects } from '../rowname';
 import { timeOfDay } from '../sessions';
 import { useWidth } from '../usewidth';
 import { Confirm, useConfirmedDelete } from './Confirm';
 import { FinanceTabs } from './FinanceParts';
-import { type AccountDeeds, BalanceForm, FormEnd, NewAccountForm, useFirstField, useSave } from './MoneyAccounts';
+import {
+  type AccountDeeds,
+  BalanceForm,
+  DayField,
+  FormEnd,
+  NewAccountForm,
+  useFirstField,
+  useSave,
+} from './MoneyAccounts';
 import { FigureTable, HoldingsBar, NetWorthChart } from './MoneyCharts';
 import { OF_THE_MESSAGE, useStatus } from './MoneyStatus';
 import { ChangeText, movedOver, UnsurePrices } from './MoneyWidgets';
@@ -42,9 +54,14 @@ interface Saved {
   accountId: number;
   symbol: string;
   name: string;
+  /** It has no ticker, and `symbol` is what it follows. */
+  fund?: FollowedFund;
   /** It is new, so it can be taken back; a changed one has its own row for that. */
   isNew: boolean;
 }
+
+const savedText = ({ name, symbol, fund }: Saved): string =>
+  fund ? `Saved ${shownName(name)}. It follows ${symbol}.` : `Saved as ${shownName(name)} (${symbol}).`;
 
 export function MoneyInvestments({
   o,
@@ -72,7 +89,7 @@ export function MoneyInvestments({
   const onSaved = (holding: Saved, from?: number) => {
     if (from !== undefined && from !== holding.accountId) leftBy(holding.id, from);
     setEmptied((id) => (id === holding.accountId ? undefined : id));
-    say(`Saved as ${shownName(holding.name)} (${holding.symbol}).`, holding);
+    say(savedText(holding), holding);
     deeds.onChanged();
   };
   const onRemoved = (id: number, accountId: number, name: string) => {
@@ -269,6 +286,16 @@ function Holdings({
   );
 }
 
+/** What a holding's row says under its name: what is held, and where a value that is an estimate comes from. */
+function holdingNotes(h: Held, account: string | undefined, currency: string): string[] {
+  const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
+  if (!h.fund) return [joined([h.symbol, `${h.units} held`, account])];
+  return [
+    joined([`Follows ${h.symbol}`, 'estimate', account]),
+    joined([`Balance from ${dayText(h.fund.on)}`, feeCostText(h, currency)]),
+  ];
+}
+
 function HoldingRow({
   h,
   subject,
@@ -296,7 +323,11 @@ function HoldingRow({
     <li ref={row} className="money-row" data-row="holding">
       <div className="money-row-words">
         <span className="money-row-name">{shownName(h.name)}</span>
-        <span className="money-row-note">{[h.symbol, `${h.units} held`, account].filter(Boolean).join(' · ')}</span>
+        {holdingNotes(h, account, o.currency).map((note) => (
+          <span key={note} className="money-row-note">
+            {note}
+          </span>
+        ))}
         <span className="money-row-note">Paid {money(h.costCents, o.currency)}</span>
       </div>
       <div className="money-row-words money-row-end">
@@ -337,6 +368,106 @@ function HoldingRow({
 const accountsFor = (o: Shown, h?: Held): Account[] =>
   o.accounts.filter((a) => a.kind === 'investment' || a.id === h?.accountId);
 
+type Edit = (change: Partial<HoldingDraft>) => void;
+
+/** Asks which kind of investment is added. One that is there keeps its kind. */
+function KindChoice({ kind, edit }: { kind: HoldingDraft['kind']; edit: Edit }): ReactNode {
+  const choices = [
+    { value: 'ticker', label: 'Share or fund with a ticker', about: 'Anyone can buy it, like AAPL.' },
+    { value: 'fund', label: 'Fund without a ticker', about: 'One of a workplace plan that follows a public fund.' },
+  ];
+  return (
+    <RadioList
+      label="What are you adding?"
+      value={kind}
+      onChange={(to) => edit({ kind: to === 'fund' ? 'fund' : 'ticker' })}
+    >
+      {choices.map(({ value, label, about }) => (
+        <RadioListItem key={value} value={value} label={label} aria-label={label} description={about} />
+      ))}
+    </RadioList>
+  );
+}
+
+function TickerFields({ draft, edit, currency }: { draft: HoldingDraft; edit: Edit; currency: string }): ReactNode {
+  return (
+    <>
+      <TextInput
+        label="Share or fund"
+        description="Its ticker symbol, like AAPL, or its name."
+        value={draft.symbol}
+        onChange={(symbol) => edit({ symbol })}
+      />
+      <TextInput
+        label="How many you own"
+        description="Shares or units. Part of one is fine, like 2.5."
+        value={draft.units}
+        onChange={(units) => edit({ units })}
+      />
+      <TextInput
+        label="Total you paid"
+        description={paidHelp(draft.units, parseAmount(draft.cost, currency), currency)}
+        value={draft.cost}
+        onChange={(cost) => edit({ cost })}
+      />
+    </>
+  );
+}
+
+function FundFields({
+  draft,
+  edit,
+  currency,
+  today,
+}: {
+  draft: HoldingDraft;
+  edit: Edit;
+  currency: string;
+  today: string;
+}): ReactNode {
+  return (
+    <>
+      <TextInput
+        label="Name of the fund"
+        description="As your plan calls it, like Spartan 500."
+        value={draft.name}
+        onChange={(name) => edit({ name })}
+      />
+      <TextInput
+        label="Fund it follows"
+        description="The ticker symbol of the public one, like FXAIX, or its name."
+        value={draft.follows}
+        onChange={(follows) => edit({ follows })}
+      />
+      <TextInput
+        label="Balance"
+        description="What it was worth at the end of the “As of” day."
+        value={draft.balance}
+        onChange={(balance) => edit({ balance })}
+      />
+      <DayField value={draft.on} onChange={(on) => edit({ on })} today={today} />
+      <TextInput
+        label="Total you paid"
+        description={paidInHelp(currency)}
+        value={draft.cost}
+        onChange={(cost) => edit({ cost })}
+      />
+      <TextInput
+        label="Its fee, % a year"
+        description="Its expense ratio, like 0.1."
+        value={draft.fee}
+        onChange={(fee) => edit({ fee })}
+      />
+      <TextInput
+        label="Fee of the fund it follows, % a year"
+        description="The public one’s expense ratio, like 0.015."
+        value={draft.followedFee}
+        onChange={(followedFee) => edit({ followedFee })}
+      />
+    </>
+  );
+}
+
 /** Adds a holding, or changes or removes `h`. What was typed stays when the engine knows nothing by that name. */
 function HoldingForm({
   h,
@@ -359,24 +490,19 @@ function HoldingForm({
 }): ReactNode {
   const { request } = deeds;
   const { currency } = o;
+  const today = localDay(deeds.now());
   const accounts = accountsFor(o, h);
-  const [symbol, setSymbol] = useState(h?.symbol ?? '');
-  const [units, setUnits] = useState(h?.units ?? '');
-  const [cost, setCost] = useState(h ? typedAmount(h.costCents, currency) : '');
-  const [accountId, setAccountId] = useState(h?.accountId ?? (accounts.length === 1 ? accounts[0].id : undefined));
+  const [draft, setDraft] = useState(() =>
+    draftOf(h, currency, today, accounts.length === 1 ? accounts[0].id : undefined),
+  );
+  const edit: Edit = (change) => setDraft((last) => ({ ...last, ...change }));
   const fields = useFirstField();
-  const costCents = parseAmount(cost, currency);
+  const typed = typedHolding(draft, currency);
   const found = useRef<Saved>(undefined);
   const save = useSave(
     async () => {
-      if (accountId === undefined || costCents === undefined) return;
-      const holding = await request('money.holding.save', {
-        ...(h && { id: h.id }),
-        accountId,
-        symbol: symbol.trim(),
-        units: units.trim(),
-        costCents,
-      });
+      if ('problem' in typed) return;
+      const holding = await request('money.holding.save', { ...(h && { id: h.id }), ...typed.holding });
       found.current = { ...holding, isNew: h === undefined };
     },
     () => {
@@ -384,15 +510,7 @@ function HoldingForm({
       if (found.current) onSaved(found.current);
     },
   );
-  const submit = () => {
-    if (symbol.trim() === '') save.fail('Type a ticker symbol, like AAPL, or a name.');
-    else if (units.trim() === '') save.fail('Type how many you own.');
-    else if (cost.trim() === '') save.fail('Type the total you paid.');
-    else if (costCents === undefined) save.fail(amountHelp(currency));
-    else if (costCents < 0) save.fail('The total you paid can’t be below zero.');
-    else if (accountId === undefined) save.fail('Choose the account it is in.');
-    else save.start();
-  };
+  const submit = () => ('problem' in typed ? save.fail(typed.problem) : save.start());
   const removal = useConfirmedDelete(
     async () => {
       if (h) await request('money.holding.remove', { id: h.id });
@@ -406,34 +524,34 @@ function HoldingForm({
   const names = rowSubjects(accounts.map((a) => ({ name: shownName(a.name) })));
   return (
     <RowForm opener={opener} onSave={submit} onCancel={onClose}>
-      <div ref={fields} className="money-form">
-        <TextInput
-          label="Share or fund"
-          description="Its ticker symbol, like AAPL, or its name."
-          value={symbol}
-          onChange={setSymbol}
-        />
-        <TextInput
-          label="How many you own"
-          description="Shares or units. Part of one is fine, like 2.5."
-          value={units}
-          onChange={setUnits}
-        />
-        <TextInput
-          label="Total you paid"
-          description={paidHelp(units, costCents, currency)}
-          value={cost}
-          onChange={setCost}
-        />
-        {accounts.length > 1 && (
-          <Selector
-            label="Account"
-            description="The investment account it is in."
-            options={accounts.map((a, i) => ({ value: String(a.id), label: names[i] }))}
-            placeholder="Choose an account"
-            value={accountId === undefined ? undefined : String(accountId)}
-            onChange={(to) => to && setAccountId(Number(to))}
-          />
+      <div ref={fields}>
+        {!h && (
+          <div className="money-lead">
+            <KindChoice kind={draft.kind} edit={edit} />
+          </div>
+        )}
+        <div className="money-form">
+          {draft.kind === 'fund' ? (
+            <FundFields draft={draft} edit={edit} currency={currency} today={today} />
+          ) : (
+            <TickerFields draft={draft} edit={edit} currency={currency} />
+          )}
+          {accounts.length > 1 && (
+            <Selector
+              label="Account"
+              description="The investment account it is in."
+              options={accounts.map((a, i) => ({ value: String(a.id), label: names[i] }))}
+              placeholder="Choose an account"
+              value={draft.accountId === undefined ? undefined : String(draft.accountId)}
+              onChange={(to) => to && edit({ accountId: Number(to) })}
+            />
+          )}
+        </div>
+        {draft.kind === 'fund' && (
+          <p className="money-note">
+            Its value is an estimate: the balance, moved by what the fund it follows did since, less the difference
+            between the fees. With each new statement, change the balance and its day.
+          </p>
         )}
       </div>
       {removal.confirming ? (

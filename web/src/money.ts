@@ -1,6 +1,6 @@
 import type { MethodResult } from '../../src/engine/protocol/results';
 import { firstCharacters, visibleText } from '../../src/interaction/text';
-import { addMonths, dayIn, dayNumber, dayOfMonth, daysIn, monthOf } from '../../src/money/dates';
+import { addDays, addMonths, dayIn, dayNumber, dayOfMonth, daysIn, monthOf } from '../../src/money/dates';
 import { largest, smallest } from '../../src/money/extremes';
 import type { Compared, Overview } from '../../src/money/figures';
 import {
@@ -9,6 +9,7 @@ import {
   DEFAULT_LAYOUT,
   isOwed,
   type Portfolio,
+  type TypedHolding,
   type WidgetId,
   type WidgetPlace,
 } from '../../src/money/types';
@@ -127,6 +128,10 @@ export function paidHelp(units: string, costCents: number | undefined, currency:
   if (!Number.isFinite(each) || (each > 0 && each < 1)) return `For all of them together, in ${currency}.`;
   return `For all of them together. That is ${money(each, currency)} each.`;
 }
+
+/** What the field for the total paid into a fund without a ticker says under it. */
+export const paidInHelp = (currency: string): string =>
+  `All you put into it, in ${currency}. Not what it is worth now.`;
 
 export const KIND_NAMES: Record<AccountKind, string> = {
   checking: 'Checking',
@@ -664,6 +669,102 @@ export function holdingShares({ holdings }: Portfolio): { key: string; name: str
     : priced;
   const all = sumOf(parts);
   return parts.map((part) => ({ ...part, share: all > 0 ? part.cents / all : 0 }));
+}
+
+type Held = Portfolio['holdings'][number];
+
+/**
+ * What the other fee of a fund without a ticker costs or saves in a year, by what it is worth now. Undefined when both
+ * fees are the same.
+ */
+export function feeCostText({ symbol, cents, fund }: Pick<Held, 'symbol' | 'cents' | 'fund'>, currency: string) {
+  if (!fund) return undefined;
+  const difference = Number(fund.fee) - Number(fund.followedFee);
+  if (difference === 0) return undefined;
+  const cost = ((cents ?? fund.balanceCents) * Math.abs(difference)) / 100;
+  // In whole units a small cost would read as none.
+  const size =
+    cost < 100
+      ? `less than ${money(100, currency, { short: true })}`
+      : `about ${money(cost, currency, { short: true })}`;
+  return `fee costs ${size} a year ${difference > 0 ? 'more' : 'less'} than ${symbol}`;
+}
+
+/** What is typed in the form for an investment. What was typed for the one kind stays while the other is chosen. */
+export interface HoldingDraft {
+  kind: 'ticker' | 'fund';
+  symbol: string;
+  units: string;
+  name: string;
+  /** The symbol or name of the public fund that one without a ticker follows. */
+  follows: string;
+  balance: string;
+  on: string;
+  fee: string;
+  followedFee: string;
+  cost: string;
+  accountId?: number;
+}
+
+/** The form as it opens, for `h` or for a new one. A balance that is seen by day is from the last close: yesterday's. */
+export function draftOf(h: Held | undefined, currency: string, today: string, accountId?: number): HoldingDraft {
+  const fund = h?.fund;
+  return {
+    kind: fund ? 'fund' : 'ticker',
+    symbol: fund ? '' : (h?.symbol ?? ''),
+    units: h?.units ?? '',
+    name: fund?.name ?? '',
+    follows: fund ? h.symbol : '',
+    balance: fund ? typedAmount(fund.balanceCents, currency) : '',
+    on: fund?.on ?? addDays(today, -1),
+    fee: fund?.fee ?? '',
+    followedFee: fund?.followedFee ?? '',
+    cost: h ? typedAmount(h.costCents, currency) : '',
+    accountId: h?.accountId ?? accountId,
+  };
+}
+
+type Typed<T> = T | { problem: string };
+
+/** What the total paid and the account come to, which both kinds have. */
+function typedCost(
+  { cost, accountId }: HoldingDraft,
+  currency: string,
+): Typed<{ costCents: number; accountId: number }> {
+  const costCents = parseAmount(cost, currency);
+  if (cost.trim() === '') return { problem: 'Type the total you paid.' };
+  if (costCents === undefined) return { problem: amountHelp(currency) };
+  if (costCents < 0) return { problem: 'The total you paid can’t be below zero.' };
+  if (accountId === undefined) return { problem: 'Choose the account it is in.' };
+  return { costCents, accountId };
+}
+
+/** A fee without the percent sign, which its field's name has already. */
+const bareFee = (text: string): string => text.replace(/%\s*$/, '').trim();
+
+function typedFund(draft: HoldingDraft, currency: string): Typed<{ holding: TypedHolding }> {
+  const [name, symbol] = [draft.name.trim(), draft.follows.trim()];
+  const [fee, followedFee] = [bareFee(draft.fee), bareFee(draft.followedFee)];
+  const balanceCents = parseAmount(draft.balance, currency);
+  if (name === '') return { problem: 'Type the name of the fund.' };
+  if (symbol === '') return { problem: 'Type the fund it follows, like FXAIX.' };
+  if (draft.balance.trim() === '') return { problem: 'Type the balance.' };
+  if (balanceCents === undefined) return { problem: amountHelp(currency) };
+  const paid = typedCost(draft, currency);
+  if ('problem' in paid) return paid;
+  if (fee === '') return { problem: 'Type its fee. Type 0 if it has none.' };
+  if (followedFee === '') return { problem: 'Type the fee of the fund it follows. Type 0 if it has none.' };
+  return { holding: { ...paid, symbol, fund: { name, balanceCents, on: draft.on, fee, followedFee } } };
+}
+
+/** The holding that was typed, or what is wrong with it, in a sentence. The engine checks the rest. */
+export function typedHolding(draft: HoldingDraft, currency: string): Typed<{ holding: TypedHolding }> {
+  if (draft.kind === 'fund') return typedFund(draft, currency);
+  const [symbol, units] = [draft.symbol.trim(), draft.units.trim()];
+  if (symbol === '') return { problem: 'Type a ticker symbol, like AAPL, or a name.' };
+  if (units === '') return { problem: 'Type how many you own.' };
+  const paid = typedCost(draft, currency);
+  return 'problem' in paid ? paid : { holding: { ...paid, symbol, units } };
 }
 
 /** What a bill that rose usually takes, for the row it is on. That is the middle of its charges, not the last one. */

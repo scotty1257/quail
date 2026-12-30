@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addDays } from '../src/money/dates';
-import { DEFAULT_LAYOUT, type WidgetId } from '../src/money/types';
+import { DEFAULT_LAYOUT, type FollowedFund, type WidgetId } from '../src/money/types';
 import { nearestPlace } from '../web/src/chart';
 import {
   amountHelp,
@@ -9,7 +9,9 @@ import {
   calendarCells,
   cashFlowBars,
   changeOf,
+  draftOf,
   droppedWidget,
+  feeCostText,
   gridColumns,
   holdingShares,
   isKnown,
@@ -33,6 +35,7 @@ import {
   summaryOf,
   tableOf,
   typedBalance,
+  typedHolding,
   unusualWords,
   withoutBalance,
 } from '../web/src/money';
@@ -513,5 +516,87 @@ describe('what the field for the total paid says', () => {
 
   it('gives no price that would round to nothing', () => {
     expect(paidHelp('1000000', 100, 'GBP')).toBe('For all of them together, in GBP.');
+  });
+});
+
+const SPARTAN: FollowedFund = {
+  name: 'Spartan 500',
+  balanceCents: 5_000_000,
+  on: '2026-12-15',
+  fee: '0.10',
+  followedFee: '0.015',
+};
+
+describe('what the fee of a fund without a ticker costs', () => {
+  const cost = (cents: number | undefined, fees: Partial<FollowedFund> = {}, currency = 'USD') =>
+    feeCostText({ symbol: 'FXAIX', cents, fund: { ...SPARTAN, ...fees } }, currency);
+
+  it('is the difference between the fees on what it is worth', () => {
+    expect(cost(5_095_665)).toBe('fee costs about $43 a year more than FXAIX');
+    expect(cost(5_095_665, { fee: '0.015', followedFee: '0.10' })).toBe('fee costs about $43 a year less than FXAIX');
+  });
+
+  it('is worked out from the balance while the value is unknown', () => {
+    expect(cost(undefined)).toBe('fee costs about $43 a year more than FXAIX');
+  });
+
+  it('is never written as nothing, and left out when the fees are the same', () => {
+    expect(cost(10_000)).toBe('fee costs less than $1 a year more than FXAIX');
+    expect(cost(5_000_000, { fee: '0.10', followedFee: '0.1' })).toBeUndefined();
+  });
+});
+
+describe('the form for an investment', () => {
+  const EMPTY = draftOf(undefined, 'USD', '2026-12-22', 4);
+  const FUND = {
+    ...EMPTY,
+    kind: 'fund' as const,
+    name: ' Spartan 500 ',
+    follows: ' FXAIX ',
+    balance: '50,000',
+    cost: '40,000',
+    fee: '0.10 %',
+    followedFee: '0.015',
+  };
+  const problem = (over: Partial<typeof EMPTY>) => {
+    const result = typedHolding({ ...FUND, ...over }, 'USD');
+    return 'problem' in result ? result.problem : undefined;
+  };
+
+  it('starts with a ticker, and with yesterday for a balance', () => {
+    expect(EMPTY).toMatchObject({ kind: 'ticker', on: '2026-12-21', accountId: 4 });
+  });
+
+  it('gives a fund with what was typed for it alone', () => {
+    expect(typedHolding({ ...FUND, symbol: 'AAPL', units: '3' }, 'USD')).toEqual({
+      holding: {
+        accountId: 4,
+        symbol: 'FXAIX',
+        costCents: 4_000_000,
+        fund: { ...SPARTAN, on: '2026-12-21' },
+      },
+    });
+  });
+
+  it('shows a saved fund as it was typed', () => {
+    const saved = { id: 7, accountId: 4, symbol: 'FXAIX', costCents: 4_000_000, fund: SPARTAN };
+    const draft = draftOf({ ...saved, name: 'Spartan 500' }, 'USD', '2026-12-22');
+    expect(draft).toMatchObject({ kind: 'fund', follows: 'FXAIX', balance: '50000.00', on: '2026-12-15', fee: '0.10' });
+    expect(typedHolding(draft, 'USD')).toEqual({ holding: { ...saved, id: undefined } });
+  });
+
+  it('says what is missing', () => {
+    expect(problem({})).toBeUndefined();
+    expect(problem({ name: ' ' })).toBe('Type the name of the fund.');
+    expect(problem({ follows: '' })).toBe('Type the fund it follows, like FXAIX.');
+    expect(problem({ balance: '' })).toBe('Type the balance.');
+    expect(problem({ balance: 'lots' })).toBe(amountHelp('USD'));
+    expect(problem({ fee: '%' })).toBe('Type its fee. Type 0 if it has none.');
+    expect(problem({ followedFee: '' })).toBe('Type the fee of the fund it follows. Type 0 if it has none.');
+    expect(problem({ cost: '' })).toBe('Type the total you paid.');
+    expect(problem({ cost: '-1' })).toBe('The total you paid can’t be below zero.');
+    expect(problem({ accountId: undefined })).toBe('Choose the account it is in.');
+    expect(problem({ kind: 'ticker' })).toBe('Type a ticker symbol, like AAPL, or a name.');
+    expect(problem({ kind: 'ticker', symbol: 'AAPL' })).toBe('Type how many you own.');
   });
 });
