@@ -125,9 +125,11 @@ export type Read =
       about: 'dateOrder' | 'columns';
       /** Empty when the file has no header line. */
       header: string[];
-      /** The first lines below the header. */
+      /** The first lines below the header, then any further down that its answers read differently. */
       sample: string[][];
       guess: Partial<CsvMapping>;
+      /** Whether money out has a minus is open too: `flip` in the guess is none, and only a person's answer settles it. */
+      sign?: true;
     };
 
 /** What importing a statement would do. */
@@ -141,6 +143,20 @@ export interface Preview {
   /** The amounts have to be checked, as in Read. */
   uneven?: true;
   read: Read;
+}
+
+/** An import that can still be undone. */
+export interface ImportRecord {
+  id: number;
+  accountId: number;
+  /** When it was made. */
+  at: number;
+  /** How many transactions it brought that no earlier import had. */
+  added: number;
+  /** How many go when it is undone now: those that no other import had. */
+  removes: number;
+  /** The day of the balance that undoing it takes back, when it does. */
+  balanceOn?: string;
 }
 
 export type WidgetId =

@@ -110,6 +110,7 @@ export const DATA_METHODS = [
   'money.upload',
   'money.preview',
   'money.import',
+  'money.imports',
   'money.undo',
   'money.suggest',
   'money.layout',

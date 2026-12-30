@@ -6,7 +6,7 @@ import type { ModelChoice } from '../../interaction/models';
 import type { MockupSummary, WidthName } from '../../mockup/limits';
 import type { Scene } from '../../model3d/scene';
 import type { Overview } from '../../money/figures';
-import type { Account, Holding, Preview, Rule, Transaction, WidgetPlace } from '../../money/types';
+import type { Account, Holding, ImportRecord, Preview, Rule, Transaction, WidgetPlace } from '../../money/types';
 import type { ErrorCode } from './errors';
 import type { Method, modeSchema } from './intents';
 
@@ -566,6 +566,8 @@ export type MethodResults = {
   'money.preview': Pick<Preview, keyof Preview> & { leftOut?: { rows: number; skipped: number } };
   /** No `importId`, so nothing to undo, when the statement held nothing new. */
   'money.import': { importId?: number; added: number };
+  /** The latest imports that can still be undone, newest first, at most 20. */
+  'money.imports': { imports: ImportRecord[] };
   /** How many transactions went; those that another import gave too stay. */
   'money.undo': { removed: number };
   /** How many transactions got a category to accept or change, or why no model was asked, in a sentence. */

@@ -16,7 +16,7 @@ const BUSY_TIMEOUT_MS = 5000;
  * Every table of money.db; a new one is added here. `day` is the `on` of the records, which SQL keeps as a word of its
  * own. Deleting an account takes its rows with it, and deleting a transaction unpairs its other side.
  *
- * An import keeps how it read a CSV file (`header` and `mapping`, both JSON) and the balance it set, with the one that
+ * An import keeps when it was made, how it read a CSV file (`header` and `mapping`, both JSON) and the balance it set, with the one that
  * replaced, so that undoing it can go back to both. `sightings` holds each transaction as every import that contained it
  * gave it: that finds it again in another statement, and it goes when the last of those imports is undone.
  * `unpaired_transfers` holds the pairs you split by what they are, not by id, so that no import makes them again, also
@@ -33,7 +33,7 @@ const SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS imports (
     id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-    header TEXT, mapping TEXT, balance_day TEXT, balance_cents INTEGER, replaced_cents INTEGER
+    at INTEGER NOT NULL, header TEXT, mapping TEXT, balance_day TEXT, balance_cents INTEGER, replaced_cents INTEGER
   );
   CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

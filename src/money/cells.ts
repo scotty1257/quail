@@ -140,6 +140,26 @@ type DateOrder = CsvMapping['dateOrder'];
 /** How many digits the year has, 2 or 4, in a date like 03/04/26 that depends on the order; undefined for others. */
 export const yearDigits = (cell: string): number | undefined => NUMERIC_DATE.exec(withoutTime(cell))?.[4]?.length;
 
+/** How well a cell tells the orders apart: by how many ways they read it, and then by how many give a date. */
+function tellingOf(cell: string): number {
+  const readings = new Set((['dmy', 'mdy', 'ymd'] as const).map((order) => parseDate(cell, order)));
+  return readings.size * 4 + [...readings].filter(Boolean).length;
+}
+
+/**
+ * The cell whose date differs most by the order, the first of them, to ask about the order with: 05/05/2026 reads the
+ * same day first and month first. Undefined when no date depends on it.
+ */
+export function tellingDate(cells: readonly string[]): string | undefined {
+  let best: { cell: string; telling: number } | undefined;
+  for (const cell of cells) {
+    if (yearDigits(cell) === undefined) continue;
+    const telling = tellingOf(cell);
+    if (!best || telling > best.telling) best = { cell, telling };
+  }
+  return best?.cell;
+}
+
 /** The orders in which every date of a file is a real one, be it 0, 1 or more; undefined when no date depends on it. */
 export function dateOrdersIn(cells: string[]): Set<DateOrder> | undefined {
   let orders: DateOrder[] | undefined;

@@ -161,6 +161,7 @@ enum Methods {
         ],
         "money.preview": MoneyShapes.statement,
         "money.import": MoneyShapes.statement,
+        "money.imports": [],
         "money.undo": [req("importId", .sequence)],
         "money.suggest": [],
         "money.layout": [req("layout", .arrayOf(MoneyShapes.widget, min: 0, max: MoneyShapes.widgetIds.count))],

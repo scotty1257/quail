@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { UPLOAD_LIMITS } from '../src/engine/protocol/version';
 import type { CsvMapping, Preview, StatementRow, Transaction } from '../src/money/types';
+import { money } from '../web/src/money';
 import {
   acceptedEdits,
   decodeStatement,
@@ -11,7 +12,8 @@ import {
   orderMatters,
   previewCounts,
   rowTotals,
-  statementHeader,
+  signChoices,
+  statementStart,
   transactionsCsv,
   unreadable,
   uploadParts,
@@ -29,6 +31,19 @@ describe('decodeStatement', () => {
 
   it('reads what is no UTF-8 as Windows-1252', () => {
     expect(decodeStatement(new Uint8Array([0x43, 0x61, 0x66, 0xe9, 0x20, 0x80, 0x35]))).toBe('Café €5');
+  });
+});
+
+describe('decodeStatement of UTF-16', () => {
+  const units = (text: string, isLittle: boolean) =>
+    [...text].flatMap((c) => {
+      const pair = [c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8];
+      return isLittle ? pair : pair.reverse();
+    });
+
+  it('goes by its byte order mark, either way round', () => {
+    expect(decodeStatement(new Uint8Array([0xff, 0xfe, ...units('Café;1€', true)]))).toBe('Café;1€');
+    expect(decodeStatement(new Uint8Array([0xfe, 0xff, ...units('Café;1€', false)]))).toBe('Café;1€');
   });
 });
 
@@ -129,6 +144,11 @@ describe('the question about the dates', () => {
     ]);
   });
 
+  it('takes the date that every order reads another way', () => {
+    // 05/06/05 is one day by day first and by year first.
+    expect(orderChoices(['05/06/05', '03/04/05'])[0].reading).toBe('03/04/05 is 3 April 2005');
+  });
+
   it('says so where a date can’t be one that way', () => {
     expect(orderChoices(['12/25/2026']).map((c) => c.reading)).toEqual([
       '12/25/2026 would be no date',
@@ -141,6 +161,28 @@ describe('the question about the dates', () => {
     expect(orderMatters(['3 Apr 2026'])).toBe(false);
     expect(orderMatters(['2026-04-03', '03/04/2026'])).toBe(true);
     expect(orderMatters(['', 'Lidl'])).toBe(true);
+  });
+});
+
+describe('the question about the sign', () => {
+  const sample = [
+    ['2026-01-01', 'OPENING BALANCE', '900.00'],
+    ['2026-01-02', 'NOTHING', ''],
+    ['2026-01-03', 'SHOE SHOP', '40.00'],
+  ];
+  const readings = (over: Parameters<typeof signChoices>[1]) =>
+    signChoices(sample, over, 'USD').map((c) => [c.flip, c.label, c.reading]);
+
+  it('shows a row of the file read each way', () => {
+    expect(readings({ amount: 2, description: 1, decimal: '.' })).toEqual([
+      [false, 'With a minus', `SHOE SHOP: ${money(4000, 'USD')} in`],
+      [true, 'As positive amounts', `SHOE SHOP: ${money(4000, 'USD')} out`],
+    ]);
+  });
+
+  it('has no row to show while the column or the decimals are open', () => {
+    expect(readings({ description: 1, decimal: '.' }).map((c) => c[2])).toEqual([undefined, undefined]);
+    expect(readings({ amount: 2, description: 1 }).map((c) => c[2])).toEqual([undefined, undefined]);
   });
 });
 
@@ -170,13 +212,16 @@ describe('what a preview says', () => {
     ]);
   });
 
-  it('finds the header in the text of a CSV file, and none in one it can’t tell', () => {
-    expect(statementHeader('My bank\nDate,Description,Amount\n2026-01-02,Lidl,-3.00\n')).toEqual([
-      'Date',
-      'Description',
-      'Amount',
-    ]);
-    expect(statementHeader('')).toEqual([]);
+  it('finds the header and the first lines in the text of a CSV file, also without a header', () => {
+    expect(statementStart('My bank\nDate,Description,Amount\n2026-01-02,Lidl,-3.00\n')).toEqual({
+      header: ['Date', 'Description', 'Amount'],
+      sample: [['2026-01-02', 'Lidl', '-3.00']],
+    });
+    expect(statementStart('2026-01-02,Lidl,-3.00\n')).toEqual({
+      header: [],
+      sample: [['2026-01-02', 'Lidl', '-3.00']],
+    });
+    expect(statementStart('')).toEqual({ header: [], sample: [] });
   });
 
   it('adds up money in and out apart', () => {

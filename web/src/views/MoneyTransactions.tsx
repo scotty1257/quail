@@ -15,6 +15,8 @@ import type { MoneyRoute } from '../router';
 import { rowAction, rowSubjects } from '../rowname';
 import { useWidth } from '../usewidth';
 import { type AccountDeeds, FormEnd, useFirstField, useSave } from './MoneyAccounts';
+import type { Imports } from './MoneyImport';
+import { ImportList } from './MoneyImports';
 import { ErrorLine, Loading, type Request, ResultLine, RowForm, usePending } from './page';
 
 /*
@@ -61,6 +63,8 @@ function useTransactions(request: Request, filter: Filter, version: number) {
   const [found, setFound] = useState<Found>();
   const [error, setError] = useState<string>();
   const [isLoadingMore, setLoadingMore] = useState(false);
+  /** The list is being read from its start, so more of it would be added to rows that are about to go. */
+  const [isReading, setReading] = useState(false);
   /** Counts the times the list was asked for, so that only the latest answer is taken. */
   const run = useRef(0);
   const shown = useRef(0);
@@ -78,9 +82,12 @@ function useTransactions(request: Request, filter: Filter, version: number) {
         setError(undefined);
       } catch (e) {
         if (isWanted()) setError((e as Error).message);
+      } finally {
+        if (isWanted()) setReading(false);
       }
     };
     setLoadingMore(false);
+    setReading(true);
     void read();
     return () => {
       run.current++;
@@ -88,13 +95,13 @@ function useTransactions(request: Request, filter: Filter, version: number) {
   }, [request, key, version]);
 
   const more = async () => {
-    if (!found?.next || isLoadingMore) return;
+    if (!found?.next || isLoadingMore || isReading) return;
     const mine = run.current;
     setLoadingMore(true);
     try {
       const page = await request('money.transactions', { ...filter, before: found.next });
       if (run.current !== mine) return;
-      setFound({ key, rows: [...found.rows, ...page.rows], total: page.total, next: page.next });
+      setFound((now) => ({ key, rows: [...(now?.rows ?? []), ...page.rows], total: page.total, next: page.next }));
       setError(undefined);
     } catch (e) {
       if (run.current === mine) setError((e as Error).message);
@@ -102,7 +109,7 @@ function useTransactions(request: Request, filter: Filter, version: number) {
       if (run.current === mine) setLoadingMore(false);
     }
   };
-  return { found, isStale: found !== undefined && found.key !== key, key, error, more, isLoadingMore };
+  return { found, isStale: found !== undefined && found.key !== key, key, error, more, isReading, isLoadingMore };
 }
 
 /** The filter's value for all of them, which no account, category or month has. */
@@ -115,12 +122,14 @@ export function MoneyTransactions({
   route,
   version,
   deeds,
+  onUndo,
   onReplace,
 }: {
   o: Shown;
   route: MoneyRoute;
   version: number;
   deeds: AccountDeeds;
+  onUndo: Imports['undo'];
   onReplace: (route: MoneyRoute) => void;
 }): ReactNode {
   const { request, onChanged } = deeds;
@@ -129,10 +138,11 @@ export function MoneyTransactions({
   const [accountId, setAccountId] = useState<number>();
   const filter = filterOf({ words, accountId, category, month });
   const isFiltered = Object.keys(filter).length > 0;
-  const { found, isStale, key, error, more, isLoadingMore } = useTransactions(request, filter, version);
+  const { found, isStale, key, error, more, isReading, isLoadingMore } = useTransactions(request, filter, version);
   const [picked, setPicked] = useState<{ key: string; ids: ReadonlySet<number> }>({ key, ids: new Set() });
   const [note, setNote] = useState({ text: '', nth: 0 });
   const [showsRules, setShowsRules] = useState(false);
+  const [showsImports, setShowsImports] = useState(false);
   const say = (text: string) => setNote((last) => ({ text, nth: last.nth + 1 }));
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -200,11 +210,18 @@ export function MoneyTransactions({
         <div className="row-actions">
           <SuggestButton request={request} say={say} onSuggested={changed} />
           <Button size="sm" label="Rules" aria-expanded={showsRules} onClick={() => setShowsRules(!showsRules)} />
+          <Button
+            size="sm"
+            label="Imports"
+            aria-expanded={showsImports}
+            onClick={() => setShowsImports(!showsImports)}
+          />
           <ExportButton request={request} filter={filter} accounts={o.accounts} say={say} />
         </div>
       </div>
       <ResultLine text={note.text} nth={note.nth} />
       {showsRules && <Rules request={request} version={version} say={say} />}
+      {showsImports && <ImportList o={o} request={request} version={version} say={say} onUndo={onUndo} />}
       <ErrorLine text={error} />
       {!found && !error && <Loading text="Loading transactions…" />}
       {selected.length > 0 && (
@@ -237,7 +254,7 @@ export function MoneyTransactions({
       {found?.next && !isStale && (
         <Button
           label={isLoadingMore ? 'Loading…' : 'Show more'}
-          isDisabled={isLoadingMore}
+          isDisabled={isLoadingMore || isReading}
           onClick={() => void more()}
         />
       )}
@@ -321,7 +338,12 @@ function SelectedBar({
   const accept = () =>
     start(async () => {
       let accepted = 0;
-      for (const edit of acceptedEdits(suggested)) accepted += await categorise(request, edit.ids, edit.category);
+      try {
+        for (const edit of acceptedEdits(suggested)) accepted += await categorise(request, edit.ids, edit.category);
+      } catch (e) {
+        if (accepted === 0) throw e;
+        throw new Error(`${accepted} of ${suggested.length} accepted. ${(e as Error).message}`);
+      }
       return `${countOf(accepted, 'suggestion')} accepted.`;
     });
   return (

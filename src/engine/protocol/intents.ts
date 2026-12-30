@@ -441,6 +441,7 @@ function moneyMethodSchemas() {
       .refine((p) => p.part <= p.parts, 'part must be one of the parts'),
     'money.preview': statement,
     'money.import': statement,
+    'money.imports': z.strictObject({}),
     'money.undo': z.strictObject({ importId: id }),
     'money.suggest': z.strictObject({}),
     /** The widgets in their order; one that is left out is not shown. */

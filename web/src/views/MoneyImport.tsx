@@ -1,6 +1,5 @@
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
-import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList';
 import { Selector } from '@astryxdesign/core/Selector';
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
@@ -12,6 +11,7 @@ import { connectionDropped } from '../connection';
 import { useFocusAfter } from '../focus';
 import { dayText, KIND_NAMES, money, shownName } from '../money';
 import {
+  asksOnlySign,
   columnName,
   type DateOrder,
   decodeStatement,
@@ -23,8 +23,10 @@ import {
   previewCounts,
   type Question,
   rowTotals,
+  type SignChoice,
   sampleColumn,
-  statementHeader,
+  signChoices,
+  statementStart,
   TOO_LARGE_TEXT,
   unreadable,
   uploadParts,
@@ -65,6 +67,10 @@ export interface Imports {
   next: (result?: Omit<ImportResult, 'id'>) => void;
   /** Puts the results away. */
   close: () => void;
+  /** Takes an import back, and says how many transactions went. Whatever came of it, the page asks for all of it again. */
+  undo: (importId: number) => Promise<number>;
+  /** Counts what makes a preview out of date: an Undo, as it starts and again when it is over. */
+  round: number;
 }
 
 export const isImporting = ({ files, at, results }: Imports): boolean => at < files.length || results.length > 0;
@@ -72,10 +78,21 @@ export const isImporting = ({ files, at, results }: Imports): boolean => at < fi
 /** Ids for files and for their uploads, which only have to differ within this page. */
 let lastId = 0;
 
-export function useImports(): Imports {
+export function useImports({ request, onChanged }: Pick<AccountDeeds, 'request' | 'onChanged'>): Imports {
   const [{ files, at }, setQueue] = useState<Pick<Imports, 'files' | 'at'>>({ files: [], at: 0 });
   const [results, setResults] = useState<ImportResult[]>([]);
+  const [round, setRound] = useState(0);
   return {
+    round,
+    undo: async (importId) => {
+      setRound((n) => n + 1);
+      try {
+        return (await request('money.undo', { importId })).removed;
+      } finally {
+        setRound((n) => n + 1);
+        onChanged();
+      }
+    },
     files,
     at,
     results,
@@ -133,13 +150,20 @@ export function MoneyImport({
         <span key={note.nth}>{note.text}</span>
       </p>
       {results.length > 0 && (
-        <Results results={results} deeds={deeds} say={say} onDone={current ? undefined : close} isLast={!current} />
+        <Results
+          results={results}
+          undo={imports.undo}
+          say={say}
+          onDone={current ? undefined : close}
+          isLast={!current}
+        />
       )}
       {current && (
         <FileImport
           // Another file is another component, so an answer about the one before has nowhere to go.
           key={current.id}
           file={current.file}
+          round={imports.round}
           place={files.length > 1 ? `File ${at + 1} of ${files.length}` : undefined}
           isLast={at === files.length - 1}
           accounts={accounts}
@@ -174,13 +198,13 @@ function undoneText({ name, added }: ImportResult, removed: number): string {
 
 function Results({
   results,
-  deeds,
+  undo,
   say,
   onDone,
   isLast,
 }: {
   results: ImportResult[];
-  deeds: AccountDeeds;
+  undo: Imports['undo'];
   say: (text: string) => void;
   onDone?: () => void;
   /** No file is left, so the focus comes here. */
@@ -198,7 +222,7 @@ function Results({
       </h2>
       <ul className="money-rows">
         {results.map((result, i) => (
-          <ResultRow key={result.id} result={result} subject={subjects[i]} deeds={deeds} say={say} title={title} />
+          <ResultRow key={result.id} result={result} subject={subjects[i]} undo={undo} say={say} title={title} />
         ))}
       </ul>
       {onDone && <Button size="sm" label="Done" onClick={onDone} />}
@@ -209,13 +233,13 @@ function Results({
 function ResultRow({
   result,
   subject,
-  deeds,
+  undo,
   say,
   title,
 }: {
   result: ImportResult;
   subject: string;
-  deeds: AccountDeeds;
+  undo: Imports['undo'];
   say: (text: string) => void;
   title: RefObject<HTMLElement | null>;
 }): ReactNode {
@@ -223,15 +247,14 @@ function ResultRow({
   const [error, setError] = useState({ text: '', nth: 0 });
   const [pending, run] = usePending();
   const { importId } = result;
-  const undo = (id: number) =>
-    run(() => deeds.request('money.undo', { importId: id })).then(
-      (reply) => {
-        if (!reply) return;
-        const text = undoneText(result, reply.removed);
+  const takeBack = (id: number) =>
+    run(() => undo(id)).then(
+      (removed) => {
+        if (removed === undefined) return;
+        const text = undoneText(result, removed);
         setUndone(text);
         setError({ text: '', nth: 0 });
         say(text);
-        deeds.onChanged();
       },
       (e: Error) => setError((last) => ({ text: e.message, nth: last.nth + 1 })),
     );
@@ -239,7 +262,7 @@ function ResultRow({
     <li className="money-row">
       <span className="money-row-words">{undone ?? resultText(result)}</span>
       {importId !== undefined && undone === undefined && (
-        <UndoButton pending={pending} subject={subject} title={title} onUndo={() => void undo(importId)} />
+        <UndoButton pending={pending} subject={subject} title={title} onUndo={() => void takeBack(importId)} />
       )}
       <ResultLine text={error.text} nth={error.nth} />
     </li>
@@ -287,16 +310,19 @@ interface Asked {
   mapping?: CsvMapping;
 }
 
-/** The engine's answer to `to`, for the upload it was given about; or why there is none. */
-type Answer = { to: Asked } & ({ upload: string; preview: PreviewReply } | { error: string });
+/** The engine's answer to `to`, for the upload it was given about; or why there is none. `round` is Imports.round then. */
+type Answer = { to: Asked; round: number } & ({ upload: string; preview: PreviewReply } | { error: string });
+
+const hasRows = (answer: Answer): boolean => 'preview' in answer && answer.preview.read.kind === 'rows';
 
 /**
- * Sends the file once, and asks for a preview each time `asked` is another object. Only the answer to the latest is
- * given back, so a preview is never shown for an account or for columns that it isn't about.
+ * Sends the file once, and asks for a preview each time `asked` is another object or an Undo made another `round`. Only
+ * the answer to the latest is given back, so a preview is never shown for an account or for columns that it isn't about,
+ * nor one that counts transactions which have gone since. A question stays while it is asked again.
  */
-function usePreview(file: File, request: Request, asked: Asked | undefined) {
+function usePreview(file: File, request: Request, asked: Asked | undefined, round: number) {
   const [answer, setAnswer] = useState<Answer>();
-  const [header, setHeader] = useState<string[]>([]);
+  const [start, setStart] = useState<Pick<Question, 'header' | 'sample'>>({ header: [], sample: [] });
   const isOpen = useRef(true);
   const sent = useRef<Promise<string>>(undefined);
   useEffect(() => {
@@ -315,11 +341,11 @@ function usePreview(file: File, request: Request, asked: Asked | undefined) {
       if (!isOpen.current) throw new Error('The page was left.');
       await request('money.upload', { upload, part: i + 1, parts: parts.length, text: part });
     }
-    if (isOpen.current) setHeader(statementHeader(text));
+    if (isOpen.current) setStart(statementStart(text));
     return upload;
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` alone says when to ask; `send` is new each time.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` and `round` alone say when to ask; `send` is new each time.
   useEffect(() => {
     if (!asked) return;
     let isWanted = true;
@@ -331,14 +357,14 @@ function usePreview(file: File, request: Request, asked: Asked | undefined) {
           const upload = await mine;
           if (!isWanted) return;
           const preview = await request('money.preview', { upload, ...asked });
-          if (isWanted) setAnswer({ to: asked, upload, preview });
+          if (isWanted) setAnswer({ to: asked, round, upload, preview });
           return;
         } catch (e) {
           // The engine lets go of a file after a while, and when the connection drops. So it is sent again.
           if (sent.current === mine) sent.current = undefined;
           if (!isWanted) return;
           if (!connectionDropped(e)) {
-            setAnswer({ to: asked, error: (e as Error).message });
+            setAnswer({ to: asked, round, error: (e as Error).message });
             return;
           }
         }
@@ -348,11 +374,12 @@ function usePreview(file: File, request: Request, asked: Asked | undefined) {
     return () => {
       isWanted = false;
     };
-  }, [asked]);
+  }, [asked, round]);
 
+  const isCurrent = answer && answer.to === asked && (answer.round === round || !hasRows(answer));
   return {
-    answer: answer?.to === asked ? answer : undefined,
-    header,
+    answer: isCurrent ? answer : undefined,
+    start,
     /** Makes the next question send the file again. */
     forget: () => {
       sent.current = undefined;
@@ -365,6 +392,7 @@ const NEW_ACCOUNT = 'new';
 
 function FileImport({
   file,
+  round,
   place,
   isLast,
   accounts,
@@ -376,6 +404,7 @@ function FileImport({
   onImported,
 }: {
   file: File;
+  round: number;
   place?: string;
   isLast: boolean;
   accounts?: Account[];
@@ -397,7 +426,7 @@ function FileImport({
   const [isChanging, setChanging] = useState(false);
   const [pending, run] = usePending();
   const [failed, setFailed] = useState({ text: '', nth: 0 });
-  const { answer, header, forget } = usePreview(file, request, asked);
+  const { answer, start, forget } = usePreview(file, request, asked, round);
 
   const chooseAccount = (accountId: number) => {
     // How a file's signs were read can depend on the kind of its account, so nothing is kept from the one before.
@@ -447,16 +476,21 @@ function FileImport({
     );
   };
 
-  /** What the columns can be chosen from: the engine's question, or the header alone where it had none. */
+  /**
+   * What the columns can be chosen from: the engine's question, or the start of the file where it had none. A file of
+   * columns has a header, or was read by its columns.
+   */
   const mapping = read?.kind === 'rows' ? read.mapping : asked?.mapping;
+  const { header, sample } = question ?? start;
   const columns: Question | undefined =
-    question || header.length > 0
+    question || mapping || header.length > 0
       ? {
           kind: 'ask',
           about: 'columns',
-          header: question?.header ?? header,
-          sample: question?.sample ?? [],
+          header,
+          sample,
           guess: mapping ?? question?.guess ?? {},
+          ...(!mapping && question?.sign && { sign: true }),
         }
       : undefined;
   // It stands beside the other buttons of the part that shows, and alone while there is none.
@@ -509,17 +543,28 @@ function FileImport({
         />
       )}
       <ErrorLine key={failed.nth} text={failed.text} />
-      {!isAdding && asked && !answer && <Loading text={`Reading ${name}…`} />}
+      {!isAdding && asked && !answer && !isChanging && <Loading text={`Reading ${name}…`} />}
       {!isAdding && answer && 'error' in answer && !isChanging && (
         <Refused error={answer.error} title={title} leave={leave} onAgain={again} onChange={change} />
       )}
       {!isAdding && asks?.about === 'dateOrder' && !isChanging && (
         <DateQuestion key="dates" question={asks} title={title} leave={leave} onAnswer={answerWith} />
       )}
-      {!isAdding && answer && columns && (isChanging || asks?.about === 'columns') && (
+      {!isAdding && asks && asksOnlySign(asks) && !isChanging && (
+        <SignQuestion
+          key="sign"
+          question={asks}
+          currency={currency}
+          title={title}
+          leave={leave}
+          onAnswer={answerWith}
+        />
+      )}
+      {!isAdding && columns && (isChanging || (asks?.about === 'columns' && !asksOnlySign(asks))) && (
         <ColumnsQuestion
           key="columns"
           question={columns}
+          currency={currency}
           title={title}
           leave={leave}
           onAnswer={answerWith}
@@ -529,7 +574,7 @@ function FileImport({
       {!isAdding && answer && 'preview' in answer && read?.kind === 'rows' && !isChanging && currency && (
         <PreviewOf
           preview={answer.preview}
-          header={question?.header ?? header}
+          header={header}
           account={accountName}
           currency={currency}
           title={title}
@@ -676,28 +721,95 @@ function DateQuestion({
   );
 }
 
+const SIGN_MISSING = 'Choose how purchases are written.';
+
+function SignChoices({
+  choices,
+  flip,
+  onChange,
+}: {
+  choices: SignChoice[];
+  /** Absent until one is chosen. */
+  flip?: boolean;
+  onChange: (flip: boolean) => void;
+}): ReactNode {
+  return (
+    <RadioList
+      label="How are purchases written?"
+      value={flip === undefined ? '' : String(flip)}
+      onChange={(to) => onChange(to === 'true')}
+    >
+      {choices.map(({ flip: value, label, reading }) => (
+        <RadioListItem key={label} value={String(value)} label={label} aria-label={label} description={reading} />
+      ))}
+    </RadioList>
+  );
+}
+
+/** Asks which amounts are money out, when the engine is sure of the columns and that is all it can't tell. */
+function SignQuestion({
+  question,
+  currency,
+  title,
+  leave,
+  onAnswer,
+}: {
+  question: Question;
+  currency?: string;
+  title: RefObject<HTMLElement | null>;
+  leave: ReactNode;
+  onAnswer: (mapping: CsvMapping) => void;
+}): ReactNode {
+  const { guess, sample } = question;
+  const [flip, setFlip] = useState<boolean>();
+  const [order, setOrder] = useState(guess.dateOrder);
+  const column = guess.amount && 'column' in guess.amount ? guess.amount.column : undefined;
+  const asksOrder = guess.dateOrder === undefined;
+  const columns = { amount: column, description: guess.description?.[0], decimal: guess.decimal };
+  const problem = () => {
+    if (flip === undefined) return SIGN_MISSING;
+    return order ? undefined : ORDER_MISSING;
+  };
+  return (
+    <QuestionForm
+      title={title}
+      leave={leave}
+      problem={problem}
+      onContinue={() => onAnswer({ ...guess, dateOrder: order, amount: { column, flip } } as CsvMapping)}
+    >
+      <p className="money-note">This file doesn’t say for certain which amounts are money out.</p>
+      <SignChoices choices={signChoices(sample, columns, currency)} flip={flip} onChange={setFlip} />
+      {asksOrder && (
+        <OrderChoices choices={orderChoices(sampleColumn(question, guess.date))} value={order} onChange={setOrder} />
+      )}
+    </QuestionForm>
+  );
+}
+
 /** What the form about the columns holds. A column is absent until one is chosen. */
 interface ColumnChoice {
   date?: number;
   description?: number;
   isPair: boolean;
   amount?: number;
-  flip: boolean;
+  /** Absent too until it is said which way purchases are written. */
+  flip?: boolean;
   debit?: number;
   credit?: number;
   decimal?: '.' | ',';
   order?: DateOrder;
 }
 
-function choiceOf({ date, description, amount, decimal, dateOrder }: Partial<CsvMapping>): ColumnChoice {
+function choiceOf({ guess, sign }: Question): ColumnChoice {
+  const { date, description, amount, decimal, dateOrder } = guess;
   return {
     date,
     description: description?.[0],
     decimal,
     order: dateOrder,
     ...(amount && 'debit' in amount
-      ? { isPair: true, flip: false, debit: amount.debit, credit: amount.credit }
-      : { isPair: false, flip: amount?.flip ?? false, amount: amount?.column }),
+      ? { isPair: true, debit: amount.debit, credit: amount.credit }
+      : { isPair: false, flip: sign ? undefined : amount?.flip, amount: amount?.column }),
   };
 }
 
@@ -711,7 +823,8 @@ function missingFrom(c: ColumnChoice, asksOrder: boolean): string | undefined {
   const used = [c.date, c.description, ...(c.isPair ? [c.debit, c.credit] : [c.amount])];
   if (new Set(used).size < used.length) return 'Choose a different column for each.';
   if (asksOrder && !c.order) return ORDER_MISSING;
-  return c.decimal ? undefined : 'Choose how decimals are written.';
+  if (!c.decimal) return 'Choose how decimals are written.';
+  return !c.isPair && c.flip === undefined ? SIGN_MISSING : undefined;
 }
 
 const AMOUNT_FORMS = [
@@ -725,33 +838,39 @@ const DECIMALS = [
 
 function ColumnsQuestion({
   question,
+  currency,
   title,
   leave,
   onAnswer,
   onBack,
 }: {
   question: Question;
+  currency?: string;
   title: RefObject<HTMLElement | null>;
   leave: ReactNode;
   onAnswer: (mapping: CsvMapping) => void;
   onBack?: () => void;
 }): ReactNode {
   const { header, sample, guess } = question;
-  const [choice, setChoice] = useState(() => choiceOf(guess));
+  const [choice, setChoice] = useState(() => choiceOf(question));
   const set = (part: Partial<ColumnChoice>) => setChoice((last) => ({ ...last, ...part }));
   const width = Math.max(header.length, largest(sample.map((cells) => cells.length)));
   const options = Array.from({ length: width }, (_, i) => ({ value: String(i), label: columnName(header, i) }));
   const dates = sampleColumn(question, choice.date);
   // Asked wherever the engine left it open, and where the dates of the column say that it matters.
   const asksOrder = orderMatters(dates) || (choice.date === guess.date && guess.dateOrder === undefined);
+  /** Another column's dates and amounts may be written another way, so what was said of the one before is asked anew. */
+  const openedBy = (key: string): Partial<ColumnChoice> => {
+    if (key === 'date') return { order: undefined };
+    return key === 'amount' ? { flip: undefined } : {};
+  };
   const column = (label: string, key: 'date' | 'description' | 'amount' | 'debit' | 'credit') => (
     <Selector
       label={label}
       options={options}
       placeholder="Choose a column"
       value={choice[key] === undefined ? undefined : String(choice[key])}
-      // Another column's dates may be written another way.
-      onChange={(to) => to && set({ [key]: Number(to), ...(key === 'date' && { order: undefined }) })}
+      onChange={(to) => to && Number(to) !== choice[key] && set({ [key]: Number(to), ...openedBy(key) })}
     />
   );
   const answer = () => {
@@ -803,10 +922,9 @@ function ColumnsQuestion({
         />
       </div>
       {!choice.isPair && (
-        <CheckboxInput
-          label="Purchases are written as positive amounts"
-          description="Many credit card statements do this. Then money out has no minus in the file."
-          value={choice.flip}
+        <SignChoices
+          choices={signChoices(sample, choice, currency)}
+          flip={choice.flip}
           onChange={(flip) => set({ flip })}
         />
       )}

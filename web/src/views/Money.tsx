@@ -37,7 +37,7 @@ import { FinanceTabs } from './FinanceParts';
 import { type AccountDeeds, addAccountButton, NewAccountForm } from './MoneyAccounts';
 import { MoneyBudgets } from './MoneyBudgets';
 import { FigureTable } from './MoneyCharts';
-import { isImporting, MoneyImport, useImports } from './MoneyImport';
+import { type Imports, isImporting, MoneyImport, useImports } from './MoneyImport';
 import { MoneyInvestments } from './MoneyInvestments';
 import { MoneyTransactions } from './MoneyTransactions';
 import { WidgetBody, type WidgetProps, widgetTable } from './MoneyWidgets';
@@ -56,7 +56,7 @@ import {
 /*
  * The Money page of the Mac app: its figures, its tabs, the month and the Overview's widgets, which the owner arranges.
  * What the widgets show is in MoneyWidgets.tsx, their charts in MoneyCharts.tsx, and the accounts in MoneyAccounts.tsx.
- * The other tabs and importing have a file each: MoneyTransactions, MoneyBudgets, MoneyInvestments and MoneyImport.
+ * The other tabs and importing have a file each: MoneyTransactions, MoneyBudgets, MoneyInvestments and MoneyImport, whose list to undo is in MoneyImports.
  */
 
 const TABS: [MoneyTab | 'overview', string][] = [
@@ -89,7 +89,8 @@ export function MoneyPage({ request, connection, route, onGo, onReplace, now = D
   const figures = useFigures({ request, connection, month, today });
   const { data, isWaiting, error, isLoading, version, changed } = figures;
   const layout = useLayout(request, data?.layout);
-  const imports = useImports();
+  const deeds: AccountDeeds = { request, onChanged: changed, now };
+  const imports = useImports(deeds);
   const isBusyImporting = isImporting(imports);
   const picker = useRef<HTMLInputElement>(null);
   const pickFiles = () => picker.current?.click();
@@ -97,7 +98,6 @@ export function MoneyPage({ request, connection, route, onGo, onReplace, now = D
   const o = data?.overview;
   // Without an account the page is one invitation, with nothing around it to press instead.
   const isEmpty = o === null;
-  const deeds: AccountDeeds = { request, onChanged: changed, now };
   const known = o ? { accounts: o.accounts, currency: o.currency } : isEmpty ? { accounts: [] } : undefined;
 
   const goTo = (next: string) => {
@@ -170,6 +170,7 @@ export function MoneyPage({ request, connection, route, onGo, onReplace, now = D
             months={months}
             version={version}
             deeds={deeds}
+            onUndo={imports.undo}
             onReplace={onReplace}
           />
         )}
@@ -187,6 +188,7 @@ function OtherTab({
   months,
   version,
   deeds,
+  onUndo,
   onReplace,
 }: {
   tab: MoneyTab;
@@ -196,6 +198,7 @@ function OtherTab({
   months: ReactNode;
   version: number;
   deeds: AccountDeeds;
+  onUndo: Imports['undo'];
   onReplace: (route: MoneyRoute) => void;
 }): ReactNode {
   if (!data?.overview) return isWaiting && <Loading text="Loading your money…" />;
@@ -203,7 +206,9 @@ function OtherTab({
   if (tab === 'budgets')
     return <MoneyBudgets o={o} usual={data.usual} isWaiting={isWaiting} months={months} deeds={deeds} />;
   if (tab === 'investments') return <MoneyInvestments o={o} invested={data.invested} deeds={deeds} />;
-  return <MoneyTransactions o={o} route={route} version={version} deeds={deeds} onReplace={onReplace} />;
+  return (
+    <MoneyTransactions o={o} route={route} version={version} deeds={deeds} onUndo={onUndo} onReplace={onReplace} />
+  );
 }
 
 /** The day it is, looked at each minute and when the window comes back: a page left open goes on over midnight. */

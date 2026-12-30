@@ -93,6 +93,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('money.upload'),
   requestFor('money.preview'),
   requestFor('money.import'),
+  requestFor('money.imports'),
   requestFor('money.undo'),
   requestFor('money.suggest'),
   requestFor('money.layout'),

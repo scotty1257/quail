@@ -152,6 +152,27 @@ describe('a CSV statement', () => {
     expect(askOf(readStatement(text, undefined, { kind: 'card' })).about).toBe('columns');
   });
 
+  it('says that the sign is what it asks about, and only then', () => {
+    const card = csv('Date,Description,Amount', '2026-04-23,SHOE SHOP,40.00', '2026-04-24,DIRECTPAY,-500.00');
+    expect(askOf(readStatement(card, undefined, { kind: 'card' }))).toMatchObject({ about: 'columns', sign: true });
+    // The amount column is not known either, so neither is its sign.
+    const unclear = csv('When,Foo,Bar,One,Two', '2026-04-23,LIDL,FOOD,-1.00,99.00');
+    expect(askOf(readStatement(unclear, undefined, { kind: 'checking' }))).toMatchObject({ sign: true });
+    expect(askOf(readStatement(fixture('ambiguous-dates.csv')))).not.toHaveProperty('sign');
+    const pair = csv('Date;Description;Debit;Credit', '2026-04-23;A;1,50;', '2026-04-24;B;;1.50');
+    expect(askOf(readStatement(pair))).not.toHaveProperty('sign');
+  });
+
+  it('shows a row with an amount beside the question about the sign', () => {
+    const empty = Array.from({ length: 6 }, () => '2026-04-23,OPENING BALANCE,900.00');
+    const text = csv('Date,Description,Amount', ...empty, '2026-04-24,LIDL,20.00');
+    expect(askOf(readStatement(text, undefined, { kind: 'card' })).sample).toContainEqual([
+      '2026-04-24',
+      'LIDL',
+      '20.00',
+    ]);
+  });
+
   it('skips a row with a fee in a column of its own', () => {
     const text = csv('Date,Description,Amount,Fee', '2026-04-23,LIDL,-10.00,0.50', '2026-04-24,ALDI,-2.00,0.00');
     const read = rowsOf(readStatement(text));
@@ -521,6 +542,17 @@ describe('a CSV statement', () => {
       ],
       guess: { date: 0, description: [1], decimal: '.', amount: { column: 2, flip: false } },
     });
+  });
+
+  it('shows a line whose date differs by the order, however far down it is', () => {
+    const same = Array.from({ length: 8 }, () => '05/05/2026,LIDL,-1.00');
+    const { sample } = askOf(readStatement(csv('Date,Description,Amount', ...same, '03/04/2026,ALDI,-2.00')));
+    expect(sample).toHaveLength(6);
+    expect(sample.at(-1)).toEqual(['03/04/2026', 'ALDI', '-2.00']);
+    // Day first and year first are one day for 05/06/05, so that line doesn't tell.
+    const short = Array.from({ length: 5 }, () => '05/06/05,LIDL,-1.00');
+    const asked = askOf(readStatement(csv('Date,Description,Amount', ...short, '03/04/05,ALDI,-2.00')));
+    expect(asked.sample.at(-1)).toEqual(['03/04/05', 'ALDI', '-2.00']);
   });
 
   it('asks when two-digit parts could be the year first', () => {

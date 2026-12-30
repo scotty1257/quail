@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { UPLOAD_LIMITS } from '../src/engine/protocol/version';
 import type { CsvMapping, Holding, Rule, StatementRow, Transaction } from '../src/money/types';
+import { timeOfDay } from '../web/src/sessions';
 import { FakeEvent, type FakeNode } from './fake-dom';
 import { type Answers, engine, moneyPage, type Params } from './money-mounted';
 import { DATA, emptyReply, fullReply, replyFor, TODAY } from './money-page-fixture';
@@ -16,6 +17,13 @@ vi.mock('@astryxdesign/core/Selector', async () => (await import('./money-mounte
 const { page, open, said, fields, typed, type, send, choose, tick } = moneyPage();
 
 const settle = () => page.key('Shift');
+/** The names of the Undo buttons. */
+const undos = () =>
+  page.win.document
+    .querySelectorAll('button')
+    .map((b) => b.getAttribute('aria-label') ?? '')
+    .filter((name) => name.startsWith('Undo'));
+
 const all = (selector: string) => page.win.document.querySelectorAll(selector);
 const names = (selector: string) => all(selector).map((n) => n.textContent);
 const refuse = (sentence: string) => () => {
@@ -34,6 +42,9 @@ function held<T>() {
   };
   return { promise, resolve };
 }
+
+/** Whether the radio button or box with this name is on. */
+const chosen = (name: string) => (fields(name)[0] as unknown as { checked?: boolean }).checked === true;
 
 // ── importing ───────────────────────────────────────────────────────────────
 
@@ -62,7 +73,7 @@ const preview = (over: Params = {}) => ({
   read: { kind: 'rows', rows: ROWS, skipped: [], mapping: MAPPING },
   ...over,
 });
-const ask = (about: 'dateOrder' | 'columns', guess: Partial<CsvMapping>) => ({
+const ask = (about: 'dateOrder' | 'columns', guess: Partial<CsvMapping>, over: Params = {}) => ({
   fresh: 0,
   known: 0,
   skipped: [],
@@ -76,6 +87,7 @@ const ask = (about: 'dateOrder' | 'columns', guess: Partial<CsvMapping>) => ({
       ['05/04/2026', 'SHOE SHOP', '40.00'],
     ],
     guess,
+    ...over,
   },
 });
 
@@ -210,7 +222,16 @@ describe('importing a statement', () => {
   it('lets the columns be chosen, one amount or two, and which way purchases are written', async () => {
     const { request, asked } = importer({
       'money.preview': ({ mapping }) =>
-        mapping ? preview() : ask('columns', { date: 0, description: [1], amount: { column: 2, flip: false } }),
+        mapping
+          ? preview({
+              read: {
+                kind: 'rows',
+                rows: ROWS,
+                skipped: [],
+                mapping: { ...MAPPING, amount: { column: 2, flip: true } },
+              },
+            })
+          : ask('columns', { date: 0, description: [1], amount: { column: 2, flip: false } }, { sign: true }),
     });
     await open(request);
     await drop(file('card.csv'));
@@ -222,12 +243,16 @@ describe('importing a statement', () => {
     expect(said()).toContain('Choose how decimals are written.');
     expect(asked('money.preview')).toHaveLength(1);
     await choose('Decimals', 'point');
-    await tick('Purchases are written as positive amounts');
+    await send('Continue');
+    expect(said()).toContain('Choose how purchases are written.');
+    expect(asked('money.preview')).toHaveLength(1);
+    expect(panel().textContent).toContain('LIDL: £12.50 out');
+    await tick('As positive amounts');
     await send('Continue');
     expect(asked('money.preview')[1]).toMatchObject({ mapping: { ...MAPPING, amount: { column: 2, flip: true } } });
     // The way back from a preview that looks wrong, with what was chosen still there.
     await page.press('Change how it’s read');
-    expect(fields('Purchases are written as positive amounts')).toHaveLength(1);
+    expect(chosen('As positive amounts')).toBe(true);
     await choose('Amounts', 'Two columns');
     await choose('Money out', 'Amount');
     await send('Continue');
@@ -240,6 +265,119 @@ describe('importing a statement', () => {
     await send('Continue');
     expect(said()).toContain('Choose a different column for each.');
     expect(asked('money.preview')).toHaveLength(2);
+  });
+
+  it('sends money out and money in as they were chosen', async () => {
+    const { request, asked } = importer({
+      'money.preview': ({ mapping }) =>
+        mapping
+          ? preview()
+          : ask(
+              'columns',
+              {},
+              { header: ['When', 'What', 'Paid', 'Got'], sample: [['2026-04-03', 'LIDL', '1.00', '']] },
+            ),
+    });
+    await open(request);
+    await drop(file('pair.csv'));
+    await choose('Date', 'When');
+    await choose('Description', 'What');
+    await choose('Amounts', 'Two columns');
+    await choose('Money out', 'Paid');
+    await choose('Money in', 'Got');
+    await choose('Decimals', 'point');
+    await send('Continue');
+    expect(asked('money.preview')[1]).toMatchObject({
+      mapping: { date: 0, description: [1], amount: { debit: 2, credit: 3 }, decimal: '.' },
+    });
+  });
+
+  it('asks how purchases are written by itself when that is all it can’t tell', async () => {
+    const { request, asked } = importer({
+      'money.preview': ({ mapping }) => (mapping ? preview() : ask('columns', MAPPING, { sign: true })),
+    });
+    await open(request);
+    await drop(file('card.csv'));
+    const text = panel().textContent;
+    expect(text).toContain('How are purchases written?');
+    expect(text).toContain('LIDL: £12.50 in');
+    expect(text).toContain('LIDL: £12.50 out');
+    expect(page.controls('Decimals')).toHaveLength(0);
+    expect([chosen('With a minus'), chosen('As positive amounts')]).toEqual([false, false]);
+    await send('Continue');
+    expect(said()).toContain('Choose how purchases are written.');
+    expect(asked('money.preview')).toHaveLength(1);
+    await tick('With a minus');
+    await send('Continue');
+    expect(asked('money.preview')[1]).toMatchObject({ mapping: MAPPING });
+  });
+
+  it('asks for the order of the dates beside it when that is open too', async () => {
+    const { request, asked } = importer({
+      'money.preview': ({ mapping }) =>
+        mapping ? preview() : ask('columns', { ...MAPPING, dateOrder: undefined }, { sign: true }),
+    });
+    await open(request);
+    await drop(file('card.csv'));
+    await tick('As positive amounts');
+    await send('Continue');
+    expect(said()).toContain('Choose which comes first.');
+    expect(asked('money.preview')).toHaveLength(1);
+    await tick('The month');
+    await send('Continue');
+    expect(asked('money.preview')[1]).toMatchObject({
+      mapping: { ...MAPPING, dateOrder: 'mdy', amount: { column: 2, flip: true } },
+    });
+  });
+
+  it('lets a file without a header be read another way, with its columns by number', async () => {
+    const { request } = importer();
+    await open(request);
+    await drop(file('bare.csv', '03/04/2026,LIDL,-12.50\n05/04/2026,PAY,2000.00\n'));
+    await page.press('Change how it’s read');
+    expect(page.controls('Amount')[0].textContent).toBe('Column 3');
+    expect(panel().textContent).toContain('LIDL: £12.50 out');
+    expect(chosen('With a minus')).toBe(true);
+    await choose('Amount', 'Column 2');
+    // Another column's signs say nothing of this one's.
+    expect(chosen('With a minus')).toBe(false);
+    await page.press('Back');
+    expect(page.controls('Import 2 transactions')).toHaveLength(1);
+  });
+
+  it('keeps the account while a statement is on its way into it', async () => {
+    const answer = held<unknown>();
+    const { request } = importer({ 'money.overview': () => fullReply(), 'money.import': () => answer.promise });
+    await open(request);
+    await drop(file('april.csv'));
+    await choose('Account', 'Credit card');
+    expect(page.controls('Account')[0].getAttribute('aria-disabled')).not.toBe('true');
+    await page.press('Import 2 transactions');
+    expect(page.controls('Account')[0].getAttribute('aria-disabled')).toBe('true');
+    await answer.resolve({ importId: 1, added: 2 });
+  });
+
+  it('asks for an open preview again after an Undo, before Import works', async () => {
+    const again = held<unknown>();
+    let isUndone = false;
+    const { request, asked } = importer({
+      'money.undo': () => {
+        isUndone = true;
+        return { removed: 2 };
+      },
+      'money.preview': () => (isUndone ? again.promise : preview({ fresh: 1, known: 1 })),
+    });
+    await open(request);
+    await drop(file('one.csv'), file('two.csv'));
+    await page.press('Import 1 transaction');
+    expect(panel().textContent).toContain('1 already in');
+    await page.press('Undo: one.csv');
+    expect(page.controls('Import 1 transaction')).toHaveLength(0);
+    await again.resolve(preview());
+    await page.press('Import 2 transactions');
+    expect(asked('money.import')).toHaveLength(2);
+    // The file itself was not sent again.
+    expect(asked('money.upload')).toHaveLength(2);
   });
 
   it('says that amounts have to be checked when the lines are uneven, and still imports', async () => {
@@ -582,6 +720,79 @@ describe('the transactions', () => {
     expect(rowOf('Shop 150').textContent).toContain('Groceries');
   });
 
+  it('drop the rest of a list whose filter has since changed', async () => {
+    const late = held<unknown>();
+    const { request } = engine({
+      'money.transactions': ({ q, before }) =>
+        before
+          ? late.promise
+          : q
+            ? { rows: [row(5, { merchant: 'Right' })], total: 1 }
+            : { rows: [row(1)], total: 2, next: { on: '2026-12-10', id: 1 } },
+    });
+    await open(request, TRANSACTIONS);
+    await page.press('Show more');
+    await type('Search', 'r');
+    expect(listed()).toEqual(['Right']);
+    await late.resolve({ rows: [row(2, { merchant: 'Wrong' })], total: 2 });
+    expect(listed()).toEqual(['Right']);
+  });
+
+  it('show no more of a list that is being read again, and add to it as it is then', async () => {
+    const reread = held<unknown>();
+    let reads = 0;
+    const next = { on: '2026-12-10', id: 1 };
+    const { request, asked } = engine({
+      'money.transactions': ({ before }) => {
+        if (before) return { rows: [row(9, { merchant: 'Last' })], total: 2 };
+        return ++reads === 1 ? { rows: [row(1)], total: 2, next } : reread.promise;
+      },
+      'money.edit': () => ({ changed: 1 }),
+    });
+    await open(request, TRANSACTIONS);
+    await tick('Select Lidl');
+    await choose('New category', 'Groceries');
+    await page.press('Set category');
+    const more = () => asked('money.transactions').filter((p) => p.before);
+    expect(page.controls('Show more')[0].getAttribute('aria-disabled')).toBe('true');
+    page.controls('Show more')[0].dispatchEvent(new FakeEvent('click'));
+    await settle();
+    expect(more()).toEqual([]);
+    await reread.resolve({ rows: [row(1, { category: 'Groceries' })], total: 2, next });
+    await page.press('Show more');
+    expect(more()).toHaveLength(1);
+    expect(listed()).toEqual(['Lidl', 'Last']);
+    expect(rowOf('Lidl').textContent).toContain('Groceries');
+  });
+
+  it('say what went wrong with a change of those selected, and are read again', async () => {
+    const { request, asked } = book([row(1), row(2, { merchant: 'Aldi' })], {
+      'money.edit': refuse('Your money records are in use.'),
+    });
+    await open(request, TRANSACTIONS);
+    await tick('Select Lidl');
+    await choose('New category', 'Groceries');
+    await page.press('Set category');
+    expect(said()).toContain('Your money records are in use.');
+    expect(asked('money.transactions')).toHaveLength(2);
+    expect(page.text()).toContain('1 selected');
+  });
+
+  it('say how many suggestions were accepted when that stops halfway', async () => {
+    const suggest = (id: number, category: string) => row(id, { category, suggested: true, merchant: `Shop ${id}` });
+    const all = [1, 2, 3].map((id) => suggest(id, 'Groceries')).concat([4, 5].map((id) => suggest(id, 'Transport')));
+    const { request } = book(all, {
+      'money.edit': ({ ids, category }) => {
+        if (category === 'Transport') throw new Error('Your money records are in use.');
+        return { changed: (ids as number[]).length };
+      },
+    });
+    await open(request, TRANSACTIONS);
+    await tick('Select all 5 shown');
+    await page.press('Accept 5 suggestions');
+    expect(said()).toContain('3 of 5 accepted. Your money records are in use.');
+  });
+
   it('change the category of those selected and of no others', async () => {
     const { request, asked } = book([row(1), row(2, { merchant: 'Aldi' }), row(3, { merchant: 'Kiosk' })]);
     await open(request, TRANSACTIONS);
@@ -721,6 +932,51 @@ describe('the transactions', () => {
     expect(asked('money.rule.remove')).toEqual([{ id: 5 }]);
     expect(page.text()).toContain('No rules yet');
     expect(page.focused()).not.toBe('nothing');
+  });
+
+  it('list the imports, each with an Undo that says first what goes', async () => {
+    const at = new Date(2026, 11, 20, 14, 5).getTime();
+    let imports = [
+      { id: 8, accountId: 1, at, added: 3, removes: 3 },
+      { id: 6, accountId: 2, at: at - 86_400_000, added: 2, removes: 1, balanceOn: '2026-12-18' },
+      { id: 5, accountId: 2, at: at - 90_000_000, added: 0, removes: 0, balanceOn: '2026-12-17' },
+    ];
+    const { request, asked } = book([row(1)], {
+      'money.imports': () => ({ imports }),
+      'money.undo': ({ importId }) => {
+        imports = imports.filter((i) => i.id !== importId);
+        return { removed: 1 };
+      },
+    });
+    await open(request, TRANSACTIONS);
+    expect(asked('money.imports')).toEqual([]);
+    await page.press('Imports');
+    expect(names('[data-row="import"]')[0]).toContain('Everyday checking');
+    expect(names('[data-row="import"]')[0]).toContain('3 transactions');
+    expect(names('[data-row="import"]')[0]).toContain(`20 Dec 2026, ${timeOfDay(at)}`);
+    const [, savings] = undos();
+    await page.press(savings);
+    expect(asked('money.undo')).toEqual([]);
+    const question = names('[data-row="import"]')[1];
+    expect(question).toContain('1 transaction goes from Savings');
+    expect(question).toContain('1 stays');
+    expect(question).toContain('18 Dec 2026');
+    await page.press(savings);
+    expect(asked('money.undo')).toEqual([{ importId: 6 }]);
+    expect(names('[data-row="import"]')).toHaveLength(2);
+    expect(said()).toContain('1 transaction removed from Savings.');
+    expect(asked('money.transactions')).toHaveLength(2);
+    expect(asked('money.overview')).toHaveLength(2);
+    expect(page.focused()).not.toBe('nothing');
+    await page.press(undos()[1]);
+    expect(names('[data-row="import"]')[1]).toContain('its balance of 17 Dec 2026');
+  });
+
+  it('say so when there is no import to undo', async () => {
+    const { request } = book([row(1)], { 'money.imports': () => ({ imports: [] }) });
+    await open(request, TRANSACTIONS);
+    await page.press('Imports');
+    expect(page.text()).toContain('No imports to undo.');
   });
 
   it('export everything the filter finds, not only what is shown', async () => {

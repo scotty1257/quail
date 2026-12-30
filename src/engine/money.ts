@@ -8,7 +8,7 @@ import { isCurrency } from '../money/cells';
 import { localDay, monthOf } from '../money/dates';
 import { hasMoney, inMoneyTransaction } from '../money/db';
 import { investedByDay, overviewOf, usualSpending } from '../money/figures';
-import { applyImport, previewImport, undoImport } from '../money/import';
+import { applyImport, listImports, previewImport, undoImport } from '../money/import';
 import { addHolding, portfolio } from '../money/prices';
 import {
   alwaysCategorise,
@@ -114,6 +114,7 @@ const HANDLERS: { [M in MoneyMethod]: (params: Params<M>, ctx: DataContext) => R
     uploads.remove(upload);
     return imported;
   },
+  'money.imports': () => ({ imports: listImports() }),
   'money.undo': ({ importId }) => undoImport(importId),
   'money.suggest': (_, ctx) => suggest(ctx.config, ctx.modelInUse?.()),
   'money.layout': ({ layout }) => ({ layout: setLayout(layout) }),

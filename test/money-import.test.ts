@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readCsv } from '../src/money/csv';
 import { closeMoneyDb, getMoneyDb } from '../src/money/db';
-import { applyImport, previewImport, undoImport } from '../src/money/import';
+import { applyImport, listImports, previewImport, undoImport } from '../src/money/import';
 import { readOfx } from '../src/money/ofx';
 import {
   listBalances,
@@ -299,6 +299,14 @@ describe('the columns of a CSV file', () => {
     });
   });
 
+  it('leave the decimals open too when the sign and the mark both go against the remembered ones', () => {
+    applyImport(current, text, mapping);
+    const next = csv(['06/05/2026', 'SALARY', '-900'], ['06/05/2026', 'TEA', '"1,50"']);
+    const { read } = previewImport(current, next);
+    expect(read).toMatchObject({ kind: 'ask', about: 'columns', sign: true });
+    expect(read.kind === 'ask' && read.guess).not.toHaveProperty('decimal');
+  });
+
   it('keep the sign you chose, though it is not the usual one for the account', () => {
     applyImport(current, text, { ...mapping, amount: { column: 2, flip: true } });
     expect(
@@ -495,6 +503,61 @@ describe('undoing an import', () => {
     expect(undoImport(first)).toEqual({ removed: 1 });
     expect(descriptions()).toEqual(['ALDI', 'LIDL 0423 LEEDS']);
     expect(undoImport(second)).toEqual({ removed: 2 });
+  });
+
+  describe('from the list of imports', () => {
+    const at = (time: string) => vi.useFakeTimers({ now: Date.parse(time), toFake: ['Date'] });
+    afterEach(() => vi.useRealTimers());
+
+    it('names each with its account, its time and how many it added, newest first', () => {
+      at('2026-12-01T10:00:00Z');
+      const first = applyImport(current, csv(COFFEE, APRIL)).importId!;
+      at('2026-12-02T10:00:00Z');
+      const second = applyImport(savings, csv(MAY)).importId!;
+      expect(listImports()).toEqual([
+        { id: second, accountId: savings, at: Date.parse('2026-12-02T10:00:00Z'), added: 1, removes: 1 },
+        { id: first, accountId: current, at: Date.parse('2026-12-01T10:00:00Z'), added: 2, removes: 2 },
+      ]);
+      undoImport(second);
+      expect(listImports().map((i) => i.id)).toEqual([first]);
+    });
+
+    it('says what goes with an older one, and keeps what a later one gave too', () => {
+      const first = applyImport(current, csv(COFFEE, APRIL)).importId!;
+      const second = applyImport(current, csv(APRIL, MAY)).importId!;
+      expect(listImports()).toMatchObject([
+        { id: second, added: 1, removes: 1 },
+        { id: first, added: 2, removes: 1 },
+      ]);
+      expect(undoImport(first)).toEqual({ removed: 1 });
+      expect(descriptions()).toEqual(['ALDI', 'LIDL 0423 LEEDS']);
+      // What the older one gave as well is the later one's alone now.
+      expect(listImports()).toMatchObject([{ id: second, removes: 2 }]);
+    });
+
+    it('leaves out one with nothing left to undo, until there is again', () => {
+      const first = applyImport(current, csv(COFFEE)).importId!;
+      const second = applyImport(current, csv(COFFEE, MAY)).importId!;
+      expect(listImports().map((i) => i.id)).toEqual([second]);
+      undoImport(second);
+      expect(listImports().map((i) => i.id)).toEqual([first]);
+    });
+
+    it('has one that only brought a balance, while that is still the one it set', () => {
+      applyImport(current, ofx('100.00'));
+      const { importId } = applyImport(current, ofx('120.00', '20260501', 'GBP', '100.00'));
+      expect(listImports()[0]).toMatchObject({ id: importId, added: 0, removes: 0, balanceOn: '2026-05-01' });
+      setBalance(current, 5, '2026-05-01');
+      expect(listImports().map((i) => i.id)).not.toContain(importId);
+    });
+
+    it('holds the latest twenty, and none for someone without records', () => {
+      expect(listImports()).toEqual([]);
+      for (let day = 1; day <= 22; day++)
+        applyImport(current, csv([`2026-04-${String(day).padStart(2, '0')}`, `SHOP ${day}`, '-1.00']));
+      const ids = listImports().map((i) => i.id);
+      expect(ids).toEqual(Array.from({ length: 20 }, (_, i) => 22 - i));
+    });
   });
 
   it('lets the file be imported again', () => {

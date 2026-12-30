@@ -124,6 +124,7 @@ export const LATE = {
   'money.upload': 'reads',
   'money.preview': 'reads',
   'money.import': press('import the statement', 'Press Import again'),
+  'money.imports': 'reads',
   'money.undo': press('undo the import', 'Press Undo again'),
   'money.suggest': press('suggest categories', 'Do it again'),
   'money.layout': press('save the layout', 'Change it again'),

@@ -17,6 +17,7 @@ import {
   signFits,
   signIn,
   TOO_LARGE,
+  tellingDate,
   withoutCurrency,
   yearDigits,
 } from './cells';
@@ -348,20 +349,25 @@ function doubtOf(table: Table, remembered: RememberedMapping, kind: AccountKind 
   const flipFits = !('column' in amount) || flip === undefined || flip === amount.flip;
   if (dateFits && decimalFits && flipFits) return undefined;
   const order = dateFits ? dateOrder : dateOrderOf(dates);
-  const mark = decimalFits ? decimal : marks.size === 1 ? [...marks][0] : undefined;
-  return ask(table, decimalFits && flipFits ? 'dateOrder' : 'columns', {
+  // Two answers at once are not taken from one Continue: with the sign open as well, the mark is chosen anew.
+  const mark = decimalFits ? decimal : marks.size === 1 && flipFits ? [...marks][0] : undefined;
+  const guess = {
     ...rest,
     ...(order && { dateOrder: order }),
     ...(mark && { decimal: mark }),
     amount: 'column' in amount && !flipFits ? { ...amount, flip: !amount.flip } : amount,
-  });
+  };
+  return ask(table, decimalFits && flipFits ? 'dateOrder' : 'columns', guess, !flipFits);
 }
 
-/** What the header and the cells tell about the columns. `sure` is false when a person has to look. */
+/**
+ * What the header and the cells tell about the columns. `sure` is false when a person has to look, and `isSignOpen` when
+ * that is also, or only, to say how money out is written.
+ */
 function guessMapping(
   { header, lines }: Table,
   kind: AccountKind | undefined,
-): { guess: Partial<CsvMapping>; sure: boolean } {
+): { guess: Partial<CsvMapping>; sure: boolean; isSignOpen: boolean } {
   const words = header.map(headerWord);
   const indexes = Array.from({ length: widthOf(lines) }, (_, i) => i);
   const byWord = (list: string[], is: (cell: string) => boolean) =>
@@ -405,8 +411,8 @@ function guessMapping(
     ...(pair && { amount: pair }),
     ...(single !== undefined && { amount: { column: single, flip: flip ?? false } }),
   };
-  const amountIsSure = pair !== undefined || flip !== undefined;
-  return { guess, sure: date !== undefined && description !== undefined && !!decimal && amountIsSure };
+  const isSignOpen = pair === undefined && flip === undefined;
+  return { guess, sure: date !== undefined && description !== undefined && !!decimal && !isSignOpen, isSignOpen };
 }
 
 const DEBIT_CELL = /^(d|dr|db|debit|debet|withdrawal|out)$/i;
@@ -526,16 +532,44 @@ function readRows(
   return { kind: 'rows', rows, skipped, mapping, ...(uneven && { uneven }) };
 }
 
-/** How many lines a question shows. */
+/** How many of the first lines a question shows. */
 const ASK_SAMPLE = 5;
 
-const ask = (table: Table, about: 'dateOrder' | 'columns', guess: Partial<CsvMapping>): Read => ({
-  kind: 'ask',
-  about,
-  header: table.header,
-  sample: table.lines.slice(0, ASK_SAMPLE).map((l) => l.cells),
-  guess,
-});
+/** Whether the line is a transaction with an amount other than zero in one of the columns. */
+const hasAmountIn = (columns: number[]) => (line: TableLine) =>
+  !line.isBalance && columns.some((i) => holdsAmount(line.cells[i]) && /[1-9]/.test(line.cells[i]!));
+
+/**
+ * The first lines, and for each column of dates one further down when only that shows what their order changes. With
+ * `amounts`, the columns that can be the amount, there is also a line with one, to show what its sign changes.
+ */
+function sampleOf({ lines }: Table, amounts: number[] = []): string[][] {
+  const first = lines.slice(0, ASK_SAMPLE);
+  const more = new Set<TableLine>();
+  for (let i = 0; i < widthOf(lines); i++) {
+    const best = tellingDate(column(lines, i));
+    if (best === undefined || tellingDate([...column(first, i), best]) !== best) continue;
+    const line = lines.find(({ cells }) => cells[i] === best);
+    if (line && !first.includes(line)) more.add(line);
+  }
+  const withAmount = lines.find(hasAmountIn(amounts));
+  if (withAmount && !first.some(hasAmountIn(amounts))) more.add(withAmount);
+  return [...first, ...more].map(({ cells }) => cells);
+}
+
+function ask(table: Table, about: 'dateOrder' | 'columns', guess: Partial<CsvMapping>, isSignOpen: boolean): Read {
+  const { amount } = guess;
+  const all = Array.from({ length: widthOf(table.lines) }, (_, i) => i);
+  const amounts = !isSignOpen ? [] : amount && 'column' in amount ? [amount.column] : all;
+  const sample = sampleOf(table, amounts);
+  return { kind: 'ask', about, header: table.header, sample, guess, ...(isSignOpen && { sign: true }) };
+}
+
+/** The header of a CSV file and the lines that a question would show, for choosing its columns without one. */
+export function csvStart(text: string): { header: string[]; sample: string[][] } {
+  const table = tableOf(text);
+  return { header: table.header, sample: sampleOf(table) };
+}
 
 /**
  * Reads a CSV file as `mapping` says, else as an earlier file with its header was read, else as its header and cells
@@ -545,10 +579,12 @@ export function readCsv(text: string, mapping?: CsvMapping, { kind, currency, re
   const settled = mapping ?? remembered?.mapping;
   const table = tableOf(text, settled);
   if (!table.lines.length) return { kind: 'rows', rows: [], skipped: table.misfits.map(skipMisfit) };
-  const { guess, sure } = settled ? { guess: settled, sure: true } : guessMapping(table, kind);
+  const { guess, sure, isSignOpen } = settled
+    ? { guess: settled, sure: true, isSignOpen: false }
+    : guessMapping(table, kind);
   if (guess.amount && 'column' in guess.amount) refuseUnsigned(table.lines, guess.amount.column);
   const doubt = !mapping && remembered && doubtOf(table, remembered, kind);
   if (doubt) return doubt;
   if (sure && guess.dateOrder) return readRows(table, guess as CsvMapping, currency);
-  return ask(table, sure ? 'dateOrder' : 'columns', guess);
+  return ask(table, sure ? 'dateOrder' : 'columns', guess, isSignOpen);
 }

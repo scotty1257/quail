@@ -1,14 +1,17 @@
 import { isCurrency } from './cells';
 import { csvHeader, type RememberedMapping, toRemember } from './csv';
-import { backUpMoney, getMoneyDb, inMoneyTransaction } from './db';
+import { backUpMoney, getMoneyDb, hasMoney, inMoneyTransaction } from './db';
 import { getCurrency, listAccounts, listRules, setBalance } from './records';
 import { MoneyRefusal } from './refusal';
 import { merchantOf, readStatement } from './statement';
-import type { CsvMapping, Preview, Read, StatementRow } from './types';
+import type { CsvMapping, ImportRecord, Preview, Read, StatementRow } from './types';
 
 /** Importing a statement into an account: preview, apply, undo. An error's message never quotes the file. */
 
-/** The columns of the account's latest import with this header. Kept for each account: signs differ between banks. */
+/**
+ * The columns of the account's latest import with this header. Kept for each account: signs differ between banks. An
+ * import is refused while a question about it is open, so every one kept was certain or answered.
+ */
 function rememberedMapping(accountId: number, header: string): RememberedMapping | undefined {
   const row = getMoneyDb()
     .prepare('SELECT mapping FROM imports WHERE account_id = ? AND header = ? ORDER BY id DESC LIMIT 1')
@@ -167,11 +170,12 @@ function addImport(accountId: number, text: string, read: Read & { kind: 'rows' 
   const remembered = header && mapping ? JSON.stringify(toRemember(text, mapping)) : undefined;
   const added = getMoneyDb()
     .prepare(
-      `INSERT INTO imports(account_id, header, mapping, balance_day, balance_cents, replaced_cents)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO imports(account_id, at, header, mapping, balance_day, balance_cents, replaced_cents)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       accountId,
+      Date.now(),
       remembered ? header! : null,
       remembered ?? null,
       balance?.on ?? null,
@@ -260,23 +264,29 @@ function addRows(accountId: number, importId: number, matches: Match[]): void {
 }
 
 interface ImportRow {
+  id: number;
+  at: number;
   account_id: number;
   balance_day: string | null;
   balance_cents: number | null;
   replaced_cents: number | null;
 }
 
-/** Puts back the balance that the import replaced, unless a later import or you have set that day's since. */
-function takeBackBalance(importId: number, row: ImportRow): void {
-  const { account_id, balance_day, balance_cents, replaced_cents } = row;
-  if (balance_day === null || balance_cents === null) return;
-  const db = getMoneyDb();
-  const later = db
+/** The next import that gave a balance of the same day, with the balance it replaced. */
+const laterBalance = ({ id, account_id, balance_day }: ImportRow) =>
+  getMoneyDb()
     .prepare(
       `SELECT id, replaced_cents AS replaced FROM imports
        WHERE account_id = ? AND balance_day = ? AND id > ? ORDER BY id LIMIT 1`,
     )
-    .get(account_id, balance_day, importId) as { id: number; replaced: number | null } | undefined;
+    .get(account_id, balance_day, id) as { id: number; replaced: number | null } | undefined;
+
+/** Puts back the balance that the import replaced, unless a later import or you have set that day's since. */
+function takeBackBalance(row: ImportRow): void {
+  const { account_id, balance_day, balance_cents, replaced_cents } = row;
+  if (balance_day === null || balance_cents === null) return;
+  const db = getMoneyDb();
+  const later = laterBalance(row);
   if (later) {
     // The later one took this import's balance for the earlier one, so it now has to go back to the one before.
     if (later.replaced === balance_cents)
@@ -285,6 +295,41 @@ function takeBackBalance(importId: number, row: ImportRow): void {
     if (replaced_cents !== null) setBalance(account_id, replaced_cents, balance_day);
     else db.prepare('DELETE FROM balances WHERE account_id = ? AND day = ?').run(account_id, balance_day);
   }
+}
+
+/** The day of the balance that undoing the import changes, if it does. */
+function balanceToTakeBack(row: ImportRow): string | undefined {
+  const { account_id, balance_day, balance_cents, replaced_cents } = row;
+  if (balance_day === null || balance_cents === replaced_cents || laterBalance(row)) return undefined;
+  return balanceOn(account_id, balance_day) === balance_cents ? balance_day : undefined;
+}
+
+/** Whether no other import contained the transaction of the sighting `s`, so that it goes with this one. */
+const ONLY_ITS =
+  'NOT EXISTS (SELECT 1 FROM sightings o WHERE o.transaction_id = s.transaction_id AND o.import_id <> s.import_id)';
+
+/** How many imports the list holds. */
+const IMPORTS_LISTED = 20;
+
+/** The latest imports that undoing would still change something of, newest first. Makes no file when there is none. */
+export function listImports(): ImportRecord[] {
+  if (!hasMoney()) return [];
+  const db = getMoneyDb();
+  const count = db.prepare(
+    `SELECT count(*) FILTER (WHERE ${ONLY_ITS}) AS removes, count(*) FILTER (WHERE NOT EXISTS (
+       SELECT 1 FROM sightings o WHERE o.transaction_id = s.transaction_id AND o.import_id < s.import_id)) AS added
+     FROM sightings s WHERE import_id = ?`,
+  );
+  const listed: ImportRecord[] = [];
+  for (const row of db.prepare('SELECT * FROM imports ORDER BY id DESC').iterate() as Iterable<unknown>) {
+    const { id, account_id: accountId, at } = row as ImportRow;
+    const { added, removes } = count.get(id) as { added: number; removes: number };
+    const balance = balanceToTakeBack(row as ImportRow);
+    if (removes === 0 && balance === undefined) continue;
+    listed.push({ id, accountId, at, added, removes, ...(balance !== undefined && { balanceOn: balance }) });
+    if (listed.length === IMPORTS_LISTED) break;
+  }
+  return listed;
 }
 
 /**
@@ -296,11 +341,10 @@ export function undoImport(importId: number): { removed: number } {
     const db = getMoneyDb();
     const row = db.prepare('SELECT * FROM imports WHERE id = ?').get(importId) as ImportRow | undefined;
     if (!row) return { removed: 0 };
-    takeBackBalance(importId, row);
+    takeBackBalance(row);
     const { changes } = db
       .prepare(
-        `DELETE FROM transactions WHERE id IN (SELECT transaction_id FROM sightings WHERE import_id = ?1)
-           AND NOT EXISTS (SELECT 1 FROM sightings WHERE transaction_id = transactions.id AND import_id <> ?1)`,
+        `DELETE FROM transactions WHERE id IN (SELECT transaction_id FROM sightings s WHERE import_id = ? AND ${ONLY_ITS})`,
       )
       .run(importId);
     db.prepare('DELETE FROM imports WHERE id = ?').run(importId);

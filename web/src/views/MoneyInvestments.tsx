@@ -2,6 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Selector } from '@astryxdesign/core/Selector';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
+import { localDay } from '../../../src/money/dates';
 import type { Account, Portfolio } from '../../../src/money/types';
 import { useFocusAfter, useFocusAfterRow } from '../focus';
 import {
@@ -18,6 +19,7 @@ import {
   typedAmount,
 } from '../money';
 import { rowAction, rowSubjects } from '../rowname';
+import { timeOfDay } from '../sessions';
 import { useWidth } from '../usewidth';
 import { Confirm, useConfirmedDelete } from './Confirm';
 import { FinanceTabs } from './FinanceParts';
@@ -137,13 +139,13 @@ function Worth({ investments, currency }: { investments: Portfolio; currency: st
       )}
       <UnsurePrices investments={investments} />
       {asOf !== undefined && (
-        <p className="money-note">Prices from {new Date(asOf).toLocaleString('en-GB', PRICE_TIME)}</p>
+        <p className="money-note">
+          Prices from {dayText(localDay(asOf))}, {timeOfDay(asOf)}
+        </p>
       )}
     </section>
   );
 }
-
-const PRICE_TIME: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' };
 
 const HISTORY = 'History';
 

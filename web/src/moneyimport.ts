@@ -1,12 +1,12 @@
 import type { MethodResult } from '../../src/engine/protocol/results';
 import { UPLOAD_LIMITS } from '../../src/engine/protocol/version';
-import { isDate, parseDate, yearDigits } from '../../src/money/cells';
-import { csvHeader } from '../../src/money/csv';
+import { isBalance, isDate, parseCents, parseDate, tellingDate, yearDigits } from '../../src/money/cells';
+import { csvStart } from '../../src/money/csv';
 import { addMonths, dayIn, monthOf } from '../../src/money/dates';
 import { UNCATEGORISED } from '../../src/money/figures';
 import type { Account, CsvMapping, Read, StatementRow, Transaction } from '../../src/money/types';
 import type { MethodParams } from './connection';
-import { dayLong } from './money';
+import { dayLong, money, shownName } from './money';
 
 /**
  * What the Money page does with a bank's file before the engine has it, and what it says of the engine's answer:
@@ -21,8 +21,13 @@ export type DateOrder = CsvMapping['dateOrder'];
 
 // ── the file on its way in ──────────────────────────────────────────────────
 
-/** The text of a statement: UTF-8, or Windows-1252, which many banks still write, when it is no UTF-8. */
+/**
+ * The text of a statement: UTF-16 when it starts with its byte order mark, as spreadsheets save it; else UTF-8, or
+ * Windows-1252, which many banks still write, when it is no UTF-8.
+ */
 export function decodeStatement(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
@@ -82,12 +87,11 @@ const ORDERS: readonly { order: DateOrder; label: string }[] = [
 ];
 
 /**
- * The orders to choose from, each with a date of the file read that way: one that differs between day first and month
- * first when there is one. The year is offered only where a date can start with it.
+ * The orders to choose from, each with a date of the file read that way: the one that they read most differently. The
+ * year is offered only where a date can start with it.
  */
 export function orderChoices(cells: readonly string[]): OrderChoice[] {
-  const dates = cells.filter((cell) => yearDigits(cell) !== undefined);
-  const example = dates.find((cell) => parseDate(cell, 'dmy') !== parseDate(cell, 'mdy')) ?? dates[0];
+  const example = tellingDate(cells);
   const readingOf = (order: DateOrder): string | undefined => {
     if (example === undefined) return undefined;
     const on = parseDate(example, order);
@@ -105,6 +109,48 @@ export function orderChoices(cells: readonly string[]): OrderChoice[] {
 export const orderMatters = (cells: readonly string[]): boolean =>
   cells.some((cell) => yearDigits(cell) !== undefined) || !cells.some(isDate);
 
+/** One way that the file can write purchases, and what that makes of a row in it. */
+export interface SignChoice {
+  flip: boolean;
+  label: string;
+  reading?: string;
+}
+
+/** Both ways, each with the first row of the sample that has an amount, once the columns say which that is. */
+export function signChoices(
+  sample: readonly string[][],
+  columns: { amount?: number; description?: number; decimal?: '.' | ',' },
+  currency: string | undefined,
+): SignChoice[] {
+  const { amount, description, decimal } = columns;
+  const rows = sample.flatMap((cells) => {
+    const about = (description !== undefined && cells[description]) || 'This row';
+    const cents = amount === undefined || !decimal ? undefined : parseCents(cells[amount] ?? '', decimal);
+    return cents && !isBalance(about) ? { about, cents } : [];
+  });
+  const row = rows[0];
+  const readingOf = (flip: boolean): string | undefined =>
+    row &&
+    currency &&
+    `${shownName(row.about)}: ${money(Math.abs(row.cents), currency)} ${row.cents < 0 !== flip ? 'out' : 'in'}`;
+  return [
+    { flip: false, label: 'With a minus' },
+    { flip: true, label: 'As positive amounts' },
+  ].map((choice) => {
+    const reading = readingOf(choice.flip);
+    return { ...choice, ...(reading && { reading }) };
+  });
+}
+
+/** Whether how purchases are written is all that is left to ask about the columns, but for the order of the dates. */
+export const asksOnlySign = ({ about, sign, guess }: Question): boolean =>
+  about === 'columns' &&
+  sign === true &&
+  guess.date !== undefined &&
+  guess.description !== undefined &&
+  guess.decimal !== undefined &&
+  guess.amount !== undefined;
+
 /** The cells of one column in a question's sample. */
 export const sampleColumn = ({ sample }: Pick<Question, 'sample'>, column: number | undefined): string[] =>
   column === undefined ? [] : sample.flatMap((cells) => cells[column] || []);
@@ -113,16 +159,16 @@ export const sampleColumn = ({ sample }: Pick<Question, 'sample'>, column: numbe
 export const columnName = (header: readonly string[], column: number): string =>
   header[column] ? `“${header[column]}”` : `Column ${column + 1}`;
 
-/** How much of a file is read to find its header: what csv.ts looks at to tell the delimiter, and some lines more. */
+/** How much of a file is read to show its start: what csv.ts looks at to tell the delimiter, and some lines more. */
 const HEADER_CHARS = 100_000;
 
-/** The header of a CSV file, as the engine finds it; empty without one. Only for the names of the columns. */
-export function statementHeader(text: string): string[] {
+/** The header of a CSV file, empty without one, and its first lines, as the engine finds them: to choose columns by. */
+export function statementStart(text: string): Pick<Question, 'header' | 'sample'> {
   const start = text.length > HEADER_CHARS ? text.slice(0, text.lastIndexOf('\n', HEADER_CHARS) + 1) : text;
   try {
-    return csvHeader(start);
+    return csvStart(start);
   } catch {
-    return [];
+    return { header: [], sample: [] };
   }
 }
 

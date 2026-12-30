@@ -73,6 +73,7 @@ const REQUESTS: Record<MoneyMethod, Record<string, unknown>> = {
   'money.upload': { upload: 'u', part: 1, parts: 1, text: 'x' },
   'money.preview': { upload: 'u', accountId: 1 },
   'money.import': { upload: 'u', accountId: 1 },
+  'money.imports': {},
   'money.undo': { importId: 1 },
   'money.suggest': {},
   'money.layout': { layout: [] },
@@ -577,7 +578,10 @@ describe('a statement', () => {
     );
     const again = await answer('money.import', { upload: await upload(APRIL), accountId });
     expect(again).toEqual({ added: 0 });
+    const { imports } = await answer('money.imports');
+    expect(imports).toEqual([{ id: importId, accountId, at: expect.any(Number), added: 3, removes: 3 }]);
     expect(await answer('money.undo', { importId })).toEqual({ removed: 3 });
+    expect(await answer('money.imports')).toEqual({ imports: [] });
     expect(await answer('money.undo', { importId })).toEqual({ removed: 0 });
   });
 
