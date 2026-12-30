@@ -62,7 +62,9 @@ function Press({
 function GrantRow({ g, now, ctx }: { g: GrantView; now: number; ctx: CardContext }): ReactNode {
   const { told, pending, send } = useAsk(ctx);
   const title = inOneLine(g.title);
-  const shownAt = useShownAt(`${g.id} ${g.said} ${g.takenBack ?? ''}`);
+  const keeps = ctx.atTheMac && mayKeep(g, now);
+  // A button that comes, such as Keep it as the end draws near, waits like a new row.
+  const shownAt = useShownAt(`${g.id} ${g.said} ${g.takenBack ?? ''} ${keeps}`);
   const end = () => send('end', () => assistantClient.end(ctx.request, { grant: g.id }));
   return (
     <li className="assistant-grant">
@@ -91,7 +93,7 @@ function GrantRow({ g, now, ctx }: { g: GrantView; now: number; ctx: CardContext
         </>
       )}
       <ButtonRow>
-        {ctx.atTheMac && mayKeep(g, now) && (
+        {keeps && (
           <Press
             label="Keep it"
             about={title}

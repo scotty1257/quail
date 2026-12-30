@@ -86,6 +86,7 @@ function view(over: Partial<AssistantView> = {}): AssistantView {
     sources: [],
     outcomes: [],
     model: { name: 'ornith', hosted: false },
+    mailSetUp: false,
     spending: { today: 0, most: 3, unknown: 0 },
     recording: [],
     ...over,

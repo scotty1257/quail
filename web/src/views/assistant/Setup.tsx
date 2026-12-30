@@ -142,13 +142,16 @@ function Question({
   const { told, pending, send } = useAsk(ctx);
   const read = setupRead(o);
   const asked = told?.said;
-  const shownAt = Math.max(useShownAt(read), asked === undefined ? 0 : (told?.at ?? 0));
+  const needsMail = o.name === 'mail' && !view.mailSetUp;
+  const choices = setupChoices(view.model.hosted).filter(({ say }) => !needsMail || say === 'no');
+  // What can be pressed is part of what was read: Yes that comes where the mail form was waits like a new question.
+  const shown = `${read}\n${choices.map(({ label }) => label).join(' ')}`;
+  const shownAt = Math.max(useShownAt(shown), asked === undefined ? 0 : (told?.at ?? 0));
   const answer = (say: Say, e: ReactMouseEvent) => {
     if (!pressCounts(e, shownAt)) return;
     const said = asked !== undefined && told?.what === say ? asked : read;
     void send(say, () => assistantClient.setUp(ctx.request, { outcome: o.name, choice: say, said }));
   };
-  const needsMail = o.name === 'mail' && view.mail === undefined;
   return (
     <section className="assistant-card" aria-label={inOneLine(o.asks)}>
       <p className="assistant-question">
@@ -162,19 +165,17 @@ function Question({
       {o.say && <Line text={answeredSaid(o)} />}
       {needsMail && <MailForm ctx={ctx} onDone={reload} />}
       <ButtonRow>
-        {setupChoices(view.model.hosted)
-          .filter(({ say }) => !needsMail || say === 'no')
-          .map(({ say, label }) => (
-            <Button
-              key={say}
-              variant={say === 'yes' ? 'primary' : 'secondary'}
-              size="sm"
-              label={label}
-              aria-label={`${label}: ${inOneLine(o.asks)}`}
-              isDisabled={pending}
-              onClick={(e) => answer(say, e)}
-            />
-          ))}
+        {choices.map(({ say, label }) => (
+          <Button
+            key={say}
+            variant={say === 'yes' ? 'primary' : 'secondary'}
+            size="sm"
+            label={label}
+            aria-label={`${label}: ${inOneLine(o.asks)}`}
+            isDisabled={pending}
+            onClick={(e) => answer(say, e)}
+          />
+        ))}
       </ButtonRow>
       {asked && (
         <>

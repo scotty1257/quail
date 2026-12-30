@@ -35,8 +35,8 @@ export interface AssistantView {
   /** The questions of setup, each with how it stands. */
   outcomes: OutcomeView[];
   model: { name: string; hosted: boolean };
-  /** The address of the owner's mail account, once it is set up. Setup shows its mail form while there is none. */
-  mail?: string;
+  /** Whether the owner's mail account is set up. Setup shows its mail form while it isn't. */
+  mailSetUp: boolean;
   spending: { today: number; most: number; unknown: number };
   recording: ('screen' | 'demonstration' | 'call' | 'live')[];
   /** Set while assistant.phone is on. */

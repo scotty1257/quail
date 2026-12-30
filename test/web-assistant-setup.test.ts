@@ -3,6 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sentenceOf } from '../src/autonomy/allowable';
 import { offerFor } from '../src/autonomy/offer';
+import type { AssistantFrame } from '../src/engine/protocol/frames';
 import type { AssistantView, GrantView, OfferView, OutcomeView, StarterView } from '../src/interaction/assistant';
 import {
   answeredSaid,
@@ -95,6 +96,7 @@ function view(over: Partial<AssistantView> = {}): AssistantView {
     sources: [],
     outcomes: [],
     model: { name: 'ornith', hosted: false },
+    mailSetUp: false,
     spending: { today: 0, most: 3, unknown: 0 },
     recording: [],
     ...over,
@@ -108,7 +110,7 @@ const off = (over: Partial<AssistantView> = {}) =>
     status: 'Off.',
     model: { name: HOSTED, hosted: true },
     outcomes: outcomes(),
-    mail: 'me@example.com',
+    mailSetUp: true,
     ...over,
   });
 
@@ -285,13 +287,28 @@ function fakeEngine(pages: AssistantView[], answers: Record<string, Answer> = {}
   return { request, calls, called, changes };
 }
 
+/** Pages that hear an assistant frame when a test sends one. */
+const heard = new Set<(frame: AssistantFrame) => void>();
 const connection = {
-  onAssistant: () => () => {},
+  onAssistant: (fn: (frame: AssistantFrame) => void) => {
+    heard.add(fn);
+    return () => void heard.delete(fn);
+  },
   onState: (fn: (state: ConnectionState) => void) => {
     fn('ready');
     return () => {};
   },
 };
+
+/** A frame with a higher rev, so the page reads the view again. */
+const tell = (rev: number) =>
+  act(async () => {
+    const frame = { kind: 'assistant', rev, state: 'working', waiting: 0, held: 0, recording: [] } as AssistantFrame;
+    for (const fn of heard) fn(frame);
+  });
+
+/** Long enough that a press counts, measured from what was drawn first. */
+const aWhile = () => new Promise((resolve) => setTimeout(resolve, 200));
 
 async function render(engine: ReturnType<typeof fakeEngine>, atTheMac: boolean) {
   const node = win.document.createElement('div');
@@ -409,7 +426,7 @@ describe('setup, the first evening', () => {
   });
 
   it('connects the mail account first, in one request, and keeps the password no longer', async () => {
-    const engine = fakeEngine([off({ mail: undefined, outcomes: outcomes({ mail: { gives: undefined } }) })], {
+    const engine = fakeEngine([off({ mailSetUp: false, outcomes: outcomes({ mail: { gives: undefined } }) })], {
       'assistant.mailSetup': { text: 'Quail can read and send mail as me@example.com.' },
     });
     const p = await render(engine, true);
@@ -429,6 +446,45 @@ describe('setup, the first evening', () => {
     expect(p.node.textContent).toContain('Quail can read and send mail as me@example.com.');
     expect(p.node.textContent).not.toContain('abcd efgh');
     expect(engine.called('assistant.get').length).toBeGreaterThan(1);
+  });
+
+  it('waits again before Yes counts when it comes where the mail form was', async () => {
+    const before = off({ mailSetUp: false, outcomes: outcomes({ mail: { gives: undefined } }) });
+    const engine = fakeEngine([before, off()], { 'assistant.mailSetup': { text: 'Quail can read and send mail.' } });
+    const p = await render(engine, true);
+    await p.click(p.button('Turn on the assistant'));
+    await aWhile();
+    await p.type('Your mail address', 'me@example.com');
+    await p.type('App password', 'abcd efgh');
+    await p.click(p.button('Connect'));
+    await settle();
+    const yes = p.button('Yes', p.within(MAIL_ASKS));
+    await p.tooSoon(yes);
+    expect(engine.called('assistant.setUp')).toEqual([]);
+    await p.click(p.button('Yes', p.within(MAIL_ASKS)));
+    expect(engine.called('assistant.setUp')).toHaveLength(1);
+  });
+
+  it('keeps no password when signing in fails, on the page or in what it says', async () => {
+    const engine = fakeEngine([off({ mailSetUp: false, outcomes: outcomes({ mail: { gives: undefined } }) })], {
+      'assistant.mailSetup': () => {
+        throw new Error('Quail could not sign in to imap.example.com. Check the app password.');
+      },
+    });
+    const p = await render(engine, true);
+    await p.click(p.button('Turn on the assistant'));
+    await p.type('Your mail address', 'me@example.com');
+    const password = await p.type('App password', 'secret-words-9');
+    await p.click(p.button('Connect'));
+    expect(engine.called('assistant.mailSetup')).toHaveLength(1);
+    expect(password.value).toBe('');
+    expect(p.node.textContent).toContain('Quail could not sign in to imap.example.com.');
+    expect(p.node.textContent).not.toContain('secret-words-9');
+    const told = p.node.querySelectorAll('[role="status"]').map((s) => s.textContent);
+    expect(told.join(' ')).not.toContain('secret-words-9');
+    // Pressed again, nothing goes out without a password typed anew.
+    await p.click(p.button('Connect'));
+    expect(engine.called('assistant.mailSetup')).toHaveLength(1);
   });
 
   it('has no Turn on while something an answer needs is missing, and turns on and starts once nothing is', async () => {
@@ -496,6 +552,22 @@ describe('what it does by itself', () => {
     await p.click(p.button('Ask me each time'));
     expect(engine.changes()).toEqual(['assistant.goOn', 'assistant.end']);
     expect(engine.called('assistant.goOn')).toEqual([{ grant: 7 }]);
+  });
+
+  it('waits again before Keep it counts when it comes as the end draws near', async () => {
+    const engine = fakeEngine([
+      view({ rev: 1, grants: [grant({ expires: AT + 20 * DAY })] }),
+      view({ rev: 2, grants: [grant({ expires: AT + 3 * DAY })] }),
+    ]);
+    const p = await render(engine, true);
+    expect(p.labels()).not.toContain('Keep it');
+    await aWhile();
+    await tell(2);
+    await settle();
+    await p.tooSoon(p.button('Keep it'));
+    expect(engine.called('assistant.renew')).toEqual([]);
+    await p.click(p.button('Keep it'));
+    expect(engine.called('assistant.renew')).toEqual([{ grant: 7 }]);
   });
 
   it('keeps one in its last 14 days on the Mac, and ends one', async () => {

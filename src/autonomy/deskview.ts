@@ -356,7 +356,7 @@ export function viewNow(look: LookAtRows, keeper: KeeperState | undefined): Omit
     ended: endedLately(now).map((grant) => grantView(grant, now, world, model.name)),
     offers: offerViews(look),
     starters: startersNow(look).map((starter) => starterView(starter, look)),
-    ...{ sources, outcomes: outcomeViews(look, sources), model, mail: config.mail.address || undefined },
+    ...{ sources, outcomes: outcomeViews(look, sources), model, mailSetUp: Boolean(config.mail.address) },
     spending: spendingToday(config, now),
     recording: recordingNow(),
     phone: config.assistant.phone ? phoneView() : undefined,
