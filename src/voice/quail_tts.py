@@ -28,6 +28,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -108,12 +109,22 @@ def forward(sox, cancelled):
             sox.kill()
 
 
+def sox_failure(code, errors):
+    """The message for a sox that failed: its exit code and the end of what it wrote to stderr."""
+    errors.seek(0)
+    tail = errors.read()[-500:].decode("utf-8", "replace").strip()
+    return f"sox failed (exit {code}): {tail}" if tail else f"sox failed (exit {code})"
+
+
 def speak(model, request, cancelled):
     """Make one request's speech, returning once every W frame of it is sent."""
+    # A file, not a pipe: sox can warn at length, and an unread pipe would stop it.
+    errors = tempfile.TemporaryFile()
     sox = subprocess.Popen(
         [os.environ.get("QUAIL_SOX", "sox"), "-q", *RAW, "-", "-t", "raw", "-", *effects(request["speed"])],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
+        stderr=errors,
     )
     reader = threading.Thread(target=forward, args=(sox, cancelled), daemon=True)
     try:
@@ -127,13 +138,20 @@ def speak(model, request, cancelled):
             streaming_interval=0.5,
             verbose=False,
         )
+        is_broken = False
         for result in results:
-            sox.stdin.write(pcm16(np.asarray(result.audio, dtype=np.float32).reshape(-1)))
-            sox.stdin.flush()
-        sox.stdin.close()
+            audio = pcm16(np.asarray(result.audio, dtype=np.float32).reshape(-1))
+            try:
+                sox.stdin.write(audio)
+                sox.stdin.flush()
+            except BrokenPipeError:  # sox is gone: its exit code and stderr say why
+                is_broken = True
+                break
+        with contextlib.suppress(BrokenPipeError):
+            sox.stdin.close()
         reader.join()
-        if sox.wait():
-            raise RuntimeError(f"sox failed (exit {sox.returncode})")
+        if sox.wait() or is_broken:
+            raise RuntimeError(sox_failure(sox.returncode, errors))
     finally:
         # Still running means the request was cancelled or failed: nothing more of it may be sent.
         if sox.poll() is None:
@@ -144,6 +162,7 @@ def speak(model, request, cancelled):
             sox.stdin.close()
         if reader.ident:
             reader.join()
+        errors.close()
 
 
 def main():

@@ -486,4 +486,20 @@ describe.skipIf(!sox)('Qwen3-TTS helper', () => {
     }
     expect(h.child.exitCode).toBeNull();
   }, 5000);
+
+  it('a sox that fails is named, with what it said, and the helper keeps running', async () => {
+    const broken = join(mkdtempSync(join(tmpdir(), 'quail-tts-sox-')), 'sox');
+    writeFileSync(broken, '#!/bin/sh\necho "bad effect" >&2\nexit 2\n');
+    chmodSync(broken, 0o755);
+    const h = startHelper({ QUAIL_SOX: broken });
+    await h.until('R');
+    for (let i = 0; i < 2; i++) {
+      h.ask('long 440');
+      const reply = await h.next();
+      expect(reply.kind).toBe('E');
+      expect(reply.payload.toString()).toContain('sox failed (exit 2)');
+      expect(reply.payload.toString()).toContain('bad effect');
+    }
+    expect(h.child.exitCode).toBeNull();
+  }, 10_000);
 });
