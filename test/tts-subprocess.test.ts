@@ -127,7 +127,7 @@ for line in sys.stdin:
 /**
  * Stand-ins for the helper's two imports, so the real quail_tts.py runs without MLX. The fake model's behaviour is
  * picked by the request's text, "<mode> <hz>": `tone` yields three 0.2 s pieces, `slow` twenty with a pause before
- * each, `tiny` 0.05 s of silence. It records what it was given. The numpy stand-in does only what the helper asks.
+ * each, `long` a hundred in quick succession (more audio than the pipes hold), `tiny` 0.05 s of silence. It records what it was given. The numpy stand-in does only what the helper asks.
  */
 const FAKE_MODEL = `
 import json, math, os, time
@@ -145,9 +145,9 @@ class Model:
         if mode == "tiny":
             yield Result([0.0] * 1200)
             return
-        for i in range(20 if mode == "slow" else 3):
-            if mode == "slow":
-                time.sleep(0.3)
+        for i in range({"slow": 20, "long": 100}.get(mode, 3)):
+            if mode in ("slow", "long"):
+                time.sleep(0.3 if mode == "slow" else 0.02)
             yield Result([0.5 * math.sin(2 * math.pi * int(hz) * (i * 4800 + n) / 24000) for n in range(4800)])
 
 def load_model(path):
@@ -212,6 +212,7 @@ describe.skipIf(!sox)('Qwen3-TTS helper', () => {
         QUAIL_SOX: sox,
         FAKE_RECORD: record,
         FAKE_LOAD_ERROR: '',
+        HF_HUB_OFFLINE: '', // the helper must set it itself, whatever the shell exports
         ...env,
       },
     });
@@ -300,9 +301,18 @@ describe.skipIf(!sox)('Qwen3-TTS helper', () => {
     const second = await h.until('D');
     expect(kinds(second)).toMatch(/^W+D$/);
     // Every sample after the C is the second request's tone.
-    expect(hertz(second[0].payload)).toBeGreaterThan(1500);
+    expect(audio(second).length / 2).toBeGreaterThan((0.5 * 24000) / 1.06);
     expect(hertz(audio(second))).toBeGreaterThan(1500);
   });
+
+  it('exits when quail goes away mid-sentence', async () => {
+    const h = startHelper();
+    const exited = new Promise((r) => h.child.once('exit', r));
+    h.ask('long 440');
+    await h.until('W');
+    h.child.stdout.destroy();
+    await exited;
+  }, 5000);
 
   it('a one-word request still ends with D', async () => {
     const h = startHelper();

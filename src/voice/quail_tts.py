@@ -50,13 +50,19 @@ def pcm16(samples):
 
 
 def send(kind, payload=b"", unless=None):
-    """Write one frame, unless the `unless` event is set by the time the frame's turn comes."""
+    """Write one frame, unless the `unless` event is set by the time the frame's turn comes.
+
+    A stdout that cannot be written means quail is gone: the helper exits at once, from whichever thread found out.
+    """
     with writing:
         if unless is not None and unless.is_set():
             return
         # __stdout__, not stdout: main() points stdout elsewhere to keep prints out of the frames.
-        sys.__stdout__.buffer.write(struct.pack("<I", len(payload) + 1) + kind + payload)
-        sys.__stdout__.buffer.flush()
+        try:
+            sys.__stdout__.buffer.write(struct.pack("<I", len(payload) + 1) + kind + payload)
+            sys.__stdout__.buffer.flush()
+        except OSError:
+            os._exit(1)  # sys.exit would only end this thread, and flushing on the way out would fail again
 
 
 def on_sigint(signum, frame):
@@ -81,15 +87,25 @@ def effects(speed):
     ]
 
 
-def forward(stream, cancelled):
-    """Send sox's output as W frames as it arrives, in whole samples: a read can end halfway through one."""
+def forward(sox, cancelled):
+    """Send sox's output as W frames as it arrives, in whole samples: a read can end halfway through one.
+
+    Stopping short of the end of the output kills sox: with nobody reading, it would block on a full pipe, and the
+    main thread would then block for good writing audio to it.
+    """
     held = b""
-    while data := stream.read1(65536):
-        data = held + data
-        whole = len(data) - len(data) % 2
-        data, held = data[:whole], data[whole:]
-        if data:
-            send(b"W", data, unless=cancelled)
+    is_drained = False
+    try:
+        while data := sox.stdout.read1(65536):
+            data = held + data
+            whole = len(data) - len(data) % 2
+            data, held = data[:whole], data[whole:]
+            if data:
+                send(b"W", data, unless=cancelled)
+        is_drained = True
+    finally:
+        if not is_drained:
+            sox.kill()
 
 
 def speak(model, request, cancelled):
@@ -99,7 +115,7 @@ def speak(model, request, cancelled):
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
     )
-    reader = threading.Thread(target=forward, args=(sox.stdout, cancelled), daemon=True)
+    reader = threading.Thread(target=forward, args=(sox, cancelled), daemon=True)
     try:
         reader.start()
         results = model.generate(
