@@ -1,5 +1,4 @@
 import { Card } from '@astryxdesign/core/Card';
-import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Text } from '@astryxdesign/core/Text';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
@@ -67,9 +66,9 @@ import { FindBar } from './views/Find';
 import { HealthPage } from './views/Health';
 import { type Handover, HomePage, type StartOptions, startConversation } from './views/Home';
 import { MemoryPage } from './views/Memory';
-import { PicturesPage } from './views/Pictures';
+import { PicturesRoute } from './views/PicturesRoute';
 import { LocalProjectsPage, ProjectsPage } from './views/Projects';
-import { Loading, Page } from './views/page';
+import { NoPage } from './views/page';
 import { useRecentMenu } from './views/RecentMenu';
 import { Root } from './views/Root';
 import { SessionsPage } from './views/Sessions';
@@ -630,7 +629,6 @@ function Body({
   appChallenge: string | undefined;
 }) {
   const voice = useVoiceAvailable(connection);
-  const isDrawnHere = usePicturesOffered(connection);
   switch (route.page) {
     case 'conversation':
       return <OpenConversation sessionId={route.id} onGo={go} />;
@@ -658,15 +656,7 @@ function Body({
         />
       );
     case 'pictures':
-      if (!pictures || isDrawnHere === false) return <NoPage />;
-      // Opened by its address, before the engine has said what it offers.
-      if (isDrawnHere === undefined)
-        return (
-          <Page title="Pictures" page="pictures" width="wide">
-            <Loading text="Loading pictures…" />
-          </Page>
-        );
-      return <PicturesPage store={pictures} show={route.show} edit={route.edit} bridge={bridge} />;
+      return <PicturesRoute store={pictures} connection={connection} route={route} bridge={bridge} />;
     case 'memory':
       return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;
     case 'settings':
@@ -703,12 +693,6 @@ function Body({
       );
   }
 }
-
-const NoPage = () => (
-  <Page title="Not found">
-    <EmptyState title="There is no page here." headingLevel={2} />
-  </Page>
-);
 
 /** A Markdown document the app opened shows in a window of its own, with no sidebar and no engine. */
 const startRoute = routeFor(location.pathname + location.search);

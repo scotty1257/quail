@@ -5,9 +5,11 @@ import {
   columnsFor,
   drawnPart,
   isShown,
+  jobOf,
   jobSize,
   madeAt,
   nextSaid,
+  PictureGone,
   type PicturesLink,
   PicturesStore,
   pictureFileName,
@@ -281,5 +283,105 @@ describe('the pictures the page holds', () => {
     const [first, second] = await Promise.all([store.thumb(id), store.thumb(id)]);
     expect([first, second, store.thumbNow(id)]).toEqual(['blob:1', 'blob:1', 'blob:1']);
     expect(link.reads).toEqual([`thumb ${id}`]);
+  });
+
+  it('says that a picture is gone only when the engine has none, and anything else in its own words', async () => {
+    const refuse = (code: 'notFound' | 'unavailable') => {
+      link.requestBinary = (async () => {
+        throw new RequestError(code, 'The disk is asleep.');
+      }) as unknown as PicturesLink['requestBinary'];
+    };
+    refuse('notFound');
+    await expect(store.full(picture(1).id)).rejects.toBeInstanceOf(PictureGone);
+    refuse('unavailable');
+    await expect(store.full(picture(1).id)).rejects.not.toBeInstanceOf(PictureGone);
+    await expect(store.thumb(picture(1).id)).rejects.toThrow('The disk is asleep.');
+  });
+
+  it('draws once for a double press, and again for a press after the reply', async () => {
+    const replies: ((reply: unknown) => void)[] = [];
+    const later = () => new Promise((resolve) => replies.push(resolve));
+    link.answers['pictures.again'] = later;
+    link.answers['pictures.draw'] = later;
+    const failed = job('x', { state: 'failed', error: 'No.' });
+    const presses = [store.again('p'), store.again('p'), store.retry(failed), store.retry(failed)];
+    await settled();
+    expect([link.times('pictures.again'), link.times('pictures.draw')]).toEqual([1, 1]);
+    for (const [n, reply] of replies.entries()) reply({ jobId: `new-${n}` });
+    await Promise.all(presses);
+    expect(store.get().follows.get('x')).toEqual(['new-1']);
+    link.answers['pictures.again'] = () => ({ jobId: 'c' });
+    await store.again('p');
+    expect(link.times('pictures.again')).toBe(2);
+    link.answers['pictures.again'] = () => {
+      throw new RequestError('unavailable', 'No.');
+    };
+    await expect(store.again('p')).rejects.toThrow('No.');
+    await expect(store.again('p')).rejects.toThrow('No.');
+    expect(link.times('pictures.again')).toBe(4);
+  });
+
+  it('reads the list again for whoever looks first, as the terminal may have drawn meanwhile', async () => {
+    const leave = store.subscribe(() => {});
+    store.subscribe(() => {})();
+    await settled();
+    expect(link.times('pictures.list')).toBe(1);
+    leave();
+    library = [picture(3), ...library];
+    store.subscribe(() => {});
+    await settled();
+    expect(ids()).toEqual([3, 2, 1].map((n) => picture(n).id));
+  });
+
+  it('knows how a drawing ended once the engine lists it no more, without its preview', async () => {
+    store.subscribe(() => {});
+    await settled();
+    const progress = { stage: 'finishing', preview: 'UFJF' } as const;
+    const done = job('a', { state: 'done', picture: picture(2) });
+    link.frame({ ...done, progress }, drawing({ stage: 'reading' }, 'b'));
+    expect(jobOf(store.get(), 'b')?.state).toBe('drawing');
+    // The engine started again: it knows of no drawing, and one that was under way is lost with it.
+    link.state('offline');
+    link.state('ready');
+    await settled();
+    expect(store.get().jobs).toEqual([]);
+    expect(jobOf(store.get(), 'a')).toEqual(done);
+    expect(jobOf(store.get(), 'b')).toBeUndefined();
+  });
+
+  it('keeps the last preview, and so the proportions, when the next progress has none', async () => {
+    store.subscribe(() => {});
+    await settled();
+    const preview = png(74, 56).toString('base64');
+    link.frame(drawing({ stage: 'drawing', step: 8, steps: 8, preview }));
+    link.frame(drawing({ stage: 'finishing' }));
+    expect(store.get().jobs[0].progress).toEqual({ stage: 'finishing', preview });
+    expect(jobSize(store.get().jobs[0])).toEqual({ width: 74, height: 56 });
+    link.frame(job('a', { state: 'done', picture: picture(3) }));
+    expect([...store.get().previews]).toEqual([[picture(3).id, preview]]);
+    // Only until the next one is done: by then the picture itself has been read.
+    link.frame(drawing({ stage: 'drawing', preview: 'UFJF' }, 'b'));
+    link.frame(job('b', { state: 'done', picture: picture(4) }));
+    expect([...store.get().previews]).toEqual([[picture(4).id, 'UFJF']]);
+  });
+
+  it('lets go of what it asked with once that is drawn, stopped, put away or lost', async () => {
+    let n = 0;
+    link.answers['pictures.draw'] = () => ({ jobId: `j${++n}` });
+    const edit = { prompt: 'at night', shape: 'square', quality: 'quick', from: { image: 'UFJF' } } as const;
+    for (let i = 0; i < 5; i++) await store.draw(edit);
+    const failed = (id: string) => job(id, { state: 'failed', isEdit: true });
+    link.frame(
+      job('j1', { state: 'done', picture: picture(1) }),
+      job('j2', { state: 'stopped' }),
+      failed('j3'),
+      failed('j4'),
+    );
+    store.dismiss('j4');
+    const kept = () => [1, 2, 3, 4, 5].filter((i) => store.canRetry(failed(`j${i}`)));
+    expect(kept()).toEqual([3]);
+    // An hour later the engine lists it no more, but a conversation still shows it with its Try again.
+    link.frame();
+    expect(kept()).toEqual([3]);
   });
 });

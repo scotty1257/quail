@@ -4,8 +4,10 @@ import { findPicture, listPictures, readPicture, removePicture } from '../images
 import { type Asked, type Job, type Pictures, picturesOf } from '../images/pictures';
 import { drawsHere, missingParts } from '../images/server';
 import { wholeCharacters } from '../interaction/text';
+import { picturesDir } from '../paths';
 import { imageMime } from '../tools/toolimages';
 import { atMostEvery } from '../util/atmostevery';
+import { tildify } from '../util/format';
 import type { ErrorCode } from './protocol/errors';
 import type { PictureJobView, PicturesFrame, PicturesRequest } from './protocol/frames';
 import type { MethodResult, RequestOutcome } from './protocol/results';
@@ -121,7 +123,8 @@ export class PicturesService {
   }
 
   private list(): MethodResult<'pictures.list'> {
-    const rest = { jobs: this.jobs(), missing: missingParts(this.parts.config.images) };
+    const missing = missingParts(this.parts.config.images);
+    const rest = { jobs: this.jobs(), missing, folder: tildify(picturesDir()) };
     const all = listPictures();
     const pictures = thoseThatFit(all, withShortPrompt, MOST_BYTES - bytesOf(rest));
     return { pictures, ...rest, ...(pictures.length < all.length && { more: true }) };

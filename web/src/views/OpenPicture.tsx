@@ -7,7 +7,9 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { NavArrowLeft, NavArrowRight, Xmark } from '../icons';
 import { madeAt, type PicturesStore, type PictureView, QUALITIES, shownWords, tookWords } from '../pictures';
 import { useCopied } from '../usecopied';
-import { PictureFrame, useFullPicture, useThumb } from './PictureFrame';
+import { TryAgain } from './Drawing';
+import { oncePerPress, PictureFrame, UNREAD, useFullPicture, useThumb } from './PictureFrame';
+import { ErrorLine } from './page';
 
 /** What can be done with a picture of the library, from its tile and with it opened. */
 export interface PictureDeeds {
@@ -29,6 +31,9 @@ export function OpenPicture({
   pictures,
   id,
   deeds,
+  canDraw,
+  failure,
+  onDismiss,
   onShow,
   onClose,
 }: {
@@ -38,6 +43,11 @@ export function OpenPicture({
   /** The picture that is open; none closes the dialog. */
   id?: string;
   deeds: PictureDeeds;
+  /** Whether the model's files are there, without which nothing can be edited or drawn again. */
+  canDraw: boolean;
+  /** Why the last thing asked of the picture failed: the page under the dialog can't be read. */
+  failure?: string;
+  onDismiss: () => void;
   onShow: (id: string) => void;
   onClose: () => void;
 }): ReactNode {
@@ -98,7 +108,8 @@ export function OpenPicture({
               {shownWords(picture)}
             </p>
             <Facts picture={picture} pictures={pictures} onShow={onShow} />
-            <Deeds picture={picture} deeds={deeds} />
+            <ErrorLine text={failure} onDismiss={onDismiss} next={closeButton} />
+            <Deeds picture={picture} deeds={deeds} canDraw={canDraw} />
           </div>
         </div>
       )}
@@ -106,14 +117,24 @@ export function OpenPicture({
   );
 }
 
+/** What takes the focus of a part of the dialog that goes. */
+const closeButton = () => document.querySelector<HTMLElement>('.open-picture-close');
+
 /** The picture as it was drawn. Its small copy stands there while that is read, in the same place and size. */
 function LargePicture({ store, picture }: { store: PicturesStore; picture: PictureView }): ReactNode {
   const thumb = useThumb(store, picture.id);
   const full = useFullPicture(store, picture.id);
   return (
     <div className="open-picture-well">
-      <PictureFrame size={picture} under={thumb.url} src={full.url} alt={shownWords(picture)}>
-        {full.isGone && <span className="picture-gone">This picture is no longer in the library.</span>}
+      {/* The small copy would lie over the words that say why there is no large one. */}
+      <PictureFrame size={picture} under={full.failed ? undefined : thumb.url} src={full.url} alt={shownWords(picture)}>
+        {full.failed === 'gone' && <span className="picture-gone">This picture is no longer in the library.</span>}
+        {full.failed === 'unread' && (
+          <span className="picture-gone">
+            {UNREAD}
+            <TryAgain onRetry={full.again} next={closeButton} />
+          </span>
+        )}
       </PictureFrame>
     </div>
   );
@@ -159,13 +180,25 @@ function Facts({
   );
 }
 
-function Deeds({ picture, deeds }: { picture: PictureView; deeds: PictureDeeds }): ReactNode {
+function Deeds({
+  picture,
+  deeds,
+  canDraw,
+}: {
+  picture: PictureView;
+  deeds: PictureDeeds;
+  canDraw: boolean;
+}): ReactNode {
   const [copied, onCopied] = useCopied();
   const { id } = picture;
   return (
     <div className="open-picture-deeds">
-      <Button variant="primary" label="Edit this picture" onClick={() => deeds.edit(id)} />
-      <Button variant="secondary" label="Draw again" onClick={() => deeds.again(id)} />
+      {canDraw && (
+        <>
+          <Button variant="primary" label="Edit this picture" onClick={() => deeds.edit(id)} />
+          <Button variant="secondary" label="Draw again" onKeyDown={oncePerPress} onClick={() => deeds.again(id)} />
+        </>
+      )}
       <Button
         variant="secondary"
         label={copied ? 'Copied' : 'Copy'}

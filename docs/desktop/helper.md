@@ -1020,7 +1020,7 @@ picture? }`:
 
 | Method | Params | Reply |
 |---|---|---|
-| `pictures.list` | | `{ pictures, jobs, missing, more? }` |
+| `pictures.list` | | `{ pictures, jobs, missing, folder, more? }` |
 | `pictures.draw` | `prompt` (1 to 8000 characters), `shape`, `quality`, `from?` | `{ jobId }` |
 | `pictures.again` | `id` | `{ jobId }` |
 | `pictures.stop` | `jobId` | `{ stopped }` |
@@ -1031,7 +1031,8 @@ picture? }`:
   width, height, seed, at, ms, from?, hasSource? }`. `at` is when it was done and `ms` how long it took. `from` is the id
   of the picture in the library that it was edited from, which may be gone, and `hasSource` says that a picture it was
   edited from is kept with it. `more` is `true` when there are older ones, for which the frame has no room. `jobs` are
-  those of the frame. `missing` has the whole paths of the files that drawing needs and that aren't there.
+  those of the frame. `missing` has the whole paths of the files that drawing needs and that aren't there, and
+  `folder` is where the pictures are kept, with `~` for the home folder.
 - `shape` is `square`, `portrait` or `landscape`, and `quality` is `quick` or `best`. The words are drawn from exactly as
   they came. `from` is the picture to edit: `{ picture }`, an id of the library, or `{ image }`, its bytes in base64, at
   most 983,040 characters so that they fit a frame. Bytes that are no PNG, JPEG, WebP or GIF are `invalid`. An edit has

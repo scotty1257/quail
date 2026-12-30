@@ -74,7 +74,7 @@ import { ApprovalCard, type SendAnswer } from './ApprovalCard';
 import type { FileOpener } from './CardFrame';
 import { CardView } from './CardView';
 import { CompanyView } from './CompanyView';
-import { DrawingView, type PicturesHere } from './Drawing';
+import { DrawingsHeard, DrawingView, type PicturesHere } from './Drawing';
 import { LiveDots } from './LiveDots';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
@@ -249,6 +249,7 @@ export function Transcript({
   const rows = withoutDocked(all, docked);
   const parts = useKept(transcriptParts(rows, { tail: Boolean(tail) }));
   const atRest = itemsAtRest(parts);
+  const drawn = useKept(drawingsIn(blocks));
   useDrawnOnce(list);
   const drawing: Drawing = {
     onAnswer,
@@ -268,11 +269,18 @@ export function Transcript({
     day: `${new Date(now ?? Date.now()).toDateString()} ${timeZone()}`,
   };
   return (
-    <ol className="transcript" ref={list}>
-      <Parts parts={parts} atRest={atRest} drawing={drawing} tail={tail} />
-    </ol>
+    <>
+      <ol className="transcript" ref={list}>
+        <Parts parts={parts} atRest={atRest} drawing={drawing} tail={tail} />
+      </ol>
+      {pictures && <DrawingsHeard key={session} store={pictures.store} ids={drawn} />}
+    </>
   );
 }
+
+/** The drawings that /image asked for in a conversation, by their ids. */
+const drawingsIn = (blocks: readonly Block[]): string[] =>
+  blocks.flatMap((block) => (block.kind === 'output' && block.drawing !== undefined ? [block.drawing] : []));
 
 /** Has each item at rest drawn once while the page is idle (drawOnce). */
 function useDrawnOnce(list: RefObject<HTMLElement | null>): void {

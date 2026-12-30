@@ -1,5 +1,6 @@
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
@@ -349,6 +350,13 @@ function Waiting({ title, words }: { title: string; words?: string }) {
 export function Loading({ text }: { text: string }) {
   return <Spinner shade="subtle" label={text} aria-label={text} />;
 }
+
+/** What stands at an address that has no page. */
+export const NoPage = () => (
+  <Page title="Not found">
+    <EmptyState title="There is no page here." headingLevel={2} />
+  </Page>
+);
 
 /** Runs an action and says it is pending: a promise of its result, or undefined when one was already running. */
 export type RunPending = <T>(action: () => Promise<T>) => Promise<T | undefined>;

@@ -11,6 +11,7 @@ import { MAX_FRAME_BYTES, PICTURE_LIMITS } from '../src/engine/protocol/version'
 import { listPictures, type Picture } from '../src/images/library';
 import { type Job, Pictures } from '../src/images/pictures';
 import { picturesDir } from '../src/paths';
+import { tildify } from '../src/util/format';
 import { DRAWN, ENDLESS, FakeSd, fakeImageServer, imageParts, PREVIEW } from './fake-sd';
 import { realTempDir, tempDir } from './helpers';
 import { png } from './picture-files';
@@ -225,6 +226,7 @@ describe('drawing', () => {
       pictures: listPictures(),
       jobs: [expect.objectContaining({ state: 'done', prompt: PROMPT, picture: listPictures()[0] })],
       missing: [],
+      folder: tildify(picturesDir()),
     });
     expect(list.pictures[0]).toMatchObject({ id, shape: 'landscape', quality: 'best' });
   });

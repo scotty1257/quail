@@ -20,6 +20,7 @@ import {
 import { type Next, useFocusAfter, useFocusAfterRow } from '../focus';
 import { Copy, Download, EditPencil, Refresh, Trash, Xmark } from '../icons';
 import {
+  canDrawNow,
   columnsFor,
   drawnPart,
   isShown,
@@ -39,7 +40,7 @@ import { DrawingBar, StopDrawing, TryAgain } from './Drawing';
 import { NothingYet } from './Nest';
 import { OpenPicture, type PictureDeeds } from './OpenPicture';
 import { focusWords, type PasteBridge, PictureAsk, type ReadPicture } from './PictureAsk';
-import { DrawingsSaid, PictureFrame, useAsk, usePictures, useThumb } from './PictureFrame';
+import { DrawingsSaid, oncePerPress, PictureFrame, UNREAD, useAsk, usePictures, useThumb } from './PictureFrame';
 import { ErrorLine, LoadError, Loading, Page } from './page';
 import { RowMore, useRowMenu } from './RowMenu';
 
@@ -62,11 +63,17 @@ export function PicturesPage({
   read?: ReadPicture;
 } & Pick<Extract<Route, { page: 'pictures' }>, 'show' | 'edit'>): ReactNode {
   const state = usePictures(store);
-  const { pictures, jobs, missing, error, more, previews } = state;
+  const { pictures, jobs, missing, folder, error, more, previews } = state;
+  const canDraw = canDrawNow(state);
   const words = useRef<HTMLTextAreaElement>(null);
   const [failure, fail] = useState<string>();
   const [box, onBox] = useBox(store);
   const [openId, setOpenId] = useState<string>();
+  /** Opens a picture, or closes the open one. What failed for the last one is not said of the next. */
+  const open = useCallback((id?: string) => {
+    fail(undefined);
+    setOpenId(id);
+  }, []);
   const [asking, setAsking] = useState<string>();
   const ask = useAsk(fail);
   const toWords = useCallback(() => words.current, []);
@@ -74,36 +81,41 @@ export function PicturesPage({
   const deeds = useMemo<PictureDeeds>(
     () => ({
       edit: (id) => {
-        setOpenId(undefined);
+        open(undefined);
         onBox({ source: { id } });
         // After the dialog has given the focus back.
         requestAnimationFrame(() => focusWords(words.current));
       },
       again: (id) => {
-        setOpenId(undefined);
+        open(undefined);
         ask(async () => {
           await store.again(id);
           document.querySelector('[role="main"]')?.scrollTo({ top: 0 });
         });
       },
-      copy: (id) =>
-        copyPicture(store, id).then(
+      copy: (id) => {
+        fail(undefined);
+        return copyPicture(store, id).then(
           () => true,
           () => {
             fail(NOT_COPIED);
             return false;
           },
-        ),
-      save: (picture) => ask(() => savePicture(store, picture)),
+        );
+      },
+      save: (picture) => {
+        fail(undefined);
+        ask(() => savePicture(store, picture));
+      },
       remove: setAsking,
     }),
-    [store, ask, onBox],
+    [store, ask, onBox, open],
   );
 
   // Once per picture named: the page can be open already when a conversation in another window sends the owner here.
   useEffect(() => {
-    if (edit) deeds.edit(edit);
-  }, [edit, deeds]);
+    if (edit && canDraw) deeds.edit(edit);
+  }, [edit, canDraw, deeds]);
   const isLoaded = pictures !== undefined;
   useEffect(() => {
     if (show && isLoaded) requestAnimationFrame(() => focusTile(show));
@@ -111,42 +123,50 @@ export function PicturesPage({
 
   const close = () => {
     const last = openId;
-    setOpenId(undefined);
+    open(undefined);
     // To the picture that was looked at last, which the arrow keys may have changed.
     requestAnimationFrame(() => last && focusTile(last));
   };
   const remove = (id: string) => {
     setAsking(undefined);
+    fail(undefined);
     ask(async () => {
       const [before, after] = besides(store.get().pictures, id);
       await store.remove(id);
-      setOpenId((open) => (open === id ? (after ?? before) : open));
+      setOpenId((shown) => (shown === id ? (after ?? before) : shown));
       if (store.box.source && 'id' in store.box.source && store.box.source.id === id) onBox({ source: undefined });
     });
   };
 
   const shown = jobs.filter((job) => isShown(job, state));
-  const canDraw = isLoaded && missing.length === 0;
   return (
     <Page title="Pictures" page="pictures" width="wide">
       <LoadError what="the pictures" error={error} onRetry={store.refresh} next={toWords} />
-      <ErrorLine text={failure} onDismiss={() => fail(undefined)} next={toWords} />
+      <ErrorLine text={openId === undefined ? failure : undefined} onDismiss={() => fail(undefined)} next={toWords} />
       {canDraw && (
         <PictureAsk store={store} box={box} onBox={onBox} words={words} bridge={bridge} read={read} fail={fail} />
       )}
       {missing.length > 0 && <MissingFiles files={missing} />}
-      {shown.length > 0 && <Line jobs={shown} store={store} ask={ask} fail={fail} next={toWords} />}
+      {shown.length > 0 && <Line jobs={shown} store={store} canDraw={canDraw} ask={ask} fail={fail} next={toWords} />}
       <DrawingsSaid jobs={jobs} />
       {!isLoaded && !error && <Loading text="Loading pictures…" />}
       {pictures?.length === 0 && shown.length === 0 && canDraw && (
         <NothingYet text="Nothing drawn yet. Describe a picture above; it is drawn on this Mac and stays here." />
       )}
       {pictures !== undefined && pictures.length > 0 && (
-        <Wall pictures={pictures} previews={previews} store={store} deeds={deeds} onOpen={setOpenId} last={toWords} />
+        <Wall
+          pictures={pictures}
+          previews={previews}
+          store={store}
+          deeds={deeds}
+          canDraw={canDraw}
+          onOpen={open}
+          last={toWords}
+        />
       )}
       {more && (
         <Text type="supporting" display="block" className="pictures-more">
-          Older pictures are in the pictures folder.
+          {`Older pictures are in ${folder}.`}
         </Text>
       )}
       <OpenPicture
@@ -154,7 +174,10 @@ export function PicturesPage({
         pictures={pictures ?? []}
         id={openId}
         deeds={deeds}
-        onShow={setOpenId}
+        canDraw={canDraw}
+        failure={failure}
+        onDismiss={() => fail(undefined)}
+        onShow={open}
         onClose={close}
       />
       <AlertDialog
@@ -241,6 +264,7 @@ function MissingFiles({ files }: { files: readonly string[] }): ReactNode {
 /** What is asked of the engine for a drawing, and where its refusals go. */
 interface LineParts {
   store: PicturesStore;
+  canDraw: boolean;
   ask: (what: () => Promise<unknown>) => void;
   fail: (message: string) => void;
   /** What takes the focus of a button that goes. */
@@ -282,7 +306,7 @@ function ActiveJob({ job, store, fail, next }: { job: PictureJobView } & LinePar
   );
 }
 
-function FailedJob({ job, store, ask, next }: { job: PictureJobView } & LineParts): ReactNode {
+function FailedJob({ job, store, canDraw, ask, next }: { job: PictureJobView } & LineParts): ReactNode {
   const away = useRef<HTMLButtonElement>(null);
   useFocusAfter(away, next);
   return (
@@ -294,7 +318,7 @@ function FailedJob({ job, store, ask, next }: { job: PictureJobView } & LinePart
         </Text>
       </div>
       <span className="picture-job-deeds">
-        {store.canRetry(job) && <TryAgain onRetry={() => ask(() => store.retry(job))} next={next} />}
+        {canDraw && store.canRetry(job) && <TryAgain onRetry={() => ask(() => store.retry(job))} next={next} />}
         <IconButton
           ref={away}
           variant="ghost"
@@ -378,7 +402,7 @@ function Wall({
 }: {
   pictures: readonly PictureView[];
   previews: ReadonlyMap<string, string>;
-} & Pick<TileProps, 'store' | 'deeds' | 'onOpen' | 'last'>): ReactNode {
+} & Pick<TileProps, 'store' | 'deeds' | 'canDraw' | 'onOpen' | 'last'>): ReactNode {
   const wall = useRef<HTMLUListElement>(null);
   const width = useMeasured(wall);
   const watchNear = useWatchNear(wall);
@@ -408,6 +432,8 @@ interface TileProps extends Placed {
   preview?: string;
   store: PicturesStore;
   deeds: PictureDeeds;
+  /** Whether the model's files are there, without which it can't be edited or drawn again. */
+  canDraw: boolean;
   onOpen: (id: string) => void;
   watchNear: WatchNear;
   /** What takes the focus once the last picture is deleted. */
@@ -431,6 +457,7 @@ const Tile = memo(function Tile({
   preview,
   store,
   deeds,
+  canDraw,
   onOpen,
   watchNear,
   last,
@@ -458,21 +485,25 @@ const Tile = memo(function Tile({
     { label: 'Delete', icon: Trash, onClick: () => deeds.remove(id) },
   ];
   const { row: handlers, menu } = useRowMenu('Picture', () => [
-    { label: 'Edit', icon: EditPencil, onClick: () => deeds.edit(id) },
-    { label: 'Draw again', icon: Refresh, onClick: () => deeds.again(id) },
+    ...(canDraw
+      ? [
+          { label: 'Edit', icon: EditPencil, onClick: () => deeds.edit(id) },
+          { label: 'Draw again', icon: Refresh, onClick: () => deeds.again(id) },
+        ]
+      : []),
     ...items(),
   ]);
+  const onPress = () => {
+    if (thumb.failed === 'unread') thumb.again();
+    onOpen(id);
+  };
   return (
     <li ref={row} className="picture-tile" data-row="picture" style={{ left, top, width, height }} {...handlers}>
-      <button
-        type="button"
-        id={tileId(id)}
-        className="picture-open"
-        aria-label={tileName(picture)}
-        onClick={() => onOpen(id)}
-      >
+      <button type="button" id={tileId(id)} className="picture-open" aria-label={tileName(picture)} onClick={onPress}>
         <PictureFrame size={picture} preview={preview} drawn={1} src={thumb.url}>
-          {thumb.isGone && <span className="picture-gone">Picture not found</span>}
+          {thumb.failed && (
+            <span className="picture-gone">{thumb.failed === 'gone' ? 'Picture not found' : UNREAD}</span>
+          )}
         </PictureFrame>
       </button>
       {isNear && (
@@ -482,14 +513,25 @@ const Tile = memo(function Tile({
             {tileName(picture)}
           </p>
           <div className="picture-caption-deeds">
-            <Button className="picture-deed" size="sm" variant="ghost" label="Edit" onClick={() => deeds.edit(id)} />
-            <Button
-              className="picture-deed"
-              size="sm"
-              variant="ghost"
-              label="Draw again"
-              onClick={() => deeds.again(id)}
-            />
+            {canDraw && (
+              <>
+                <Button
+                  className="picture-deed"
+                  size="sm"
+                  variant="ghost"
+                  label="Edit"
+                  onClick={() => deeds.edit(id)}
+                />
+                <Button
+                  className="picture-deed"
+                  size="sm"
+                  variant="ghost"
+                  label="Draw again"
+                  onKeyDown={oncePerPress}
+                  onClick={() => deeds.again(id)}
+                />
+              </>
+            )}
             <RowMore label="More" className="picture-deed" items={items()} />
           </div>
         </div>

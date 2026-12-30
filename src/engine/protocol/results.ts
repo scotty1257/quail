@@ -611,7 +611,14 @@ export type MethodResults = {
    * The newest first. `more`: there are older ones, for which one frame has no room. `jobs` are those of the `pictures`
    * frame, and `missing` the whole paths of the files that drawing needs and that aren't there.
    */
-  'pictures.list': { pictures: PictureView[]; jobs: PictureJobView[]; missing: string[]; more?: true };
+  /** `folder` is where they are kept, with `~` for the home folder. */
+  'pictures.list': {
+    pictures: PictureView[];
+    jobs: PictureJobView[];
+    missing: string[];
+    folder: string;
+    more?: true;
+  };
   /** It is in the line. The `pictures` frame and pictures.list say what became of it. */
   'pictures.draw': { jobId: string };
   'pictures.again': { jobId: string };

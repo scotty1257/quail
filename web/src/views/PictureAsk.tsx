@@ -138,8 +138,9 @@ export function PictureAsk({
     const { shape, quality, source } = box;
     const from = source && ('id' in source ? { picture: source.id } : { image: source.data });
     run(async () => {
-      await store.draw({ prompt: box.words, shape, quality, ...(from && { from }) });
+      // Before the request: words typed until its reply would be selected, and replaced by the next key.
       focusWords(words.current);
+      await store.draw({ prompt: box.words, shape, quality, ...(from && { from }) });
     }).catch((e: Error) => fail(e.message));
   };
   const onKeyDown = (e: KeyboardEvent) => {

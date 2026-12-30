@@ -1,11 +1,14 @@
 import { Button } from '@astryxdesign/core/Button';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Text } from '@astryxdesign/core/Text';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { bytesBase64 } from '../attachment';
 import { messageBox, type Next, useFocusAfter } from '../focus';
 import {
+  canDrawNow,
   drawnPart,
+  isDeleted,
+  jobOf,
   jobSize,
   type PictureJobView,
   type PicturesStore,
@@ -13,10 +16,20 @@ import {
   shownWords,
   statusWords,
   tookWords,
+  withFollows,
 } from '../pictures';
 import type { Route } from '../router';
 import { ImageViewer } from './ImageViewer';
-import { DrawingsSaid, PictureFrame, type Read, useAsk, useFullPicture, usePictures } from './PictureFrame';
+import {
+  DrawingsSaid,
+  oncePerPress,
+  PictureFrame,
+  type Read,
+  UNREAD,
+  useAsk,
+  useFullPicture,
+  usePictures,
+} from './PictureFrame';
 
 /** What a conversation needs to show a drawing: the pictures, and the way to their page. */
 export interface PicturesHere {
@@ -81,7 +94,7 @@ const NOTHING = () => {};
 /**
  * A drawing that /image asked for, where the command stands in the conversation: how far it is, then the picture with
  * what can be done with it. What is asked for from here, once more or after it failed, is drawn under it. `fallback`
- * stands there for one the engine no longer lists, since a drawing is only known for an hour after it ended.
+ * stands there for one that neither the engine nor this window knows any more (jobOf).
  */
 export function DrawingView({
   job: id,
@@ -96,7 +109,7 @@ export function DrawingView({
 }): ReactNode {
   const { store } = pictures;
   const state = usePictures(store);
-  const job = state.jobs.find((j) => j.id === id);
+  const job = jobOf(state, id);
   const follows = state.follows.get(id) ?? [];
   const isReplaced = job?.state === 'failed' && follows.length > 0;
   return (
@@ -109,6 +122,21 @@ export function DrawingView({
   );
 }
 
+const NOBODY = () => NOTHING;
+
+/**
+ * Tells a screen reader how the drawings of a conversation go, `ids` and what was asked for from them. It stands beside
+ * the transcript from the start (DrawingsSaid); the pictures are read only once there is a drawing.
+ */
+export function DrawingsHeard({ store, ids }: { store: PicturesStore; ids: readonly string[] }): ReactNode {
+  const { jobs, follows } = useSyncExternalStore(ids.length > 0 ? store.subscribe : NOBODY, store.get, store.get);
+  const heard = useMemo(() => {
+    const here = new Set(withFollows(ids, follows));
+    return jobs.filter((job) => here.has(job.id));
+  }, [jobs, follows, ids]);
+  return <DrawingsSaid jobs={heard} />;
+}
+
 interface FigureProps {
   job: PictureJobView;
   pictures: PicturesHere;
@@ -119,34 +147,38 @@ function DrawingFigure({ job, pictures, fail }: FigureProps): ReactNode {
   return (
     <div className="drawing" data-page="pictures">
       <DrawingBody job={job} pictures={pictures} fail={fail} />
-      <DrawingsSaid jobs={[job]} />
     </div>
   );
 }
 
 function DrawingBody({ job, pictures, fail }: FigureProps): ReactNode {
   const { store } = pictures;
-  const { previews, pictures: library } = usePictures(store);
+  const state = usePictures(store);
   const ask = useAsk(fail);
   const { picture } = job;
-  const isDeleted = picture !== undefined && library !== undefined && !library.some((p) => p.id === picture.id);
-  const full = useFullPicture(store, isDeleted ? undefined : picture?.id);
+  const isGone = picture !== undefined && isDeleted(picture.id, state);
+  const full = useFullPicture(store, isGone ? undefined : picture?.id);
   switch (job.state) {
     case 'stopped':
       return <DrawingLine text="Stopped." />;
     case 'failed':
       return (
-        <div className="drawing-failed">
-          <DrawingLine text={job.error ?? 'The picture could not be drawn.'} />
-          {store.canRetry(job) && <TryAgain onRetry={() => ask(() => store.retry(job))} />}
-        </div>
+        <DrawingFailed text={job.error ?? 'The picture could not be drawn.'}>
+          {canDrawNow(state) && store.canRetry(job) && <TryAgain onRetry={() => ask(() => store.retry(job))} />}
+        </DrawingFailed>
       );
     case 'done':
-      if (!picture || isDeleted || full.isGone) return <DrawingLine text="This picture was deleted." />;
+      if (!picture || isGone || full.failed === 'gone') return <DrawingLine text="This picture was deleted." />;
+      if (full.failed)
+        return (
+          <DrawingFailed text={UNREAD}>
+            <TryAgain onRetry={full.again} />
+          </DrawingFailed>
+        );
       return (
         <>
-          <OpenablePicture picture={picture} read={full} preview={previews.get(picture.id)} />
-          <PictureActions job={job} picture={picture} pictures={pictures} ask={ask} />
+          <OpenablePicture picture={picture} read={full} preview={state.previews.get(picture.id)} />
+          <PictureActions job={job} picture={picture} pictures={pictures} canDraw={canDrawNow(state)} ask={ask} />
         </>
       );
     default:
@@ -172,11 +204,21 @@ const DrawingLine = ({ text }: { text: string }) => (
   </Text>
 );
 
-/** Asks for a drawing that failed once more. It goes with the line that says why, so it hands its focus on. */
+/** Why there is no picture, with the way to try again. */
+const DrawingFailed = ({ text, children }: { text: string; children: ReactNode }) => (
+  <div className="drawing-failed">
+    <DrawingLine text={text} />
+    {children}
+  </div>
+);
+
+/** Tries what failed once more. It goes with the line that says why, so it hands its focus on. */
 export function TryAgain({ onRetry, next = messageBox }: { onRetry: () => void; next?: Next }): ReactNode {
   const button = useRef<HTMLButtonElement>(null);
   useFocusAfter(button, next);
-  return <Button ref={button} variant="secondary" size="sm" label="Try again" onClick={onRetry} />;
+  return (
+    <Button ref={button} variant="secondary" size="sm" label="Try again" onKeyDown={oncePerPress} onClick={onRetry} />
+  );
 }
 
 /** The picture in a conversation, a button that opens it large, to look at. */
@@ -215,11 +257,13 @@ function PictureActions({
   job,
   picture,
   pictures: { store, go },
+  canDraw,
   ask,
 }: {
   job: PictureJobView;
   picture: PictureView;
   pictures: PicturesHere;
+  canDraw: boolean;
   ask: (what: () => Promise<unknown>) => void;
 }): ReactNode {
   const { id, ms } = picture;
@@ -228,20 +272,25 @@ function PictureActions({
       <div className="drawing-actions">
         <DrawingLine text={`Drawn on this Mac in ${tookWords(ms)}`} />
         <div className="drawing-deeds">
-          <Button
-            className="drawing-action"
-            variant="ghost"
-            size="sm"
-            label="Edit"
-            onClick={() => go({ page: 'pictures', edit: id })}
-          />
-          <Button
-            className="drawing-action"
-            variant="ghost"
-            size="sm"
-            label="Draw again"
-            onClick={() => ask(() => store.again(id, job.id))}
-          />
+          {canDraw && (
+            <>
+              <Button
+                className="drawing-action"
+                variant="ghost"
+                size="sm"
+                label="Edit"
+                onClick={() => go({ page: 'pictures', edit: id })}
+              />
+              <Button
+                className="drawing-action"
+                variant="ghost"
+                size="sm"
+                label="Draw again"
+                onKeyDown={oncePerPress}
+                onClick={() => ask(() => store.again(id, job.id))}
+              />
+            </>
+          )}
           <Button
             className="drawing-action"
             variant="ghost"

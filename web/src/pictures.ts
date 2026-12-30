@@ -8,6 +8,7 @@ import {
   type ConnectionState,
   type MethodParams,
   type PicturesFrame,
+  RequestError,
   untilAnswered,
 } from './connection';
 import { messageTime } from './time';
@@ -209,11 +210,23 @@ export interface PicturesState {
   more: boolean;
   /** The files that must be there before anything can be drawn, those that are not. */
   missing: readonly string[];
+  /** Where they are kept, as the owner would write it. */
+  folder?: string;
   /** What is drawn, waits, and ended in the last hour, in the engine's order. */
   jobs: readonly PictureJobView[];
+  /**
+   * How each drawing ended that this window has seen, by its id. The engine lists one for an hour and forgets it when
+   * it starts again; a conversation shows it for as long as the window is open.
+   */
+  ended: ReadonlyMap<string, PictureJobView>;
+  /** Pictures deleted here, which a list that was on its way may still name. */
+  removed: ReadonlySet<string>;
   /** Why the list could not be read. */
   error?: string;
-  /** The last preview of a picture drawn while this page looked, by the picture's id: it stands there until the picture is read. */
+  /**
+   * The last preview of the pictures that were drawn last, by the picture's id: it stands there until the picture is
+   * read. Earlier ones are let go of.
+   */
   previews: ReadonlyMap<string, string>;
   /** What was asked for from a drawing, by its id: the same again, or once more after it failed. */
   follows: ReadonlyMap<string, readonly string[]>;
@@ -241,16 +254,50 @@ export function isShown({ id, state }: PictureJobView, { follows, dismissed }: P
   return state === 'waiting' || state === 'drawing';
 }
 
+/** A drawing of a conversation: as the engine has it, or how it ended; undefined for one that nobody knows any more. */
+export const jobOf = ({ jobs, ended }: PicturesState, id: string): PictureJobView | undefined =>
+  jobs.find((job) => job.id === id) ?? ended.get(id);
+
+/** Whether anything can be drawn: the engine has said what it has, and no file is missing. */
+export const canDrawNow = ({ pictures, missing }: PicturesState): boolean =>
+  pictures !== undefined && missing.length === 0;
+
+/** Whether a picture is known to be deleted. A list with no room for the older ones can't tell of one it lacks. */
+export function isDeleted(id: string, { pictures, more, removed }: PicturesState): boolean {
+  return removed.has(id) || (pictures !== undefined && !more && !pictures.some((picture) => picture.id === id));
+}
+
+/** The drawings `ids` with all that were asked for from them (PicturesState.follows). */
+export function withFollows(ids: readonly string[], follows: PicturesState['follows']): string[] {
+  return ids.flatMap((id) => [id, ...withFollows(follows.get(id) ?? [], follows)]);
+}
+
+const hasEnded = ({ state }: PictureJobView): boolean => state !== 'waiting' && state !== 'drawing';
+
+/** A drawing that ended needs no progress, and its preview is some kilobytes. */
+function withoutProgress({ progress: _, ...job }: PictureJobView): PictureJobView {
+  return job;
+}
+
+/** A drawing with the preview it had, when its progress comes without one, as `finishing` does. */
+function withLastPreview(job: PictureJobView, before: PictureJobView | undefined): PictureJobView {
+  const preview = before?.progress?.preview;
+  if (!job.progress || job.progress.preview || !preview) return job;
+  return { ...job, progress: { ...job.progress, preview } };
+}
+
 const EMPTY: PicturesState = {
   more: false,
   missing: [],
   jobs: [],
+  ended: new Map(),
+  removed: new Set(),
   previews: new Map(),
   follows: new Map(),
   dismissed: new Set(),
 };
 
-/** A picture's bytes could not be had: it was deleted elsewhere, or its file can't be read. */
+/** A picture is not in the library any more. Any other failed read says nothing of that, and can be tried again. */
 export class PictureGone extends Error {
   constructor() {
     super('This picture is no longer in the library.');
@@ -264,12 +311,15 @@ export class PicturesStore {
   /** Nobody has read the list since it may have changed. */
   private isStale = true;
   private isLoading = false;
-  /** Pictures deleted here, which a list that was on its way may still name. */
-  private readonly removed = new Set<string>();
-  /** What this window asked for, so that a drawing that failed can be asked for again as it was. */
+  /**
+   * What this window asked for, so that a drawing that failed can be asked for again as it was. An entry may hold a
+   * picture's bytes, so it goes as soon as it is of no more use (letGo).
+   */
   private readonly asked = new Map<string, DrawParams>();
   private readonly thumbs = new Map<string, Promise<string>>();
   private readonly thumbUrls = new Map<string, string>();
+  /** What was asked for once more and has no reply yet. */
+  private readonly asking = new Map<string, Promise<void>>();
 
   /** What the box on the page holds. */
   box: PictureBoxState = { words: '', shape: 'square', quality: 'quick' };
@@ -285,9 +335,10 @@ export class PicturesStore {
 
   get = (): PicturesState => this.state;
 
+  /** Whoever looks first has the list read again: the terminal may have drawn while nobody looked. */
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
-    if (this.isStale) this.refresh();
+    if (this.isStale || this.listeners.size === 1) this.refresh();
     return () => void this.listeners.delete(fn);
   };
 
@@ -302,9 +353,11 @@ export class PicturesStore {
     this.isLoading = true;
     this.isStale = false;
     try {
-      const { pictures, jobs, missing, more } = await untilAnswered(() => this.link.request('pictures.list', {}));
-      const kept = pictures.filter(({ id }) => !this.removed.has(id));
-      this.set({ pictures: kept, jobs, missing, more: more === true, error: undefined });
+      const list = await untilAnswered(() => this.link.request('pictures.list', {}));
+      const { missing, folder, more } = list;
+      const pictures = list.pictures.filter(({ id }) => !this.state.removed.has(id));
+      this.set({ pictures, missing, folder, more: more === true, error: undefined, ...this.jobsNow(list.jobs) });
+      this.letGo();
     } catch (e) {
       this.set({ error: (e as Error).message });
     } finally {
@@ -320,10 +373,15 @@ export class PicturesStore {
     return jobId;
   }
 
-  /** Draws a picture of the library once more, for the drawing `from` in a conversation if it is asked for there. */
-  async again(id: string, from?: string): Promise<void> {
-    const { jobId } = await this.link.request('pictures.again', { id });
-    if (from !== undefined) this.follow(from, jobId);
+  /**
+   * Draws a picture of the library once more, for the drawing `from` in a conversation if it is asked for there. A
+   * second press before the reply is the same one.
+   */
+  again(id: string, from?: string): Promise<void> {
+    return this.once(`again ${id} ${from ?? ''}`, async () => {
+      const { jobId } = await this.link.request('pictures.again', { id });
+      if (from !== undefined) this.follow(from, jobId);
+    });
   }
 
   /**
@@ -334,11 +392,23 @@ export class PicturesStore {
     return this.asked.has(id) || !(promptCut || isEdit);
   }
 
+  /** Asks for a drawing that failed once more. A second press before the reply is the same one. */
   async retry(job: PictureJobView): Promise<void> {
     const { id, prompt, shape, quality } = job;
     if (!this.canRetry(job)) return;
-    this.follow(id, await this.draw(this.asked.get(id) ?? { prompt, shape, quality }));
-    this.asked.delete(id);
+    await this.once(`retry ${id}`, async () => {
+      this.follow(id, await this.draw(this.asked.get(id) ?? { prompt, shape, quality }));
+      this.asked.delete(id);
+    });
+  }
+
+  /** Runs `ask` unless the same one, by its `key`, still waits for its reply: both then have that reply. */
+  private once(key: string, ask: () => Promise<void>): Promise<void> {
+    const waits = this.asking.get(key);
+    if (waits) return waits;
+    const asked = ask().finally(() => this.asking.delete(key));
+    this.asking.set(key, asked);
+    return asked;
   }
 
   stop = (jobId: string): Promise<unknown> => this.link.request('pictures.stop', { jobId });
@@ -346,8 +416,11 @@ export class PicturesStore {
   /** Deletes a picture for good. The engine sends no frame for it, so its tile goes with the reply. */
   async remove(id: string): Promise<void> {
     await this.link.request('pictures.remove', { id });
-    this.removed.add(id);
-    this.set({ pictures: this.state.pictures?.filter((picture) => picture.id !== id) });
+    const { pictures, removed } = this.state;
+    this.set({
+      pictures: pictures?.filter((picture) => picture.id !== id),
+      removed: new Set([...removed, id]),
+    });
     const url = this.thumbUrls.get(id);
     if (url) URL.revokeObjectURL(url);
     this.thumbUrls.delete(id);
@@ -357,6 +430,7 @@ export class PicturesStore {
   /** Puts a drawing that failed off the page. */
   dismiss(jobId: string): void {
     this.set({ dismissed: new Set([...this.state.dismissed, jobId]) });
+    this.letGo();
   }
 
   /** The address of a picture's small copy, read once for as long as the window lives. */
@@ -376,15 +450,15 @@ export class PicturesStore {
   /** The small copy's address when it was read before, so that a tile that comes back is drawn with its picture. */
   thumbNow = (id: string): string | undefined => this.thumbUrls.get(id);
 
-  /** A picture as it was drawn, a PNG. */
+  /** A picture as it was drawn, a PNG. It rejects with PictureGone only when the engine says that there is none. */
   full = (id: string): Promise<Blob> => this.read(id, 'full');
 
   private async read(id: string, which: 'full' | 'thumb'): Promise<Blob> {
     try {
       const { result, bytes } = await untilAnswered(() => this.link.requestBinary('pictures.read', { id, which }));
       return new Blob([bytes], { type: typeof result.mime === 'string' ? result.mime : 'image/png' });
-    } catch {
-      throw new PictureGone();
+    } catch (e) {
+      throw e instanceof RequestError && e.code === 'notFound' ? new PictureGone() : e;
     }
   }
 
@@ -395,24 +469,43 @@ export class PicturesStore {
 
   /** Takes the drawings as they are now. One that is done is on the wall at once; the list is read to be sure of the rest. */
   private takeJobs(jobs: PicturesFrame['jobs']): void {
-    const before = new Map(this.state.jobs.map((job) => [job.id, job]));
-    const done = jobs.filter((job) => job.picture && before.get(job.id)?.state !== 'done');
-    const { pictures } = this.state;
-    const previews = new Map(this.state.previews);
-    const added: PictureView[] = [];
-    for (const { id, picture } of done) {
-      if (!picture) continue;
-      const preview = before.get(id)?.progress?.preview;
-      if (preview) previews.set(picture.id, preview);
-      if (pictures?.some((p) => p.id === picture.id) || this.removed.has(picture.id)) continue;
-      added.push(picture);
-    }
-    this.set({
-      jobs,
-      ...(previews.size > this.state.previews.size && { previews }),
-      ...(pictures && added.length > 0 && { pictures: [...added, ...pictures] }),
-    });
+    const done = this.newlyDone(jobs);
+    const { pictures, removed } = this.state;
+    const known = new Set([...removed, ...(pictures ?? []).map(({ id }) => id)]);
+    const added = done.flatMap(({ picture }) => (picture && !known.has(picture.id) ? [picture] : []));
+    this.set({ ...this.jobsNow(jobs), ...(pictures && added.length > 0 && { pictures: [...added, ...pictures] }) });
+    this.letGo();
     if (done.length > 0) this.refresh();
+  }
+
+  /** Those of `jobs` that are done and were not when the engine last told of them. */
+  private newlyDone(jobs: readonly PictureJobView[]): PictureJobView[] {
+    const wasDone = new Set(this.state.jobs.flatMap(({ id, state }) => (state === 'done' ? [id] : [])));
+    return jobs.filter(({ id, state }) => state === 'done' && !wasDone.has(id));
+  }
+
+  /** What the page holds of the drawings once the engine has told of `jobs`. */
+  private jobsNow(jobs: readonly PictureJobView[]): Pick<PicturesState, 'jobs' | 'ended' | 'previews'> {
+    const before = new Map(this.state.jobs.map((job) => [job.id, job]));
+    const now = jobs.map((job) => (hasEnded(job) ? withoutProgress(job) : withLastPreview(job, before.get(job.id))));
+    const previews = this.newlyDone(jobs).flatMap(({ id, picture }): [string, string][] => {
+      const preview = before.get(id)?.progress?.preview;
+      return picture && preview ? [[picture.id, preview]] : [];
+    });
+    return {
+      jobs: now,
+      ended: new Map([...this.state.ended, ...now.filter(hasEnded).map((job) => [job.id, job] as const)]),
+      previews: previews.length > 0 ? new Map(previews) : this.state.previews,
+    };
+  }
+
+  /** Lets go of what was asked for a drawing, unless it can still fail or be tried again. */
+  private letGo(): void {
+    for (const id of this.asked.keys()) {
+      const job = jobOf(this.state, id);
+      const isOfUse = job && job.state !== 'done' && job.state !== 'stopped' && !this.state.dismissed.has(id);
+      if (!isOfUse) this.asked.delete(id);
+    }
   }
 
   private set(change: Partial<PicturesState>): void {

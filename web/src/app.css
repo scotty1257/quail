@@ -12269,10 +12269,18 @@ button.talk-speaking:focus-visible {
 }
 
 .picture-gone {
+  display: grid;
+  justify-items: center;
+  gap: var(--spacing-2);
   padding: var(--spacing-3);
   color: var(--color-text-secondary);
   font-size: var(--quail-secondary-size);
   text-align: center;
+}
+
+/* Its Try again: a button's own fill is the frame's. */
+.picture-gone .astryx-button {
+  background-color: var(--color-background-surface);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -12588,16 +12596,16 @@ button.talk-speaking:focus-visible {
 /* Laid on the caption's fill as a layer, so a button is a lighter step of whatever that is. */
 .picture-caption .picture-deed.astryx-button {
   background-image: linear-gradient(
-    color-mix(in srgb, var(--quail-picture-ink) 18%, transparent),
-    color-mix(in srgb, var(--quail-picture-ink) 18%, transparent)
+    color-mix(in srgb, var(--quail-picture-ink) 14%, transparent),
+    color-mix(in srgb, var(--quail-picture-ink) 14%, transparent)
   );
   color: var(--quail-picture-ink);
 }
 
 .picture-caption .picture-deed.astryx-button:hover {
   background-image: linear-gradient(
-    color-mix(in srgb, var(--quail-picture-ink) 28%, transparent),
-    color-mix(in srgb, var(--quail-picture-ink) 28%, transparent)
+    color-mix(in srgb, var(--quail-picture-ink) 24%, transparent),
+    color-mix(in srgb, var(--quail-picture-ink) 24%, transparent)
   );
 }
 
