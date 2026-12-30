@@ -173,6 +173,18 @@ describe('a CSV statement', () => {
     ]);
   });
 
+  it('leaves the balance lines out beside the question about the sign, and only there', () => {
+    // The description of the first line is no word for a balance: only its type says that it is one.
+    const lines = ['03/04/2026,Everyday account,Opening balance,900.00', '04/04/2026,LIDL,Purchase,20.00'];
+    const text = csv('Date,Description,Type,Amount', ...lines);
+    const cells = lines.map((line) => line.split(','));
+    expect(askOf(readStatement(text, undefined, { kind: 'card' }))).toMatchObject({ sign: true, sample: [cells[1]] });
+    const signed = text.replace('20.00', '-20.00');
+    const dates = askOf(readStatement(signed, undefined, { kind: 'checking' }));
+    expect(dates.about).toBe('dateOrder');
+    expect(dates.sample[0]).toEqual(cells[0]);
+  });
+
   it('skips a row with a fee in a column of its own', () => {
     const text = csv('Date,Description,Amount,Fee', '2026-04-23,LIDL,-10.00,0.50', '2026-04-24,ALDI,-2.00,0.00');
     const read = rowsOf(readStatement(text));

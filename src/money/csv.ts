@@ -361,8 +361,8 @@ function doubtOf(table: Table, remembered: RememberedMapping, kind: AccountKind 
 }
 
 /**
- * What the header and the cells tell about the columns. `sure` is false when a person has to look, and `isSignOpen` when
- * that is also, or only, to say how money out is written.
+ * What the header and the cells tell about the columns. `sure` is false when a person has to look, and `isSignOpen`
+ * when that is also, or only, to say how money out is written.
  */
 function guessMapping(
   { header, lines }: Table,
@@ -535,15 +535,17 @@ function readRows(
 /** How many of the first lines a question shows. */
 const ASK_SAMPLE = 5;
 
-/** Whether the line is a transaction with an amount other than zero in one of the columns. */
+/** Whether the line has an amount other than zero in one of the columns. */
 const hasAmountIn = (columns: number[]) => (line: TableLine) =>
-  !line.isBalance && columns.some((i) => holdsAmount(line.cells[i]) && /[1-9]/.test(line.cells[i]!));
+  columns.some((i) => holdsAmount(line.cells[i]) && /[1-9]/.test(line.cells[i]!));
 
 /**
  * The first lines, and for each column of dates one further down when only that shows what their order changes. With
- * `amounts`, the columns that can be the amount, there is also a line with one, to show what its sign changes.
+ * `amounts`, the columns that can be the amount, the question is about their sign: then there is also a line with one,
+ * to show what the sign changes, and none that gives a balance, whose amount is neither money in nor money out.
  */
-function sampleOf({ lines }: Table, amounts: number[] = []): string[][] {
+function sampleOf(table: Table, amounts: number[] = []): string[][] {
+  const lines = amounts.length ? table.lines.filter((line) => !line.isBalance) : table.lines;
   const first = lines.slice(0, ASK_SAMPLE);
   const more = new Set<TableLine>();
   for (let i = 0; i < widthOf(lines); i++) {

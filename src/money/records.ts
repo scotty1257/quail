@@ -63,7 +63,7 @@ interface TypedAccount {
 /**
  * Adds an account, or changes the one with `id`, with the balance if there is one: all of it or nothing. A kind on the
  * other side, of what you own or of what you owe, makes the balances typed so far count the wrong way. So they go, and
- * one that has a balance needs a new one.
+ * one that has a balance needs a new one. How its files were read goes too (forgetMappings).
  */
 export function saveAccount({ id, name, kind, balance }: TypedAccount): Pick<Account, 'id' | 'name' | 'kind'> {
   return inMoneyTransaction(() => {
@@ -83,9 +83,18 @@ function changeAccount(id: number, name: string, kind: AccountKind, hasNewBalanc
     if (!hasNewBalance && get('SELECT 1 FROM balances WHERE account_id = ?', id))
       throw new MoneyRefusal(balanceNeeded(kind));
     removeTypedBalances(id);
+    forgetMappings(id);
   }
   run('UPDATE accounts SET name = ?, kind = ? WHERE id = ?', name, kind, id);
   return id;
+}
+
+/**
+ * Forgets how the account's files were read. For an account you own money out surely has a minus, but a card's file can
+ * write it either way, so an answer that was sure for the one kind is a question for the other.
+ */
+function forgetMappings(accountId: number): void {
+  run('UPDATE imports SET header = NULL, mapping = NULL WHERE account_id = ?', accountId);
 }
 
 /**
@@ -219,7 +228,9 @@ export interface RecordedDays {
   days?: { from: string; to: string };
 }
 
-/** The days each account has transactions of, oldest account first: outside them nothing is known, which is not zero. */
+/**
+ * The days each account has transactions of, oldest account first: outside them nothing is known, which is not zero.
+ */
 export function recordedDays(): RecordedDays[] {
   return all<{ name: string; first: string | null; last: string | null }>(
     `SELECT a.name, min(t.day) AS first, max(t.day) AS last FROM accounts a
@@ -383,8 +394,8 @@ export function listHoldings(): Holding[] {
 }
 
 /**
- * Adds a holding, or changes the one with `id`. When that moves the last one out of an account, the account's values end
- * today; one added to an account whose values ended today lets them go on.
+ * Adds a holding, or changes the one with `id`. When that moves the last one out of an account, the account's values
+ * end today; one added to an account whose values ended today lets them go on.
  */
 export function saveHolding(holding: Omit<Holding, 'id'> & { id?: number }): Holding {
   const { id, accountId, symbol, units, costCents } = holding;

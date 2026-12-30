@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeMoneyDb } from '../src/money/db';
 import { applyImport, listImports, previewImport, undoImport } from '../src/money/import';
-import { listTransactions, saveAccount, setCurrency } from '../src/money/records';
+import { listTransactions, saveAccount, setBalance, setCurrency } from '../src/money/records';
 import type { CsvMapping } from '../src/money/types';
 import { FakeEvent } from './fake-dom';
 import { stubDataFolder } from './money-fixture';
@@ -129,6 +129,45 @@ describe('a card statement that leaves the sign open', () => {
     await page.press('Done');
     await drop('january.csv', JANUARY);
     expect(page.text()).toContain('How are purchases written?');
+  });
+});
+
+describe('an account that turns out to be a card', () => {
+  // A checking account says that money out has a minus, so its files are never asked about.
+  const PURCHASES = csv('2026-12-14,SHOE SHOP,40.00', '2026-12-15,GROCER,-60.00');
+  const NEXT = csv('2027-01-14,SHOE SHOP,25.00', '2027-01-15,GROCER,-10.00');
+  const read = (text: string) => previewImport(card, text).read;
+
+  beforeEach(() => {
+    saveAccount({ id: card, name: 'Visa', kind: 'checking' });
+  });
+
+  it('is asked again how its purchases are written', async () => {
+    await open(realEngine().request);
+    await drop('december.csv', PURCHASES);
+    await page.press('Import 2 transactions');
+    await page.press('Done');
+    expect(read(NEXT).kind).toBe('rows');
+    saveAccount({ id: card, name: 'Visa', kind: 'card' });
+    await drop('january.csv', NEXT);
+    expect(page.text()).toContain('How are purchases written?');
+    await tick('As positive amounts');
+    await send('Continue');
+    await page.press('Import 2 transactions');
+    expect(amounts()['2027-01-14 SHOE SHOP']).toBe(-2500);
+  });
+
+  it('is asked nothing again when it only gets another name or a kind of the same side', () => {
+    applyImport(card, PURCHASES);
+    saveAccount({ id: card, name: 'Joint', kind: 'savings' });
+    expect(read(NEXT).kind).toBe('rows');
+  });
+
+  it('remembers how its files are read when the change is refused', () => {
+    applyImport(card, PURCHASES);
+    setBalance(card, 100, '2026-12-20');
+    expect(() => saveAccount({ id: card, name: 'Visa', kind: 'card' })).toThrow('Type what you owe');
+    expect(read(NEXT).kind).toBe('rows');
   });
 });
 
