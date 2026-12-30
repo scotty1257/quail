@@ -7,6 +7,7 @@ import { localDay } from '../../../src/money/dates';
 import type { Account, FollowedFund, Portfolio } from '../../../src/money/types';
 import { useFocusAfter, useFocusAfterRow } from '../focus';
 import {
+  balanceDay,
   type DayValue,
   dayText,
   draftOf,
@@ -34,6 +35,7 @@ import {
   DayField,
   FormEnd,
   NewAccountForm,
+  useDay,
   useFirstField,
   useSave,
 } from './MoneyAccounts';
@@ -418,11 +420,13 @@ function FundFields({
   draft,
   edit,
   currency,
+  day,
   today,
 }: {
   draft: HoldingDraft;
   edit: Edit;
   currency: string;
+  day: ReturnType<typeof useDay>;
   today: string;
 }): ReactNode {
   return (
@@ -445,7 +449,7 @@ function FundFields({
         value={draft.balance}
         onChange={(balance) => edit({ balance })}
       />
-      <DayField value={draft.on} onChange={(on) => edit({ on })} today={today} />
+      <DayField day={day} today={today} />
       <TextInput
         label="Total you paid"
         description={paidInHelp(currency)}
@@ -497,7 +501,8 @@ function HoldingForm({
   );
   const edit: Edit = (change) => setDraft((last) => ({ ...last, ...change }));
   const fields = useFirstField();
-  const typed = typedHolding(draft, currency);
+  const day = useDay(balanceDay(h?.fund, draft.balance, currency, today));
+  const typed = typedHolding({ ...draft, on: day.on }, currency);
   const found = useRef<Saved>(undefined);
   const save = useSave(
     async () => {
@@ -510,7 +515,11 @@ function HoldingForm({
       if (found.current) onSaved(found.current);
     },
   );
-  const submit = () => ('problem' in typed ? save.fail(typed.problem) : save.start());
+  const submit = () => {
+    if ('problem' in typed) save.fail(typed.problem);
+    else if (draft.kind === 'fund' && day.problem) save.fail(day.problem);
+    else save.start();
+  };
   const removal = useConfirmedDelete(
     async () => {
       if (h) await request('money.holding.remove', { id: h.id });
@@ -532,7 +541,7 @@ function HoldingForm({
         )}
         <div className="money-form">
           {draft.kind === 'fund' ? (
-            <FundFields draft={draft} edit={edit} currency={currency} today={today} />
+            <FundFields draft={draft} edit={edit} currency={currency} day={day} today={today} />
           ) : (
             <TickerFields draft={draft} edit={edit} currency={currency} />
           )}
@@ -550,7 +559,8 @@ function HoldingForm({
         {draft.kind === 'fund' && (
           <p className="money-note">
             Its value is an estimate: the balance, moved by what the fund it follows did since, less the difference
-            between the fees. With each new statement, change the balance and its day.
+            between the fees. With each new statement, change the balance. Its day moves to yesterday, or choose
+            another.
           </p>
         )}
       </div>

@@ -85,18 +85,31 @@ export function useSave(save: () => Promise<void>, done: () => void) {
   return { pending, error, start, fail };
 }
 
-/** The day that a typed balance is from, today at the latest. */
-export function DayField({ value, onChange, today }: { value: string; onChange: (on: string) => void; today: string }) {
+/**
+ * The day that a typed balance is from: `suggested` until one is chosen. `problem` is set while the field is empty or
+ * shows a text that it can't take. The last good day must not be saved then, since the owner no longer sees it.
+ */
+export function useDay(suggested: string) {
+  const [chosen, choose] = useState<string>();
+  const [isRejected, setRejected] = useState(false);
+  const on = chosen ?? suggested;
+  const problem = isRejected || on === '' ? 'Check the day under “As of”. It can be today at the latest.' : undefined;
+  return { on, problem, choose, setRejected };
+}
+
+export function DayField({ day, today }: { day: ReturnType<typeof useDay>; today: string }) {
   type Day = NonNullable<Parameters<typeof DateInput>[0]['value']>;
+  const { on, choose, setRejected } = day;
+  // A field that goes takes the text it could not take with it.
+  useEffect(() => () => setRejected(false), [setRejected]);
   return (
     <DateInput
       label="As of"
-      value={value as Day}
+      value={on === '' ? undefined : (on as Day)}
       min={FIRST_BALANCE_DAY as Day}
       max={today as Day}
-      onChange={(on) => {
-        if (on) onChange(on);
-      }}
+      onChange={(to) => choose(to ?? '')}
+      onEntryErrorChange={(error) => setRejected(error !== null)}
     />
   );
 }
@@ -148,27 +161,32 @@ export function BalanceForm({
   const [amount, setAmount] = useState(
     account.balance ? typedBalance(account.kind, account.balance.cents, currency) : '',
   );
-  const [on, setOn] = useState(today);
+  const day = useDay(today);
   const fields = useFirstField();
   const cents = parseAmount(amount, currency);
   const save = useSave(
     async () => {
-      await request('money.balance', { accountId: account.id, cents: storedBalance(account.kind, cents ?? 0), on });
+      await request('money.balance', {
+        accountId: account.id,
+        cents: storedBalance(account.kind, cents ?? 0),
+        on: day.on,
+      });
     },
     () => {
       onClose();
       onChanged();
     },
   );
+  const submit = () => {
+    if (cents === undefined) save.fail(amountHelp(currency));
+    else if (day.problem) save.fail(day.problem);
+    else save.start();
+  };
   return (
-    <RowForm
-      opener={opener}
-      onSave={() => (cents === undefined ? save.fail(amountHelp(currency)) : save.start())}
-      onCancel={onClose}
-    >
+    <RowForm opener={opener} onSave={submit} onCancel={onClose}>
       <div ref={fields} className="money-form">
         <TextInput label={balanceLabel(account.kind)} value={amount} onChange={setAmount} />
-        <DayField value={on} onChange={setOn} today={today} />
+        <DayField day={day} today={today} />
       </div>
       <FormEnd save={save} onCancel={onClose} />
     </RowForm>
@@ -208,7 +226,7 @@ export function NewAccountForm({
   const [kind, setKind] = useState(firstKind);
   const [chosen, setChosen] = useState<string>();
   const [amount, setAmount] = useState('');
-  const [on, setOn] = useState(today);
+  const day = useDay(today);
   const fields = useFirstField();
   const counted = currency ?? chosen;
   const cents = amount.trim() === '' || !counted ? undefined : parseAmount(amount, counted);
@@ -218,7 +236,7 @@ export function NewAccountForm({
         name: name.trim(),
         kind,
         ...(currency === undefined && { currency: chosen }),
-        ...(cents !== undefined && { balance: { cents: storedBalance(kind, cents), on } }),
+        ...(cents !== undefined && { balance: { cents: storedBalance(kind, cents), on: day.on } }),
       });
       if (counted) onAdded?.(account, counted);
     },
@@ -232,6 +250,7 @@ export function NewAccountForm({
     if (problem) save.fail(problem);
     else if (!counted) save.fail('Choose a currency for your accounts.');
     else if (amount.trim() !== '' && cents === undefined) save.fail(amountHelp(counted));
+    else if (cents !== undefined && day.problem) save.fail(day.problem);
     else save.start();
   };
   return (
@@ -250,7 +269,7 @@ export function NewAccountForm({
           />
         )}
         <TextInput label={`${balanceLabel(kind)} (optional)`} value={amount} onChange={setAmount} />
-        <DayField value={on} onChange={setOn} today={today} />
+        <DayField day={day} today={today} />
       </div>
       {kind === 'investment' && (
         <p className="money-note">Leave the balance empty if you will add the shares and funds in it.</p>
@@ -290,7 +309,7 @@ function AccountForm({
   const [name, setName] = useState(account.name);
   const [kind, setKind] = useState(account.kind);
   const [amount, setAmount] = useState('');
-  const [on, setOn] = useState(today);
+  const day = useDay(today);
   const isOtherSide = isOwed(kind) !== isOwed(account.kind);
   // One with holdings shows their value, so whether it has a typed balance as well only the engine knows.
   const needsBalance = isOtherSide && account.balance !== undefined && !isHeld;
@@ -305,7 +324,7 @@ function AccountForm({
       id: account.id,
       name: name.trim(),
       kind,
-      ...(cents !== undefined && { balance: { cents: storedBalance(kind, cents), on } }),
+      ...(cents !== undefined && { balance: { cents: storedBalance(kind, cents), on: day.on } }),
     });
     if (signsKept) say(signsKeptText(name));
   }, done);
@@ -314,6 +333,7 @@ function AccountForm({
     if (problem) save.fail(problem);
     else if (needsBalance && amount.trim() === '') save.fail(balanceNeeded(kind));
     else if (isOtherSide && amount.trim() !== '' && cents === undefined) save.fail(amountHelp(currency));
+    else if (cents !== undefined && day.problem) save.fail(day.problem);
     else save.start();
   };
   const removal = useConfirmedDelete(
@@ -335,7 +355,7 @@ function AccountForm({
               value={amount}
               onChange={setAmount}
             />
-            <DayField value={on} onChange={setOn} today={today} />
+            <DayField day={day} today={today} />
           </>
         )}
       </div>

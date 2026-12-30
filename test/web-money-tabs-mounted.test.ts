@@ -1329,6 +1329,51 @@ describe('the investments', () => {
     ]);
   });
 
+  const editFund = async (on: string) => {
+    const fund = { ...FUND, on };
+    const holdings = [{ ...SPARTAN, fund, cents: 5_095_665 }];
+    const { request, asked } = engine({
+      'money.overview': () => replyFor({ ...DATA, investments: { ...DATA.investments!, holdings } }),
+      'money.holding.save': () => SPARTAN,
+    });
+    await open(request, INVESTMENTS);
+    await page.press('Edit: Spartan 500');
+    return () => asked('money.holding.save').map((p) => (p as { fund: typeof FUND }).fund);
+  };
+
+  it('move the day of a balance that is typed anew, unless one was chosen', async () => {
+    // With the old day, what the fund gained since would count twice.
+    const sent = await editFund('2026-09-30');
+    await type('Balance', '60,000');
+    await type('Balance', '50,000.00');
+    await page.submit();
+    expect(sent().at(-1)).toEqual({ ...FUND, on: '2026-09-30' });
+    await page.press('Edit: Spartan 500');
+    await type('Balance', '60,000');
+    await page.submit();
+    expect(sent().at(-1)).toEqual({ ...FUND, balanceCents: 6_000_000, on: '2026-12-21' });
+    await page.press('Edit: Spartan 500');
+    await type('As of', '15 December 2026');
+    await type('Balance', '61,000');
+    await page.submit();
+    expect(sent().at(-1)).toEqual({ ...FUND, balanceCents: 6_100_000, on: '2026-12-15' });
+  });
+
+  it.each(['', '31 November 2026', '5 January 2027', 'soon'])('refuse the day "%s" for a balance', async (day) => {
+    const sent = await editFund('2026-09-30');
+    await type('Balance', '60,000');
+    await type('As of', day);
+    // The field judges what is unfinished as it is left, which a press on Save does in a browser.
+    fields('As of')[0].dispatchEvent(new FakeEvent('focusout'));
+    await settle();
+    await page.submit();
+    expect(sent()).toEqual([]);
+    expect(said()).toContain('Check the day under “As of”. It can be today at the latest.');
+    await type('As of', '20 December 2026');
+    await page.submit();
+    expect(sent()).toEqual([{ ...FUND, balanceCents: 6_000_000, on: '2026-12-20' }]);
+  });
+
   it('take “Saved as” and its way back away with the next action', async () => {
     const { request } = engine({ 'money.holding.save': () => APPLE });
     await open(request, INVESTMENTS);
@@ -1386,6 +1431,11 @@ describe('the investments', () => {
     await page.press('Remove: World index fund');
     expect(page.text()).toContain('Brokerage holds nothing now');
     await type('Balance', '250');
+    await type('As of', '31 November 2026');
+    await page.submit();
+    expect(said()).toContain('Check the day under “As of”.');
+    expect(asked('money.balance')).toEqual([]);
+    await type('As of', '22 December 2026');
     await page.submit();
     expect(asked('money.balance')).toEqual([{ accountId: 4, cents: 25000, on: TODAY }]);
     expect(page.text()).not.toContain('Brokerage holds nothing now');

@@ -533,7 +533,9 @@ describe('what the fee of a fund without a ticker costs', () => {
 
   it('is the difference between the fees on what it is worth', () => {
     expect(cost(5_095_665)).toBe('fee costs about $43 a year more than FXAIX');
-    expect(cost(5_095_665, { fee: '0.015', followedFee: '0.10' })).toBe('fee costs about $43 a year less than FXAIX');
+    expect(cost(5_095_665, { fee: '0.015', followedFee: '0.10' })).toBe(
+      'fee saves about $43 a year compared with FXAIX',
+    );
   });
 
   it('is worked out from the balance while the value is unknown', () => {
@@ -542,6 +544,7 @@ describe('what the fee of a fund without a ticker costs', () => {
 
   it('is never written as nothing, and left out when the fees are the same', () => {
     expect(cost(10_000)).toBe('fee costs less than $1 a year more than FXAIX');
+    expect(cost(10_000, { fee: '0', followedFee: '0.015' })).toBe('fee saves less than $1 a year compared with FXAIX');
     expect(cost(5_000_000, { fee: '0.10', followedFee: '0.1' })).toBeUndefined();
   });
 });

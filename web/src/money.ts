@@ -7,6 +7,7 @@ import {
   type Account,
   type AccountKind,
   DEFAULT_LAYOUT,
+  type FollowedFund,
   isOwed,
   type Portfolio,
   type TypedHolding,
@@ -687,7 +688,9 @@ export function feeCostText({ symbol, cents, fund }: Pick<Held, 'symbol' | 'cent
     cost < 100
       ? `less than ${money(100, currency, { short: true })}`
       : `about ${money(cost, currency, { short: true })}`;
-  return `fee costs ${size} a year ${difference > 0 ? 'more' : 'less'} than ${symbol}`;
+  return difference > 0
+    ? `fee costs ${size} a year more than ${symbol}`
+    : `fee saves ${size} a year compared with ${symbol}`;
 }
 
 /** What is typed in the form for an investment. What was typed for the one kind stays while the other is chosen. */
@@ -722,6 +725,17 @@ export function draftOf(h: Held | undefined, currency: string, today: string, ac
     cost: h ? typedAmount(h.costCents, currency) : '',
     accountId: h?.accountId ?? accountId,
   };
+}
+
+/**
+ * The day to offer for a fund's balance. One typed anew over a saved one is from a new statement, so it gets yesterday:
+ * with the old day, what the fund gained since would count twice.
+ */
+export function balanceDay(fund: FollowedFund | undefined, balance: string, currency: string, today: string): string {
+  const yesterday = addDays(today, -1);
+  if (!fund) return yesterday;
+  const isSame = parseAmount(balance, currency) === fund.balanceCents;
+  return isSame || fund.on > yesterday ? fund.on : yesterday;
 }
 
 type Typed<T> = T | { problem: string };
