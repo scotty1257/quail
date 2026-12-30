@@ -60,9 +60,9 @@ describe('job notices', () => {
 describe('a job that another conversation of the folder started', () => {
   const FROM_ANA: Label = { writers: ['mail:ana@example.com'], holds: { mail: ['ana@example.com'] } };
   /** A job started by a conversation that has read this. */
-  async function startedAfter(hasRead: Label | undefined, cwd: string) {
+  async function startedAfter(hasRead: Label | undefined, cwd: string, holdsMoney = false) {
     const args = { command: `echo "Ana's words"`, background: true };
-    await runCommandTool.run(args as never, { ...toolCtx(cwd), hasRead } as never);
+    await runCommandTool.run(args as never, { ...toolCtx(cwd), hasRead, holdsMoney } as never);
     const job = listJobs(cwd).at(-1) as Job;
     await exited(job);
     job.reported = false; // it ended while run_command still waited, so its own conversation was told
@@ -85,6 +85,11 @@ describe('a job that another conversation of the folder started', () => {
     const mail = await startedAfter(FROM_ANA, cwd);
     expect(takeJobNotices(cwd)).toEqual([
       `Background job #${mail.id} exited with code 0. Use jobs output ${mail.id} to see its output.`,
+    ]);
+    // Nor one of a conversation with money records, which has no label.
+    const { id } = await startedAfter(undefined, cwd, true);
+    expect(takeJobNotices(cwd)).toEqual([
+      `Background job #${id} exited with code 0. Use jobs output ${id} to see its output.`,
     ]);
     // What no chat is held to stays as it was.
     for (const hasRead of [undefined, UNLABELLED, FILE_TEXT]) {

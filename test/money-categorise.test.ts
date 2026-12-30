@@ -74,10 +74,14 @@ describe('where the model runs', () => {
     const id = addRow('Lidl');
     const fetched = vi.spyOn(globalThis, 'fetch');
     try {
-      // Ollama hasn't said yet where never-seen runs.
-      for (const model of ['away/large', 'openrouter/some/model', 'gpt-oss:cloud', 'never-seen'])
+      for (const model of ['away/large', 'openrouter/some/model', 'gpt-oss:cloud'])
         expect(await suggest(config(model))).toEqual(NOT_HERE);
       expect(fetched).not.toHaveBeenCalled();
+      // The server on this Mac is asked where never-seen runs, and doesn't say.
+      expect(await suggest({ ...config('never-seen'), host: server.base })).toEqual(NOT_HERE);
+      expect(fetched.mock.calls.map(([url, init]) => [String(url), init?.body])).toEqual([
+        [`${server.base}/api/tags`, undefined],
+      ]);
     } finally {
       fetched.mockRestore();
     }

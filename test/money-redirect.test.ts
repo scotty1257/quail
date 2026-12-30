@@ -33,6 +33,8 @@ beforeAll(async () => {
   farHost = await listening(far);
   near = createServer((req, res) => {
     req.resume();
+    // It says that it is no Ollama, so its models count as here.
+    if (req.url === '/api/tags') return void res.writeHead(404).end();
     res.writeHead(307, { Location: `${farHost}${req.url}` }).end();
   });
   nearHost = await listening(near);
