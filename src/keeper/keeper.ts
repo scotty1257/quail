@@ -1,16 +1,22 @@
 import { type Config, readConfig } from '../config';
+import { askNotice } from '../initiative/notices';
+import { noticeText } from '../interaction/assistant';
 import { modelsHeldElsewhere } from '../models/inuse';
 import { configPath } from '../paths';
+import { showNotification } from '../schedule/notify';
 import { getDb } from '../store/db';
+import { refuseNotice } from '../store/nudges';
 import { takeLock } from '../store/oslock';
 import { displayAlone } from '../util/text';
 import {
   deleteOldCopies,
   deleteOldFinds,
+  deleteOldNotices,
   deleteOldNumbers,
   deleteOldRuns,
   deleteOldSpending,
   emptyOldInbox,
+  trimOldNudges,
 } from './daily';
 import { keeperLockPath } from './lockpath';
 import { RUNNERS } from './runners';
@@ -18,7 +24,7 @@ import { followSettings, type Switch, worksElsewhere } from './settings';
 import { isTime, Shift } from './shift';
 import { SOURCES } from './sources';
 import { Troubles } from './troubles';
-import type { Keeper, KeeperParts, KeeperState, Lock, Source, SourceName } from './types';
+import type { AssistantNotice, Keeper, KeeperParts, KeeperState, Lock, Source, SourceName } from './types';
 
 /**
  * The part of quail that works while nobody asks: it watches the sources, does what is due and starts the features'
@@ -45,6 +51,8 @@ export const DAILY: ((now: number) => void)[] = [
   deleteOldSpending,
   deleteOldFinds,
   deleteOldNumbers,
+  trimOldNudges,
+  deleteOldNotices,
 ];
 
 /** How often this process has written in the database, and what tells that another one did. */
@@ -288,10 +296,26 @@ export const macParts = (): KeeperParts => ({
   presence: () => undefined,
   room: () => (worksElsewhere(readConfig(configPath())) ? 2 : 1),
   changed: () => {},
-  notify: () => {},
+  notify: (n) => askNotice(n),
+  show: showWithoutButtons,
   // A line can hold a server's words, or a page's.
   log: (line) => void process.stderr.write(`${displayAlone(line)}\n`),
 });
+
+/**
+ * How `quail keep` shows a notification the gate let through: the system's own, without buttons, and with sound unless
+ * the gate said not. One macOS didn't take was no interruption.
+ */
+function showWithoutButtons(n: AssistantNotice, _way: 'sound' | 'silent', row: number): void {
+  let details = false;
+  try {
+    details = readConfig(configPath()).assistant.noticeDetails;
+  } catch {
+    // Without the settings it names nothing, as by default.
+  }
+  const { title, body } = noticeText(n, details);
+  if (!showNotification(title, body)) refuseNotice(row);
+}
 
 /** `parts` with every source and every feature quail has. Which of them do anything is for their switches to say. */
 export function withFeatures(config: Config, parts: KeeperParts): KeeperParts {

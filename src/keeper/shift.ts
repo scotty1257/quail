@@ -119,8 +119,16 @@ export class Shift {
   private rest(): void {
     this.o.say('paused');
     this.quiet();
-    if (this.o.isOn() === 'on') this.held.askAgainAboutAll('paused');
+    const isOn = this.o.isOn() === 'on';
+    if (isOn) this.held.askAgainAboutAll('paused');
     this.held.tellUnknown();
+    if (!isOn) return;
+    const now = this.parts.now();
+    this.troubles.forEach(
+      this.featuresOn(),
+      (r) => `The feature ${r.name} could not tell what it has to say`,
+      (r) => r.whilePaused?.(now),
+    );
   }
 
   /** Step 5. The sources have their time from here on, since what comes before it can take longer than that. */

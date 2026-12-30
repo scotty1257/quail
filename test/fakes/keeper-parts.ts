@@ -46,6 +46,8 @@ export interface FakeParts extends KeeperParts {
   shifted: number;
   theLock: FakeLock;
   notices: AssistantNotice[];
+  /** What the gate had put up, in the order it did. */
+  shown: { notice: AssistantNotice; way: 'sound' | 'silent'; row: number }[];
   logged: string[];
   /** How often the page was told to read again. */
   changes: number;
@@ -66,6 +68,7 @@ export function fakeParts(o: { start?: number; clock?: FakeClock; lock?: FakeLoc
     shifted: 0,
     theLock,
     notices: [],
+    shown: [],
     logged: [],
     changes: 0,
     idle: 24 * 3_600_000,
@@ -80,6 +83,7 @@ export function fakeParts(o: { start?: number; clock?: FakeClock; lock?: FakeLoc
     room: () => parts.slots,
     changed: () => void parts.changes++,
     notify: (n) => void parts.notices.push(n),
+    show: (notice, way, row) => void parts.shown.push({ notice, way, row }),
     log: (line) => void parts.logged.push(line),
   };
   return parts;

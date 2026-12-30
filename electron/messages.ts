@@ -45,28 +45,41 @@ export interface AssistantSaid {
   state: KeeperState;
   waiting: number;
   held: number;
+  /** What a standing yes holds and that goes out at a time, soonest first: the menu has Stop for each. */
+  going: Going[];
   recording: Recording[];
   openAtLogin: boolean;
 }
+
+/** A held act as the menu bar shows it: when it goes out, and nothing of what it is. */
+export interface Going {
+  effect: number;
+  due: number;
+}
+
+/** How many held acts the menu lists, at most: the page has all of them. */
+export const GOING_LISTED = 3;
 
 /** The assistant switched off: what the main process holds until the engine says, and once the engine stopped. */
 export const NO_ASSISTANT: Readonly<AssistantSaid> = {
   state: 'off',
   waiting: 0,
   held: 0,
+  going: [],
   recording: [],
   openAtLogin: false,
 };
 
 /**
- * A notification the assistant asks for, which the engine has already let through (core 16.7: quiet hours, ten minutes
- * between two for cards). With `details` off, `notice` holds no title: it may show on a locked screen. `quiet`: in the
- * quiet hours, so without sound.
+ * A notification the gate has let through (src/initiative/notices.ts: the day's limit, quiet hours, ten minutes between
+ * two for cards). With `details` off, `notice` holds no title: it may show on a locked screen. `way`: with sound or
+ * without. `row`: its row of `notices`, which the main process answers about with `noticed`.
  */
 export interface NoticeSaid {
   notice: AssistantNotice;
   details: boolean;
-  quiet: boolean;
+  way: 'sound' | 'silent';
+  row: number;
 }
 
 /** What the engine tells the main process. */
@@ -137,7 +150,12 @@ export type MainToEngine =
   | { type: 'env'; vars: Record<string, string | null> }
   | AssistantAsked
   /** Where the owner is, by the idle time and the lock of the screen, each time that changed. */
-  | ({ type: 'presence' } & Presence);
+  | ({ type: 'presence' } & Presence)
+  /**
+   * Whether macOS showed the notification of this row of `notices`. One it didn't, or that nobody answers for in 10
+   * seconds, was no interruption.
+   */
+  | { type: 'noticed'; row: number; ok: boolean };
 
 /**
  * What the owner did in the menu bar or in a notification. A notification only stops something (`takeBack` of what is
@@ -171,6 +189,7 @@ export function asMainToEngine(data: unknown): MainToEngine | undefined {
   if (type === 'connect' || type === 'shutdown' || type === 'exit' || type === 'resumed') return { type };
   if (type === 'assistant') return assistantAskedFrom(data as Record<string, unknown>);
   if (type === 'presence') return presenceFrom(data as Record<string, unknown>);
+  if (type === 'noticed') return noticedFrom(data as Record<string, unknown>);
   if (type !== 'env') return undefined;
   const vars = envVarsFrom((data as { vars?: unknown }).vars);
   return vars ? { type, vars } : undefined;
@@ -203,6 +222,11 @@ function presenceFrom({ state, since, back }: Record<string, unknown>): MainToEn
   if (!PRESENCE_STATES.includes(state as Presence['state']) || !isTime(since)) return undefined;
   if (back !== undefined && !isTime(back)) return undefined;
   return { type: 'presence', state: state as Presence['state'], since, ...(back !== undefined && { back }) };
+}
+
+/** A `noticed` message, or undefined when it names no row or doesn't say yes or no: the engine's 10 seconds then run out. */
+function noticedFrom({ row, ok }: Record<string, unknown>): MainToEngine | undefined {
+  return isId(row) && typeof ok === 'boolean' ? { type: 'noticed', row, ok } : undefined;
 }
 
 /**
@@ -244,8 +268,10 @@ export function asEngineToMain(data: unknown): EngineToMain | undefined {
       return { type: 'stopFailed' };
     case 'notice': {
       const notice = noticeFrom(msg.notice);
-      if (!notice) return undefined;
-      return { type: 'notice', notice, details: msg.details === true, quiet: msg.quiet === true };
+      if (!notice || !isId(msg.row)) return undefined;
+      // What can't be read is silent: a sound is the louder of the two.
+      const way = msg.way === 'sound' ? 'sound' : 'silent';
+      return { type: 'notice', notice, details: msg.details === true, way, row: msg.row };
     }
     case 'attention':
       if (typeof msg.sessionId !== 'string' || typeof msg.cwd !== 'string') return undefined;
@@ -268,14 +294,27 @@ const KEEPER_STATES: readonly KeeperState[] = ['off', 'starting', 'working', 'pa
 
 /** An `assistant` message's fields. A state that can't be read is `off`, which offers neither Pause nor Resume. */
 function assistantSaidFrom(msg: Record<string, unknown>): AssistantSaid {
-  const { state, waiting, held, recording } = msg;
+  const { state, waiting, held, going, recording } = msg;
   return {
     state: KEEPER_STATES.includes(state as KeeperState) ? (state as KeeperState) : 'off',
     waiting: isCount(waiting) ? waiting : 0,
     held: isCount(held) ? held : 0,
+    going: goingFrom(going),
     recording: Array.isArray(recording) ? RECORDINGS.filter((r) => recording.includes(r)) : [],
     openAtLogin: msg.openAtLogin === true,
   };
+}
+
+/** The held acts of an `assistant` message, each one that names no act or no time left out. */
+function goingFrom(value: unknown): Going[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .flatMap((entry: unknown) => {
+      if (typeof entry !== 'object' || entry === null) return [];
+      const { effect, due } = entry as Record<string, unknown>;
+      return isId(effect) && isTime(due) ? [{ effect, due }] : [];
+    })
+    .slice(0, GOING_LISTED);
 }
 
 /** Every source by name, so that a notice can't name one there isn't. */

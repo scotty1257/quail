@@ -574,6 +574,9 @@ export function endNotice(id: number, o: { way: Exclude<Way, 'wait'>; counts: bo
   );
 }
 
+/** macOS didn't show a notification that went out, or never said it did: it was no interruption. */
+export const refuseNotice = (id: number): boolean => getDb().prepare(REFUSED).run({ id }).changes > 0;
+
 /** Forgets a notification that still waits, when what it says is no longer so. */
 export const dropNotice = (id: number): boolean =>
   getDb().prepare('DELETE FROM notices WHERE id = ? AND way IS NULL').run(id).changes > 0;

@@ -77,3 +77,22 @@ export function deleteOldNumbers(now: number): void {
     )
     .run(daysAgo(SEEN_DAYS, now));
 }
+
+/**
+ * Empties what a nudge that is over said: its text and the events it was about. Its title, topic, times and what the
+ * owner did with it stay, since the rules learn from them. What `said` holds is the model's judgement, no words of the
+ * mail, so it stays too.
+ */
+export function trimOldNudges(now: number): void {
+  getDb()
+    .prepare(
+      `UPDATE nudges SET body = '', about = NULL, trimmed = :now
+       WHERE trimmed IS NULL AND state IN ('ended', 'silent') AND changed < :before`,
+    )
+    .run({ now, before: daysAgo(NUMBERS.keepDays, now) });
+}
+
+/** Deletes old rows of `notices`: only the day's limit and the ten minutes between two read them. */
+export function deleteOldNotices(now: number): void {
+  getDb().prepare('DELETE FROM notices WHERE made < ?').run(daysAgo(NUMBERS.keepDays, now));
+}
