@@ -1,3 +1,4 @@
+import type { Writer } from '../autonomy/label';
 import type { Sorted } from '../background/triage';
 import type { NudgeKind } from './kinds';
 import { type Tone, toneFor } from './weigh';
@@ -53,12 +54,18 @@ export interface WishFacts {
   readonly who?: string;
 }
 
-/** A proven address the owner has written to, or said quail may tell them sooner of. Anyone can claim the rest. */
+/**
+ * A sender the owner's server proved as this very address, whom the owner has written to or said quail may tell them
+ * sooner of. The caller sets `known` only for such a one; anyone can claim the rest.
+ */
 export const isKnown = (s: Sender): boolean => s.proven && s.known;
 
-/** The wishes a mail from this sender could meet: one from anybody, or one whose sender it fits. */
+/**
+ * The wishes a mail from this sender could meet: one from anybody, or one that names the proven address or domain
+ * itself. A name in From is anyone's to choose, so it meets none.
+ */
 export const wishesFor = (wishes: readonly WishFacts[], s: Sender): WishFacts[] =>
-  wishes.filter((w) => !w.who || fitOf(w.who, s) !== 'no');
+  wishes.filter((w) => !w.who || fitOf(w.who, s) === 'sure');
 
 /** What code does with a mail before any model sees it. */
 export type Before = { do: 'sort' } | { do: 'skip' } | { do: 'drop'; why: string };
@@ -102,28 +109,32 @@ export interface Next {
 
 /**
  * Whether the owner said that they never want to hear of this kind, or of anything, from this sender or their domain.
- * Then nobody looks into it. Without a kind, only what they said of every kind counts.
+ * Then nobody looks into it. Without a kind, only what they said of every kind counts. What they said of the address
+ * counts too where only its domain is proven: it can only keep quail quieter.
  */
-function isUnwanted(tones: readonly Tone[], kind: NudgeKind | undefined, person: `mail:${string}` | undefined) {
-  const any = tones.filter((t) => t.kind === '');
-  const said = kind ? toneFor(tones, kind, person) : toneFor(any, 'news', person);
-  return said === 'never' || said === 'unread';
+function isUnwanted(tones: readonly Tone[], kind: NudgeKind | undefined, person: Writer | undefined, address: string) {
+  const some = kind ? tones : tones.filter((t) => t.kind === '');
+  const said = [person, address ? (`mail:${address}` as const) : undefined].map((p) =>
+    toneFor(some, kind ?? 'news', p),
+  );
+  return said.some((say) => say === 'never' || say === 'unread');
 }
 
-/**
- * What comes of a sorted mail (5.1's table). `looked`: how many looks were woken today. `person`: the proven sender,
- * whose own tones and those of their domain count.
- */
-export function nextFor(
-  s: Sorted,
-  m: MailFacts,
-  o: { looked: number; tones: readonly Tone[]; person?: `mail:${string}` },
-): Next {
+/** What nextFor() and withoutSorting() look up. `person`: the sender as the owner's server proved them, if at all. */
+export interface LookFacts {
+  readonly looked: number;
+  readonly tones: readonly Tone[];
+  readonly person?: Writer;
+}
+
+/** What comes of a sorted mail (5.1's table). `looked`: how many looks were woken today. */
+export function nextFor(s: Sorted, m: MailFacts, o: LookFacts): Next {
   const kind = KIND_OF[s.about];
   const known = isKnown(m.sender);
   const worthALook =
     s.worth === 'now' || s.want !== undefined || (s.worth === 'digest' && s.about !== 'other' && known);
-  if (!worthALook || o.looked >= LOOKS_PER_DAY || isUnwanted(o.tones, kind, o.person)) return { kind };
+  if (!worthALook || o.looked >= LOOKS_PER_DAY || isUnwanted(o.tones, kind, o.person, m.sender.address))
+    return { kind };
   return { kind, look: known ? { who: 'person' } : {} };
 }
 
@@ -131,12 +142,9 @@ export function nextFor(
  * What still happens to a mail no model could sort: a wish that names its sender, and a question from somebody the
  * owner knows, still get a look. The rest waits, and the summary has it under Not sorted yet.
  */
-export function withoutSorting(
-  m: MailFacts,
-  wishes: readonly WishFacts[],
-  o: { looked: number; tones: readonly Tone[]; person?: `mail:${string}` },
-): Next['look'] {
-  if (m.bounced || o.looked >= LOOKS_PER_DAY || isUnwanted(o.tones, undefined, o.person)) return undefined;
+export function withoutSorting(m: MailFacts, wishes: readonly WishFacts[], o: LookFacts): Next['look'] {
+  if (m.bounced || o.looked >= LOOKS_PER_DAY || isUnwanted(o.tones, undefined, o.person, m.sender.address))
+    return undefined;
   const known = isKnown(m.sender);
   const wished = wishesFor(wishes, m.sender).some((w) => w.who);
   const asks = known && m.words.includes('?');

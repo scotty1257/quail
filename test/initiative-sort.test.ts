@@ -25,7 +25,7 @@ import { configPath } from '../src/paths';
 import * as store from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
 import * as nudges from '../src/store/nudges';
-import { addWant, noteWritten, nudgesAbout } from '../src/store/nudges';
+import { addTone, addWant, noteWritten, nudgesAbout } from '../src/store/nudges';
 import { FakeOpenAI } from './fake-openai';
 import { backgroundConfigFor, backgroundHome, HOSTED, toFake } from './fakes/background';
 
@@ -112,6 +112,8 @@ function mailFrom(
     body?: string;
     thread?: string;
     proven?: boolean;
+    /** Whom the label names: the address, or only its domain when nothing proves who there wrote it. */
+    writer?: 'address' | 'domain';
   } & Partial<MailIn> = {},
 ): InboxItem {
   mails++;
@@ -121,7 +123,9 @@ function mailFrom(
     ...{ references: [], files: [], proven },
     ...Object.fromEntries(Object.entries(o).filter(([k]) => ['auto', 'bulk', 'list', 'bounced', 'name'].includes(k))),
   };
-  const label: Label = { writers: [proven ? `mail:${address}` : 'unknown'], holds: { mail: [address, OWNER] } };
+  const domain = `domain:${address.slice(address.lastIndexOf('@') + 1)}` as const;
+  const writer = !proven ? 'unknown' : o.writer === 'domain' ? domain : (`mail:${address}` as const);
+  const label: Label = { writers: [writer], holds: { mail: [address, OWNER] } };
   const external = `in:m${mails}`;
   store.addToInbox(
     {
@@ -571,6 +575,107 @@ describe('the rules, by themselves', () => {
     expect(beforeSorting(auto, [{ id: 1, who: 'bank.example' }])).toEqual({ do: 'drop', why: 'An automatic answer.' });
     expect(beforeSorting(auto, [{ id: 1, who: 'shop.example' }])).toEqual({ do: 'sort' });
     expect(beforeSorting({ ...auto, bounced: true }, [])).toEqual({ do: 'skip' });
+  });
+});
+
+describe('what the review found', () => {
+  it('takes a known address that only its domain proves for nobody the owner knows', async () => {
+    near.script = [];
+    const forged = mailFrom(ANA, { writer: 'domain', thread: 'forged', title: 'Invoice' });
+    near.responder = (body) => ({
+      content: JSON.stringify({ sorted: askedOf(body).ids.map((id) => ({ id, worth: 'drop', about: 'reply' })) }),
+    });
+    const k = keeper();
+    await k.until(NOW + MINUTE);
+    expect(near.requests.map(askedOf)[0].user).not.toContain('written to them');
+    expect(sortedOf(forged.id)).toBe('drop');
+    expect(lines().map(({ person }) => person)).toEqual(['domain:example.com']);
+    expect(jobsOf('mail:forged')).toEqual([]);
+    // What the owner said of the address itself still counts for one whose domain alone is proven.
+    const never = [{ kind: '' as const, person: `mail:${ANA}`, say: 'never' as const }];
+    const facts = factsOf({ address: ANA, proven: true, known: false });
+    const now: Sorted = { id: 1, worth: 'now', about: 'reply' };
+    expect(nextFor(now, facts, { looked: 0, tones: never, person: 'domain:example.com' }).look).toBeUndefined();
+    expect(nextFor(now, facts, { looked: 0, tones: [], person: 'domain:example.com' }).look).toEqual({});
+  });
+
+  it('lets nobody skip sorting by answering their own mail, and counts such looks', async () => {
+    near.responder = sortsAll('digest');
+    const k = keeper();
+    const stranger = 'mallory@evil.example';
+    mailFrom(stranger, { thread: 'own', title: 'Offer' });
+    await k.until(NOW + MINUTE);
+    expect(nudgesAbout('mail:own')).toHaveLength(1);
+    const again = mailFrom(stranger, { thread: 'own', title: 'Re: Offer', at: k.now, got: k.now });
+    const woken: { ref: string; who?: string }[] = [];
+    k.runner.onInbox?.([again], ({ ref, who }) => void woken.push({ ref, ...(who && { who }) }));
+    expect(woken).toEqual([{ ref: SORT }]);
+
+    // Ana answers in a conversation the owner wrote to her in: she goes first.
+    mailFrom(ANA, { thread: 'lunch', title: 'Lunch?' });
+    await k.until(NOW + 2 * MINUTE);
+    const answer = mailFrom(ANA, { thread: 'lunch', title: 'Re: Lunch?', at: k.now, got: k.now });
+    woken.length = 0;
+    k.runner.onInbox?.([answer], ({ ref, who }) => void woken.push({ ref, ...(who && { who }) }));
+    expect(woken).toEqual([{ ref: 'mail:lunch', who: 'person' }]);
+
+    // Past 40 looks today it is sorted like any mail.
+    const add = getDb().prepare(
+      "INSERT INTO jobs (runner, ref, woke, due, state, made, changed) VALUES ('initiative', ?, '[]', ?, 'done', ?, ?)",
+    );
+    for (let i = 0; i < LOOKS_PER_DAY; i++) add.run(`mail:other${i}`, k.now, k.now, k.now);
+    woken.length = 0;
+    k.runner.onInbox?.([answer], ({ ref, who }) => void woken.push({ ref, ...(who && { who }) }));
+    expect(woken).toEqual([{ ref: SORT }]);
+  });
+
+  it('never interrupts with what sorting wrote, whatever the owner said of the sender', async () => {
+    addTone({ kind: '', person: `mail:${ANA}`, say: 'sooner', said: 'Tell me sooner about Ana.' }, NOW - DAY);
+    near.responder = sortsAll('now');
+    const ana = mailFrom(ANA, { title: 'Lunch?', body: 'Can you come on Thursday?' });
+    const k = keeper();
+    await k.until(NOW + 10 * MINUTE);
+    expect(sortedOf(ana.id)).toBe('now');
+    expect(lines().map(({ channel }) => channel)).toEqual(['digest']);
+    expect(k.shown).toEqual([]);
+  });
+
+  it('stops trying again once nothing that waits can be sent', async () => {
+    near.responder = isDown;
+    const k = keeper();
+    const ana = mailFrom(ANA);
+    await k.until(NOW + MINUTE);
+    expect(jobsOf(SORT)).toHaveLength(1);
+    // Its row no longer reads as a mail, so there is nothing left to send.
+    getDb().prepare("UPDATE inbox SET data = json_remove(data, '$.uid') WHERE id = ?").run(ana.id);
+    await k.until(NOW + HOUR);
+    expect(jobsOf(SORT)).toHaveLength(2);
+    expect(sortingOnThePage(configFor(), k.now)).toBeUndefined();
+  });
+
+  it('writes the line of each mail a look was woken for, though one of them can’t be', async () => {
+    const one = mailFrom(ANA, { thread: 'x' });
+    const two = mailFrom(ANA, { thread: 'x' });
+    vi.mocked(nudges.addNudge).mockImplementationOnce(() => {
+      throw new Error('What quail has to say about it can’t be read back.');
+    });
+    const k = keeper();
+    const job: Job = { id: 9, runner: 'initiative', ref: 'mail:x', woke: [one, two], cause: 'c', tries: 1, before: [] };
+    const said = await k.runner.run(job, { signal: new AbortController().signal });
+    expect(lines().map(({ key }) => key)).toEqual([`sort|${two.external}`]);
+    expect(said).toContain(`Not written: ${one.id}:`);
+  });
+
+  it('takes a wish that names a sender as met only by that very sender, never by a name anyone can choose', () => {
+    const named = factsOf({ address: 'billing@other.example', name: 'Vattenfall', proven: true, known: false });
+    const wishes = [{ id: 3, who: 'Vattenfall' }];
+    expect(codeSays({ id: 1, worth: 'now', about: 'money', want: 3 }, named, wishes)).toEqual({
+      id: 1,
+      worth: 'now',
+      about: 'money',
+    });
+    expect(withoutSorting(named, wishes, { looked: 0, tones: [] })).toBeUndefined();
+    expect(beforeSorting({ ...named, auto: true }, wishes)).toEqual({ do: 'drop', why: 'An automatic answer.' });
   });
 });
 

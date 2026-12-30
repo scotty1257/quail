@@ -86,9 +86,13 @@ function formatOf(ids: readonly number[], wants: readonly number[]): object {
   };
 }
 
-/** "your owner has written to them 14 times", for a proven sender they have written to. */
-function writtenSaid({ who }: InboxItem): string {
-  const written = who?.startsWith('mail:') ? correspondent(who.slice('mail:'.length))?.written : undefined;
+/**
+ * "your owner has written to them 14 times", for a sender they have written to whom the label proves as this very
+ * address. `who` alone proves only the domain: anyone there can write that From.
+ */
+function writtenSaid({ who, label }: InboxItem): string {
+  const person = who?.startsWith('mail:') && label.writers.includes(who) ? who : undefined;
+  const written = person && correspondent(person.slice('mail:'.length))?.written;
   if (!written) return '';
   return `, your owner has written to them ${written === 1 ? 'once' : `${written} times`}`;
 }

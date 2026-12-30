@@ -1,4 +1,4 @@
-import { others } from '../autonomy/label';
+import { others, type Writer } from '../autonomy/label';
 import { limitSaid } from '../background/budget';
 import { type NotSorted, type Sorted, triaged } from '../background/triage';
 import type { Config } from '../config';
@@ -8,13 +8,22 @@ import { type MailIn, mailIn, mailOut } from '../mail/data';
 import { fastModel } from '../models/providerstart';
 import { dropStateRow, ofLiveMission, parseInbox, putStateRow, stateRows, wake } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
-import { addNudge, liveTones, type NewNudge, type NudgeSaid, openWants, type Want } from '../store/nudges';
+import {
+  addNudge,
+  correspondent,
+  liveTones,
+  type NewNudge,
+  type NudgeSaid,
+  openWants,
+  type Want,
+} from '../store/nudges';
 import { headText, plainLine } from '../util/text';
-import { senderOf } from './deliver';
 import type { NudgeKind } from './kinds';
 import {
   beforeSorting,
   codeSays,
+  isKnown,
+  LOOKS_PER_DAY,
   type MailFacts,
   type Next,
   nextFor,
@@ -25,6 +34,7 @@ import {
   withoutSorting,
 } from './sort';
 import type { Tone } from './weigh';
+import type { Sender } from './whose';
 
 /**
  * The runner `initiative` (docs/superpowers/specs/2026-12-27-assistant/spec-initiative.md, 5 and 10): the part of what
@@ -66,21 +76,41 @@ interface Came {
   item: InboxItem;
   data: MailIn;
   facts: MailFacts;
-  /** The sender, when the owner's server proved them: their tones, and their domain's, count. */
-  person?: `mail:${string}`;
+  /** The sender as the owner's server proved them: this very address, or only its domain. */
+  person?: Writer;
 }
 
-/** The proven sender as a person whose tones count, or none. */
-function personOf(item: InboxItem, data: MailIn): `mail:${string}` | undefined {
-  const who = `mail:${data.from.toLowerCase()}` as const;
-  return data.proven && data.from && item.who === who ? who : undefined;
+/**
+ * The sender as far as code can stand behind them. `who` says only that the server proved the domain; the label names
+ * the address itself only where nobody else at that domain could have written the From.
+ */
+function personOf(item: InboxItem, data: MailIn): Writer | undefined {
+  const from = data.from.toLowerCase();
+  if (!data.proven || !from || item.who !== `mail:${from}`) return undefined;
+  return item.label.writers.includes(`mail:${from}`)
+    ? `mail:${from}`
+    : `domain:${from.slice(from.lastIndexOf('@') + 1)}`;
+}
+
+/**
+ * What code knows of who wrote a mail. Known only for an address proven as itself that the owner has written to, or
+ * said quail may tell them sooner of: a proven domain lets anyone there write any From.
+ */
+function senderOf(item: InboxItem, data: MailIn, tones: readonly Tone[]): Sender {
+  const address = data.from.toLowerCase();
+  const isPerson = personOf(item, data) === `mail:${address}`;
+  const sooner = tones.some((t) => t.say === 'sooner' && t.person === `mail:${address}`);
+  return {
+    ...{ address, ...(data.name && { name: data.name }), proven: data.proven },
+    known: isPerson && (sooner || correspondent(address) !== undefined),
+  };
 }
 
 /** A mail that waits for sorting, or undefined: none whose data can't be read, a mission's, or one sorted already. */
 function cameOf(item: InboxItem, tones: readonly Tone[]): Came | undefined {
   const data = mailIn.safeParse(item.data).data;
   if (!isNewMail(item) || !data || data.sorted !== undefined || ofLiveMission(item.id)) return undefined;
-  const sender = senderOf(item, tones) ?? { address: '', proven: false, known: false };
+  const sender = senderOf(item, data, tones);
   const person = personOf(item, data);
   return {
     ...{ item, data },
@@ -179,6 +209,9 @@ function noteTrouble(config: Config, left: ReadonlyMap<number, NotSorted>, now: 
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
+/** A mail that could not be written, for the log. */
+const failedSaid = (item: InboxItem, e: unknown): string => `${item.id}: ${e instanceof Error ? e.message : String(e)}`;
+
 /** The line for the log: what one sorting did. */
 function sortedLine(counts: SortedCount, left: number, failed: readonly string[]): string {
   const all = counts.now + counts.digest + counts.drop;
@@ -196,7 +229,12 @@ async function sortMail(config: Config, job: Job, now: () => number, signal: Abo
   const tones = liveTones();
   const rows = new Map([...job.woke, ...leftovers(now())].map((item) => [item.id, item]));
   const came = [...rows.values()].flatMap((item) => cameOf(item, tones) ?? []);
-  if (!came.length) return 'No mail waits to be sorted.';
+  // A try that a time woke always says how it went, so that it is not woken again for what can't be sent.
+  const isRetry = !job.woke.length;
+  if (!came.length) {
+    if (isRetry) noteTrouble(config, new Map(), now());
+    return 'No mail waits to be sorted.';
+  }
   const wishes = openWants().filter(isOwners);
   const facts = wishFacts(wishes);
   const counts: SortedCount = { now: 0, digest: 0, drop: 0 };
@@ -206,7 +244,7 @@ async function sortMail(config: Config, job: Job, now: () => number, signal: Abo
     try {
       work();
     } catch (e) {
-      failed.push(`${c.item.id}: ${e instanceof Error ? e.message : String(e)}`);
+      failed.push(failedSaid(c.item, e));
     }
   };
   const toSort: Came[] = [];
@@ -243,51 +281,52 @@ async function sortMail(config: Config, job: Job, now: () => number, signal: Abo
       counts[final.worth]++;
     });
   }
-  if (toSort.length) noteTrouble(config, left, now());
+  if (toSort.length || isRetry) noteTrouble(config, left, now());
   return sortedLine(counts, left.size, failed);
 }
 
-/** The mails of a thread before this one: who wrote them, and to whom. The owner's sent ones count too. */
-const EARLIER_IN_THREAD = `SELECT kind, data FROM inbox WHERE source = 'mail' AND thread = :thread AND id < :id
-  AND kind IN ('mail.new', 'mail.old', 'mail.sent')`;
+/** The mails of a thread before this one. */
+const EARLIER_IN_THREAD = `SELECT * FROM inbox WHERE source = 'mail' AND thread = :thread AND id < :id
+  AND kind IN ('mail.new', 'mail.old', 'mail.sent') ORDER BY id`;
 
-/** What a column of JSON holds; undefined when it is none. */
-function jsonIn(column: unknown): unknown {
-  if (typeof column !== 'string') return undefined;
-  try {
-    return JSON.parse(column);
-  } catch {
-    return undefined;
+/**
+ * Who is part of a conversation, as code can stand behind it: whom the owner wrote to in it, and who wrote in it as an
+ * address proven as itself that the owner knows. Not whom another mail says it went to: anyone can write that.
+ */
+function peopleOf(earlier: readonly InboxItem[], tones: readonly Tone[]): Set<string> {
+  const people = new Set<string>();
+  for (const item of earlier) {
+    if (item.kind === 'mail.sent') {
+      const out = item.who === 'owner' ? mailOut.safeParse(item.data).data : undefined;
+      for (const address of [...(out?.to ?? []), ...(out?.cc ?? [])]) people.add(address.toLowerCase());
+      continue;
+    }
+    const data = mailIn.safeParse(item.data).data;
+    if (data && isKnown(senderOf(item, data, tones))) people.add(data.from.toLowerCase());
   }
-}
-
-/** The addresses on a mail of the thread. One that can't be read has none. */
-function peopleOn(kind: unknown, data: unknown): string[] {
-  const json = jsonIn(data);
-  if (kind === 'mail.sent') {
-    const out = mailOut.safeParse(json).data;
-    return out ? [...out.to, ...out.cc] : [];
-  }
-  const got = mailIn.safeParse(json).data;
-  return got ? [got.from, ...got.to, ...got.cc] : [];
+  return people;
 }
 
 /**
- * The thread a mail goes on with, when quail has something to say about it: then it skips sorting and the look comes
- * at once (5.1). Only for a sender the owner's server proved, and who wrote or got an earlier mail of the thread, since
- * anyone can write a `References` header.
+ * The look a mail wakes at once, skipping sorting, when it goes on with a conversation quail has something to say
+ * about (5.1): from a proven sender who is part of it, since anyone can write a `References` header, and within the
+ * day's looks. Only a known person goes first.
  */
-function goesOnWith(item: InboxItem): string | undefined {
+function goesOnWith(item: InboxItem, now: number): { ref: string; who?: 'person' } | undefined {
   const data = mailIn.safeParse(item.data).data;
-  if (!item.thread || !data?.proven || !data.from) return undefined;
-  const topic = topicOf(item);
+  if (!item.thread || !data || !personOf(item, data)) return undefined;
+  const ref = topicOf(item);
   const open = getDb()
     .prepare("SELECT 1 FROM nudges WHERE topic = ? AND state IN ('new', 'ready', 'shown') LIMIT 1")
-    .get(topic);
-  if (!open) return undefined;
-  const from = data.from.toLowerCase();
-  const earlier = getDb().prepare(EARLIER_IN_THREAD).all({ thread: item.thread, id: item.id });
-  return earlier.some((row) => peopleOn(row.kind, row.data).some((a) => a.toLowerCase() === from)) ? topic : undefined;
+    .get(ref);
+  if (!open || lookedToday(now) >= LOOKS_PER_DAY) return undefined;
+  const tones = liveTones();
+  const earlier = getDb()
+    .prepare(EARLIER_IN_THREAD)
+    .all({ thread: item.thread, id: item.id })
+    .flatMap((row) => parseInbox(row) ?? []);
+  if (!peopleOf(earlier, tones).has(data.from.toLowerCase())) return undefined;
+  return isKnown(senderOf(item, data, tones)) ? { ref, who: 'person' } : { ref };
 }
 
 /**
@@ -296,16 +335,22 @@ function goesOnWith(item: InboxItem): string | undefined {
  */
 function lineWithoutLook(job: Job, now: number): string {
   let written = 0;
+  const failed: string[] = [];
   for (const item of job.woke) {
     const data = mailIn.safeParse(item.data).data;
     if (!isNewMail(item) || !data || ofLiveMission(item.id)) continue;
     const person = personOf(item, data);
     const line = lineOf({ item, data, ...(person && { person }) }, { kind: 'news', worth: 'digest' });
-    const exists = getDb().prepare('SELECT 1 FROM nudges WHERE key = ?').get(line.key);
-    if (exists) continue;
-    if (addNudge(line, now) !== undefined) written++;
+    if (getDb().prepare('SELECT 1 FROM nudges WHERE key = ?').get(line.key)) continue;
+    // One mail that can't be written holds up none of the others.
+    try {
+      if (addNudge(line, now) !== undefined) written++;
+    } catch (e) {
+      failed.push(failedSaid(item, e));
+    }
   }
-  return `Quail doesn't look into mail yet: ${plural(written, 'line')} for the summary.`;
+  const said = `Quail doesn't look into mail yet: ${plural(written, 'line')} for the summary.`;
+  return failed.length ? `${said} Not written: ${failed.join('; ')}.` : said;
 }
 
 /** Whether sorting should try again what waits: the last try found no model, and a while has passed. */
@@ -344,8 +389,8 @@ export function initiativeRunner(config: Config, parts: Pick<KeeperParts, 'now' 
     onInbox: (items: readonly InboxItem[], wake: Wake) => {
       for (const item of items) {
         if (!isNewMail(item) || ofLiveMission(item.id)) continue;
-        const thread = goesOnWith(item);
-        if (thread) wake({ ref: thread, inbox: item.id, who: 'person' });
+        const look = goesOnWith(item, now());
+        if (look) wake({ ...look, inbox: item.id });
         else wake({ ref: SORT, inbox: item.id, due: item.got + SORT_DELAY_MS });
       }
     },

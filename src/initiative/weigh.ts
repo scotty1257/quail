@@ -125,6 +125,8 @@ function wishOrigin(n: Row, wish: NonNullable<Facts['wish']>, sender: Sender | u
 
 /** How loud a row may be for where it comes from. What this doesn't know is a line in the summary. */
 function originOf(n: Row, f: Facts): Origin {
+  // Sorting is no reason to interrupt, whoever wrote and whatever the owner said of them: a look is.
+  if (n.said.by === 'sort') return { most: 'digest' };
   const isRule = n.said.by === 'rule';
   if (isRule && SPEAKS_UP.test(n.key)) return { most: 'now' };
   if (f.wish) return wishOrigin(n, f.wish, f.sender);
