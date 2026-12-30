@@ -28,6 +28,7 @@ import {
   mailPasswordPath,
   ownPrivatePaths,
   recallDir,
+  slotsDir,
 } from '../src/paths';
 import { PRIVATE_LIBRARY } from '../src/privatepaths';
 import {
@@ -192,6 +193,7 @@ describe('what is private', () => {
     join(recallDir(), 'recall.db'),
     join(demosDir(), '1', 'step.json'),
     join(keptDir(), 'a'),
+    join(slotsDir(), `${'0a'.repeat(32)}.bin`),
   ];
   const write = (path: string, text = 'PRIVATE') => {
     mkdirSync(dirname(path), { recursive: true });

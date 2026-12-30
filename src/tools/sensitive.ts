@@ -88,7 +88,10 @@ const SECRET_MARKERS = [
 ];
 
 /** The same for quail's own files. Apart, since a memory may name one: that gives nothing away (nameSecretReason). */
-const OWN_MARKERS = ['quail/browser', 'money.db', 'money-backups', 'money-scratch'];
+const OWN_MARKERS = ['quail/browser'];
+
+/** The files with money records. A project may name them, so not every line that does asks (moneyTextReason). */
+const MONEY_MARKERS = ['money.db', 'money-backups', 'money-scratch'];
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -103,6 +106,7 @@ const markerPatterns = (markers: string[]) =>
   markers.map((marker) => ({ marker, pattern: new RegExp(`${escapeRegex(marker)}(?![a-z])`, 'i') }));
 const SECRET_MARKER_PATTERNS = markerPatterns(SECRET_MARKERS);
 const OWN_MARKER_PATTERNS = markerPatterns(OWN_MARKERS);
+const MONEY_MARKER_PATTERNS = markerPatterns(MONEY_MARKERS);
 
 /**
  * Whether a line names quail's own history of what was typed, by its whole path or below the usual data folder. The
@@ -629,7 +633,7 @@ export const RUNS_LATER_NAMES = ['.git', '.quail', '.husky', '.envrc'];
  * built: the backstop for what the line reader can't follow (variables, `cd` then a relative path, generated names).
  */
 export function sensitiveTextReason(text: string): string | undefined {
-  return secretTextReason(text) ?? privateTextReason(text) ?? runsLaterTextReason(text);
+  return secretTextReason(text) ?? moneyTextReason(text) ?? privateTextReason(text) ?? runsLaterTextReason(text);
 }
 
 /**
@@ -649,6 +653,15 @@ export function secretTextReason(text: string): string | undefined {
   const own = OWN_MARKER_PATTERNS.find(({ pattern }) => pattern.test(text))?.marker;
   const found = own ?? (namesHistory(text) ? 'history.jsonl' : undefined);
   return nameSecretReason(text) ?? (found && `the command mentions ${found}, which can hold secrets`);
+}
+
+/**
+ * The same for a shell line that names a file with the owner's money records. Apart from secretTextReason, since many a
+ * line only looks for the name in a project: the caller tells those (onlyNamesMoney in classify.ts).
+ */
+export function moneyTextReason(text: string): string | undefined {
+  const found = MONEY_MARKER_PATTERNS.find(({ pattern }) => pattern.test(text))?.marker;
+  return found && `the command mentions ${found}, which can hold secrets`;
 }
 
 /** secretTextReason without quail's own files: for text that is kept, where their names are ordinary words. */

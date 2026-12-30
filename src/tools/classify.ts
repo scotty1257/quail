@@ -28,6 +28,7 @@ import {
   isNearSecret,
   isSecretFileName,
   isToolPicturePath,
+  moneyTextReason,
   privateTextReason,
   quailWriteReason,
   type ReadTaintOptions,
@@ -2197,6 +2198,48 @@ function patternWords(argv: string[]): Set<number> {
   return found;
 }
 
+/** Whether the reader sees a line in full, and every program on it only reads and only pipes join them. */
+const isPlainReading = (line: ShellLine): boolean =>
+  !line.opaqueOther &&
+  line.statements.length > 0 &&
+  line.connectors.every((c) => c === '|') &&
+  line.statements.every((s) => isReadOnly(s.argv));
+
+/** A word that leads where the line doesn't say: by a variable or a command in it, or by `~-` or `~name`. */
+const LEADS_UNSEEN = /[$`]|^~(?!\/|$)/;
+
+/**
+ * Whether a line has the name of a file with money records in it (moneyTextReason) and reads none: it looks for the
+ * name in other files (`rg money.db`), or lists what the project has by it (`ls money-backups`). Where a word leads is
+ * up to the look at its path, so every word has to say it. Any other line that has the name asks, as one that opens
+ * `money.db` in a folder quail doesn't know, or hands the name to another program.
+ */
+function onlyNamesMoney(line: ShellLine, cwd: string, root: string): boolean {
+  if (!isPlainReading(line) || line.redirects.some(({ target }) => moneyTextReason(target))) return false;
+  let isNamed = false;
+  for (const { argv } of line.commands) {
+    const patterns = onlyPatterns(argv, line);
+    for (const [i, word] of argv.entries()) {
+      const isPattern = patterns.has(i);
+      if (!isPattern && LEADS_UNSEEN.test(word)) return false;
+      if (!moneyTextReason(word)) continue;
+      if (!isPattern && !(argv[0] === 'ls' && isInProject(word, cwd, root))) return false;
+      isNamed = true;
+    }
+  }
+  return isNamed;
+}
+
+/** Whether a word is written out in full and leads to a place in the project, through any link on the way. */
+function isInProject(word: string, cwd: string, root: string): boolean {
+  const real = PLAIN_OPERAND.test(word) && !word.startsWith('-') ? realTarget(physicalPath(cwd, word)) : undefined;
+  return real !== undefined && within(realRoot(root), real);
+}
+
+/** Why a line, `cmd`, that names a file with money records may read it. Without a folder that can't be told. */
+const moneyReadReason = (line: ShellLine, cmd: string, cwd?: string, root?: string): string | undefined =>
+  cwd !== undefined && root !== undefined && onlyNamesMoney(line, cwd, root) ? undefined : moneyTextReason(cmd);
+
 /**
  * The text the runs-later markers are looked for in, without the tool pictures the line only reads (pictureReads). A
  * line the reader sees in full, where every program only reads and only pipes join them, gets its words with the
@@ -2204,12 +2247,7 @@ function patternWords(argv: string[]): Set<number> {
  * other line is searched as written, less the words that are exactly such a picture.
  */
 function runsLaterText(line: ShellLine, cmd: string, pictures: Set<string>): string {
-  const readable =
-    !line.opaqueOther &&
-    line.statements.length > 0 &&
-    line.connectors.every((c) => c === '|') &&
-    line.statements.every((s) => isReadOnly(s.argv));
-  if (!readable)
+  if (!isPlainReading(line))
     return pictures.size
       ? cmd
           .split(/\s+/)
@@ -2353,6 +2391,7 @@ function lineDanger(cmd: string, line: ShellLine, facts: LineFacts): string | un
     killProbeDanger(cmd, line) ??
     (cwd === undefined ? undefined : commandPathReason(line, cwd, root, pictures)) ??
     secretTextReason(cmd) ??
+    moneyReadReason(line, cmd, cwd, root) ??
     privateTextReason(cmd) ??
     runsLaterTextReason(runsLaterText(line, cmd, pictures)) ??
     (line.feedsInput && line.commands.some((c) => runsItsInput(c.argv)) ? 'runs its input as code' : undefined) ??
@@ -2885,7 +2924,11 @@ function commandTaint(cmd: string, cwd: string, o: CommandReadOptions): string |
   const rest = start?.rest ?? cmd;
   const parse = (text: string) => (o.deletesAside ? withoutDeletes(parseShellLine(text)) : parseShellLine(text));
   const line = parse(rest);
-  const secret = commandSecretReason(line, here, cwd) ?? secretTextReason(cmd) ?? privateTextReason(cmd);
+  const secret =
+    commandSecretReason(line, here, cwd) ??
+    secretTextReason(cmd) ??
+    moneyReadReason(line, cmd, here, cwd) ??
+    privateTextReason(cmd);
   if (secret) return `ran a command that reads secrets (${secret})`;
   const printed = line.commands.map((c) => secretPrinter(c.argv)).find(Boolean);
   if (printed) return `ran a command that prints a saved secret (${printed})`;

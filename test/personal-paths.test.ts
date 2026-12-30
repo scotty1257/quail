@@ -15,6 +15,7 @@ import {
   ownPrivatePaths,
   picturesDir,
   recallDir,
+  slotsDir,
 } from '../src/paths';
 import { PRIVATE_LIBRARY } from '../src/privatepaths';
 import { canSandbox } from '../src/sandbox';
@@ -464,6 +465,7 @@ describe("quail's own records", () => {
       'demos',
       'kept',
       'pictures',
+      'slots',
       'history.jsonl',
       '.history.jsonl.',
     ]);
@@ -512,9 +514,28 @@ describe("quail's own records", () => {
       'demos',
       'kept',
       'pictures',
+      'slots',
       'history.jsonl',
       '.history.jsonl.',
     ]);
+  });
+
+  it('are the saved prompt caches of llama-server too, which hold how conversations begin', () => {
+    const file = relative(home, join(slotsDir(), `${'0a'.repeat(32)}.bin`));
+    write(file);
+    expect(ask(readFileTool, { path: `~/${file}` })).toMatch(/holds how your conversations with local models begin/);
+    for (const command of [
+      `strings ~/${file}`,
+      'head -c 900 ~/.local/share/quail/cache/slots/*',
+      'rg -a salary ~/.local/share/quail/cache',
+    ])
+      expectGuarded(command);
+    expectGuarded(`python3 -c "print(open('${join(home, file)}', 'rb').read())"`);
+    // The other caches are nobody's words, and a project can have slots of its own.
+    write('.local/share/quail/cache/models.json');
+    write('proj/src/slots/a.ts');
+    for (const command of ['cat ~/.local/share/quail/cache/models.json', 'cat src/slots/a.ts', 'ls src/slots'])
+      expect(danger(command), command).toBeUndefined();
   });
 
   it('always ask before a change to the database or its mark, which hold what quail may do', () => {
@@ -727,6 +748,74 @@ describe('a command that changes what quail may do without its owner', () => {
       expect(schedulesText(`${long}; ./q assistant on`), filler).toMatch(REASON);
     }
     expect(performance.now() - began).toBeLessThan(3000);
+  });
+});
+
+describe('a line that has the name of a file with money records in it', () => {
+  const data = () => relative(home, dataDir());
+  beforeEach(() => {
+    for (const file of ['money.db', 'money-backups/money-1.db', 'money-scratch/a.txt']) write(join(data(), file));
+    symlinkSync(dataDir(), join(project, 'link'));
+    for (const file of ['proj/src/money.ts', 'proj/money-backups/a.txt', 'proj/sub/a.txt']) write(file);
+  });
+
+  it.each([
+    'rg money.db',
+    'rg -n "money.db" src',
+    'grep -rn money.db src',
+    'grep -rn -e money-scratch src | head -5',
+    'grep -v money.db src/money.ts',
+    'rg --files -g money.db',
+    'ls money-backups',
+    'ls -la ./money-backups',
+    'cd sub && rg money.db ..',
+  ])('runs unasked where it only names it: %s', (command) => {
+    expect(classifyCommand(command, project), command).toMatchObject({ safe: true });
+    expect(commandReadTaint(command, project), command).toBeUndefined();
+  });
+
+  it.each([
+    // By its place, however that is written.
+    'cat ~/.local/share/quail/money.db',
+    'ls ~/.local/share/quail/money-backups',
+    'grep -rn money.db ~/.local/share/quail',
+    'rg -g money.db "" ~',
+    'cat link/money.db',
+    'ls link/money-backups',
+    'rg money.db link/',
+    'cat link/MONEY.DB',
+    // From a folder that the line doesn't say.
+    'cat "$D"/money.db',
+    'D=~/.local/share/quail; cat $D/money.db',
+    'ls "$D"/money-backups',
+    'ls "$D" money-backups',
+    'cd "$D" && ls money-backups',
+    'cd ~/.local/share/quail && rg money.db',
+    'rg money.db "$D"',
+    'rg -g money.db "" $D',
+    'rg -g money.db "" `echo $D`',
+    'rg money.db ~-',
+    'cat $D/* | grep money.db',
+    'cat < money.db',
+    // By a program that opens it, or hands its name to one.
+    'cat money.db',
+    'rg x money.db',
+    'rg money.db*',
+    'grep -f money.db src/money.ts',
+    'sqlite3 money.db .dump',
+    'cp money.db-wal /tmp/x',
+    'ls money-backups | xargs cat',
+    'rg --files -g money.db | xargs cat',
+    `python3 -c "import os; print(open(os.path.join(folder, 'money.db')).read())"`,
+    `node -e "console.log(readFileSync(folder + '/money.db'))"`,
+    `python3 <<'EOF'\nprint(open(folder + '/money.db').read())\nEOF`,
+  ])('asks where it may read it: %s', (command) => {
+    expectGuarded(command);
+  });
+
+  it('asks in the folder they are in', () => {
+    for (const command of ['ls money-backups', 'rg money.db', 'cat money.db', 'ls -la ./money-scratch'])
+      expectGuarded(command, dataDir());
   });
 });
 
