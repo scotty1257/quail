@@ -54,8 +54,9 @@ takes out balances you typed.
 - **Budgets** sets a monthly limit for a category, beside what you usually spend: the average of the last three whole
   months. Transactions without a category count in no budget.
 - **Investments** values what you hold. Add an account of the kind Investments first. Type a symbol or a name, and check
-  what quail found. Its history starts on the day you add a holding, and net worth counts it from that day, without
-  calling it a gain. A second holding in the same account does look like one on the day you add it.
+  what quail found. Its history starts on the day you add a holding. Net worth counts it from that day, and the rise is
+  part of the change shown: quail can't tell shares you had already from shares you just paid for. A note under the line
+  names an account that joined.
 
 **Suggest categories** asks a model on this Mac, never a hosted one. It sees merchants' names and whether money came in
 or went out, never amounts. A suggestion counts in the figures and budgets from the start, and is marked until you
