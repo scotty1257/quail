@@ -32,7 +32,7 @@ export const APP_ICON = 'dist/Quail.icns';
 
 /**
  * What the app runs from dist/: the main process, the preload, the engine, the sidebar's Liquid Glass add-on, the
- * engine's worker threads, the screen helper's Swift source (the engine compiles it on first use), the Caramel-2
+ * engine's worker threads, the screen helper's Swift source (the engine compiles it on first use), the Qwen3-TTS
  * voice's Python helper (the engine runs it beside its bundle), what starts an MCP server without the app's
  * permissions (signed with the app's other native code) and the web client. Nothing else from the checkout goes in:
  * not the sources, the tests, macos/, the CLI bundles or the source maps.

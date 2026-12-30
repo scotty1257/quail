@@ -85,7 +85,7 @@ export interface HubOptions {
    */
   marksEveryMs?: number;
   /**
-   * Speech in and out for the voice.* methods. Default: whisper.cpp and Caramel-2, when both resolve for `config`
+   * Speech in and out for the voice.* methods. Default: whisper.cpp and Qwen3-TTS, when both resolve for `config`
    * (resolveVoiceEngine), looked up once when first needed. `false` turns voice off; the tests pass a fake engine.
    */
   voice?: VoiceEngine | false;
