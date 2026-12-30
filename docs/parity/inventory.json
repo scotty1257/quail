@@ -758,6 +758,45 @@
     }
   },
   {
+    "id": "config:images.local",
+    "kind": "config",
+    "label": "images.local",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter."
+    }
+  },
+  {
+    "id": "config:images.model",
+    "kind": "config",
+    "label": "images.model",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter."
+    }
+  },
+  {
+    "id": "config:images.server",
+    "kind": "config",
+    "label": "images.server",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter."
+    }
+  },
+  {
     "id": "config:local.models",
     "kind": "config",
     "label": "local.models",

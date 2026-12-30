@@ -78,7 +78,7 @@ export interface Config {
   /** Network tools (web_search, fetch_url) run without asking. */
   autoApproveNetwork: boolean;
   maxSteps: number;
-  /** The OpenRouter model generate_image draws with. */
+  /** The OpenRouter model generate_image draws with where pictures aren't drawn here (`images`). */
   imageModel: string;
   /** Hand a struggling turn to the heavy model after this many failures (0 = never). */
   escalateAfter: number;
@@ -101,6 +101,13 @@ export interface Config {
    * Only the user's config sets this: project settings never read it, so a repo can't choose what quail runs.
    */
   local: LocalServer;
+  /**
+   * Pictures drawn on this Mac by stable-diffusion.cpp (src/images). local: draw here and never through OpenRouter;
+   * other systems always use OpenRouter (`imageModel`). server: the `sd-server` program; model: the folder of the
+   * model's files. `~` is the home folder in both. The model isn't in `~/models`, whose files are all offered as chat
+   * models. Only the user's config sets this, as it says what quail runs.
+   */
+  images: { local: boolean; server: string; model: string };
   /** Run auto-approved shell commands and language servers in a macOS sandbox that only allows writes inside the project. */
   sandbox: boolean;
   /** Load the model in the background at startup. */
@@ -402,6 +409,11 @@ export const DEFAULTS: Config = {
     slotCache: true,
     ctxSize: {},
     batchSize: {},
+  },
+  images: {
+    local: true,
+    server: '~/models-image/stable-diffusion.cpp/app/sd-server',
+    model: '~/models-image/qwen-image-2.1-omni',
   },
   warmup: true,
   telemetry: true,
@@ -783,7 +795,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # autoApprove = false      # start code and work mode in auto mode (shift+tab toggles)
 # autoApproveNetwork = true
 # maxSteps = 30
-# imageModel = "google/gemini-3.1-flash-image"   # the OpenRouter model generate_image draws with (needs OPENROUTER_API_KEY)
+# imageModel = "google/gemini-3.1-flash-image"   # the OpenRouter model for pictures not drawn here, see [images] (needs OPENROUTER_API_KEY)
 # escalateAfter = 3        # failures before a turn turns to the heavy model (0 = never)
 # escalation = "consult"   # consult (ask the heavy model for advice, then carry on) | handover (it takes the turn)
 # grounding = "auto"       # off | auto (the model searches when it needs to) | always (search before every answer)
@@ -821,6 +833,11 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [local.batchSize]             # prompt tokens a model reads at a time: more is faster and takes more memory (64 to 2048)
 # "ornith-35b-gguf" = 1024
+
+[images]                      # pictures drawn on this Mac with stable-diffusion.cpp (only this file can set it)
+# local = true                # false = draw through OpenRouter with imageModel; other systems always do
+# server = "~/models-image/stable-diffusion.cpp/app/sd-server"
+# model = "~/models-image/qwen-image-2.1-omni"   # the folder with the model's files (docs/guide/pictures.md)
 
 [think]
 # ask = false

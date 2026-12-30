@@ -189,14 +189,15 @@ export type DataResult =
 
 /**
  * Settings the browser may not change: they say what runs on the machine without a person (auto-approval, the
- * sandbox, permissions), what the machine starts and listens on (local.*, startOllama, the search URL it fetches),
+ * sandbox, permissions), what the machine starts and listens on (local.*, startOllama, the picture server
+ * and its model, the search URL it fetches),
  * which servers the owner's mail goes through (mail.*), or which of quail's tools' pictures may leave it
  * (share.toolPictures).
  * The owner sets those in config.toml on the machine, or in the desktop app (an operator client); a stolen session
  * cookie must not be enough to widen them.
  */
 const OPERATOR_ONLY =
-  /^(local\.|sandbox$|autoApprove|permissions\.|share\.toolPictures$|startOllama$|web\.searxngUrl$|mail\.|live\.wakeWord$)/;
+  /^(local\.|sandbox$|autoApprove|permissions\.|share\.toolPictures$|startOllama$|images\.(server|model)$|web\.searxngUrl$|mail\.|live\.wakeWord$)/;
 
 /**
  * What quail does by itself, looks at, records and lets out, and the models that get it. The owner may change these

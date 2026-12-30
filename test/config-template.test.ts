@@ -25,7 +25,7 @@ describe('the Covey look', () => {
   });
 });
 
-describe("the assistant's settings in the template", () => {
+describe('the tables of settings in the template', () => {
   /** The examples of one table, uncommented, up to the empty line that ends it. */
   const tableOf = (name: string) => {
     const from = CONFIG_TEMPLATE.indexOf(`\n[${name}]`) + 1;
@@ -34,9 +34,12 @@ describe("the assistant's settings in the template", () => {
     return parse(lines.map((line) => line.replace(/^# /, '')).join('\n'));
   };
 
-  it.each(['assistant', 'sources', 'share', 'mail'] as const)('has every key of [%s] with its default', (name) => {
-    expect(tableOf(name)).toEqual(DEFAULTS[name]);
-  });
+  it.each(['assistant', 'sources', 'share', 'mail', 'images'] as const)(
+    'has every key of [%s] with its default',
+    (name) => {
+      expect(tableOf(name)).toEqual(DEFAULTS[name]);
+    },
+  );
 
   it('has the model of the assistant, which is the chat model while it is empty', () => {
     expect(tableOf('models')).toMatchObject({ assistant: DEFAULTS.models.assistant });

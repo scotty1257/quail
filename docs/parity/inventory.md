@@ -118,6 +118,9 @@ Classifications:
 | config:escalation | config | escalation |  |
 | config:grounding | config | grounding |  |
 | config:imageModel | config | imageModel |  |
+| config:images.local | config | images.local |  |
+| config:images.model | config | images.model |  |
+| config:images.server | config | images.server |  |
 | config:local.models | config | local.models |  |
 | config:local.port | config | local.port |  |
 | config:local.slotCache | config | local.slotCache |  |
@@ -583,6 +586,9 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | cli:serve | cli | A local HTTP API for scripts on the Mac; quail web is the browser's server. |
 | cli:setup | cli | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
 | cli:shell-init | cli | Installs a widget in your shell prompt, which a page does not own. |
+| config:images.local | config | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
+| config:images.model | config | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
+| config:images.server | config | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
 | config:local.models | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | config:local.port | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | config:local.start | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |

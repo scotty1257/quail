@@ -277,6 +277,7 @@ const MAY_START_WHAT_IT_GETS: Record<string, Allowed> = {
     'git/ask.ts': [2, 'the sandbox, or the git of gitProgram'],
     'git/checkpoints.ts': [4, 'the git of gitProgram, by storeCommand in git/store.ts'],
     'git/worktree.ts': [2, 'the sandbox; without one, /bin/sh or the git of gitProgram'],
+    'images/serverprocess.ts': [1, 'the full path that the owner wrote as [images] server (wholePath)'],
     'lsp/client.ts': [1, 'the sandbox; without one, a language server may do what a command may'],
     'mcp/stdio.ts': [1, 'an MCP server that the owner configured'],
     'models/llamastart.ts': [1, 'the llama-server that installedProgram found'],

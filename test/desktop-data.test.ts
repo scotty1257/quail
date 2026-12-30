@@ -865,8 +865,8 @@ describe('settings', () => {
   });
 
   it('config.set refuses local.models and the other machine settings', async () => {
-    for (const key of ['local.models', 'sandbox', 'autoApprove']) {
-      const r = await call('config.set', { key, value: key === 'local.models' ? '/tmp' : true });
+    for (const key of ['local.models', 'images.server', 'images.model', 'sandbox', 'autoApprove']) {
+      const r = await call('config.set', { key, value: key.includes('.') ? '/tmp' : true });
       expect(r.ok === false && r.error.code, key).toBe('untrusted');
     }
     // Where the owner's mail goes out, also for one who confirmed that it is them.

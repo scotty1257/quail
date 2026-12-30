@@ -181,7 +181,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'imageModel',
     section: 'Agent',
     label: 'Image model',
-    help: 'The OpenRouter model generate_image uses.',
+    help: 'The OpenRouter model generate_image uses when pictures are not drawn on this Mac.',
     kind: 'text',
     applies: 'now',
   },
@@ -272,6 +272,31 @@ export const CONFIG_FIELDS: ConfigField[] = [
     kind: 'choice',
     choices: ['auto', 'checklist', 'prose'],
     applies: 'restart',
+  },
+  {
+    key: 'images.local',
+    section: 'Pictures',
+    label: 'Draw pictures on this Mac',
+    help: 'Pictures are drawn here and nothing is sent anywhere. Off, quail makes them through OpenRouter with the image model.',
+    kind: 'bool',
+    // The conversations that are open were told what a picture costs and whether it leaves the Mac.
+    applies: 'restart',
+  },
+  {
+    key: 'images.model',
+    section: 'Pictures',
+    label: 'Picture model folder',
+    help: 'The folder with the files of the model that draws. ~ is your home folder.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'images.server',
+    section: 'Pictures',
+    label: 'Picture server file',
+    help: 'The sd-server program of stable-diffusion.cpp, which runs the model. ~ is your home folder.',
+    kind: 'text',
+    applies: 'now',
   },
   {
     key: 'web.provider',
@@ -797,5 +822,9 @@ function textError(field: ConfigField, value: TomlScalar): string | undefined {
   if (field.key.startsWith('models.') && /\s/.test(value.trim()))
     return 'A model name has no spaces. Use one from /model, such as local/ornith-35b-gguf.';
   if (field.key === 'local.models' && value.trim() === '') return 'Name the folder of GGUF models, such as ~/models.';
+  if (field.key === 'images.model' && value.trim() === '')
+    return 'Name the folder of the picture model, such as ~/models-image/qwen-image-2.1-omni.';
+  if (field.key === 'images.server' && value.trim() === '')
+    return 'Name the sd-server program, such as ~/models-image/stable-diffusion.cpp/app/sd-server.';
   return undefined;
 }

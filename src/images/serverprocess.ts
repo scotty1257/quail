@@ -1,0 +1,196 @@
+import { spawn } from 'node:child_process';
+import { request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
+import type { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
+import { stripVTControlCharacters } from 'node:util';
+import { plainReason } from './quotes';
+
+/** One `sd-server` that was started: whether it listens yet, what it says, why it ended, and a request to it. */
+
+/** Where the steps to get the server and the model are. */
+export const GUIDE = 'docs/guide/pictures.md has the steps';
+
+/** What quail uses of a child process. */
+export interface ServerProcess {
+  readonly stdout: Readable;
+  readonly stderr: Readable;
+  kill(signal: 'SIGKILL'): unknown;
+  on(event: 'close', listener: () => void): unknown;
+  on(event: 'error', listener: (error: Error) => void): unknown;
+}
+
+/** Starts the server. The tests hand in their own (test/fake-sd.ts). */
+export type SpawnServer = (
+  command: string,
+  args: string[],
+  options: { env: NodeJS.ProcessEnv; cwd: string },
+) => ServerProcess;
+
+/** Starts the real one. It doesn't keep a quail that has finished from ending. */
+export const spawnServer: SpawnServer = (command, args, options) => {
+  const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.unref();
+  for (const stream of [child.stdout, child.stderr]) (stream as Readable & { unref?(): void }).unref?.();
+  return child;
+};
+
+/** What helps when a drawing fails for memory, which is the usual reason. */
+export const FREE_MEMORY = 'Close other models or programs that use a lot of memory, then try again.';
+
+/** Whether something takes connections at `socketPath`. */
+const takesConnections = (socketPath: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const socket = connect(socketPath);
+    socket.once('error', () => resolve(false));
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+  });
+
+/** The server listens before it loads the model, a second or two after its start. */
+const START_LIMIT_MS = 60_000;
+const START_LOOK_MS = 50;
+
+/** How much of the server's output is kept, in characters, to say why it died. */
+const TAIL_LENGTH = 2048;
+
+export class RunningServer {
+  /** Settles once its socket takes connections, and rejects with a sentence when it never will. */
+  readonly ready: Promise<void>;
+  /** Settles when it has ended, by itself or not. */
+  readonly closed: Promise<void>;
+  isReady = false;
+  isClosed = false;
+  /** Ended by quail, so its last words explain nothing. */
+  isStopped = false;
+  /** The words of the last drawing it was asked for: no error may repeat them. */
+  prompt = '';
+  /** How many requests wait for an answer. */
+  asked = 0;
+  private tail = '';
+  /** Why the system didn't start it. */
+  private startError?: string;
+
+  constructor(
+    private readonly process: ServerProcess,
+    readonly socketPath: string,
+  ) {
+    this.closed = new Promise((resolve) => {
+      const end = () => {
+        this.isClosed = true;
+        resolve();
+      };
+      process.on('close', end);
+      process.on('error', (e) => {
+        this.startError = (e as NodeJS.ErrnoException).code ?? e.message;
+        end();
+      });
+    });
+    for (const stream of [process.stdout, process.stderr])
+      stream.on('data', (chunk: Buffer) => {
+        this.tail = (this.tail + chunk.toString('utf8')).slice(-TAIL_LENGTH);
+      });
+    this.ready = this.untilListening();
+    this.ready.catch(() => {}); // whoever waits for it hears of it
+  }
+
+  /** Ends it now, whatever it does: it has nothing to save. */
+  kill(): void {
+    this.isStopped = true;
+    this.process.kill('SIGKILL');
+  }
+
+  /** Why it gives no more answers, and what to do. */
+  whyEnded(): string {
+    if (this.isStopped) return 'The picture server was stopped. Try again.';
+    if (this.startError) return `The picture server could not be started: ${this.startError}. ${GUIDE}.`;
+    const words = this.lastWords();
+    const reason = words ? `: ${words}` : '';
+    return this.isReady
+      ? `The picture server stopped${reason}. ${FREE_MEMORY}`
+      : `The picture server did not start${reason}. ${GUIDE}.`;
+  }
+
+  /** The last thing it said that doesn't quote the prompt. */
+  private lastWords(): string | undefined {
+    const lines = stripVTControlCharacters(this.tail).split(/[\r\n]+/);
+    return lines
+      .reverse()
+      .map((line) => plainReason(line, this.prompt))
+      .find((line) => line !== undefined);
+  }
+
+  private async untilListening(): Promise<void> {
+    const limit = performance.now() + START_LIMIT_MS;
+    while (!(await takesConnections(this.socketPath))) {
+      if (this.isClosed || this.isStopped) throw new Error(this.whyEnded());
+      if (performance.now() > limit) throw new Error(`The picture server did not start within a minute. ${GUIDE}.`);
+      await delay(START_LOOK_MS);
+    }
+    this.isReady = true;
+  }
+}
+
+/** Room for a job with its picture in base64, and far more than any other answer. */
+const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
+
+export interface Answer {
+  status: number;
+  text: string;
+}
+
+/** One request over the socket. It has no time limit: the caller stops it with `signal`. */
+export function send(
+  socketPath: string,
+  method: 'GET' | 'POST',
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<Answer> {
+  const sent = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+  const headers = sent && { 'content-type': 'application/json', 'content-length': sent.length };
+  return new Promise((resolve, reject) => {
+    // A connection for each request: a kept one may be closed by the server just as the next request goes out.
+    const req = httpRequest({ socketPath, method, path, headers, signal, agent: false }, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > MAX_ANSWER_BYTES) req.destroy(new Error('its answer is too large'));
+        else chunks.push(chunk);
+      });
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end(sent);
+  });
+}
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The reason in an answer that is a refusal. */
+function refusalReason(answer: unknown): string {
+  const { error, message } = (answer ?? {}) as { error?: unknown; message?: unknown };
+  const inError = typeof error === 'object' ? (error as { message?: unknown } | null)?.message : error;
+  return [inError, message].find((text): text is string => typeof text === 'string') ?? '';
+}
+
+/** What the server made of a request, or an error that says why it did nothing. */
+export function contentOf({ status, text }: Answer, prompt: string): unknown {
+  const content = parsed(text);
+  if (status >= 400) {
+    const reason = plainReason(refusalReason(content), prompt);
+    throw new Error(`The picture server refused the drawing (${status})${reason ? `: ${reason}` : ''}.`);
+  }
+  if (content === undefined) throw new Error("The picture server gave an answer quail can't read. Try again.");
+  return content;
+}
