@@ -34,7 +34,8 @@ export function imageMime(data: Buffer): ShownImage['mime'] | undefined {
 export const imageMimeOf = (base64: string): ShownImage['mime'] | undefined =>
   imageMime(Buffer.from(base64.slice(0, 16), 'base64'));
 
-const localDate = (d: Date) =>
+/** The day as the owner's clock has it, `2026-12-29`: how the name of a kept picture starts. */
+export const localDate = (d: Date) =>
   [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 
 const SYMLINK_REFUSAL = (name: string) =>

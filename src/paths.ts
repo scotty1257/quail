@@ -97,6 +97,9 @@ export const demosDir = () => join(dataDir(), 'demos');
 /** The copies of files quail needs to undo what it did to them. */
 export const keptDir = () => join(dataDir(), 'kept');
 
+/** Every picture drawn on this Mac, and the words it was made from (src/images/library.ts). */
+export const picturesDir = () => join(dataDir(), 'pictures');
+
 /** A file or folder that is private, and what it holds. */
 export interface PrivatePath {
   path: string;
@@ -132,6 +135,7 @@ export function ownPrivatePaths(): PrivatePath[] {
     { path: recallDir(), holds: 'what you saw and wrote on this Mac' },
     { path: demosDir(), holds: 'what you showed quail' },
     { path: keptDir(), holds: 'the files quail kept so that it can undo what it did' },
+    { path: picturesDir(), holds: 'the pictures you had drawn and what you asked for' },
   ];
 }
 
