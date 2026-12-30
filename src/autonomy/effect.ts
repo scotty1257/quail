@@ -53,6 +53,12 @@ export interface EffectDraft {
    * auto mode or "don't ask again" answers it; in the background it is the reason, and decide() isn't asked.
    */
   asks?: string;
+  /**
+   * The tool whose call the row keeps, when the call was made through another one: a chat's `assistant` writes a mail
+   * as the `mail` tool's call, so the desk, Undo and the performer read it as they read every other mail. `args` are
+   * then that tool's. Absent: the tool that was called.
+   */
+  tool?: string;
 }
 
 export type Origin = 'chat' | 'initiative' | 'mission' | 'recall' | 'demonstration' | 'live' | 'tidy';

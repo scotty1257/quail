@@ -4,6 +4,12 @@ import type { BackgroundRun, Purpose } from '../autonomy/background';
 import type { Origin } from '../autonomy/effect';
 import { nowString } from '../clock';
 import type { Config } from '../config';
+import { askLaterTool } from '../tools/assistant/ask-later';
+import { draftReplyTool } from '../tools/assistant/draft-reply';
+import { finishTool } from '../tools/assistant/finish';
+import { freeTimeTool } from '../tools/assistant/free-time';
+import { inboxTool } from '../tools/assistant/inbox';
+import { laterTool } from '../tools/assistant/later';
 import { mailTool } from '../tools/assistant/mail';
 import { assistantRemindersTool } from '../tools/assistant/reminders';
 import { calculateTool } from '../tools/calc';
@@ -60,12 +66,14 @@ export const NOT_BUILT = "Quail can't do this yet.";
 
 /**
  * The tools a purpose can name. `task` must never be one: a subagent would be a second session that nobody watches,
- * with tools of its own. `mail` and `reminders` are the ones whose calls become rows of `effects`.
+ * with tools of its own. `mail` and `reminders` are the ones whose calls become rows of `effects`; draft_reply, ask_later,
+ * later and finish keep the run's own record, and inbox and free_time only look.
  */
 const BACKGROUND_TOOLS: ReadonlyMap<string, ToolDef> = new Map(
   [
     ...[webSearchTool, fetchUrlTool, weatherTool, routeTool, calculateTool],
-    ...[mailTool, assistantRemindersTool, todosTool, notesHere()],
+    ...[inboxTool, freeTimeTool, draftReplyTool, mailTool, assistantRemindersTool, todosTool, notesHere()],
+    ...[askLaterTool, laterTool, finishTool],
     ...[readFileTool, writeFileTool, runCommandTool],
   ].map((tool) => [tool.name, tool]),
 );

@@ -382,7 +382,7 @@ async function callOf(
   if ('problem' in draft) return notMade(draft.problem);
   const refused = await tool.refusal?.(args as never, ctx);
   if (refused) return notMade(refused.output, refused.summary ?? 'not possible');
-  const p = { ...draft, tool: tool.name, args: draft.args ?? (args as Proposed['args']), control };
+  const p = { ...draft, tool: draft.tool ?? tool.name, args: draft.args ?? (args as Proposed['args']), control };
   return { p, reason: need.reason ?? draft.asks };
 }
 

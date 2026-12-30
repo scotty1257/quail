@@ -7,7 +7,7 @@ import { NoSentFolder, type Outbox, type OutgoingMail, openOutbox } from '../../
 import { configPath } from '../../paths';
 import { parseDraft, parseInbox } from '../../store/assistant';
 import { getDb } from '../../store/db';
-import { everyoneIn, MAIL_FIELDS, type MailPlan, mailRows, planMail } from '../../tools/assistant/mail';
+import { everyoneIn, MAIL_FIELDS, type MailPlan, mailRows, messageIdOf, planMail } from '../../tools/assistant/mail';
 import { headText, plainLine } from '../../util/text';
 import { type EffectRow, NotDone, type Performer, type Receipt } from '../effect';
 import { whenSaid } from '../said';
@@ -38,12 +38,8 @@ const CANT_TELL_NEWS = "Quail couldn't tell whether somebody wrote in this threa
 /** The arguments as the row keeps them. */
 const MAIL_ROW = z.object(MAIL_FIELDS);
 
-/**
- * `<first 32 characters of the key>@<domain of the owner's address>`, without the angle brackets (core 14). The mail
- * source knows a mail of quail's in Sent by it, and so the label of its words (src/keeper/sources/mail.ts, madeOf).
- */
-export const messageIdOf = (key: string, own: string): string =>
-  `${key.slice(0, 32)}@${own.slice(own.lastIndexOf('@') + 1).toLowerCase()}`;
+/** Made from the row's key: in the mail tool's file, since a wait for an answer needs it too (later.ts). */
+export { messageIdOf };
 
 /** The owner's account as the settings have it now: another quail may have set it up again since the row was made. */
 function accountNow(): MailAccount | undefined {

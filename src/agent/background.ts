@@ -102,7 +102,7 @@ export const proposalOf = (
   control: Label,
 ): Proposed => ({
   ...draft,
-  tool: tool.name,
+  tool: draft.tool ?? tool.name,
   args: draft.args ?? (args as Proposed['args']),
   control,
 });

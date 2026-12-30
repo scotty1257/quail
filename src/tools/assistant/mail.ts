@@ -195,6 +195,14 @@ function newestFromOthers(items: readonly InboxItem[], own: string): { item: Inb
  */
 export const MESSAGE_ID = /^[^\s<>\p{Cc}]{3,250}$/u;
 
+/**
+ * `<first 32 characters of the key>@<domain of the owner's address>`, without the angle brackets (core 14). The mail
+ * source knows a mail of quail's in Sent by it, and so the label of its words (src/keeper/sources/mail.ts, madeOf); a
+ * wait for the answer to it knows the answer by it (later.ts).
+ */
+export const messageIdOf = (key: string, own: string): string =>
+  `${key.slice(0, 32)}@${own.slice(own.lastIndexOf('@') + 1).toLowerCase()}`;
+
 /** `Re: ` and the subject of the mail it answers, as mail programs write it. */
 const replySubject = (title: string): string => (/^re:/i.test(title.trim()) ? title.trim() : `Re: ${title.trim()}`);
 

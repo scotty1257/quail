@@ -42,8 +42,12 @@ const ADD = 'INSERT INTO spending (at, run, what, model, usd) VALUES (?, ?, ?, ?
  * Keeps what a request cost. One to a model on this Mac has no cost at all, and gets no row: an empty price stands for
  * "the provider didn't say" and counts as NUMBERS.usd.unknown. A cost that is known in part is two rows, one of each.
  */
-export function noteSpent(o: { run: string; what: string; model: string; cost: RequestCost }, now = Date.now()): void {
+export function noteSpent(o: { run?: string; what: string; model: string; cost: RequestCost }, now = Date.now()): void {
   const { costUsd, costUnknown } = o.cost;
   const rows = [...(costUsd === undefined ? [] : [costUsd]), ...(costUnknown ? [null] : [])];
-  for (const usd of rows) getDb().prepare(ADD).run(now, o.run, o.what, o.model, usd);
+  // Sorting belongs to no run.
+  for (const usd of rows)
+    getDb()
+      .prepare(ADD)
+      .run(now, o.run ?? null, o.what, o.model, usd);
 }

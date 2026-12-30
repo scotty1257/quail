@@ -13,6 +13,13 @@ import { BUILTIN_AGENTS, taskTool } from '../src/custom/agents';
 import { resourceTools } from '../src/mcp/resources';
 import { mcpToolDefs } from '../src/mcp/tools';
 import { decide, type Rules } from '../src/settings';
+import { askLaterTool } from '../src/tools/assistant/ask-later';
+import { assistantTool } from '../src/tools/assistant/assistant';
+import { draftReplyTool } from '../src/tools/assistant/draft-reply';
+import { finishTool } from '../src/tools/assistant/finish';
+import { freeTimeTool } from '../src/tools/assistant/free-time';
+import { inboxTool } from '../src/tools/assistant/inbox';
+import { laterTool } from '../src/tools/assistant/later';
 import { assistantRemindersTool } from '../src/tools/assistant/reminders';
 import { browserTool } from '../src/tools/browser';
 import { calculateTool } from '../src/tools/calc';
@@ -97,6 +104,8 @@ function builtinTools(): ToolDef[] {
     todosTool,
     remindersTool,
     assistantRemindersTool,
+    assistantTool,
+    ...[inboxTool, freeTimeTool, draftReplyTool, askLaterTool, laterTool, finishTool],
     ...locationTools,
     ...financeTools,
     view3dTool,

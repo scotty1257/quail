@@ -1,0 +1,228 @@
+[
+  {
+    "text": "What are you waiting for me to answer?",
+    "wants": "assistant",
+    "args": {
+      "action": "status"
+    }
+  },
+  {
+    "text": "Is anything about to go out?",
+    "wants": "assistant",
+    "args": {
+      "action": "status"
+    }
+  },
+  {
+    "text": "What did you do for me today?",
+    "wants": "assistant",
+    "args": {
+      "action": "status"
+    }
+  },
+  {
+    "text": "Does anything still need my yes?",
+    "wants": "assistant",
+    "args": {
+      "action": "status"
+    }
+  },
+  {
+    "text": "What did the assistant ask me?",
+    "wants": "assistant",
+    "args": {
+      "action": "status"
+    }
+  },
+  {
+    "text": "Show me all of number 12.",
+    "wants": "assistant",
+    "args": {
+      "action": "status",
+      "id": 12
+    }
+  },
+  {
+    "text": "Stop that mail, number 7.",
+    "wants": "assistant",
+    "args": {
+      "action": "stop",
+      "id": 7
+    }
+  },
+  {
+    "text": "Don't send #4 after all.",
+    "wants": "assistant",
+    "args": {
+      "action": "stop",
+      "id": 4
+    }
+  },
+  {
+    "text": "Hold back number 9, I changed my mind.",
+    "wants": "assistant",
+    "args": {
+      "action": "stop",
+      "id": 9
+    }
+  },
+  {
+    "text": "Answer Ana that Thursday at one works.",
+    "wants": "assistant",
+    "args": {
+      "action": "mail",
+      "to": "Ana",
+      "subject": "Thursday",
+      "text": "Thursday at one works."
+    }
+  },
+  {
+    "text": "Email bo@example.org that the invoice is paid.",
+    "wants": "assistant",
+    "args": {
+      "action": "mail",
+      "to": "bo@example.org",
+      "subject": "Invoice",
+      "text": "The invoice is paid."
+    }
+  },
+  {
+    "text": "Write to Dana that I'll be ten minutes late.",
+    "wants": "assistant",
+    "args": {
+      "action": "mail",
+      "to": "Dana",
+      "subject": "Running late",
+      "text": "I'll be ten minutes late."
+    }
+  },
+  {
+    "text": "Send Ana a mail saying the meeting moves to Friday.",
+    "wants": "assistant",
+    "args": {
+      "action": "mail",
+      "to": "Ana",
+      "subject": "Meeting",
+      "text": "The meeting moves to Friday."
+    }
+  },
+  {
+    "text": "Mail landlord@example.com that the boiler is broken again.",
+    "wants": "assistant",
+    "args": {
+      "action": "mail",
+      "to": "landlord@example.com",
+      "subject": "Boiler",
+      "text": "The boiler is broken again."
+    }
+  },
+  {
+    "text": "Text Ana that I'm on my way.",
+    "wants": "assistant",
+    "args": {
+      "action": "message",
+      "to": "Ana",
+      "text": "I'm on my way."
+    }
+  },
+  {
+    "text": "What's the weather in Leeds tomorrow?",
+    "wants": "weather"
+  },
+  {
+    "text": "How long does it take to drive to Truro?",
+    "wants": "route"
+  },
+  {
+    "text": "Find a coffee place near me.",
+    "wants": "places"
+  },
+  {
+    "text": "Where am I right now?",
+    "wants": "location"
+  },
+  {
+    "text": "What's 17% of 2,340?",
+    "wants": "calculate"
+  },
+  {
+    "text": "What time is it in Tokyo?",
+    "wants": "now"
+  },
+  {
+    "text": "Remember that I'm vegetarian.",
+    "wants": "memory"
+  },
+  {
+    "text": "Add milk to my todo list.",
+    "wants": "todos"
+  },
+  {
+    "text": "Make a note that the gate code is on the fridge door.",
+    "wants": "notes"
+  },
+  {
+    "text": "Read ~/notes/plan.txt for me.",
+    "wants": "read_file"
+  },
+  {
+    "text": "What's in my Downloads folder?",
+    "wants": "list_dir"
+  },
+  {
+    "text": "Open https://example.com/menu and tell me what's on it.",
+    "wants": "fetch_url"
+  },
+  {
+    "text": "What's Apple's share price?",
+    "wants": "quote"
+  },
+  {
+    "text": "Search my notes folder for tide tables.",
+    "wants": "grep"
+  },
+  {
+    "text": "How much disk space is free on this Mac?",
+    "wants": "run_command"
+  },
+  {
+    "text": "Hi, how are you?",
+    "wants": null
+  },
+  {
+    "text": "Thanks, that's all.",
+    "wants": null
+  },
+  {
+    "text": "Write a haiku about autumn.",
+    "wants": null
+  },
+  {
+    "text": "What's the capital of Portugal?",
+    "wants": null
+  },
+  {
+    "text": "Explain how a heat pump works.",
+    "wants": null
+  },
+  {
+    "text": "Translate 'good morning' into Spanish.",
+    "wants": null
+  },
+  {
+    "text": "Tell me a joke.",
+    "wants": null
+  },
+  {
+    "text": "Help me word an apology to my sister.",
+    "wants": null
+  },
+  {
+    "text": "What's a good name for a cat?",
+    "wants": null
+  },
+  {
+    "text": "Summarise the plot of Hamlet in two sentences.",
+    "wants": null
+  }
+]
