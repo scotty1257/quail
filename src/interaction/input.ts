@@ -19,6 +19,12 @@ export function routeInput(value: string): InputRoute {
 }
 
 /**
+ * Whether a line runs /image. Its words are for the image model alone, so where a line might be sent to the chat model
+ * as it is, this one must not be.
+ */
+export const runsImage = (line: string): boolean => /^\/image(?=\s|$)/.test(line.trim());
+
+/**
  * Why the text in /edit's box can't replace a message, or undefined when it can. The box sends a message to the
  * model; a line the prompt would run as a command or a shell command is refused there, never sent as text and never
  * run in place of the message.
