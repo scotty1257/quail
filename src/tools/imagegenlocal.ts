@@ -42,7 +42,8 @@ function notDrawn(e: unknown): ToolResult {
 /**
  * `hosted`, the tool that asks OpenRouter, as it is where the pictures are drawn here. The model is told the same of
  * both. This one costs nothing and sends nothing, so it asks nothing, also in a conversation that has read a secret. A
- * secret picture to edit still asks, and the rules for read_file still cover it. It is no tool of its own to the
+ * secret picture to edit still asks, and the rules for read_file still cover it. A call that the model wrote as text
+ * (src/llm/toolparse.ts) draws unasked too, as its risk is 'safe'. That is meant, for the same reason. It is no tool of its own to the
  * registry (defineTool), so code that has only the name goes by the traits of the one that sends.
  */
 export function drawnHere(hosted: ToolDef, pictures: () => Pictures): ToolDef {

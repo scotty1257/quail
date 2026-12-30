@@ -154,6 +154,28 @@ describe('when quail ends', () => {
     25_000,
   );
 
+  it.each([
+    ['exits', 'exit 3'],
+    // As an abort for want of memory does, but with no crash report on this Mac.
+    ['is ended by a signal', 'kill -KILL $$'],
+  ])(
+    'the guard of a picture server that %s goes while quail lives',
+    async (_how, end) => {
+      const cwd = realTempDir('command-guard');
+      const images = imageParts();
+      // It lasts until its guard was seen.
+      const wait = `while [ ! -e '${join(cwd, 'seen')}' ]; do sleep 0.05; done`;
+      writeFileSync(images.server, `#!/bin/sh\necho $$ > '${join(cwd, 'pgid')}'\n${wait}\n${end}\n`);
+      chmodSync(images.server, 0o755);
+      const { child, pgid } = await quailIn(cwd, { images, ready: 'never' });
+      expect(await until(() => guardsOf(pgid).length > 0, 10_000)).toBe(true);
+      writeFileSync(join(cwd, 'seen'), '');
+      expect(await until(() => !guardsOf(pgid).length, KILL_GRACE_MS + 4000)).toBe(true);
+      expect(child.exitCode).toBeNull();
+    },
+    25_000,
+  );
+
   // npx, npm exec and uv run pass a SIGTERM on to the server they started, which then got a second one (#535).
   const launchers = [
     ['by itself', []],

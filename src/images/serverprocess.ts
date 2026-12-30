@@ -36,6 +36,8 @@ export type SpawnServer = (
 export const spawnServer: SpawnServer = (command, args, options) => {
   const { child, group, onEnded } = spawnGuarded(command, args, options);
   child.unref();
+  // One that ends by itself, while quail lives: its guard has nothing left to guard, and neither may what it started.
+  child.on('exit', () => group?.stop());
   for (const stream of [child.stdout, child.stderr]) (stream as Readable & { unref?(): void }).unref?.();
   return {
     stdout: child.stdout,
