@@ -7,7 +7,7 @@ import { note, say as sayLine } from '../cli/print';
 import { type Config, isMode, keepAlive, numCtx, reasoningReplay, requestCtx, sharedKinds } from '../config';
 import { namedTasks } from '../eval';
 import { BackendError } from '../llm/backend';
-import { keptFrom } from '../llm/client';
+import { keptFrom, runsOnThisMac } from '../llm/client';
 import { whyKept } from '../llm/share';
 import { dataDir } from '../paths';
 import { theme } from '../style';
@@ -81,10 +81,25 @@ function allFixtures(dir?: string): Fixture[] {
   return [...loadFixtures(join(repoBenchDir(), 'fixtures')), ...loadFixtures(userFixturesDir())];
 }
 
+/**
+ * The fixtures that may be sent to the model: for one that isn't on this Mac, those of conversations without the owner's
+ * money records. Checked here too and not only where requests leave, since `verify` has the server render the prompts.
+ */
+async function withoutMoney(all: Fixture[], { config, model }: BenchRun): Promise<Fixture[]> {
+  const sendable = all.filter((f) => !f.holdsMoney);
+  if (sendable.length === all.length || (await runsOnThisMac(config.host, model))) return all;
+  const count = all.length - sendable.length;
+  const why = `${count} of ${all.length} fixtures have your money records in them, or don't say, so they stay on this Mac, and ${model} doesn't run here.`;
+  if (!sendable.length) fail(`${why} Pick a local model with -m.`);
+  note(dim(`Left out: ${why}`));
+  return sendable;
+}
+
 /** The fixtures to run on this model. A conversation of the owner's that it may not have is left out, and said so. */
-async function fixtures({ config, model, a }: BenchRun): Promise<Fixture[]> {
+async function fixtures(run: BenchRun): Promise<Fixture[]> {
+  const { config, model, a } = run;
   const mayHave: Fixture[] = [];
-  for (const f of allFixtures(a.fixtures)) {
+  for (const f of await withoutMoney(allFixtures(a.fixtures), run)) {
     const kinds = await keptFrom(config.host, model, chatCarries(config, labelInChat(f.label)));
     if (kinds.length) say(dim(`left out ${f.id}: this conversation ${whyKept(kinds, model)}`));
     else mayHave.push(f);
@@ -222,6 +237,10 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
           fail(e.message);
         }
         if (!row) fail(`no session matching ${id}`);
+        if (row.holdsMoney)
+          fail(
+            `“${row.title ?? row.id}” has your money records in it, so it stays in quail. Export another conversation.`,
+          );
         const mode: Fixture['mode'] = isMode(row.mode) ? row.mode : 'code';
         const cwd = row.cwd && existsSync(row.cwd) ? row.cwd : process.cwd();
         const s = createSession({
@@ -354,7 +373,8 @@ function parseDepths(text: string): number[] {
 }
 
 /** Effective context: plant facts early, ask for them late, and save the deepest depth that held. */
-async function probeContext({ config, model, a, settings }: BenchRun) {
+async function probeContext(run: BenchRun) {
+  const { config, model, a, settings } = run;
   const { fillerCorpus, probeDepth, saveBudget, effectiveBudget } = await import('./context');
   const ctx = numCtx(config, model);
   const depths = parseDepths(a.depths ?? '8k,16k,32k,64k');
@@ -363,7 +383,7 @@ async function probeContext({ config, model, a, settings }: BenchRun) {
   if (usable.length < depths.length)
     say(dim(`skipping depths beyond num_ctx ${ctx}: ${depths.filter((d) => !usable.includes(d)).join(', ')}`));
   say(dim(`effective context · ${model} · facts planted early, asked at the end (incl. one two-hop)`));
-  const corpus = fillerCorpus();
+  const corpus = fillerCorpus(await runsOnThisMac(config.host, model));
   const results = [];
   for (const d of usable) {
     const r = await probeDepth(config, model, d, corpus, requestCtx(config, model));

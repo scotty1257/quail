@@ -121,6 +121,7 @@ describe('AGENT-2: a key saved mid-session', () => {
           model: 'stub/m',
           messages: [{ role: 'user', content: 'hi' }],
           carries: undefined,
+          holdsMoney: false,
         }),
       );
 
@@ -167,6 +168,7 @@ describe('AGENT-3: warmup', () => {
         model: 'm',
         messages: [{ role: 'user', content: 'hi' }],
         carries: undefined,
+        holdsMoney: false,
         numCtx: requestCtx(config, 'm'),
       }),
     );
@@ -230,6 +232,7 @@ describe('AGENT-4: a 4xx that mentions tools', () => {
           model: 'ctx/overflow',
           messages: [{ role: 'user', content: 'x' }],
           carries: undefined,
+          holdsMoney: false,
           tools,
         }),
       );

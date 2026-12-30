@@ -403,7 +403,7 @@ describe('what a quail notes of the models it uses', () => {
     };
     config();
     const messages = [{ role: 'user', content: 'hi' }];
-    for await (const _ of chatStream('', { model: 'local/magpie', messages, carries: undefined }));
+    for await (const _ of chatStream('', { model: 'local/magpie', messages, carries: undefined, holdsMoney: false }));
     expect(seen).toEqual([[{ model: 'local/magpie', running: true }]]);
     expect(noted()).toEqual([{ model: 'local/magpie', ...lately }]);
   });

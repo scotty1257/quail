@@ -78,9 +78,11 @@ export function approvalFor(t: ToolDef, args: Record<string, unknown>, risk: Ris
   const rule = ofEvery(said);
   if (s.recovered && asksAsText(t, risk)) {
     // Whoever says yes to a click quail found in text said yes to that click, and not to the site from now on.
-    const asked = t.covered && t.alwaysAsk?.(args as never, s.ctx);
-    const covers = typeof asked === 'object' ? asked.covers : s.egress?.covers;
-    return { ask: true, reason: RECOVERED_REASON, ...(covers !== undefined && { covers, once: true }) };
+    const asked = (t.covered || s.ctx.holdsMoney) && t.alwaysAsk?.(args as never, s.ctx);
+    const covers = t.covered && typeof asked === 'object' ? asked.covers : s.egress?.covers;
+    // What it would keep of a conversation with money records is said too: the yes is to that text (keepReason).
+    const kept = s.ctx.holdsMoney && typeof asked === 'string' ? `; ${asked}` : '';
+    return { ask: true, reason: `${RECOVERED_REASON}${kept}`, ...(covers !== undefined && { covers, once: true }) };
   }
   const asked = t.alwaysAsk?.(args as never, s.ctx);
   if (typeof asked === 'object') {

@@ -292,7 +292,7 @@ describe('such a call through chatStream (#353)', () => {
     ollama.script = [{ content, ...(doneReason ? { doneReason } : {}) }];
     const events: StreamEvent[] = [];
     const messages = [{ role: 'user', content: 'x' }];
-    const o = { model: 'small', messages, carries: undefined, tools: declared };
+    const o = { model: 'small', messages, carries: undefined, holdsMoney: false, tools: declared };
     for await (const ev of chatStream(ollama.host, o)) events.push(ev);
     const shown = events.flatMap((e) => (e.type === 'text' ? [e.text] : [])).join('');
     const { message } = events.at(-1) as Extract<StreamEvent, { type: 'done' }>;

@@ -1656,7 +1656,7 @@ describe('the surfaces and the one column', () => {
   });
 
   describe("the pages' colours in the sidebar", () => {
-    const PAGES = ['home', 'sessions', 'projects', 'assistant', 'pictures', 'extensions'];
+    const PAGES = ['home', 'sessions', 'projects', 'money', 'assistant', 'pictures', 'extensions'];
     const ROW = '.astryx-side-nav-item[data-page]';
     /** Everything a sidebar row sits on: a browser's fill, the drawer's and the panel's, and the app's glass. */
     const grounds = (theme: Theme): [string, string][] => [
@@ -1697,6 +1697,35 @@ describe('the surfaces and the one column', () => {
         const hovered = paintToken('color-overlay-hover', theme, fill);
         expect(contrast(selected, fill), page).toBeGreaterThan(contrast(hovered, fill) * 1.05);
       }
+    });
+
+    it.each(THEMES)(
+      "writes the Money page's days at 4.5:1 on every step, each deeper than the last, in %s",
+      (theme) => {
+        const surface = token('color-background-surface')[theme];
+        const steps = [0, 1, 2, 3, 4, 5].map((step) => {
+          const selector = `.money [data-step="${step}"]`;
+          const fill = paint(declared(selector, 'background-color') ?? '', theme, surface);
+          const ink = paint(declared(selector, 'color') ?? 'var(--color-text-primary)', theme, fill);
+          expect(contrast(ink, fill), `${step}`).toBeGreaterThanOrEqual(4.5);
+          return contrast(fill, surface);
+        });
+        expect(steps.slice(1)).toEqual([...steps.slice(1)].sort((a, b) => a - b));
+      },
+    );
+
+    it('stacks the parts of an import with room between them, as other parts of the Money page', () => {
+      for (const property of ['display', 'grid-template-columns', 'gap']) {
+        const stack = declaredAtTop('.money-stack', property);
+        expect(stack, property).toBeDefined();
+        for (const part of ['.money-import-results', '.money-import-part'])
+          expect(declaredAtTop(part, property), `${part} ${property}`).toBe(stack);
+      }
+    });
+
+    it.each(THEMES)("draws the Money page's lines at 3:1 on the surface, in %s", (theme) => {
+      for (const name of ['quail-chart-line', 'quail-chart-before', 'quail-chart-1'])
+        expect(contrast(token(name)[theme], token('color-background-surface')[theme]), name).toBeGreaterThanOrEqual(3);
     });
 
     it.each(THEMES)("draws a Recent row's dot at 3:1, on the sidebar and on the open row, in %s", (theme) => {
@@ -1939,6 +1968,8 @@ describe('the surfaces and the one column', () => {
       'button.talk-speaking',
       // The weather card's range bars: the track the warm fill runs along, as a chip sits on the surface.
       '.weather-bar',
+      // A day of the Money page's calendar on which nothing was spent.
+      '.money [data-step="0"]',
       // A picture's box while there is none in it, and the picture to edit, a control among the box's choices.
       '.picture-frame',
       '.picture-source',

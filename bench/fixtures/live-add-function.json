@@ -1,5 +1,6 @@
 {
  "version": 1,
+ "holdsMoney": false,
  "id": "live-add-function",
  "source": "live:add-function",
  "mode": "code",

@@ -155,6 +155,29 @@ describe('valid and invalid frame fixtures', () => {
       'request-mockup-picture.json',
       'request-mockup-point.json',
       'request-models-unload.json',
+      'request-money-account-remove.json',
+      'request-money-account-save-balance.json',
+      'request-money-account-save.json',
+      'request-money-balance.json',
+      'request-money-budget.json',
+      'request-money-edit.json',
+      'request-money-holding-remove.json',
+      'request-money-holding-save-fund.json',
+      'request-money-holding-save.json',
+      'request-money-import-two-columns.json',
+      'request-money-import.json',
+      'request-money-imports.json',
+      'request-money-layout.json',
+      'request-money-overview.json',
+      'request-money-pair.json',
+      'request-money-preview.json',
+      'request-money-rule-remove.json',
+      'request-money-rules.json',
+      'request-money-suggest.json',
+      'request-money-transactions.json',
+      'request-money-undo.json',
+      'request-money-unpair.json',
+      'request-money-upload.json',
       'request-pictures-again.json',
       'request-pictures-draw-image.json',
       'request-pictures-draw-library.json',
@@ -289,7 +312,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(110);
+    expect(Object.keys(methodSchemas)).toHaveLength(130);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -313,6 +336,26 @@ describe('request params are checked against their method', () => {
         'schedules.add',
         'schedules.run',
         'schedules.remove',
+        'money.overview',
+        'money.transactions',
+        'money.edit',
+        'money.unpair',
+        'money.pair',
+        'money.account.save',
+        'money.account.remove',
+        'money.balance',
+        'money.budget',
+        'money.holding.save',
+        'money.holding.remove',
+        'money.rules',
+        'money.rule.remove',
+        'money.upload',
+        'money.preview',
+        'money.import',
+        'money.imports',
+        'money.undo',
+        'money.suggest',
+        'money.layout',
         'config.set',
         'files.complete',
         'image.read',
@@ -528,8 +571,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.35, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 35 });
+  it('is 1.37, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 37 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

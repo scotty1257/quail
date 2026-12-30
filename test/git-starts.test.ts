@@ -30,7 +30,7 @@ const MAY_NAME_GIT: Allowed = {
   'tools/sandboxdenial.ts': [1, 'a table of what programs print when they fail, git among them; starts nothing'],
   'git/program.ts': [1, 'looks up where git is, in the folders that no command may write'],
   'git/readingstart.ts': [1, 'shell code that runs in the sandbox of the command that it goes before'],
-  'tools/classify.ts': [4, 'reads the words of a command and starts nothing'],
+  'tools/classify.ts': [5, 'reads the words of a command and starts nothing'],
   'tools/sensitive.ts': [1, 'looks for a folder of this name, ~/.config/git'],
   'settings.ts': [1, 'lists the tools whose second word is a subcommand, for "always allow"'],
 };

@@ -174,7 +174,13 @@ describe('the messages take them where they are read', () => {
       (e: Error) => e.message,
     );
   const ask = async (model: string) => {
-    for await (const _ of chatStream('http://127.0.0.1:9', { model, messages: [], carries: undefined, numCtx: 1 }));
+    for await (const _ of chatStream('http://127.0.0.1:9', {
+      model,
+      messages: [],
+      carries: undefined,
+      holdsMoney: false,
+      numCtx: 1,
+    }));
   };
 
   it('a model whose provider has no key, or a refused one', async () => {
@@ -229,7 +235,13 @@ describe('the messages take them where they are read', () => {
     const run = (host: string) =>
       failure(
         (async () => {
-          for await (const _ of chatStream(host, { model: 'small', messages: [], carries: undefined, numCtx: 1 }));
+          for await (const _ of chatStream(host, {
+            model: 'small',
+            messages: [],
+            carries: undefined,
+            holdsMoney: false,
+            numCtx: 1,
+          }));
         })(),
       );
     expect(await run('http://127.0.0.1:1')).toBe(

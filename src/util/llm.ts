@@ -5,18 +5,25 @@ import type { Carried } from '../llm/share';
 import { fastModel } from '../models/providerstart';
 import type { Paid } from './cost';
 
-/** What a background job is told about the session it belongs to. A job of no session is given nothing. */
-export interface SessionJob {
-  /** The session's model as the job runs, so the job doesn't unload it (see fastModel). */
-  inUse?: string;
+/** What a background job is told about the session it belongs to. A job of no session says that it holds no money. */
+export type SessionJob = {
   /** Told what the job cost (see complete). */
   paid?: Paid;
-}
+} & (
+  | {
+      /** The session's model as the job runs, so the job doesn't unload it (see fastModel). */
+      inUse: string | undefined;
+      /** Session.holdsMoney (see ChatOptions). Goes with `inUse`, so that no job of a session can forget to say. */
+      holdsMoney: boolean;
+    }
+  | { inUse?: undefined; holdsMoney: false }
+);
+
+/** What a job is told that belongs to no session. */
+export const NO_SESSION: SessionJob = { holdsMoney: false };
 
 /** A job about one text, whose caller says what of the owner's can be in it (ChatOptions.carries). */
-export interface CarryingJob extends SessionJob {
-  carries: Carried | undefined;
-}
+export type CarryingJob = SessionJob & { carries: Carried | undefined };
 
 /** What a job carries whose text has this label, for a job that belongs to a chat or to nothing (ChatOptions.carries). */
 export const chatCarries = (c: Config, label: Label): Carried => ({
@@ -32,9 +39,10 @@ export const chatCarries = (c: Config, label: Label): Carried => ({
  */
 export function completeFast(
   c: Config,
-  o: Omit<ChatOptions, 'tools' | 'model' | 'numCtx' | 'keepAlive'>,
-  { inUse, paid }: SessionJob = {},
+  o: Omit<ChatOptions, 'tools' | 'model' | 'numCtx' | 'keepAlive' | 'holdsMoney'>,
+  { inUse, paid, holdsMoney }: SessionJob,
 ): Promise<string> {
   const model = fastModel(c, inUse);
-  return complete(c.host, { ...o, model, numCtx: requestCtx(c, model), keepAlive: keepAlive(c, model) }, paid);
+  const settings = { model, numCtx: requestCtx(c, model), keepAlive: keepAlive(c, model) };
+  return complete(c.host, { ...o, ...settings, holdsMoney }, paid);
 }

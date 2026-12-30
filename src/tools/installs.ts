@@ -263,6 +263,48 @@ function quailArgs([program = '', ...args]: string[]): string[] | undefined {
   return at === -1 ? undefined : args.slice(at + 1);
 }
 
+/** What may stand between such a program and the file or package it runs, besides options and their values. */
+const RUNS_NEXT = /^(?:run|exec|exe|x|dlx|start|watch)$/;
+/** An option whose next word can be its value. */
+const TAKES_NEXT = /^-(?!-$|y$|-yes$)[^=]*$/;
+
+/**
+ * What quail is told by a command whose program it is, or undefined. In `npx vitest run quail -c x` quail is a word for
+ * vitest; changesSchedules counts it all the same, since a schedule goes on without the owner.
+ */
+function argsAsProgram([program = '', ...args]: string[]): string[] | undefined {
+  if (QUAIL.test(program)) return args;
+  if (!STARTS_ANOTHER.test(program.replace(/[\d.]+$/, ''))) return;
+  const at = args.findIndex((arg, i) => {
+    if (QUAIL.test(arg)) return true;
+    const leadsOn = arg.startsWith('-') || STARTS_ANOTHER.test(arg) || RUNS_NEXT.test(arg);
+    return !leadsOn && !TAKES_NEXT.test(args[i - 1] ?? '');
+  });
+  return QUAIL.test(args[at] ?? '') ? args.slice(at + 1) : undefined;
+}
+
+/** `-p TEXT`: the text is a prompt, whatever it looks like. */
+const PROMPT = /^(?:-[wvhc]*p|--print)$/;
+
+/** `-r ID`, `-rID` and `-c`, alone or behind options without a value, and their long names. */
+const RESUMES = /^(?:-[wvh]*[rc]|--(?:resume|continue)(?:=|$))/;
+
+/**
+ * Why a quail command shows saved conversations, or undefined: it lists or searches them, goes on with one, or exports
+ * one. It reads quail.db as naming the file does, only without the name.
+ */
+export function showsConversations(argv: string[]): string | undefined {
+  const args = argsAsProgram(argv)?.filter((_, i, all) => !PROMPT.test(all[i - 1] ?? ''));
+  if (!args) return;
+  const options = args.slice(0, args.indexOf('--') >>> 0);
+  const bench = subcommandAt(args, /^bench$/);
+  const shows =
+    options.some((a) => RESUMES.test(a)) ||
+    subcommandAt(args, /^sessions$/) !== -1 ||
+    (bench !== -1 && subcommandAt(args.slice(bench + 1), /^export$/) !== -1);
+  return shows ? 'shows your saved conversations (quail)' : undefined;
+}
+
 const CHANGES_SCHEDULES = 'changes your scheduled runs (quail schedule), which go on without you';
 
 /**

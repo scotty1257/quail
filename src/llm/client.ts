@@ -24,6 +24,7 @@ import {
   OllamaBackend,
   OllamaUnavailable,
   ollamaClient,
+  ollamaClientFor,
   ollamaModelsAt,
 } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
@@ -42,7 +43,8 @@ import type { ReasoningDetail, SentReasoning } from './reasoningdetails';
 import { pastReload } from './reloadgate';
 import { onceThereIsRoom } from './routerbusy';
 import { type Carried, KeptBack, keptBack } from './share';
-import { THINK_CLOSE } from './thinktag';
+import { MONEY_STAYS_HERE, mustStayHere } from './stayshere';
+import { splitSecondReasoning, THINK_CLOSE } from './thinktag';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
 import { extractEditBlocks, extractToolCalls, ToolCallFilter, withoutCalls } from './toolparse';
 
@@ -140,6 +142,11 @@ export interface ChatOptions {
   /** The conversation this request goes on with, for a hosted provider's cache (ChatRequest.cacheKey). */
   cacheKey?: string;
   signal?: AbortSignal;
+  /**
+   * Whether the conversation this text comes from holds the owner's money records (Session.holdsMoney): then it only
+   * goes to a model on this Mac. Required, so that a new caller has to say.
+   */
+  holdsMoney: boolean;
 }
 
 /** @deprecated use ollamaClient; kept for callers outside the backend layer. */
@@ -220,9 +227,18 @@ export async function askWhereModelsRun(ollamaHost: string, server: string): Pro
 }
 
 /**
- * The kinds of `carries` that `model` may not have. A model on this Mac may have them all, so the server there is asked
- * where one runs that it hasn't said yet, and while nobody has said, the model may have none. It answers at once for a
- * request that holds nothing to keep back, as all do while the assistant is off.
+ * Whether `model` runs on this Mac for certain (surelyHere): the server there is asked first where one runs that it
+ * hasn't said yet, and while nobody has said, the model counts as elsewhere.
+ */
+export async function runsOnThisMac(host: string, model: string, signal?: AbortSignal): Promise<boolean> {
+  const server = whereToAsk(host, model);
+  if (server !== undefined) await within(WHERE_LIMIT_MS, askWhereModelsRun(host, server), signal);
+  return surelyHere(host, model);
+}
+
+/**
+ * The kinds of `carries` that `model` may not have. A model on this Mac may have them all (runsOnThisMac). It
+ * answers at once for a request that holds nothing to keep back, as all do while the assistant is off.
  */
 export async function keptFrom(
   host: string,
@@ -231,9 +247,7 @@ export async function keptFrom(
   signal?: AbortSignal,
 ): Promise<DataKind[]> {
   if (!carries || !keptBack(false, carries).length) return [];
-  const server = whereToAsk(host, model);
-  if (server !== undefined) await within(WHERE_LIMIT_MS, askWhereModelsRun(host, server), signal);
-  return keptBack(surelyHere(host, model), carries);
+  return keptBack(await runsOnThisMac(host, model, signal), carries);
 }
 
 /**
@@ -241,7 +255,10 @@ export async function keptFrom(
  * KeptBack for one that holds what the model may not have. Those who make requests check before, to say it better or to
  * leave a part out. This asks again, so that one who forgot, or a model that changed meanwhile, sends nothing.
  */
-async function checkDoor(host: string, { model, carries, signal }: Omit<ChatOptions, 'messages'>): Promise<void> {
+async function checkDoor(
+  host: string,
+  { model, carries, signal }: Pick<ChatOptions, 'model' | 'carries' | 'signal'>,
+): Promise<void> {
   const kinds = await keptFrom(host, model, carries, signal);
   if (!kinds.length) return;
   signal?.throwIfAborted(); // Ollama may not have had the time to say that the model is here
@@ -255,6 +272,8 @@ export const toolsSentTo = (model: string, tools: Tool[] | undefined): Tool[] | 
 /** One request to `o.model`, as its reply arrives. While /tune reloads a local model, a request to one waits for it. */
 export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
   await checkDoor(host, o);
+  // `streamed` refuses it for money records, by what the server says here of the model.
+  if (o.holdsMoney && !(await runsOnThisMac(host, o.model, o.signal))) o.signal?.throwIfAborted();
   yield* pastReload(o.model, o.signal, () => onceThereIsRoom(o.model, o.signal, () => noted(host, o)));
 }
 
@@ -279,6 +298,8 @@ async function* streamed(
   onThinkingLeftOut?: () => void,
   isLast = false,
 ): AsyncGenerator<StreamEvent> {
+  // Every chat request leaves through here, whoever makes it, so this is the check that nothing gets around.
+  if (mustStayHere(host, o.model, o.holdsMoney)) throw new Error(MONEY_STAYS_HERE);
   const { backend, id, remote } = backendFor(host, o.model);
   noteModelUse(modelServer(host, remote), o.model);
   // Off is not sent to a model that can't be turned off: it would be refused.
@@ -305,6 +326,7 @@ async function* streamed(
       replayThinking: o.replayThinking,
       ownReasoning: o.ownReasoning,
       refuseTooLong: o.refuseTooLong,
+      holdsMoney: o.holdsMoney,
       cacheKey: o.cacheKey,
       templateKwargs: o.templateKwargs,
       signal: o.signal,
@@ -520,8 +542,10 @@ function assistantMessage(
     } else if (!thinking && content.includes(THINK_CLOSE)) thoughtOf = writtenCalls(content, known, { ended }).calls;
   }
   const left = ended || recovered || !known.size ? content : withoutCalls(content, known, { mayReason: !thinking });
-  const message: Message = { role: 'assistant', content: left };
-  if (thinking) message.thinking = thinking;
+  // After the calls were read, since the arguments of one can hold the tag.
+  const split = thinking ? splitSecondReasoning(left) : { thinking: '', answer: left };
+  const message: Message = { role: 'assistant', content: split.answer };
+  if (thinking) message.thinking = split.thinking ? `${thinking.trimEnd()}\n\n${split.thinking}` : thinking;
   if (toolCalls.length) message.tool_calls = toolCalls;
   return { message, recovered, thoughtOf, leftOutCall: left === content ? undefined : true };
 }
@@ -717,21 +741,26 @@ export async function makeRoomFor(host: string, keep: string, signal?: AbortSign
 
 /**
  * A vector for each text, or undefined when the server gave none. `carries` is what of the owner's can be in the texts,
- * as in ChatOptions: it throws KeptBack when the model may not have it.
+ * as in ChatOptions: it throws KeptBack when the model may not have it. `holdsMoney`, as there too: such a text isn't
+ * sent to a hosted model.
  */
 export async function embed(
   host: string,
   model: string,
   input: string[],
   carries: Carried | undefined,
+  holdsMoney: boolean,
 ): Promise<number[][] | undefined> {
+  if (holdsMoney && !(await runsOnThisMac(host, model))) return undefined;
   await checkDoor(host, { model, carries });
   const remote = remoteModel(model);
   noteModelUse(modelServer(host, remote), model);
-  if (remote) return remoteEmbed(remote, input);
+  if (remote) return remoteEmbed(remote, input, holdsMoney);
   try {
     await beforeModelUse(model);
-    const embedded = await whileUsing(model, () => ollamaClient(host).embed({ model, input, truncate: true }));
+    const embedded = await whileUsing(model, () =>
+      ollamaClientFor(host, { holdsMoney }).embed({ model, input, truncate: true }),
+    );
     return embedded.embeddings;
   } catch {
     return undefined;

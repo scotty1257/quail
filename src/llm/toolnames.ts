@@ -31,6 +31,7 @@ export const TOOL_NAMES: string[] = [
   'mail',
   'memory',
   'mockup',
+  'money',
   'notes',
   'now',
   'places',

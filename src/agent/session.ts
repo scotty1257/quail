@@ -51,6 +51,7 @@ import {
   loadedModelsWithin,
   makeRoomFor,
   modelSeesImages,
+  runsOnThisMac,
   type Stats,
   toolsSentTo,
   visionAtOnce,
@@ -75,6 +76,7 @@ import { detailChars, type SentReasoning, sendableDetails } from '../llm/reasoni
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
 import { type Carried, KeptBack, keptBack, mayGet, whyKept } from '../llm/share';
 import { countLoad, prefixBytes, type SessionSlot, sessionSlot } from '../llm/slotcache';
+import { MONEY_STAYS_HERE, mustStayHere } from '../llm/stayshere';
 import {
   clampLevel,
   LLAMA_THINK_BUDGET,
@@ -301,6 +303,8 @@ export interface SessionInit {
    * absent for a new conversation.
    */
   compacted?: CompactedCount | null;
+  /** Whether a saved session holds the owner's money records (Session.holdsMoney). */
+  holdsMoney?: boolean;
   /** The note saved with the session (Session.textHeldBack); absent for none, or when it was saved before the note was. */
   textHeldBack?: number;
   /**
@@ -358,6 +362,11 @@ interface TurnOptions {
    */
   interactive?: boolean;
   /**
+   * Whoever sent the message sits at this Mac: the terminal, or the desktop app. Only their turns can read the money
+   * records, so unset, as for a browser, says no.
+   */
+  atThisMac?: boolean;
+  /**
    * What the UserPromptSubmit hooks said about this message when they were run ahead of the turn (Session.promptHook),
    * so they run once. /retry and /edit ask first: they cut the conversation before the message is sent again.
    */
@@ -393,6 +402,8 @@ type MessageOptions = TurnOptions & {
    */
   brings?: Label;
 };
+
+const MONEY_REMEDY = 'Pick a model on this Mac, or start a new conversation.';
 
 /** Why the heavy model doesn't get the conversation (Session.sendsOutTo). */
 const notSentTo = (heavy: string, out: StaysFrom): string =>
@@ -727,6 +738,15 @@ export class Session {
   }
 
   /**
+   * Whether the conversation has read the owner's money records. Then nothing of it goes to a hosted model, whatever is
+   * cut or summarised since: the check is where requests leave (chatStream). Saved with the conversation, and with each
+   * copy.
+   */
+  get holdsMoney(): boolean {
+    return this.egress.holdsMoney;
+  }
+
+  /**
    * Whether the model may leave something to a card this turn. Not in Talk mode: the user hears the reply, and may not
    * be looking.
    */
@@ -774,6 +794,7 @@ export class Session {
     const { messages, summary } = this.conversation.view;
     this.savedIn = o.savedIn;
     this.noteRead(o);
+    if (o.holdsMoney) this.egress.holdMoney();
     const summarized = legacy || !!summary || messages.some((m) => m.content.includes('<conversation_summary>'));
     if (o.egress == null && summarized) this.egress.note(UNKNOWN_COMPACTED);
     this.textHeldBack = this.placedHeldBack(o.textHeldBack);
@@ -1155,6 +1176,7 @@ export class Session {
         model: this.ownModel,
         title: this.title,
         egress: this.egress.toSave,
+        holdsMoney: this.holdsMoney,
         label: this.labels.toSave,
         checkpoints: this.history.saved,
         view3d: this.viewer3d?.saved,
@@ -1233,6 +1255,7 @@ export class Session {
     // The part first: what the messages did with it is judged by its file.
     if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);
     this.noteRead(newer);
+    if (newer.holdsMoney) this.egress.holdMoney();
     if (!hadRead && this.egress.anyRead) this.egress.fromElsewhere = true;
     if (newer.mockups) this.mockups?.restoreSaved(newer.mockups);
     this.takeCount(newer.promptTokens);
@@ -1306,13 +1329,13 @@ export class Session {
    */
   clear(o: { archiveAs?: string } = {}) {
     const { unsaid } = this;
-    this.egress.reset();
     // The mockups and the part in the 3D viewer stay in their panes. They have no label, and can hold the words of what
     // was read, so they go with a conversation that a model which isn't on this Mac may not have.
-    if (keptBack(false, this.carries()).length) {
+    if (this.holdsMoney || keptBack(false, this.carries()).length) {
       this.mockups?.forget();
       this.viewer3d?.forget();
     }
+    this.egress.reset();
     this.labels.reset();
     this.openable = new Openable(this.openable.most);
     // A yes to a site was for the conversation that ends here.
@@ -1363,7 +1386,9 @@ export class Session {
    */
   private async learnContextWindows(signal: AbortSignal): Promise<void> {
     const heavy = this.config.models.heavy && routeModel(this.config, this.config.models.heavy);
-    const models = [...new Set([this.model, heavy])].filter((m): m is string => !!m && wantsRemoteContext(m));
+    // One that gets nothing of this conversation isn't asked: a hosted server is to hear nothing at all from it.
+    const mayAsk = (m: string) => !mustStayHere(this.config.host, m, this.holdsMoney) && wantsRemoteContext(m);
+    const models = [...new Set([this.model, heavy])].filter((m): m is string => !!m && mayAsk(m));
     if (!models.length) return;
     await untilStopped(signal, within(2000, Promise.all(models.map((m) => learnRemoteContext(m)))));
   }
@@ -1904,6 +1929,7 @@ export class Session {
       model: this.model,
       recorder: this.recorder,
       stallSec: this.config.watchdog.requestSec,
+      holdsMoney: this.holdsMoney,
       carries: this.carries(),
     };
     const prevStep = this.nextStep;
@@ -2241,6 +2267,8 @@ export class Session {
       mayRead: (kind) => this.mayRead(kind),
       drawsCards: this.tellsOfCards,
       paidFor: (on, cost, model) => this.paidFor(on, cost, model),
+      holdsMoney: this.holdsMoney,
+      money: { refusal: () => this.moneyRefusal(signal), hold: () => this.holdMoney() },
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
       deleteRecoverable: this.history.deleteRecoverable,
       inContext: (tool, output) =>
@@ -2251,6 +2279,26 @@ export class Session {
         showsMore(normalizeText(answer), this.knownLines(abs, [{ role: 'assistant', content: '' }])),
       fits: (text, place) => (place === 'answer' ? this.fitsAnswer(text) : this.fitsAfterCompaction(text)),
     };
+  }
+
+  /** Why this turn may not read the money records, in words for the model; undefined when it may. */
+  private async moneyRefusal(signal: AbortSignal): Promise<string | undefined> {
+    if (this.turn.atThisMac !== true)
+      return 'Money records can only be asked about in the Quail app or the terminal on the Mac they are on. Tell the user that.';
+    const { host } = this.config;
+    const model = routeModel(this.config, this.model);
+    // As the next request asks it (chatStream): with an easier question here, that one would refuse what was read.
+    if (await runsOnThisMac(host, model, signal)) return undefined;
+    const why = runsHere(host, model)
+      ? 'the server of this one has not said that it runs the model itself'
+      : 'this one is hosted';
+    return `Questions about money need a model on this Mac, and ${why}. Nothing was read. Tell the user to pick a local model and ask again.`;
+  }
+
+  /** From here on the conversation holds money records. Saved at once: a quail that is killed must not forget it. */
+  private holdMoney() {
+    this.egress.holdMoney();
+    this.save();
   }
 
   /**
@@ -2321,6 +2369,7 @@ export class Session {
           recorder: this.recorder,
           stallSec: this.config.watchdog.requestSec,
           carries: this.carries(),
+          holdsMoney: this.holdsMoney,
         },
         messages,
         { maxTokens: EXPERT_ANSWER_TOKENS, signal, think: level && thinkOf(level) },
@@ -2395,6 +2444,7 @@ export class Session {
       recorder: this.recorder,
       stallSec: this.config.watchdog.requestSec,
       carries: this.carries(),
+      holdsMoney: this.holdsMoney,
     };
     const prevStep = this.nextStep;
     this.nextStep = o.step;
@@ -2535,7 +2585,7 @@ export class Session {
       yield { type: 'notice', text: this.sayRefused(held), ends: true };
       return;
     }
-    this.turn = opts.spoken ? { spoken: true } : {};
+    this.turn = { ...(opts.spoken && { spoken: true }), ...(opts.atThisMac && { atThisMac: true }) };
     this.expertQuestions = 0;
     this.stoppedBy = undefined;
     this.serverGaveUp = false;
@@ -3038,6 +3088,7 @@ export class Session {
         // field, and then all of it without the picture: a server may refuse each of them and answer only without any. A
         // conversation that stopped before that was refused in the same way with every later message.
         blamesPicture: (e) => goOnWithout(e, this.conversation.view.messages, this.model)?.mark.tried,
+        holdsMoney: this.holdsMoney,
         refuseTooLong: true,
         cacheKey: this.id,
         extraTools: this.surface?.extras.map(toOllamaTool),
@@ -3237,7 +3288,8 @@ export class Session {
     state.refusal = undefined;
     this.guessedWindow = undefined;
     // The slot now holds the prefix and the first exchange: saved once, for the next conversation's first request.
-    if (reply && this.slotCache?.model === this.model) await this.slotCache.save(opts.signal);
+    // Not with money records in it, as after a first reply that failed: the file would hold them.
+    if (reply && !this.holdsMoney && this.slotCache?.model === this.model) await this.slotCache.save(opts.signal);
     return { reply, cutOffAt, salvaged, hitLimit, stop, stoppedBy };
   }
 
@@ -3837,15 +3889,17 @@ export class Session {
    * when that one doesn't run on this machine, as far as quail knows. It holds something the owner keeps from such models
    * (`[share]`, surelyHere), or it read a secret or a file outside the project (the egress guard, `[permissions]
    * askNetworkAfterSecrets`, runsHere). A session model on the same server has already sent that one everything it read,
-   * so such a move sends nothing new out; what the owner keeps back goes to no server. Both are looked up as the profile
-   * routes them: between turns the session's own may still be a name for another model. `from`: the model it goes from,
-   * when the session is on `model` already.
+   * so such a move sends nothing new out; what the owner keeps back goes to no server, and one with money records to no
+   * such model whatever the settings say. Both are looked up as the profile routes them: between turns the session's own
+   * may still be a name for another model. `from`: the model it goes from, when the session is on `model` already.
    */
   sendsOutTo(model: string, from = this.model): StaysFrom | undefined {
     const { host } = this.config;
     const to = routeModel(this.config, model);
     const own = routeModel(this.config, from);
     if (to === own) return;
+    if (mustStayHere(host, to, this.holdsMoney))
+      return { taint: 'has your money records in it', place: placeOf(host, to), remedy: MONEY_REMEDY };
     const kinds = keptBack(surelyHere(host, to), this.carries());
     if (kinds.length) return { kept: whyKept(kinds, to) };
     if (runsHere(host, to)) return;
@@ -3857,13 +3911,14 @@ export class Session {
   }
 
   /**
-   * Asks where models run, once the conversation has read a secret, a file outside the project or something the owner
-   * keeps on this Mac: until the server has said so, sendsOutTo takes them to run elsewhere. Without a `model`, as when
-   * a command or a subagent may yet name any, all the servers on this Mac are asked; with one, only the server that can
-   * say it. A stop, or a server that takes too long, ends the wait, and what it hasn't said stays unknown.
+   * Asks where models run, once the conversation has read a secret, a file outside the project, money records or
+   * something else the owner keeps on this Mac: until the server has said so, sendsOutTo takes them to run elsewhere.
+   * Without a `model`, as when a command or a subagent may yet name any, all the servers on this Mac are asked; with
+   * one, only the server that can say it. A stop, or a server that takes too long, ends the wait, and what it hasn't
+   * said stays unknown.
    */
   async learnWhereModelsRun(signal?: AbortSignal, model?: string): Promise<void> {
-    if (!this.policy.anyRead() && !keptBack(false, this.carries()).length) return;
+    if (!this.holdsMoney && !this.policy.anyRead() && !keptBack(false, this.carries()).length) return;
     const { host } = this.config;
     const places =
       model === undefined ? placesToAsk(host) : [whereToAsk(host, routeModel(this.config, model)) ?? []].flat();
@@ -3883,12 +3938,17 @@ export class Session {
 
   /**
    * Why nothing goes to this session's model until the owner chooses one with /model or /heavy. It runs elsewhere, and
-   * the conversation holds something they keep on this Mac, as one does that was on a local model before. Or another
-   * window read a secret or a file outside the project with a model of its own, and nobody chose to send that here.
+   * the conversation holds their money records or something else they keep on this Mac, as one does that was on a local
+   * model before. Or another window read a secret or a file outside the project with a model of its own, and nobody chose
+   * to send that here.
    */
   async secretHeldBack(signal?: AbortSignal): Promise<string | undefined> {
     const { host } = this.config;
     const model = routeModel(this.config, this.model);
+    if (this.holdsMoney) {
+      await this.learnWhereModelsRun(signal, model);
+      if (mustStayHere(host, model, true)) return MONEY_STAYS_HERE;
+    }
     const kinds = await keptFrom(host, model, this.carries(), signal);
     // After a stop Ollama may not have said yet that the model is here. Nothing is sent then either.
     if (kinds.length && !signal?.aborted) return new KeptBack(kinds, model).message;
@@ -3948,7 +4008,14 @@ export class Session {
     try {
       const { config, recorder } = this;
       advice = await standaloneText(
-        { config, model: heavy, recorder, stallSec: config.watchdog.requestSec, carries: this.carries() },
+        {
+          config,
+          model: heavy,
+          recorder,
+          stallSec: config.watchdog.requestSec,
+          carries: this.carries(),
+          holdsMoney: this.holdsMoney,
+        },
         messages,
         { maxTokens: 2048, signal },
       );

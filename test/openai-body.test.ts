@@ -44,6 +44,7 @@ async function sentBody(o: Partial<ChatOptions>, providers: Record<string, Parti
     model: CLAUDE,
     messages,
     carries: undefined,
+    holdsMoney: false,
     signal,
     ...o,
   }));

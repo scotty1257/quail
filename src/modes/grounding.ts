@@ -13,7 +13,7 @@ import { searchesWeb } from '../mcp/tools';
 import { builtinTool, savedArgs } from '../tools/registry';
 import { fetchReadable, search, searchProvider, webHits } from '../tools/web';
 import { countOf } from '../util/count';
-import { completeFast, type SessionJob } from '../util/llm';
+import { completeFast, NO_SESSION, type SessionJob } from '../util/llm';
 
 export interface SearchPlan {
   search: boolean;
@@ -151,7 +151,7 @@ export async function* groundTurn(
   history: readonly Message[],
   mode: 'auto' | 'always',
   signal: AbortSignal,
-  job: SessionJob = {},
+  job: SessionJob = NO_SESSION,
 ): AsyncGenerator<AgentEvent, string | undefined> {
   if (!input.trim() || !searchProvider(c)) return;
   const id = 'ground';

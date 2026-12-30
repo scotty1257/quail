@@ -88,6 +88,7 @@ async function ask(c: Config, model = ORNITH): Promise<string> {
     model,
     messages: [{ role: 'user', content: 'hello' }],
     carries: undefined,
+    holdsMoney: false,
   }))
     if (ev.type === 'text') text += ev.text;
   return text;
@@ -237,9 +238,8 @@ describe.runIf(process.platform === 'darwin')('the servers quail started', () =>
     const c = config();
     const unloading = unload(c);
     router.script = [{ content: 'A title' }];
-    expect(await completeFast(c, { messages: [{ role: 'user', content: 'name it' }], carries: undefined })).toBe(
-      'A title',
-    );
+    const request = { messages: [{ role: 'user', content: 'name it' }], carries: undefined };
+    expect(await completeFast(c, request, { holdsMoney: false })).toBe('A title');
     await unloading;
     expect(router.requests).toHaveLength(1);
   });
@@ -431,7 +431,7 @@ describe('a request that starts during an unload', () => {
     unloadBy(process.ppid);
     const stop = new AbortController();
     const messages = [{ role: 'user', content: 'hello' }];
-    const request = { model: ORNITH, messages, carries: undefined, signal: stop.signal };
+    const request = { model: ORNITH, messages, carries: undefined, holdsMoney: false, signal: stop.signal };
     const answer = chatStream(config().host, request).next();
     setTimeout(() => stop.abort(), 20);
     await expect(answer).rejects.toThrow(/interrupted/i);

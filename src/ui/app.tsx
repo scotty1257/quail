@@ -401,7 +401,8 @@ export function App({
     exiting.current = true;
     queue.current.stop();
     const userTurns = s.conversation.view.messages.filter((m) => m.role === 'user').length;
-    const steps = exitSteps({ busy, mode: s.mode, userTurns, capture: s.config.memory.capture });
+    const { holdsMoney } = s;
+    const steps = exitSteps({ busy, mode: s.mode, userTurns, capture: s.config.memory.capture, holdsMoney });
     if (steps.abortTurn) {
       approval?.resolve('no');
       setApproval(null);
@@ -417,7 +418,7 @@ export function App({
     if (!steps.offerMemories) return exit();
     showRemembering();
     try {
-      const from = { inUse: s.model, carries: s.carries() };
+      const from = { inUse: s.model, carries: s.carries(), holdsMoney };
       const facts = await suggestMemories(s.config, s.conversation.view.messages, from);
       setBusy(false);
       if (facts.length) setReview(facts);
@@ -909,7 +910,8 @@ export function App({
           <MemoryReview
             facts={review}
             onDone={async (keep) => {
-              const from = { inUse: session.model, carries: session.carries() };
+              const { model, holdsMoney } = session;
+              const from = { inUse: model, carries: session.carries(), holdsMoney };
               for (const f of keep) await saveMemory(session.config, f, from);
               if (keep.length) notice(`Remembered ${keep.length} thing${keep.length === 1 ? '' : 's'}`, 'ok');
               setReview(null);

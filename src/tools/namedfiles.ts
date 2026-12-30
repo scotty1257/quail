@@ -4,7 +4,7 @@
  */
 import { type Dirent, lstatSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { realTarget } from '../pathutil';
+import { oncePerLook, realTarget } from '../pathutil';
 import { isSecretFileName } from './sensitive';
 
 /** One step of a pattern: a test for a single character, or any run of characters (`*`). */
@@ -14,7 +14,7 @@ type Step = ((char: string) => boolean) | 'any';
 const BRACKETS = /^\[[!^]?\]?(?:\[:\w+:\]|[^\]])*\]/;
 
 /** Characters that make a path segment a wildcard. */
-const WILDCARD = /[*?[]/;
+export const WILDCARD = /[*?[]/;
 
 /** A file or folder a word matches. `isLink` is unknown for a name that is written out after the wildcard (`*\/.env`). */
 export interface NamedFile {
@@ -43,8 +43,13 @@ function steps(pattern: string): Step[] {
 }
 
 /** Whether a file name matches one pattern of `find -name` or `grep --include`; braces count as any text. */
-export const matchesName = (pattern: string, name: string): boolean =>
-  matches(steps(pattern.replace(/\{.*\}/, '*')), name);
+export const matchesName = (pattern: string, name: string): boolean => nameMatcher(pattern)(name);
+
+/** The same for many names, with the pattern read once. */
+export function nameMatcher(pattern: string): (name: string) => boolean {
+  const read = steps(pattern.replace(/\{.*\}/, '*'));
+  return (name) => matches(read, name);
+}
 
 /** Whether `name` matches, in any case. It goes back only to the last `*`, so a pattern of many stays fast. */
 function matches(pattern: Step[], name: string): boolean {
@@ -70,11 +75,21 @@ function matches(pattern: Step[], name: string): boolean {
 }
 
 /** What is in a folder; nothing when it is no folder or can't be opened, as for the shell. */
-function entries(folder: string): Dirent[] {
+const entries = (folder: string): Dirent[] =>
+  oncePerLook(`entries ${folder}`, () => {
+    try {
+      return readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+  });
+
+/** Whether nothing is at `path`. What can't be looked at may be there. */
+function isMissing(path: string): boolean {
   try {
-    return readdirSync(folder, { withFileTypes: true });
+    return !lstatSync(path, { throwIfNoEntry: false });
   } catch {
-    return [];
+    return false;
   }
 }
 
@@ -116,38 +131,66 @@ function folderAbove(folder: string): string {
 export function filesNamed(word: string, cwd: string, hidden = false): NamedFile[] | undefined {
   if (THROUGH_LINKS.test(word)) return;
   const segments = word.split('/').filter(Boolean);
-  let folders = [word.startsWith('/') ? '/' : resolve(cwd)];
-  let looked = 0;
-  for (const [i, segment] of segments.entries()) {
-    const last = i === segments.length - 1;
-    if (!WILDCARD.test(segment)) {
-      folders = folders.map((folder) => (segment === '..' ? folderAbove(folder) : join(folder, segment)));
-      continue;
-    }
-    looked += folders.length;
-    if (looked > MAX_FOLDERS) return;
-    if (segment === '**' && !last) {
-      const links = folders.flatMap(linksIn);
-      for (let next = folders.flatMap(foldersIn); next.length; next = next.flatMap(foldersIn)) {
-        looked += next.length;
-        if (looked > MAX_FOLDERS) return;
-        folders = [...folders, ...next];
-      }
-      folders = [...folders, ...links];
-      continue;
-    }
-    const pattern = steps(segment);
-    const all = hidden || !WILDCARD.test(segment[0]);
-    const found = folders.flatMap((folder) =>
-      entries(folder)
-        .filter((e) => (last || !e.isFile()) && (all || !e.name.startsWith('.')) && matches(pattern, e.name))
-        .map((e) => ({ path: join(folder, e.name), isLink: e.isSymbolicLink() })),
-    );
-    const above = matchesAbove(segment) ? folders.map(folderAbove) : [];
-    if (last) return [...above.map((path) => ({ path })), ...found];
-    folders = [...above, ...found.map(({ path }) => path)];
+  const at = foldersNamed(segments.slice(0, -1), word.startsWith('/') ? '/' : resolve(cwd), hidden);
+  const last = segments.at(-1);
+  if (!at || last === undefined) return at?.folders.map((path) => ({ path }));
+  if (WILDCARD.test(last)) {
+    if (at.looked + at.folders.length > MAX_FOLDERS) return;
+    return namedIn(at.folders, last, { hidden, isLast: true });
   }
-  return folders.map((path) => ({ path }));
+  const named = at.folders.map((folder) => steppedInto(folder, last));
+  // Behind a wildcard the name was never written as a path, so it only counts where there is one.
+  return (segments.some((s) => WILDCARD.test(s)) ? named.filter((path) => !isMissing(path)) : named).map((path) => ({
+    path,
+  }));
+}
+
+/** The folder of this name in another, or the one above it. */
+const steppedInto = (folder: string, name: string) => (name === '..' ? folderAbove(folder) : join(folder, name));
+
+/** What one part of a pattern, with a wildcard, names in these folders. On the way (not `isLast`) files don't count. */
+function namedIn(folders: string[], part: string, o: { hidden: boolean; isLast: boolean }): NamedFile[] {
+  const pattern = steps(part);
+  const all = o.hidden || !WILDCARD.test(part[0]);
+  const found = folders.flatMap((folder) =>
+    entries(folder)
+      .filter((e) => (o.isLast || !e.isFile()) && (all || !e.name.startsWith('.')) && matches(pattern, e.name))
+      .map((e) => ({ path: join(folder, e.name), isLink: e.isSymbolicLink() })),
+  );
+  const above = matchesAbove(part) ? folders.map(folderAbove) : [];
+  return [...above.map((path) => ({ path })), ...found];
+}
+
+/** The folders that a pattern leads to, and how many were looked in for them. Undefined when those are too many. */
+interface Folders {
+  folders: string[];
+  looked: number;
+}
+
+/** Those of the parts before the last one, from `start`. Kept for the look: a line can have hundreds of words that differ in the last alone. */
+function foldersNamed(parts: string[], start: string, hidden: boolean): Folders | undefined {
+  const part = parts.at(-1);
+  if (part === undefined) return { folders: [start], looked: 0 };
+  return oncePerLook(`folders ${JSON.stringify([parts, start, hidden])}`, () => {
+    const before = foldersNamed(parts.slice(0, -1), start, hidden);
+    if (!before) return;
+    if (!WILDCARD.test(part)) return { ...before, folders: before.folders.map((folder) => steppedInto(folder, part)) };
+    const looked = before.looked + before.folders.length;
+    if (looked > MAX_FOLDERS) return;
+    if (part === '**') return foldersBelow(before.folders, looked);
+    return { folders: namedIn(before.folders, part, { hidden, isLast: false }).map(({ path }) => path), looked };
+  });
+}
+
+/** What a `**` leads to: these folders, all below them, and the links in the first ones. */
+function foldersBelow(top: string[], lookedBefore: number): Folders | undefined {
+  let [folders, looked] = [top, lookedBefore];
+  for (let next = top.flatMap(foldersIn); next.length; next = next.flatMap(foldersIn)) {
+    looked += next.length;
+    if (looked > MAX_FOLDERS) return;
+    folders = [...folders, ...next];
+  }
+  return { folders: [...folders, ...top.flatMap(linksIn)], looked };
 }
 
 /** The most folders gone through to see whether one below holds a secret: a large project has fewer. */

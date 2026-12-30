@@ -42,6 +42,8 @@ interface EpisodeSource {
   label?: string;
   /** The session's model now (SessionJob.inUse). */
   model?: string;
+  /** Whether the conversation holds money records (CaptureSource). */
+  holdsMoney: boolean;
   /** Whether the owner deleted the conversation since (CaptureSource). */
   isDeleted?(): boolean;
 }
@@ -64,10 +66,10 @@ const userTurns = (messages: readonly Message[]) =>
 /**
  * Summarise a conversation with the fast model and store it as the session's episode. Undefined (and nothing stored)
  * for a session under three user turns, a reply that isn't an episode, a summary that looks like it holds a secret, or
- * a conversation that was deleted while the model wrote.
+ * a conversation that was deleted while the model wrote. Nor for one with money records, since episodes are synced.
  */
 export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Episode | undefined> {
-  if (userTurns(s.messages) < MIN_USER_TURNS) return;
+  if (s.holdsMoney || userTurns(s.messages) < MIN_USER_TURNS) return;
   // Taken with the messages: a /clear while the model writes starts another conversation.
   const { label } = s;
   const transcript = s.messages
@@ -96,13 +98,14 @@ export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Epi
   let raw: unknown;
   try {
     // The replies can repeat all that the conversation read.
-    raw = await completeFast(c, { ...request, carries: chatCarries(c, labelInChat(label)) }, { inUse: s.model });
+    const carries = chatCarries(c, labelInChat(label));
+    raw = await completeFast(c, { ...request, carries }, { inUse: s.model, holdsMoney: s.holdsMoney });
   } catch {
     return;
   }
   const parsed = parseEpisode(raw);
   if (!parsed) return;
-  if (looksSecret(`${parsed.title}\n${parsed.summary}`) || s.isDeleted?.()) return;
+  if (looksSecret(`${parsed.title}\n${parsed.summary}`) || s.isDeleted?.() || s.holdsMoney) return;
   const episode: Episode = {
     sessionId: s.id,
     mode: s.mode,

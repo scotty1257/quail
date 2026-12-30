@@ -30,6 +30,7 @@ import type { Paid } from '../util/cost';
 import { countOf, firstLines } from '../util/count';
 import { holdsUnseen, isBlank, plainLine } from '../util/text';
 import { rejectOnStop } from '../util/within';
+import { keepReason } from './kept';
 import { notListed } from './leftout';
 import { resolvePlace, sourceNote } from './location/geocode';
 import { placeTimeZone } from './location/weather';
@@ -51,8 +52,11 @@ function deleteReason(kind: 'memory' | 'note' | 'todo', id: number | undefined):
   return `delete the ${kind} "${short}"`;
 }
 
-/** Why the owner is asked before `what`, a memory or a note, is written down. No standing yes answers a reason. */
-const keepReason = (what: string, ctx: ToolContext): string | undefined => whyAskToKeep(ctx.carries(), what);
+/**
+ * Why the owner is asked before `what`, a memory or a note, is written down: it has no label. With money records
+ * keepReason asks first. No standing yes answers a reason.
+ */
+const unlabelledReason = (what: string, ctx: ToolContext): string | undefined => whyAskToKeep(ctx.carries(), what);
 
 /** The first `max` notes or memories, a line each, and how many more there are. */
 function firstOf(items: store.Memory[], max: number, one: string, many?: string): string[] {
@@ -277,7 +281,9 @@ export const memoryTool = defineTool({
   brings: (a) => (a.action === 'search' ? REMEMBERED : QUAIL_SAID),
   alwaysAsk(a, ctx) {
     if (a.action === 'delete') return deleteReason('memory', a.id);
-    return a.action === 'save' ? keepReason('a memory', ctx) : undefined;
+    if (a.action !== 'save') return undefined;
+    const why = keepReason(ctx, a.text);
+    return why ? `${why}, and it goes along when memories sync` : unlabelledReason('a memory', ctx);
   },
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
@@ -289,7 +295,13 @@ export const memoryTool = defineTool({
       // Memory is resent with every conversation and synced to the cloud, so a secret never goes in it.
       if (looksSecret(text)) return { output: NOT_A_SECRET, isError: true };
       const paid: Paid = (cost, model) => ctx.paidFor?.('memory', cost, model);
-      const from = { source: 'tool', paid, inUse: ctx.model, carries: ctx.carries() } as const;
+      const from = {
+        source: 'tool',
+        paid,
+        inUse: ctx.model,
+        carries: ctx.carries(),
+        holdsMoney: ctx.holdsMoney === true,
+      } as const;
       const saved = await saveMemory(ctx.config, text, from);
       return { output: `Saved memory #${saved.id}.`, summary: 'saved' };
     }
@@ -302,7 +314,7 @@ export const memoryTool = defineTool({
     const query = text?.trim();
     const shown = query ? 8 : 20;
     const hits = query
-      ? await rejectOnStop(ctx.signal, matching(ctx.config, query, shown, ctx.carries()))
+      ? await rejectOnStop(ctx.signal, matching(ctx.config, query, shown, ctx.carries(), ctx.holdsMoney === true))
       : store.allMemories(-1);
     if (query && !hits.length && !store.ftsQuery(query)) return unsearchable(query);
     const found = query ? searchEpisodes(query, 4) : []; // one more than is shown, to know whether these are all
@@ -367,7 +379,7 @@ export const notesTool = defineTool({
   brings: (a) => (a.action === 'search' ? FILE_TEXT : QUAIL_SAID),
   alwaysAsk(a, ctx) {
     if (a.action === 'delete') return deleteReason('note', a.id);
-    return a.action === 'add' ? keepReason('a note', ctx) : undefined;
+    return a.action === 'add' ? (keepReason(ctx, a.text) ?? unlabelledReason('a note', ctx)) : undefined;
   },
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
@@ -437,7 +449,7 @@ export const macNotesTool = defineTool({
   brings: (a) => (a.action === 'search' ? FILE_TEXT : QUAIL_SAID),
   alwaysAsk(a, ctx) {
     if (a.action === 'delete') return deleteReason('note', a.id);
-    return a.action === 'add' ? keepReason('a note', ctx) : undefined;
+    return a.action === 'add' ? (keepReason(ctx, a.title, a.text) ?? unlabelledReason('a note', ctx)) : undefined;
   },
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
@@ -470,7 +482,10 @@ export const todosTool = defineTool({
   risk: 'safe',
   traits: traitsFor({ readsOnly: (a) => a.action === 'list' }),
   brings: (a) => (a.action === 'list' ? FILE_TEXT : QUAIL_SAID),
-  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('todo', a.id) : undefined),
+  alwaysAsk(a, ctx) {
+    if (a.action === 'delete') return deleteReason('todo', a.id);
+    return a.action === 'add' ? keepReason(ctx, a.text, a.due) : undefined;
+  },
   rereads: (a) => a.action === 'list',
   changes: (a) => a.action !== 'list',
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}${a.id ? ` #${a.id}` : ''}`,

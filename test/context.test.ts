@@ -35,16 +35,16 @@ function recallUpTo(limit: number) {
 
 describe('effective context', () => {
   const cfg = (): Config => ({ ...structuredClone(DEFAULTS), host: fake.host });
-  const corpus = fillerCorpus();
+  const corpus = fillerCorpus(false);
 
   it('builds real filler of about the requested size with the facts planted in order', () => {
-    expect(corpus.length).toBeGreaterThan(50_000);
-    const { text, planted } = buildContext(8192, corpus, 'm');
+    expect(corpus.text.length).toBeGreaterThan(50_000);
+    const { text, planted } = buildContext(8192, corpus.text, 'm');
     expect(text.length).toBeGreaterThan(8192 * 2.5);
     const pos = planted.facts.map((f) => text.indexOf(f.text));
     expect(pos.every((p) => p > 0)).toBe(true);
     expect([...pos].sort((a, b) => a - b)).toEqual(pos);
-    expect(buildContext(8192, corpus, 'm').planted).toEqual(planted); // deterministic per depth
+    expect(buildContext(8192, corpus.text, 'm').planted).toEqual(planted); // deterministic per depth
   });
 
   it('finds the deepest depth that holds and saves it as the compaction budget', async () => {

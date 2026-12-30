@@ -1,5 +1,6 @@
 {
  "version": 1,
+ "holdsMoney": false,
  "id": "multi-extract-module+config-defaults",
  "source": "live:extract-module then live:config-defaults (two turns in one session)",
  "mode": "code",

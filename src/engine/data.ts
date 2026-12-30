@@ -59,11 +59,14 @@ import { isInside } from '../tools/fs';
 import { tildify } from '../util/format';
 import { isStrong, mayBeOn, WORKS_ON_THE_MAC } from './assistant';
 import { type Input, queueLabel, savedQueue } from './input';
+import { isAboutMoney, isMoneyRequest, ONLY_THE_APP, serveMoney } from './money';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import { modeSchema } from './protocol/intents';
 import type { MethodResult, SessionRow, TuneView, WaitedMessages } from './protocol/results';
-import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES, SCHEDULE_LIMITS } from './protocol/version';
+import { SCHEDULE_LIMITS } from './protocol/version';
+import { firstThatFit, REPLY_ROOM, replyBytes } from './replysize';
+import type { StatementUploads } from './uploads';
 import { cloneProject, hasProject, listProjects, removeProject } from './workspace';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -95,6 +98,26 @@ export const DATA_METHODS = [
   'schedules.add',
   'schedules.run',
   'schedules.remove',
+  'money.overview',
+  'money.transactions',
+  'money.edit',
+  'money.unpair',
+  'money.pair',
+  'money.account.save',
+  'money.account.remove',
+  'money.balance',
+  'money.budget',
+  'money.holding.save',
+  'money.holding.remove',
+  'money.rules',
+  'money.rule.remove',
+  'money.upload',
+  'money.preview',
+  'money.import',
+  'money.imports',
+  'money.undo',
+  'money.suggest',
+  'money.layout',
   'doctor.run',
   'stats.get',
   'models.list',
@@ -181,6 +204,10 @@ export interface DataContext {
   applySwitches?: () => Promise<void>;
   /** Replaces launchd and the program a scheduled question runs (the tests: the real ones are the owner's). */
   mac?: Parts;
+  /** The bank statements this client is sending. Unsaid, it can send none. */
+  uploads?: StatementUploads;
+  /** The model of the open conversation, which a job of the fast model must not push out of memory. */
+  modelInUse?(): string | undefined;
 }
 
 export type DataResult =
@@ -253,6 +280,7 @@ export async function serveData(ctx: DataContext, frame: DataRequest): Promise<D
 async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResult> {
   const refusal = operatorRefusal(ctx, frame);
   if (refusal) return refusal;
+  if (isMoneyRequest(frame)) return serveMoney(ctx, frame);
   switch (frame.method) {
     case 'sessions.list':
       return sessionsList(ctx, frame.params);
@@ -415,13 +443,14 @@ const LOADING_IN_THE_APP = 'Change this in the Quail app or the terminal.';
 /**
  * The refusal for a client that isn't the operator calling an operator method, reading a server's definition (its env
  * and headers can hold literal secrets), changing how a model loads and when, or asking anything about the scheduled
- * questions; undefined when the call may go on. Anything but an explicit `operator: true` is a browser.
+ * questions or about money; undefined when the call may go on. Anything but an explicit `operator: true` is a browser.
  */
 function operatorRefusal(ctx: DataContext, frame: DataRequest): DataResult | undefined {
   if (ctx.operator === true) return undefined;
   if (OPERATOR_METHODS.has(frame.method)) {
     return failure('untrusted', 'Extensions can only be changed in the desktop app.');
   }
+  if (isAboutMoney(frame.method)) return failure('untrusted', ONLY_THE_APP);
   if (isAboutSchedules(frame.method)) {
     return failure('untrusted', 'Scheduled questions can only be seen and changed in the Quail app on your Mac.');
   }
@@ -614,7 +643,7 @@ function deleteHandingBack(ids: string[]): DataResult {
   store.returnAllUnsent();
   const waiting = ids.flatMap(waitingIn);
   const waited = waiting.map(handedBack);
-  if (Buffer.byteLength(JSON.stringify(waited)) > MAX_FRAME_BYTES - REPLY_OVERHEAD_BYTES) {
+  if (replyBytes(waited) > REPLY_ROOM) {
     return failure(
       'tooLarge',
       'The messages waiting in that conversation are too long to hand back. Open it and send or remove them, then delete it.',
@@ -749,7 +778,8 @@ function memoryList(params: { kind?: string; query?: string; entity?: number; af
   const query = folded(params.query?.trim() ?? '');
   if (query) records = records.filter((r) => folded(r.text).includes(query));
   const list = (rest: MemoryRecord[]) => {
-    const memories = inOneFrame(rest);
+    // Always at least one, so a client asking for the rest gets there.
+    const memories = firstThatFit(rest, REPLY_ROOM, 1);
     const more = rest.length - memories.length;
     return ok<'memory.list'>({ memories, ...(more ? { more } : {}) });
   };
@@ -757,16 +787,6 @@ function memoryList(params: { kind?: string; query?: string; entity?: number; af
   return withMemory(params.after, (last) =>
     list(records.filter((r) => r.created < last.created || (r.created === last.created && r.id < last.id))),
   );
-}
-
-/** The first of `records` that fit in one reply. Always at least one, so a client asking for the rest gets there. */
-function inOneFrame(records: MemoryRecord[]): MemoryRecord[] {
-  let room = MAX_FRAME_BYTES - REPLY_OVERHEAD_BYTES;
-  const over = records.findIndex((r, i) => {
-    room -= Buffer.byteLength(JSON.stringify(r)) + 1;
-    return room < 0 && i > 0;
-  });
-  return over < 0 ? records : records.slice(0, over);
 }
 
 /**

@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r33","method":"money.holding.save","params":{"accountId":1,"symbol":"FXAIX","costCents":4000000,"fund":{"name":"Spartan 500","balanceCents":5000000,"on":"2026-03-02","fee":"0.10","followedFee":"0.015"}}}

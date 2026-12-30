@@ -31,6 +31,7 @@ import { dayName, eventLine, type Occurrence, stampOf } from '../../calendar';
 import { type Seen, see } from '../../store/assistant';
 import { firstLines } from '../../util/count';
 import { isBlank, nameInOneLine, plainLine } from '../../util/text';
+import { keepReason } from '../kept';
 import { tellable } from '../leftout';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from '../registry';
 
@@ -139,6 +140,7 @@ export const assistantRemindersTool = defineTool({
   }),
   risk: (a) => (looksUp(a) ? 'safe' : 'write'),
   traits: traitsFor({ planMode: 'hidden', readsOnly: looksUp }),
+  alwaysAsk: (a, ctx) => (looksUp(a) ? undefined : keepReason(ctx, a.title, a.notes, a.place, a.list, a.when)),
   brings: appleBrings,
   label: remindersLabel,
   effect: appleDraft,

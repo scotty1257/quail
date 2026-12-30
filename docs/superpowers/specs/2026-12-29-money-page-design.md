@@ -62,6 +62,11 @@ Every chart has a hover readout, works from the keyboard and has a "Show as tabl
 Move earlier, Move later, a 1, 2 or 4 column width and Remove, beside dragging, and lists the removed ones to add back.
 The layout is saved.
 
+Line charts are easy on the eye (asked for on 2026-12-29, after the first mockup): a softer blue, a smooth curve that
+never goes above or below its points, a fill that fades out, three faint rules. Net worth is drawn from one point a
+month over a year or more, every two weeks over 6 months and weekly over 3, so paydays read as a trend and not as
+stairs. Points stand by their dates, and the readout and the table give each point's exact figure.
+
 **Transactions.** Search, account, category and month filters; edit one or many categories; a note; "Always use this
 category for Lidl", which makes a rule; Export as CSV.
 
@@ -103,6 +108,8 @@ allocation, and history from the day a holding is added: quail doesn't make up t
   conversation summaries that sync. A web search or other network call after it asks first, as after reading a secret.
   "Remember that…" still works, since you asked.
 - The chat's transcript, with the figures in it, is saved on this Mac like any other.
+- A file written from such a chat follows the mode's usual rules, so in auto mode it is written unasked, and a later chat
+  in that folder can read it, also on a hosted model **(my call)**. The guide says so.
 - Looking up prices sends ticker symbols to Yahoo Finance, never amounts.
 
 ## Constraints

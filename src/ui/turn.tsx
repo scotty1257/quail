@@ -356,6 +356,7 @@ export function useTurn({
         images: opts.images,
         approve: (req) => new Promise((resolve) => setApproval({ req, resolve })),
         interactive: true,
+        atThisMac: true,
         ...(opts.hooked ? { hooked: opts.hooked } : {}),
         ownWords: opts.ownWords,
         unread: opts.unread,

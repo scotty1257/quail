@@ -54,6 +54,7 @@ export async function verifyFixture(backend: Backend, f: Fixture, o: VerifyOptio
       tools: f.tools.length ? f.tools : undefined,
       replayThinking: o.replayThinking,
       think,
+      holdsMoney: f.holdsMoney,
     });
   };
   const points = requestPoints(f);

@@ -265,6 +265,7 @@ describe('a server that refuses the reasoning', () => {
       model,
       messages,
       carries: undefined,
+      holdsMoney: false,
       think: true,
       ownReasoning: own,
       onReasoningRefused: () => void refused++,

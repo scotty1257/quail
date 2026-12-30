@@ -80,6 +80,11 @@ export interface ChatRequest {
   /** Ask for an error when the prompt is longer than the window, on a server that would cut it silently (Ollama). */
   refuseTooLong?: boolean;
   /**
+   * The text comes from a conversation with the owner's money records (ChatOptions.holdsMoney), so the server may not
+   * pass the request on to another address: only its own was judged.
+   */
+  holdsMoney?: boolean;
+  /**
    * The conversation this request goes on with: a random name (Session.id), the same for each of its requests. A hosted
    * provider then finds what it cached of the ones before. Left out of a request that stands alone: Claude's cache
    * charges a quarter more for text it stores, which only pays when it is read again. For the same reason a request

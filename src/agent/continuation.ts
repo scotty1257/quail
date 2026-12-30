@@ -17,6 +17,8 @@ export interface RequestSource {
   recorder: RequestRecorder;
   /** The stall limit the request runs under (seconds; ≤ 0 turns it off). */
   stallSec: number;
+  /** Session.holdsMoney, for the check where requests leave (ChatOptions.holdsMoney). */
+  holdsMoney: boolean;
   /** What the session holds (Session.carries): a side request resends the conversation, or tells of it. */
   carries: Carried | undefined;
 }
@@ -168,6 +170,7 @@ async function sideReply(s: RequestSource, req: SideRequest, o: ReplyOptions): P
       },
       // A standalone request is cut to fit by the caller, and one a little too long is better cut than refused.
       refuseTooLong: !req.standalone,
+      holdsMoney: s.holdsMoney,
       cacheKey: req.cacheKey,
       signal: watch.signal,
     })) {

@@ -136,7 +136,12 @@ describe('what a server says of its reading', () => {
     setProviders(providers());
     llama.script = [{ reading: { reports: [report(0), report(6000)] }, content: 'A title' }];
     expect(
-      await complete('', { model: 'fake/m', messages: [{ role: 'user', content: 'x' }], carries: undefined }),
+      await complete('', {
+        model: 'fake/m',
+        messages: [{ role: 'user', content: 'x' }],
+        carries: undefined,
+        holdsMoney: false,
+      }),
     ).toBe('A title');
   });
 });

@@ -2,7 +2,7 @@
  * The protocol version this build speaks. A hello with another major is refused, because the frame shapes differ
  * between majors; the minor only grows by adding optional fields.
  */
-export const PROTOCOL = { major: 1, minor: 35 } as const;
+export const PROTOCOL = { major: 1, minor: 37 } as const;
 
 /**
  * The largest frame, in UTF-8 bytes, newline excluded. Both ends refuse bigger lines (the app and the helper must
@@ -54,9 +54,10 @@ export const HELPER_CAPABILITIES = CAPABILITIES.filter((c) => !HUB_ONLY.includes
  * was continued on another device meanwhile, an undo made again takes back the change before, and a scheduled question
  * added or run again (1.30) asks everything twice. So does what the owner says to the assistant (1.33): a yes made
  * again reads "already answered", as if something else had answered it, and a Go on made again (1.34) counts the
- * owner's take-backs from then on. And a picture asked for again (1.35) takes the Mac another minute, or six. The hub
- * remembers its reply to each, so a client whose connection dropped before that reply asks for it (request.outcome) and
- * never has to guess whether to ask again. Shared by the hub and the browser client.
+ * owner's take-backs from then on. And a picture asked for again (1.35) takes the Mac another minute, or six, and an
+ * account or a holding added again (1.36) counts twice. The hub remembers its reply to each, so a client whose
+ * connection dropped before that reply asks for it (request.outcome) and never has to guess whether to ask again.
+ * Shared by the hub and the browser client.
  */
 export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'turn.submit',
@@ -85,6 +86,9 @@ export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'pictures.draw',
   'pictures.again',
   'pictures.remove',
+  'money.import',
+  'money.account.save',
+  'money.holding.save',
 ]);
 
 /**
@@ -122,3 +126,26 @@ export const PICTURE_LIMITS = { promptChars: 8000, imageChars: 960 * 1024 } as c
 
 /** How many receipts a client may name in one assistant.receipts (1.33), and how many come at a time. */
 export const RECEIPTS_AT_ONCE = 50;
+
+/**
+ * What a bank statement may be on its way to the engine (1.36), shared by the engine and the page, which cuts the text
+ * into parts that fit. Sizes are bytes of UTF-8. A part leaves room in its frame for what JSON escapes. An upload is
+ * kept in memory only, for `keptMs` after it was last used, and at most `kept` of them for one client.
+ */
+export const UPLOAD_LIMITS = {
+  partBytes: 256 * 1024,
+  bytes: 16 * 1024 * 1024,
+  parts: 1024,
+  kept: 4,
+  keptMs: 10 * 60_000,
+} as const;
+
+/** What the Money page may send at most (1.36): characters of the texts typed there, and transactions of one edit. */
+export const MONEY_LIMITS = {
+  nameChars: 100,
+  noteChars: 1000,
+  searchChars: 200,
+  unitsChars: 40,
+  feeChars: 20,
+  ids: 1000,
+} as const;

@@ -154,6 +154,12 @@ const PAGE_ACTIONS: readonly PageAction[] = [
   { name: 'Conversations', about: 'Find, open or delete an earlier one.', does: { go: { page: 'sessions' } } },
   { name: 'Projects', about: 'Open a project to work in.', does: { go: { page: 'projects' } } },
   {
+    name: 'Money',
+    about: 'Your accounts, spending and budgets.',
+    does: { go: { page: 'money' } },
+    when: (v) => v.app,
+  },
+  {
     name: 'Pictures',
     about: 'Draw a picture on this Mac, or change one.',
     also: 'image images drawing',

@@ -9,15 +9,26 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inOneLook, inTempFolder, oncePerLook, realRoot, realTarget, scratchRoots, within } from '../pathutil';
 import { readSmallFile } from '../util/smallfile';
-import { changesJobs, installFolders, positionals, schedulesText, valuesOf } from './installs';
-import { filesNamed, holdsFile, matchesName, type NamedFile, type SecretFiles, THROUGH_LINKS } from './namedfiles';
+import { changesJobs, installFolders, positionals, schedulesText, showsConversations, valuesOf } from './installs';
+import {
+  filesNamed,
+  holdsFile,
+  matchesName,
+  type NamedFile,
+  type SecretFiles,
+  THROUGH_LINKS,
+  WILDCARD,
+} from './namedfiles';
+import { PatternWalk } from './patternwalk';
 import {
   couldBeEnvFileName,
   dependencyByName,
   displayPath,
   isEnvFile,
+  isNearSecret,
   isSecretFileName,
   isToolPicturePath,
+  moneyTextReason,
   privateTextReason,
   quailWriteReason,
   type ReadTaintOptions,
@@ -29,6 +40,7 @@ import {
   secretLocations,
   secretPathReason,
   secretReadReason,
+  secretsIn,
   secretTextReason,
 } from './sensitive';
 import {
@@ -1755,8 +1767,12 @@ function runsIn(forms: string[][]): string | undefined {
   for (const argv of forms) {
     const [program, ...args] = argv;
     // go takes its `-C` right after the subcommand.
-    const own = { env: wrappedCommand(argv)?.own ?? args, git: gitSubcommand(argv)?.globals, go: args.slice(1, 3) };
-    const named = valuesOf(own[program as keyof typeof own] ?? [], /^(?:-[^-uSPLU]*C=?|--C=?|--chdir=?)(.*)$/);
+    const own = new Map([
+      ['env', wrappedCommand(argv)?.own ?? args],
+      ['git', gitSubcommand(argv)?.globals],
+      ['go', args.slice(1, 3)],
+    ]);
+    const named = valuesOf(own.get(program) ?? [], /^(?:-[^-uSPLU]*C=?|--C=?|--chdir=?)(.*)$/);
     if (named.length) folders.add(named.reduce(goesTo));
   }
   return folders.size > 1 ? UNTOLD : [...folders][0];
@@ -2182,6 +2198,48 @@ function patternWords(argv: string[]): Set<number> {
   return found;
 }
 
+/** Whether the reader sees a line in full, and every program on it only reads and only pipes join them. */
+const isPlainReading = (line: ShellLine): boolean =>
+  !line.opaqueOther &&
+  line.statements.length > 0 &&
+  line.connectors.every((c) => c === '|') &&
+  line.statements.every((s) => isReadOnly(s.argv));
+
+/** A word that leads where the line doesn't say: by a variable or a command in it, or by `~-` or `~name`. */
+const LEADS_UNSEEN = /[$`]|^~(?!\/|$)/;
+
+/**
+ * Whether a line has the name of a file with money records in it (moneyTextReason) and reads none: it looks for the
+ * name in other files (`rg money.db`), or lists what the project has by it (`ls money-backups`). Where a word leads is
+ * up to the look at its path, so every word has to say it. Any other line that has the name asks, as one that opens
+ * `money.db` in a folder quail doesn't know, or hands the name to another program.
+ */
+function onlyNamesMoney(line: ShellLine, cwd: string, root: string): boolean {
+  if (!isPlainReading(line) || line.redirects.some(({ target }) => moneyTextReason(target))) return false;
+  let isNamed = false;
+  for (const { argv } of line.commands) {
+    const patterns = onlyPatterns(argv, line);
+    for (const [i, word] of argv.entries()) {
+      const isPattern = patterns.has(i);
+      if (!isPattern && LEADS_UNSEEN.test(word)) return false;
+      if (!moneyTextReason(word)) continue;
+      if (!isPattern && !(argv[0] === 'ls' && isInProject(word, cwd, root))) return false;
+      isNamed = true;
+    }
+  }
+  return isNamed;
+}
+
+/** Whether a word is written out in full and leads to a place in the project, through any link on the way. */
+function isInProject(word: string, cwd: string, root: string): boolean {
+  const real = PLAIN_OPERAND.test(word) && !word.startsWith('-') ? realTarget(physicalPath(cwd, word)) : undefined;
+  return real !== undefined && within(realRoot(root), real);
+}
+
+/** Why a line, `cmd`, that names a file with money records may read it. Without a folder that can't be told. */
+const moneyReadReason = (line: ShellLine, cmd: string, cwd?: string, root?: string): string | undefined =>
+  cwd !== undefined && root !== undefined && onlyNamesMoney(line, cwd, root) ? undefined : moneyTextReason(cmd);
+
 /**
  * The text the runs-later markers are looked for in, without the tool pictures the line only reads (pictureReads). A
  * line the reader sees in full, where every program only reads and only pipes join them, gets its words with the
@@ -2189,12 +2247,7 @@ function patternWords(argv: string[]): Set<number> {
  * other line is searched as written, less the words that are exactly such a picture.
  */
 function runsLaterText(line: ShellLine, cmd: string, pictures: Set<string>): string {
-  const readable =
-    !line.opaqueOther &&
-    line.statements.length > 0 &&
-    line.connectors.every((c) => c === '|') &&
-    line.statements.every((s) => isReadOnly(s.argv));
-  if (!readable)
+  if (!isPlainReading(line))
     return pictures.size
       ? cmd
           .split(/\s+/)
@@ -2338,6 +2391,7 @@ function lineDanger(cmd: string, line: ShellLine, facts: LineFacts): string | un
     killProbeDanger(cmd, line) ??
     (cwd === undefined ? undefined : commandPathReason(line, cwd, root, pictures)) ??
     secretTextReason(cmd) ??
+    moneyReadReason(line, cmd, cwd, root) ??
     privateTextReason(cmd) ??
     runsLaterTextReason(runsLaterText(line, cmd, pictures)) ??
     (line.feedsInput && line.commands.some((c) => runsItsInput(c.argv)) ? 'runs its input as code' : undefined) ??
@@ -2561,6 +2615,43 @@ function commandPathReason(line: ShellLine, cwd: string, root = cwd, pictures = 
   }
 }
 
+/** How far a pattern can lead, to compare two: a `**` goes further than any number of other wildcards. */
+const walkLength = (pattern: string): number =>
+  pattern.split('/').reduce((sum, part) => sum + (part === '**' ? 1000 : WILDCARD.test(part) ? 1 : 0), 0);
+
+/**
+ * A word as a pattern to walk: from a variable or a brace on, it can be anything. Undefined when it starts with one,
+ * since that can't say where it leads.
+ */
+function patternOf(form: string): string | undefined {
+  const unwritten = form.search(/[{$`]/);
+  if (!form || unwritten === 0) return;
+  return unwritten < 0 ? form : `${form.slice(0, unwritten)}*`;
+}
+
+const isLn = ({ argv }: Command): boolean => /^g?ln$/.test(programName(argv[0] ?? ''));
+
+/** The walk for the patterns of a line run in `cwd`, which knows the links that `ln` makes on it. */
+function walkFor(line: ShellLine, cwd: string, root: string, fillIn: FillIn): PatternWalk {
+  const isSecret = secretsIn('/', root);
+  const walk = new PatternWalk({
+    cwd: realTarget(cwd) ?? cwd,
+    hidden: HIDDEN_MATCH.test(line.texts[0]),
+    reasonFor: (path, real) => (real === undefined || isSecret(real) ? secretPathReason(path, root) : undefined),
+    isNear: isNearSecret,
+  });
+  const patterns = (word: string) => (fillIn(word) ?? [word]).map((filled) => patternOf(pathForms(filled)[0]));
+  for (const { argv } of line.commands.filter(isLn)) {
+    const args = argv.slice(1);
+    const isSymbolic = args.some((a) => /^-[^-]*s|^--s/.test(a));
+    const places = copies(args);
+    const targets = operandsOf(args).filter((operand) => !places.includes(operand));
+    for (const place of places.length ? places.flatMap(patterns) : ['.'])
+      if (place !== undefined) for (const target of targets.flatMap(patterns)) walk.addLink(target, place, isSymbolic);
+  }
+  return walk;
+}
+
 /**
  * What may be the value of a short option it stands right behind (`file -fnames`, `grep -rf../names`, ripgrep's
  * `-.f../names`), or nothing.
@@ -2632,9 +2723,14 @@ function searchedSecretReason(argv: string[], filledIn: (word: string) => string
 
 /**
  * Why a command reads a secret location through the paths its words name: any word of any command or redirection
- * (`cat ~/.ssh/id_rsa`, `~/.s*`), or a folder a recursive reader walks that holds one (`grep -r . ~`).
+ * (`cat ~/.ssh/id_rsa`, `~/.s*`), or a folder a recursive reader walks that holds one (`grep -r . ~`). A word counts
+ * by its written path and by where the links in it lead, also those made on the line itself.
  */
 function commandSecretReason(line: ShellLine, cwd: string, root: string): string | undefined {
+  return inOneLook(() => secretReadBy(line, cwd, root));
+}
+
+function secretReadBy(line: ShellLine, cwd: string, root: string): string | undefined {
   const secrets = secretLocations().flatMap((l) => [l.path, l.real]);
   const look = { cwd, root, secrets, line, hidden: HIDDEN_MATCH.test(line.texts[0]) };
   // The environment isn't looked in: `echo $KUBECONFIG` prints a path.
@@ -2645,9 +2741,51 @@ function commandSecretReason(line: ShellLine, cwd: string, root: string): string
   const words = new Set([...written].flatMap(filledIn).flatMap((word) => [word, ...attachedValues(word)]));
   const readers = line.commands.filter(({ argv }) => readsRecursively(argv));
   return (
-    firstReason([...words], (word) => writtenSecretReason(word, look) ?? wildcardSecretReason(word, look)) ??
-    firstReason(readers, ({ argv }) => searchedSecretReason(argv, filledIn, look))
+    firstReason([...words], (word) => writtenSecretReason(word, look)) ??
+    // Before the look by names, since it says which secret a pattern leads to where that one gives up.
+    walkedSecretReason(line, look, fillIn) ??
+    firstReason([...words], (word) => wildcardSecretReason(word, look)) ??
+    firstReason(readers, ({ argv }) => searchedSecretReason(argv, filledIn, look)) ??
+    firstReason(line.commands, ({ argv }) => showsConversations(argv.flatMap((w) => fillIn(w) ?? [w])))
   );
+}
+
+/**
+ * Why a line reads a secret location through a wildcard or a link, found by going through the folders on the disk as
+ * the shell does (PatternWalk): also by a link that the line itself makes, and by a way up from what a wildcard matched.
+ */
+function walkedSecretReason(line: ShellLine, { cwd, root }: SecretLook, fillIn: FillIn): string | undefined {
+  // The written path of a word without any of these is judged by where it really leads (writtenSecretReason).
+  const walk = walkFor(line, cwd, root, fillIn);
+  const needsWalk = (pattern: string) => walk.hasLinks || WILDCARD.test(pattern) || /\/\.\.(?:\/|$)/.test(pattern);
+  const patterns = (word: string) =>
+    [word, ...(fillIn(word) ?? [])]
+      .flatMap((filled) => pathForms(filled).flatMap((form) => patternOf(form) ?? []))
+      .filter(needsWalk)
+      .flatMap((pattern) => (isGrouped(word, line.texts[0]) ? [pattern, withGroup(pattern)] : [pattern]));
+  const matched = new Map<string, string[]>();
+  // Making a link reads nothing, so what `ln` itself names counts only as it is written.
+  const read = line.commands.filter((command) => !isLn(command)).flatMap(({ argv }) => argv);
+  const byPattern = new Map(
+    [...read, ...line.redirects.map((r) => r.target)].flatMap((word) => patterns(word).map((p) => [p, word] as const)),
+  );
+  // The short walks come first, so that a long one doesn't use up the limit before them.
+  const inOrder = [...byPattern].sort(([a], [b]) => walkLength(a) - walkLength(b));
+  for (const [pattern, word] of inOrder) {
+    const { ends, why } = walk.walk(pattern);
+    if (why) return `${why} (${word})`;
+    matched.set(pattern, ends.filter(isNearSecret));
+  }
+  // A later command could read through the link, so making one to a secret asks by itself.
+  const linked = firstReason(
+    walk.madeTargets(),
+    ({ ends, why }) => why ?? firstReason(ends.filter(isNearSecret), (path) => searchSecretReason(path, root)),
+  );
+  if (linked) return `makes a link, and ${linked}`;
+  const searched = line.commands
+    .flatMap(({ argv }) => [...searchedWords(argv, line)].flatMap((i) => patterns(argv[i])))
+    .flatMap((pattern) => matched.get(pattern) ?? []);
+  return firstReason(searched, (path) => searchSecretReason(path, root));
 }
 
 /**
@@ -2786,7 +2924,11 @@ function commandTaint(cmd: string, cwd: string, o: CommandReadOptions): string |
   const rest = start?.rest ?? cmd;
   const parse = (text: string) => (o.deletesAside ? withoutDeletes(parseShellLine(text)) : parseShellLine(text));
   const line = parse(rest);
-  const secret = commandSecretReason(line, here, cwd) ?? secretTextReason(cmd) ?? privateTextReason(cmd);
+  const secret =
+    commandSecretReason(line, here, cwd) ??
+    secretTextReason(cmd) ??
+    moneyReadReason(line, cmd, here, cwd) ??
+    privateTextReason(cmd);
   if (secret) return `ran a command that reads secrets (${secret})`;
   const printed = line.commands.map((c) => secretPrinter(c.argv)).find(Boolean);
   if (printed) return `ran a command that prints a saved secret (${printed})`;
@@ -2926,15 +3068,22 @@ function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTain
 const HIDDEN_MATCH = /dot_?glob|globignore|glob_?dots/i;
 
 /**
- * The read taint of a word whose wildcard matches a secret file that is there now: `cat .e*` beside a `.env`. The reader
- * ends a word at a `(`, so for one that goes on (`.@(env|x)`, zsh's `.e(nv)` and `*(D)`) the group can be any text.
+ * Whether a word goes on with a group: `.@(env|x)`, zsh's `.e(nv)` and `*(D)`. The reader ends a word at a `(`, so the
+ * group can be any text.
  */
-function wildcardTaint(word: string, text: string, here: string, cwd: string): string | undefined {
+function isGrouped(word: string, text: string): boolean {
   // Looked for in the whole text first: splitting a long here-doc for each of its words takes seconds.
-  const grouped =
-    word !== '' && text.includes(`${word}(`) && text.split(/\s/).some((written) => written.startsWith(`${word}(`));
+  return word !== '' && text.includes(`${word}(`) && text.split(/\s/).some((written) => written.startsWith(`${word}(`));
+}
+
+/** The pattern of a word that goes on with a group. */
+const withGroup = (form: string): string => `${form.replace(/[@+!*]$/, '')}*`;
+
+/** The read taint of a word whose wildcard matches a secret file that is there now: `cat .e*` beside a `.env`. */
+function wildcardTaint(word: string, text: string, here: string, cwd: string): string | undefined {
+  const grouped = isGrouped(word, text);
   for (const form of pathForms(word)) {
-    const pattern = grouped ? `${form.replace(/[@+!]$/, '')}*` : form;
+    const pattern = grouped ? withGroup(form) : form;
     // With a variable that can't be told, only what the command prints shows what it read (envValueIn).
     if (!/[*?[]/.test(pattern) || /[$`]/.test(pattern)) continue;
     const hidden = HIDDEN_MATCH.test(text) || grouped;
@@ -3282,19 +3431,21 @@ const withoutQuoted = (text: string) => text.replace(/\\[()]|'[^']*'|"(?:[^"\\$`
 const HANDS_AS_THEY_ARE = /^(?:-(?:[0rtnLP]|[nLP]?\d+)|--null|--no-run-if-empty|\d+)$/;
 
 /** Programs that pass on some of the lines they are given, each as it was, with the options that keep it so. */
-const KEEPS_LINES: Record<string, RegExp> = {
-  cat: /^$/,
-  egrep: /^-[viEFwx]+$/,
-  fgrep: /^-[viEFwx]+$/,
-  grep: /^-[viEFwx]+$/,
-  head: /^-(?:n|n?\d+)$/,
-  sort: /^-[urnVfzRh]+$/,
-  tail: /^-(?:n|n?\d+)$/,
-  uniq: /^-[ud]$/,
-};
+const KEEPS_LINES = new Map(
+  Object.entries({
+    cat: /^$/,
+    egrep: /^-[viEFwx]+$/,
+    fgrep: /^-[viEFwx]+$/,
+    grep: /^-[viEFwx]+$/,
+    head: /^-(?:n|n?\d+)$/,
+    sort: /^-[urnVfzRh]+$/,
+    tail: /^-(?:n|n?\d+)$/,
+    uniq: /^-[ud]$/,
+  }),
+);
 function keepsLines([word = '', ...args]: string[]): boolean {
   const program = programName(word);
-  const kept = KEEPS_LINES[program];
+  const kept = KEEPS_LINES.get(program);
   // The text grep looks for is its only word; another would be a file, whose lines come instead.
   const words = args.filter((a) => !a.startsWith('-') && !/^\d+$/.test(a)).length;
   const isOnlyInput = words <= (program.endsWith('grep') ? 1 : 0);

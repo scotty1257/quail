@@ -27,6 +27,7 @@ const fixture: Fixture = {
   source: 'test',
   mode: 'code',
   system: 'You are a test.',
+  holdsMoney: false,
   tools: [
     {
       type: 'function',

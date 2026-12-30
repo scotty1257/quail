@@ -73,7 +73,13 @@ function fromCommandLine(o: { typed: string; piped?: string }): StoredMessage {
   };
 }
 const reply = (content = 'Done.'): StoredMessage => ({ role: 'assistant', content });
-const saved = (messages: StoredMessage[]) => ({ id: 'piped-1', mode: 'chat' as const, cwd: '/p', messages });
+const saved = (messages: StoredMessage[]) => ({
+  id: 'piped-1',
+  mode: 'chat' as const,
+  cwd: '/p',
+  messages,
+  holdsMoney: false,
+});
 
 const PIPED = [
   ['after a typed prompt', { typed: 'summarise this letter', piped: LETTER }],
@@ -84,7 +90,7 @@ describe.each(PIPED)('text piped in %s', (_when, line) => {
   it('is not remembered as something the owner said', async () => {
     const chat = saved([fromCommandLine(line), reply(), typedMessage('I am a nurse.'), reply()]);
     expect(await captureFromSession(config, chat)).toEqual([]);
-    expect(await suggestMemories(config, chat.messages, { carries: undefined })).toEqual([]);
+    expect(await suggestMemories(config, chat.messages, { carries: undefined, holdsMoney: false })).toEqual([]);
     expect(journal.activeRecords()).toEqual([]);
     // What was typed afterwards is still read.
     expect(shownFor('facts')).toEqual(['USER: I am a nurse.', 'USER: I am a nurse.']);
@@ -151,7 +157,7 @@ describe('a message nobody typed', () => {
     ["a command file's prompt", command],
   ])('is not remembered as something the owner said: %s', async (_name, message) => {
     expect(await captureFromSession(config, saved([message, reply()]))).toEqual([]);
-    expect(await suggestMemories(config, [message, reply()], { carries: undefined })).toEqual([]);
+    expect(await suggestMemories(config, [message, reply()], { carries: undefined, holdsMoney: false })).toEqual([]);
     expect(shownFor('facts')).toEqual([]);
   });
 });

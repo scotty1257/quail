@@ -1,5 +1,6 @@
 {
  "version": 1,
+ "holdsMoney": false,
  "id": "multi-implement-lru+write-tests",
  "source": "live:implement-lru then live:write-tests (two turns in one session)",
  "mode": "code",

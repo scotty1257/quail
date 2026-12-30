@@ -84,7 +84,14 @@ const CANNOT_TELL_PICTURES =
 const CANNOT_TELL_UNDO = 'Quail can’t tell whether that went through. Look at your facts before you do it again.';
 
 /** The requests whose effect the list they were made from shows. */
-const IN_A_LIST: ReadonlySet<Method> = new Set(['sessions.delete', 'schedules.add', 'schedules.run']);
+const IN_A_LIST: ReadonlySet<Method> = new Set([
+  'sessions.delete',
+  'schedules.add',
+  'schedules.run',
+  'money.import',
+  'money.account.save',
+  'money.holding.save',
+]);
 
 function cannotTell(method: Method): string {
   if (method === 'turn.submit') return CANNOT_TELL_MESSAGE;

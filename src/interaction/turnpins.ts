@@ -26,15 +26,18 @@ export const turnOf = (steers: boolean | undefined): string => (steers ? 'This m
 
 /**
  * What stops a conversation going to another model (Session.sendsOutTo), as words after "this conversation": what it
- * read, with where that model runs, or what it holds that the owner keeps from that model (whyKept).
+ * read, with where that model runs, or what it holds that the owner keeps from that model (whyKept). `remedy` is what the
+ * owner can do about it, as a sentence, where that isn't the setting for what was read.
  */
-export type StaysFrom = { taint: string; place: string } | { kept: string };
+export type StaysFrom = { taint: string; place: string; remedy?: string } | { kept: string };
+
+const SECRET_REMEDY = 'Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.';
 
 /** The same as a sentence that ends with what the owner can do about it. */
 export const whyItStays = (named: string, out: StaysFrom): string =>
   'kept' in out
     ? `${out.kept}. Change that under Sharing to allow it, or /clear to start fresh.`
-    : `${out.taint}, and ${named} runs ${out.place}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`;
+    : `${out.taint}, and ${named} runs ${out.place}. ${out.remedy ?? SECRET_REMEDY}`;
 
 /** Why `who` runs on the conversation's model `own` and not on the one `named` for it (Session.sendsOutTo). */
 export const keptOn = (who: string, own: string, named: string, out: StaysFrom): string =>

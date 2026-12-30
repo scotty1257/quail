@@ -2,7 +2,7 @@ import { existsSync, lstatSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../config/credentials';
-import { browserDir, checkpointsDir, configPath, ownPrivatePaths } from '../paths';
+import { browserDir, checkpointsDir, configPath, historyPath, ownPrivatePaths } from '../paths';
 import { inTempFolder, oncePerLook, onTheWay, placeOf, realRoot, realTarget, within } from '../pathutil';
 import { PRIVATE_LIBRARY } from '../privatepaths';
 import { TOOL_IMAGE_DIR } from './toolimages';
@@ -84,8 +84,14 @@ const ENV_FILE = /^\.env(\..+)?$/i;
  */
 const SECRET_MARKERS = [
   ...HOME_SECRETS.map(([path]) => path).filter((p) => p !== 'Library/Keychains' && !SHELL_STARTUP.includes(p)),
-  ...['keychains', 'credentials', 'environ', 'gcloud', '_history', 'quail/browser'],
+  ...['keychains', 'credentials', 'environ', 'gcloud', '_history'],
 ];
+
+/** The same for quail's own files. Apart, since a memory may name one: that gives nothing away (nameSecretReason). */
+const OWN_MARKERS = ['quail/browser'];
+
+/** The files with money records. A project may name them, so not every line that does asks (moneyTextReason). */
+const MONEY_MARKERS = ['money.db', 'money-backups', 'money-scratch'];
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -96,10 +102,21 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * Only a letter after the name ends the match: `_`, a digit or punctuation still counts (`credentials_prod`,
  * `.ssh_backup`, `environ2`, `.ssh/`, `.ssh*`, `.npmrc.bak`), since a backup or dump of a secret holds the same secret.
  */
-const SECRET_MARKER_PATTERNS = SECRET_MARKERS.map((m) => ({
-  marker: m,
-  pattern: new RegExp(`${escapeRegex(m)}(?![a-z])`, 'i'),
-}));
+const markerPatterns = (markers: string[]) =>
+  markers.map((marker) => ({ marker, pattern: new RegExp(`${escapeRegex(marker)}(?![a-z])`, 'i') }));
+const SECRET_MARKER_PATTERNS = markerPatterns(SECRET_MARKERS);
+const OWN_MARKER_PATTERNS = markerPatterns(OWN_MARKERS);
+const MONEY_MARKER_PATTERNS = markerPatterns(MONEY_MARKERS);
+
+/**
+ * Whether a line names quail's own history of what was typed, by its whole path or below the usual data folder. The
+ * name alone doesn't count: many a project has a history.jsonl.
+ */
+function namesHistory(text: string): boolean {
+  const path = historyPath();
+  const lower = text.toLowerCase();
+  return ['share/quail/history.jsonl', path, realTarget(path) ?? path].some((p) => lower.includes(p.toLowerCase()));
+}
 
 /**
  * A shell startup file named in a shell line, as a whole file name only: `.profile` as a substring would catch
@@ -328,8 +345,9 @@ export function privatePathsIn(line: string, byName = false): string[] {
 
 /**
  * Why reading `abs` needs a human in every mode, or undefined for an ordinary path: it is (or is inside) a well-known
- * secret location (~/.ssh, ~/.aws, quail's credentials.json, …), or a `.env` file outside the project. Compared by
- * real path and ignoring case, so a symlink or `~/.SSH` doesn't get around it. Reads HOME when called.
+ * secret location (~/.ssh, ~/.aws, quail's credentials.json, saved conversations and money records, …), or a `.env`
+ * file outside the project. Compared by real path and ignoring case, so a symlink or `~/.SSH` doesn't get around it.
+ * Reads HOME when called.
  */
 export function secretPathReason(abs: string, cwd = process.cwd()): string | undefined {
   return oncePerLook(`secret ${JSON.stringify([abs, cwd])}`, () => whySecret(abs, cwd));
@@ -365,6 +383,13 @@ export function secretsIn(root: string, cwd: string): (real: string) => boolean 
     return ENV_FILE.test(basename(real)) && !within(project, real);
   };
 }
+
+/** Whether a secret location is somewhere below this real folder, or the folder is in one: elsewhere no path is one. */
+export const isNearSecret = (folder: string): boolean => {
+  const key = secretKey(folder);
+  const inside = key === '/' ? key : key + sep;
+  return secretLocations().some((l) => l.real.startsWith(inside) || isAt(l, key));
+};
 
 /**
  * Whether the last path segment of a shell word (`.env*`, `.e[n]v`, `.en?`, or a plain `.env`) could name an
@@ -608,7 +633,7 @@ export const RUNS_LATER_NAMES = ['.git', '.quail', '.husky', '.envrc'];
  * built: the backstop for what the line reader can't follow (variables, `cd` then a relative path, generated names).
  */
 export function sensitiveTextReason(text: string): string | undefined {
-  return secretTextReason(text) ?? privateTextReason(text) ?? runsLaterTextReason(text);
+  return secretTextReason(text) ?? moneyTextReason(text) ?? privateTextReason(text) ?? runsLaterTextReason(text);
 }
 
 /**
@@ -625,6 +650,22 @@ export function runsLaterTextReason(text: string): string | undefined {
 
 /** The secret half of sensitiveTextReason: a shell line that names a secret location or a shell startup file. */
 export function secretTextReason(text: string): string | undefined {
+  const own = OWN_MARKER_PATTERNS.find(({ pattern }) => pattern.test(text))?.marker;
+  const found = own ?? (namesHistory(text) ? 'history.jsonl' : undefined);
+  return nameSecretReason(text) ?? (found && `the command mentions ${found}, which can hold secrets`);
+}
+
+/**
+ * The same for a shell line that names a file with the owner's money records. Apart from secretTextReason, since many a
+ * line only looks for the name in a project: the caller tells those (onlyNamesMoney in classify.ts).
+ */
+export function moneyTextReason(text: string): string | undefined {
+  const found = MONEY_MARKER_PATTERNS.find(({ pattern }) => pattern.test(text))?.marker;
+  return found && `the command mentions ${found}, which can hold secrets`;
+}
+
+/** secretTextReason without quail's own files: for text that is kept, where their names are ordinary words. */
+export function nameSecretReason(text: string): string | undefined {
   const secret = SECRET_MARKER_PATTERNS.find(({ pattern }) => pattern.test(text))?.marker;
   if (secret) return `the command mentions ${secret}, which can hold secrets`;
   const startup = SHELL_STARTUP_MARKER.exec(text)?.[1];

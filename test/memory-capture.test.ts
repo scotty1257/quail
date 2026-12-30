@@ -48,6 +48,7 @@ const chat = (id: string, ...userLines: string[]) => ({
   id,
   mode: 'chat' as const,
   cwd: tmpdir(),
+  holdsMoney: false,
   messages: userLines.flatMap((content): Message[] => [
     typedMessage(content),
     { role: 'assistant', content: 'Noted.' },
@@ -521,9 +522,15 @@ describe('looksSecret', () => {
       'GitHub token ghp_abcdefghijklmnopqrstuvwx.',
       'Their password is hunter22.',
       'Keeps SSH keys in ~/.ssh/id_ed25519.',
+      'Copies quail.db and ~/.aws/config every week.',
     ])
       expect(capture.looksSecret(s), s).toBe(true);
-    for (const s of ['Likes jazz.', 'Has a beagle named Pepper.', 'Works on password managers.'])
+    for (const s of [
+      ...['Likes jazz.', 'Has a beagle named Pepper.', 'Works on password managers.'],
+      'quail keeps its conversations in ~/.local/share/quail/quail.db.',
+      'Backs up money.db and money-backups by hand.',
+      'Prompts are saved in ~/.local/share/quail/history.jsonl.',
+    ])
       expect(capture.looksSecret(s), s).toBe(false);
   });
 

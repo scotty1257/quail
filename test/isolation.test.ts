@@ -56,6 +56,11 @@ describe('test isolation', () => {
     expect(existsSync(process.env.QUAIL_SENSE_HELPER ?? '')).toBe(false);
   });
 
+  it('drops the database paths a shell may export, so no test opens the real files', () => {
+    expect(process.env.QUAIL_DB).toBeUndefined();
+    expect(process.env.QUAIL_MONEY_DB).toBeUndefined();
+  });
+
   it("never resolves a quail path into the developer's real folders", () => {
     const real = inject('realQuailDirs');
     expect(real.length).toBeGreaterThan(2); // the settings, the data and the state

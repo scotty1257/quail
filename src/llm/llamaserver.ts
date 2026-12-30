@@ -5,6 +5,7 @@ import { BackendError, connectCode } from './backend';
 import { explainRouterError, isRouterList, mustLoad } from './llamalog';
 import { OpenAIBackend, refuseSignIn, toOpenAIMessages } from './openai';
 import type { RemoteModel } from './providers';
+import { redirectRefused } from './stayshere';
 import { LLAMA_THINK_BUDGET } from './thinklevels';
 
 /** What /props reports (the fields quail uses). */
@@ -139,7 +140,11 @@ export class LlamaServerBackend extends OpenAIBackend {
     return this.remote.apiKey ? { Authorization: `Bearer ${this.remote.apiKey}` } : {};
   }
 
-  private async post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  private async post<T>(
+    path: string,
+    body: unknown,
+    { signal, holdsMoney }: Pick<ChatRequest, 'signal' | 'holdsMoney'> = {},
+  ): Promise<T> {
     refuseSignIn(this.remote);
     let res: Response;
     try {
@@ -148,8 +153,11 @@ export class LlamaServerBackend extends OpenAIBackend {
         headers: { 'Content-Type': 'application/json', ...this.authHeaders() },
         body: JSON.stringify(body),
         signal,
+        redirect: 'error', // the text can be a conversation's, and only this address was judged
       });
     } catch (e) {
+      const passedOn = redirectRefused(e, `llama-server at ${shownAddress(this.root)}`, holdsMoney);
+      if (passedOn) throw passedOn;
       throw new BackendError(
         `Can't reach llama-server at ${shownAddress(this.root)}.`,
         'unavailable',
@@ -184,7 +192,7 @@ export class LlamaServerBackend extends OpenAIBackend {
     if (req.tools?.length) body.tools = req.tools;
     const k = this.kwargs(req);
     if (k) body.chat_template_kwargs = k;
-    const j = await this.post<{ prompt: string }>('/apply-template', body, req.signal);
+    const j = await this.post<{ prompt: string }>('/apply-template', body, req);
     return j.prompt;
   }
 

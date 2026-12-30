@@ -62,6 +62,11 @@ describe('the pages it lists', () => {
       for (const name of PAGES) expect(names(paletteActions(v)), `${name} on ${v.page}`).toContain(name);
   });
 
+  it('have Money among them in the Mac app alone', () => {
+    expect(names(paletteActions(settings()))).not.toContain('Money');
+    expect(named(paletteActions(settings({ app: true })), 'Money').does).toEqual({ go: { page: 'money' } });
+  });
+
   it('go where their names say, the gear’s among them', () => {
     const actions = paletteActions(settings());
     expect(named(actions, 'New conversation').does).toEqual({ go: { page: 'home' } });

@@ -13,6 +13,7 @@ import { NOT_ALLOWED_IN_BACKGROUND, NOT_ALLOWED_UNATTENDED, UNUSABLE_EDIT } from
 import { keptFrom } from '../llm/client';
 import { serverOf } from '../llm/providers';
 import { keptBack, leftOutFor } from '../llm/share';
+import { moneyScratchDir } from '../paths';
 import { inOneLook, realTarget, resolvePath } from '../pathutil';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
@@ -409,7 +410,7 @@ export class ToolRunner {
         state.stepFailed = true;
         if (isText) state.textNotRun(name, risk);
         state.answered(false);
-        if (proposed && goesThroughRow(proposed)) this.host.actions.turnedDown(proposed, 'declined', answer.id);
+        if (proposed) this.keepTurnedDown(proposed, 'declined', answer.id);
         yield answer.refuse(declinedResult(name, feedback), 'declined', 'declined');
         if (asked.declined === 'no') return 'stop'; // hand control back to the user
         return;
@@ -443,7 +444,7 @@ export class ToolRunner {
         if (edited.judged) {
           ({ risk, egress, reads } = edited.judged);
           ({ covers } = edited.judged.need);
-          if (proposed && goesThroughRow(proposed)) this.host.actions.turnedDown(proposed, 'edited', answer.id);
+          if (proposed) this.keepTurnedDown(proposed, 'edited', answer.id);
           proposed = edited.proposed;
         }
         answer.risk = risk;
@@ -451,7 +452,7 @@ export class ToolRunner {
         editNote = editedNote(asked.edit);
       }
       // A read that asks for a reason of its own (a rule, a secret) says nothing of the call from the text.
-      if (need.reason === RECOVERED_REASON) state.answered(true);
+      if (need.reason?.startsWith(RECOVERED_REASON)) state.answered(true);
     }
 
     // What this call changes on disk is quail's; anything else changed during the turn is the user's, and /rewind
@@ -537,7 +538,8 @@ export class ToolRunner {
         stopAfter = r.stop;
       }
       // What the call made can be a way to a secret too: a link, a copy of a folder.
-      this.host.egress.note(this.host.policy.readsOfCall(tool, args));
+      // A tool that says itself what it reads has read nothing when it was refused.
+      if (!(refused && tool.readTaint)) this.host.egress.note(this.host.policy.readsOfCall(tool, args));
       // For a failed call too, whose error can hold what it had read by then.
       const brought = result.brings ?? tool.brings?.(args as never);
       // By the rule for chats in a background session too: it is they who may read what is written down.
@@ -640,7 +642,9 @@ export class ToolRunner {
       tool: name,
       maxTokens: tool.maxOutputTokens ?? this.host.config.tools.maxOutputTokens,
       model: this.host.model,
-      scratchDir: isKept ? undefined : join(scratchRoot(), this.host.id),
+      scratchDir: isKept
+        ? undefined
+        : join(this.host.egress.holdsMoney ? moneyScratchDir() : scratchRoot(), this.host.id),
       hint: tool.outputHint,
     };
     const capped = fullOutput ? capSummarised(result.output, fullOutput, cap) : capOutput(result.output, cap);
@@ -890,6 +894,14 @@ export class ToolRunner {
     const told = await this.host.actions.actNow(proposed, by, callId, signal);
     const { output, summary, isError, effect, effectKey } = told;
     return { output, summary, isError, effect, effectKey, brings: broughtBy(told, tool, args) };
+  }
+
+  /**
+   * Keeps for the record that the owner said no to an act, or changed it. Not of a conversation with money records: the
+   * row has the act's words, which other conversations may be told, and to those they have just said no.
+   */
+  private keepTurnedDown(act: Proposed, as: 'declined' | 'edited', callId: string): void {
+    if (goesThroughRow(act) && !this.host.egress.holdsMoney) this.host.actions.turnedDown(act, as, callId);
   }
 
   /** Plan mode only reads: whether it keeps a call of this risk from running. */

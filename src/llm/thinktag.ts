@@ -145,11 +145,12 @@ export function lastPossibleClose(text: string, skip: readonly Span[]): number {
  * The parts of a reply that its own tags say are reasoning, in order: from a `<think>` that starts a line to the next
  * `</think>`, as a model writes that thinks again after its first words. When reasoning was found before (`isSecond`),
  * also all up to a `</think>` on a line of its own: a small model may close twice. One that nothing follows is a slip
- * after the answer. `skip` is as for lastPossibleClose.
+ * after the answer, and one in a code block counts if the block never ends. `skip` is as for lastPossibleClose.
  */
 export function taggedReasoning(text: string, skip: readonly Span[], isSecond: boolean): Span[] {
   const found: Span[] = [];
   const code = new CodeReader();
+  let inBlock: { at: number; fence: string } | undefined;
   let open = -1;
   let read = 0;
   let skipped = 0;
@@ -164,11 +165,54 @@ export function taggedReasoning(text: string, skip: readonly Span[], isSecond: b
       continue;
     }
     if (open >= 0) found.push({ start: open, end: index });
-    else if (isSecond && !code.lineHasText && !code.open.fence && goesOnBelow(text, index + tag.length))
-      found.splice(0, found.length, { start: 0, end: index });
+    else if (isSecond && !code.lineHasText && goesOnBelow(text, index + tag.length)) {
+      const { fence } = code.open;
+      if (fence) inBlock = { at: index, fence };
+      else found.splice(0, found.length, { start: 0, end: index });
+    }
     open = -1;
   }
-  return found;
+  if (!inBlock || !blockGoesOn(inBlock.fence, text.slice(inBlock.at + THINK_CLOSE.length))) return found;
+  const { at } = inBlock;
+  return [{ start: 0, end: at }, ...found.filter(({ start }) => start > at)];
+}
+
+/**
+ * A reply whose reasoning was found apart from it, split at the last `</think>` that ends more of it: a small model may
+ * go on with drafts and close twice. `thinking` is what stands before that tag. As the first tag was found, this one is
+ * likelier to be the answer's own, so it has to stand on a line of its own, and not after a colon ("The tag is:"). One
+ * that nothing follows is a slip after the answer, and only the tag goes.
+ */
+export function splitSecondReasoning(text: string): { thinking: string; answer: string } {
+  const before = new TextBefore();
+  const closes: number[] = [];
+  let inBlock: { at: number; fence: string } | undefined;
+  let read = 0;
+  for (const { index } of text.matchAll(/<\/think>/g)) {
+    before.read(text.slice(read, index));
+    read = index;
+    const { code } = before;
+    if (code.lineHasText || /:\s*$/.test(text.slice(Math.max(0, index - LOOK_AHEAD), index))) continue;
+    const after = text.slice(index + THINK_CLOSE.length, index + THINK_CLOSE.length + LOOK_AHEAD);
+    if (!/^[ \t\r]*(?:\n|$)/.test(after) || !endsReasoning(before, after, true)) continue;
+    const { fence } = code.open;
+    if (fence) inBlock = { at: index, fence };
+    else closes.push(index);
+  }
+  if (inBlock && inBlock.at > (closes.at(-1) ?? -1)) {
+    const after = text.slice(inBlock.at + THINK_CLOSE.length);
+    if (blockGoesOn(inBlock.fence, after)) closes.push(inBlock.at);
+  }
+  if (!closes.length) return { thinking: '', answer: text };
+
+  let end = text.length;
+  let close = closes.pop();
+  while (close !== undefined && !text.slice(close + THINK_CLOSE.length, end).trim()) {
+    end = close;
+    close = closes.pop();
+  }
+  if (close === undefined) return { thinking: '', answer: text.slice(0, end).trim() };
+  return { thinking: text.slice(0, close).trim(), answer: text.slice(close + THINK_CLOSE.length, end).trim() };
 }
 
 /** Tells of places in a text, asked for in order, which of the `spans` each one is in. */

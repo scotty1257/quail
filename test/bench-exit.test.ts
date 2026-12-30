@@ -4,10 +4,13 @@ import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type BenchArgs, benchCommand, stoppedTasks } from '../src/bench/cli';
-import { type Fixture, loadFixtures, saveFixture, userFixturesDir } from '../src/bench/fixture';
+import { fillerCorpus } from '../src/bench/context';
+import { type Fixture, loadFixtures, repoBenchDir, saveFixture, userFixturesDir } from '../src/bench/fixture';
+import { replayFixture, resumeProbe } from '../src/bench/forced';
 import { TIMED_OUT } from '../src/bench/live';
 import type { LiveTaskResult } from '../src/bench/result';
 import { type Config, DEFAULTS } from '../src/config';
+import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
@@ -46,6 +49,7 @@ const fixture: Fixture = {
   source: 'test',
   mode: 'code',
   system: 'You are a test.',
+  holdsMoney: false,
   tools: [],
   messages: [
     { role: 'user', content: 'hi' },
@@ -186,6 +190,83 @@ describe('quail bench export', () => {
     expect(await exportSessions(['bbbb2222'])).toBeUndefined();
     expect(errors).toEqual([]);
     expect(exported()).toEqual(['session-bbbb2222.json']);
+  });
+});
+
+describe('money records and the bench', () => {
+  const hosted = 'https://hosted.example/v1';
+  let sent: string[];
+  beforeEach(() => {
+    sent = [];
+    vi.stubGlobal('fetch', async (url: string | URL | Request) => {
+      sent.push(String(url instanceof Request ? url.url : url));
+      return new Response('{}', { status: 500 });
+    });
+    setProviders({
+      ...DEFAULT_PROVIDERS,
+      hosted: { baseUrl: hosted, apiKey: 'test-key' },
+      faraway: { baseUrl: hosted, apiKey: 'test-key', kind: 'llama-server' },
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setProviders(DEFAULT_PROVIDERS);
+    store.closeDb();
+  });
+  const exits = async (args: string[], o: object = {}) => {
+    vi.spyOn(process, 'exit').mockImplementation(((code: number) => {
+      throw Object.assign(new Error(`exit ${code}`), { exitCode: code });
+    }) as never);
+    await benchCommand(config(), args, o).catch((e) => {
+      if (e.exitCode === undefined) throw e;
+    });
+    return stripVTControlCharacters(errors.join('\n'));
+  };
+
+  it('exports no conversation that holds them', async () => {
+    store.saveSession({ id: 'cccc', mode: 'chat', model: 'small', title: 'T', cwd: tmp }, [
+      { role: 'user', content: 'what did I spend?' },
+      { role: 'assistant', content: '42.50 EUR' },
+    ]);
+    store.getDb().exec("UPDATE sessions SET holds_money = '1'");
+    expect(await exits(['export', 'cccc'])).toContain('has your money records in it');
+    expect(existsSync(userFixturesDir())).toBe(false);
+  });
+
+  it('counts an export that says nothing of it as one that holds them', () => {
+    const { holdsMoney: _, ...old } = fixture;
+    const dir = join(tmp, 'old');
+    saveFixture(dir, old as Fixture);
+    expect(loadFixtures(dir)[0].holdsMoney).toBe(true);
+    saveFixture(dir, fixture);
+    expect(loadFixtures(dir)[0].holdsMoney).toBe(false);
+  });
+
+  it('has the fixtures of the repository say that they hold none', () => {
+    const shipped = loadFixtures(join(repoBenchDir(), 'fixtures'));
+    expect(shipped.length).toBeGreaterThan(0);
+    expect(shipped.filter((f) => f.holdsMoney)).toEqual([]);
+  });
+
+  it.each(['hosted/m', 'faraway/m'])('sends %s no fixture that holds them, by any command', async (model) => {
+    const dir = join(tmp, 'mine');
+    saveFixture(dir, { ...fixture, holdsMoney: true });
+    for (const sub of ['forced', 'verify', 'resume']) {
+      const said = await exits([sub], { fixtures: dir, model });
+      expect(said, sub).toContain('money records');
+    }
+    expect(sent.filter((url) => !url.endsWith('/models'))).toEqual([]);
+  });
+
+  it('refuses such a replay and such a filler where they are sent, too', async () => {
+    const money = { ...fixture, holdsMoney: true };
+    const o = { model: 'hosted/m', replayThinking: false };
+    await expect(replayFixture(fake.host, money, o)).rejects.toThrow(/stays on this Mac/);
+    await expect(resumeProbe(fake.host, money, o)).rejects.toThrow(/stays on this Mac/);
+    saveFixture(userFixturesDir(), { ...money, messages: [{ role: 'user', content: 'SALARY '.repeat(50) }] });
+    expect(fillerCorpus(false).text).not.toContain('SALARY');
+    expect(fillerCorpus(true)).toMatchObject({ text: expect.stringContaining('SALARY'), holdsMoney: true });
+    expect(sent).toEqual([]);
   });
 });
 

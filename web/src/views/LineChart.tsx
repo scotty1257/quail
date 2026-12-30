@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
-import { keyedIndex, nearestIndex, xOf } from '../chart';
+import { keyedIndex, nearestIndex, nearestPlace, xOf } from '../chart';
 import { useWidth } from '../usewidth';
 
 /** The space around a chart's lines, in CSS pixels: room for its scale, its dates and the crosshair's words. */
@@ -22,10 +22,10 @@ const TIP_GAP = 4;
 const TIP_BESIDE = 12;
 
 /**
- * A chart of `count` evenly spaced points with a crosshair, which follows the pointer or, with the chart focused, the
- * arrow keys, Home and End; Escape puts it away. What is drawn is the caller's (`children`, inside the insets) and so
- * are the words by the crosshair (`tip`) and those a screen reader hears for a point (`said`): to it the chart is a
- * slider over the points, and the drawing is hidden.
+ * A chart of `count` points, evenly spaced unless `places` says where, with a crosshair, which follows the pointer or,
+ * with the chart focused, the arrow keys, Home and End; Escape puts it away. What is drawn is the caller's (`children`,
+ * inside the insets) and so are the words by the crosshair (`tip`) and those a screen reader hears for a point
+ * (`said`): to it the chart is a slider over the points, and the drawing is hidden.
  */
 export function LineChart({
   label,
@@ -35,6 +35,7 @@ export function LineChart({
   said,
   tip,
   tipBeside = false,
+  places,
   children,
 }: {
   label: string;
@@ -45,6 +46,8 @@ export function LineChart({
   tip: (i: number) => ReactNode;
   /** Draw the words beside the crosshair, clear of the marks on it, instead of centred over it. */
   tipBeside?: boolean;
+  /** How far along the plot each point stands, from 0 to 1, lowest first. */
+  places?: readonly number[];
   children: (plot: Plot) => ReactNode;
 }): ReactNode {
   const box = useRef<HTMLDivElement>(null);
@@ -55,7 +58,7 @@ export function LineChart({
   const at = picked === null || picked >= count ? null : picked;
   const w = Math.max(1, width - insets.left - insets.right);
   const h = height - insets.top - insets.bottom;
-  const crosshairX = at === null ? null : insets.left + xOf(at, w, count);
+  const crosshairX = at === null ? null : insets.left + (places ? places[at] * w : xOf(at, w, count));
 
   // The words' width is known only once they are drawn, so they are placed before the frame is painted.
   useLayoutEffect(() => {
@@ -70,7 +73,7 @@ export function LineChart({
 
   const follow = (e: PointerEvent<HTMLDivElement>) => {
     const x = e.clientX - e.currentTarget.getBoundingClientRect().left - insets.left;
-    setPicked(nearestIndex(x, w, count));
+    setPicked(places ? nearestPlace(x / w, places) : nearestIndex(x, w, count));
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape' && at !== null) {

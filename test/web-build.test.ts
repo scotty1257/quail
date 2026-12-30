@@ -141,7 +141,7 @@ describe('the browser client', () => {
     expect([...VIEWER_FONT_PATHS].sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
   });
 
-  it('imports only from src/interaction, src/engine/protocol, src/art, src/autonomy/said, words, offer, starters and numbers, src/doorbell/types, src/mail/address, src/store/match, src/util/count, src/util/duration, src/util/exif, src/util/flowchart, src/util/latex, src/util/literalmarkdown, src/util/mathsyntax, src/util/mdtext, src/util/modelname, src/util/text, src/model3d (not its readers), src/mockup/limits and src/mockup/picture, and the packages it needs', () => {
+  it('imports only from src/interaction, src/engine/protocol, src/art, src/autonomy/said, words, offer, starters and numbers, src/doorbell/types, src/mail/address, src/store/match, src/util/count, src/util/duration, src/util/exif, src/util/flowchart, src/util/latex, src/util/literalmarkdown, src/util/mathsyntax, src/util/mdtext, src/util/modelname, src/util/text, src/model3d (not its readers), src/mockup/limits, src/mockup/picture and src/money (its types, dates, figures, extremes, cells and csv), and the packages it needs', () => {
     const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(files.length).toBeGreaterThan(0);
     const stray: string[] = [];
@@ -187,6 +187,10 @@ describe('the browser client', () => {
             // page refuses. picture.ts imports limits alone.
             target === 'src/mockup/limits' ||
             target === 'src/mockup/picture' ||
+            // What the Money page is sent, and the calendar both sides count by. None imports a Node built-in or a
+            // package. cells.ts reads a date of a statement in the question about it, as the engine will, and csv.ts
+            // names its columns.
+            ['types', 'dates', 'figures', 'extremes', 'cells', 'csv'].includes(target.replace('src/money/', '')) ||
             isBrowserModel3d(target);
           if (!allowed) stray.push(`${file} → ${spec}`);
         } else if (!isAllowedPackage(spec)) stray.push(`${file} → ${spec}`);

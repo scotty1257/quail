@@ -181,7 +181,13 @@ describe('after a capture', () => {
     try {
       for (let i = 0; i < 5; i++) journal.addRecord({ text: `Fact ${i}.`, source: 'user' });
       replies();
-      const s = { id: 'p1', mode: 'chat', cwd: tmpdir(), messages: [{ role: 'user', content: 'hello' }] };
+      const s = {
+        id: 'p1',
+        mode: 'chat',
+        cwd: tmpdir(),
+        messages: [{ role: 'user', content: 'hello' }],
+        holdsMoney: false,
+      };
       scheduleCapture(config(), s, () => {});
       await vi.advanceTimersByTimeAsync(21_000);
       await vi.waitFor(() => expect(profile.storedProfile()?.sections.identity).toBe(SECTIONS.identity));

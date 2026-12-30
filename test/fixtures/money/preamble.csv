@@ -1,0 +1,9 @@
+Account Name:,Current Account
+Account Balance:,"£1,234.56"
+Exported:,30 Apr 2026
+
+"Date","Transaction type","Description","Paid out","Paid in","Balance"
+"23 Apr 2026","Visa purchase","LIDL","£23.40","","£1,211.16"
+"24 Apr 2026","Credit","SALARY","","£1,234.56","£2,445.72"
+"25 Apr 2026","Visa purchase","LIDL",,,"£2,445.72"
+Total,,,£23.40,"£1,234.56",

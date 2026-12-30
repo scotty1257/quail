@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decide, type Rules } from '../src/settings';
-import { type ClassifyOptions, classifyCommand } from '../src/tools/classify';
+import { type ClassifyOptions, classifyCommand, commandReadTaint } from '../src/tools/classify';
 import { sensitiveTextReason } from '../src/tools/sensitive';
 import { parseShellLine, unwrapCommand } from '../src/tools/shellwords';
 
@@ -37,12 +37,86 @@ describe('any line that names a secret or a file that runs later asks', () => {
     'cat $(git rev-parse --git-path hooks/pre-commit)',
     'git rev-parse --git-path hooks',
     'echo x > .git/hooks/pre-commit',
+    'sqlite3 money.db .dump',
+    'cd "$D" && cp money.db-wal /tmp/x',
+    'ls money-backups',
+    'cd "$D" && sqlite3 quail.db .dump',
+    'cp "$D"/quail.db.corrupt-17 /tmp/x',
   ])('%j', (command) => {
     expect(asks(command)).toBeTruthy();
   });
 });
 
 // People export API keys in these; a model once read ~/.zshrc looking for one.
+describe("quail's own history of what was typed", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    [`python3 -c "print(open('/data/quail-x/history.jsonl').read())"`, '/data/quail-x'],
+    [`python3 -c "print(open('/DATA/quail-x/History.jsonl').read())"`, '/data/quail-x'],
+    [`node -e "readFileSync(homedir() + '/.local/share/quail/history.jsonl')"`, ''],
+  ])('asks, also from inline code: %s', (command, folder) => {
+    vi.stubEnv('QUAIL_DATA_DIR', folder);
+    vi.stubEnv('XDG_DATA_HOME', '');
+    expect(asks(command)).toContain('history.jsonl');
+  });
+
+  it.each([
+    'cat history.jsonl',
+    `python3 -c "print(open('data/history.jsonl').read())"`,
+    'wc -l /work/quail/history.jsonl',
+  ])("a project's own does not: %s", (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+});
+
+describe('a quail command that prints saved conversations asks like a read of quail.db', () => {
+  it.each([
+    'quail sessions',
+    'quail sessions search salary',
+    'quail -r 1a2b3c4d -p "what did I earn?"',
+    'quail --resume 1a2b3c4d',
+    'quail --resume=1a2b3c4d',
+    'quail -r1a2b3c4d',
+    'quail -c -p "say it again"',
+    'quail --continue',
+    'npx quail sessions list 5',
+    'node dist/quail.js sessions',
+    './dist/quail.js sessions',
+    'npx tsx src/cli.tsx sessions',
+    'npx tsx watch src/cli.tsx sessions',
+    'node --import tsx src/cli.tsx sessions',
+    'npx --yes quail sessions',
+    'npm exec quail -- sessions',
+    'env A=1 quail sessions',
+    's=sessions; quail $s',
+    'cd src && quail sessions',
+    'quail bench export 1a2b3c4d',
+    "sh -c 'quail sessions | head'",
+  ])('%s', (command) => {
+    expect(classifyCommand(command, process.cwd()).danger).toContain('saved conversations');
+    expect(commandReadTaint(command, process.cwd())).toContain('saved conversations');
+  });
+
+  it.each([
+    'quail --version',
+    'quail doctor',
+    'quail models',
+    'quail -p "hi"',
+    'quail bench verify',
+    'quail -p "sessions"',
+    'quail -p "-c"',
+    'npx vitest run quail -c vitest.config.ts',
+    'npx vitest run quail sessions',
+    'node scripts/x.js quail sessions',
+    'quail -- -c',
+    'ls src/sessions',
+    'cat docs/quail.md',
+  ])('and any other does not: %s', (command) => {
+    expect(classifyCommand(command, process.cwd()).danger ?? '').not.toContain('saved conversations');
+  });
+});
+
 describe('a line that names a shell startup file asks', () => {
   // The path check can't follow `cd ~` or a quoted $HOME; only the text backstop catches these.
   it.each([

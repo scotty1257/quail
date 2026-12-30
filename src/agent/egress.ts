@@ -627,6 +627,22 @@ export class EgressGuard {
   /** Another window's turns brought the taint, and the owner has not chosen a model since (Session.secretHeldBack). */
   fromElsewhere = false;
 
+  private money = false;
+
+  /**
+   * Whether the conversation has read the owner's money records (Session.holdsMoney). Not part of the taint, which
+   * `askNetworkAfterSecrets = false` lifts: nothing lifts this but a new conversation. Here, since a subagent and the
+   * conversation in another mode share it.
+   */
+  get holdsMoney(): boolean {
+    return this.money;
+  }
+
+  /** From here on the conversation holds money records, whatever is cut from it or summarised. */
+  holdMoney() {
+    this.money = true;
+  }
+
   /**
    * The conversation was opened from a row that didn't say what it had read. Its messages have been judged since, but
    * nobody counted its calls as they ran.
@@ -814,6 +830,7 @@ export class EgressGuard {
   /** A fresh conversation (/clear). */
   reset() {
     this.fromElsewhere = false;
+    this.money = false;
     this.screen = false;
     this.picturesStay = undefined;
     this.unrecorded = false;

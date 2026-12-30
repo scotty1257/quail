@@ -1,7 +1,7 @@
 import { readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { charsPerToken, classify, estimateTokens } from '../llm/tokens';
-import { dataDir } from '../paths';
+import { dataDir, moneyScratchDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { normalizeText, splitsPair } from '../util/text';
 
@@ -33,14 +33,15 @@ export const scratchRoot = () => join(dataDir(), 'scratch');
 
 /** Remove scratch folders older than a week (run at startup; cheap). */
 export function sweepScratch(days = 7) {
-  try {
-    const root = scratchRoot();
-    const cutoff = Date.now() - days * 86_400_000;
-    for (const d of readdirSync(root)) {
-      const p = join(root, d);
-      if (statSync(p).mtimeMs < cutoff) rmSync(p, { recursive: true, force: true });
-    }
-  } catch {}
+  const cutoff = Date.now() - days * 86_400_000;
+  for (const root of [scratchRoot(), moneyScratchDir()]) {
+    try {
+      for (const d of readdirSync(root)) {
+        const p = join(root, d);
+        if (statSync(p).mtimeMs < cutoff) rmSync(p, { recursive: true, force: true });
+      }
+    } catch {}
+  }
 }
 
 /** Text that is really binary: NUL bytes, or mostly replacement characters from invalid UTF-8. */

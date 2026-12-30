@@ -60,15 +60,24 @@ function plant(depth: number): Planted {
   };
 }
 
+/** Text to fill a context with, and whether it holds the owner's money records (Fixture.holdsMoney). */
+export interface Corpus {
+  text: string;
+  holdsMoney: boolean;
+}
+
 /**
  * Real filler: recorded sessions (tool output, code, reasoning) and quail's own source. A session that read the owner's
- * mail or the like is no filler, so what is made of this may go to any model.
+ * mail or the like is no filler, so what is made of this may go to any model, unless `withMoney` lets in the sessions
+ * that hold money records, for a model on this Mac.
  */
-export function fillerCorpus(): string {
+export function fillerCorpus(withMoney: boolean): Corpus {
   const parts: string[] = [];
   const recorded = [...loadFixtures(join(repoBenchDir(), 'fixtures')), ...loadFixtures(userFixturesDir())];
-  for (const f of recorded.filter((r) => !fixtureHolds(r).some((k) => GATED_IN_CHATS.includes(k))))
-    for (const m of f.messages) if (m.content.length > 200) parts.push(m.content);
+  const used = recorded.filter(
+    (f) => (withMoney || !f.holdsMoney) && !fixtureHolds(f).some((k) => GATED_IN_CHATS.includes(k)),
+  );
+  for (const f of used) for (const m of f.messages) if (m.content.length > 200) parts.push(m.content);
   const walk = (dir: string) => {
     for (const e of readdirSync(dir)) {
       const p = join(dir, e);
@@ -80,7 +89,7 @@ export function fillerCorpus(): string {
   try {
     walk(join(quailRoot(), 'src'));
   } catch {}
-  return parts.join('\n\n');
+  return { text: parts.join('\n\n'), holdsMoney: used.some((f) => f.holdsMoney) };
 }
 
 export function buildContext(depth: number, corpus: string, model: string): { text: string; planted: Planted } {
@@ -109,11 +118,11 @@ export async function probeDepth(
   config: Config,
   model: string,
   depth: number,
-  corpus: string,
+  corpus: Corpus,
   numCtx?: number,
   signal?: AbortSignal,
 ): Promise<DepthResult> {
-  const { text, planted } = buildContext(depth, corpus, model);
+  const { text, planted } = buildContext(depth, corpus.text, model);
   const question = `Using only the material above, answer as JSON with these keys:\n${planted.questions.map((q) => `- ${q.id}: ${q.q}`).join('\n')}`;
   let raw = '';
   let promptTokens = 0;
@@ -131,6 +140,7 @@ export async function probeDepth(
     maxTokens: 300,
     numCtx,
     signal,
+    holdsMoney: corpus.holdsMoney,
   })) {
     if (ev.type !== 'done') continue;
     raw = ev.message.content;

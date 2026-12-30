@@ -8,6 +8,7 @@ import { DocumentError, openDocument } from '../documents';
 import { expertAsk } from '../interaction/expertask';
 import { questionText } from '../interaction/question';
 import { isHosted, missingKey, remoteModel } from '../llm/providers';
+import { MONEY_NOT_SENT } from '../llm/stayshere';
 import { inOneLook, realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { sandboxRootProblem } from '../sandbox';
 import { linesInFile } from '../util/filetext';
@@ -134,6 +135,8 @@ function guarded(file: string, cwd: string): string | undefined {
 
 /** What keeps a call from being asked at all, whatever its files hold. */
 function unaskable(args: { question: string }, ctx: ToolContext): ToolResult | undefined {
+  // A question is the model's own words, written with the figures in view.
+  if (ctx.holdsMoney) return fail(MONEY_NOT_SENT, 'not sent');
   const { length } = args.question.trim();
   if (!length)
     return fail('ask_expert needs a question. Say what you want, what you tried and what happened.', 'empty');

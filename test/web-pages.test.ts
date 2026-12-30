@@ -103,6 +103,37 @@ describe('the router', () => {
     expect(parseRoute('/nowhere')).toEqual({ page: 'notFound' });
   });
 
+  it('keeps the tab, category and month of the Money page in the address', () => {
+    const cases: [string, ReturnType<typeof parseRoute>][] = [
+      ['/money', { page: 'money' }],
+      ['/money/transactions', { page: 'money', tab: 'transactions' }],
+      ['/money?month=2026-11', { page: 'money', month: '2026-11' }],
+      [
+        '/money/transactions?category=Eating+out&month=2026-11',
+        { page: 'money', tab: 'transactions', category: 'Eating out', month: '2026-11' },
+      ],
+      ['/money/transactions?category=Uncategorised', { page: 'money', tab: 'transactions', category: 'Uncategorised' }],
+    ];
+    for (const [path, route] of cases) {
+      expect(parseRoute(path)).toEqual(route);
+      expect(routePath(route)).toBe(path);
+    }
+    // What it does not know is left out, and a tab there is not is no page.
+    expect(parseRoute('/money?month=2026-13&category=Nonsense')).toEqual({ page: 'money' });
+    expect(parseRoute('/money/loans')).toEqual({ page: 'notFound' });
+    // Another tab starts at the top; another month stays where it is.
+    const key = (address: string) => scrollKey(parseRoute(address));
+    expect(key('/money/budgets')).not.toBe(key('/money'));
+    expect(key('/money?month=2026-11')).toBe(key('/money'));
+  });
+
+  it('has a Money page in the Mac app and none in a browser', () => {
+    for (const address of ['/money', '/money/budgets?month=2026-11']) {
+      expect(webRoute(parseRoute(address))).toEqual({ page: 'notFound' });
+      expect(desktopRoute(parseRoute(address))).toEqual(parseRoute(address));
+    }
+  });
+
   it('has Pictures in the app alone, and keeps the picture a conversation names out of the address', () => {
     expect(desktopRoute({ page: 'pictures' })).toEqual({ page: 'pictures' });
     expect(webRoute({ page: 'pictures' })).toEqual({ page: 'notFound' });

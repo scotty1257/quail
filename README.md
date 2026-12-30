@@ -1100,6 +1100,7 @@ Other settings worth knowing:
 | `QUAIL_CONFIG_DIR` | Where config.toml, keys, profiles, commands and agents live (default `~/.config/quail`) |
 | `QUAIL_DATA_DIR` | Where the database, history, telemetry, checkpoints and caches live (default `~/.local/share/quail`) |
 | `QUAIL_DB` | The SQLite database file (default `quail.db` in the data folder; `:memory:` works) |
+| `QUAIL_MONEY_DB` | The Money page's database file (default `money.db` in the data folder) |
 | `QUAIL_PROJECTS_DIR` | Where `quail web` clones repositories and starts chats (default `projects/` in the data folder) |
 | `NO_COLOR` | Set to anything, takes the colours out of what quail prints |
 | `QUAIL_DEVICE` | This device's name in the memory journal (default: the host name the memory database first saw) |
@@ -1480,6 +1481,10 @@ File ▸ Open File… (⌥⌘O) gets a window of its own showing it rendered; Ed
 ⌘S saves. Closing with unsaved changes asks first, and a file another app saved meanwhile is never overwritten
 without asking. To make Quail the Mac's default app for Markdown, build it, then run `npm run
 desktop:default-markdown` once; it stays the default across rebuilds.
+
+**Money.** The Money page keeps your accounts, spending, budgets, bills and investments, from statements you download
+from your bank (CSV, OFX or QFX). A preview shows what an import adds, and it can be undone. You can also ask about it in
+a chat, which then stays on this Mac. [Money](docs/guide/money.md) has the details.
 
 **Mac integration.** While a turn runs in any conversation the app keeps the Mac from idling to sleep (the display
 may still sleep), and a logout or shut down quits without asking, saving everything. A menu-bar icon shows idle, busy,

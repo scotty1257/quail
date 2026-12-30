@@ -1,5 +1,6 @@
 {
  "version": 1,
+ "holdsMoney": false,
  "id": "live-implement-lru",
  "source": "live:implement-lru",
  "mode": "code",

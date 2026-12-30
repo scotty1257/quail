@@ -266,7 +266,7 @@ async function readHere(kind: DataKind, c = config('small'), mode?: Mode): Promi
 
 const carrying = (background: boolean, ...holds: DataKind[]): Carried => ({ holds, background, shared: ['memory'] });
 const asks = (model: string, carries: Carried | undefined) =>
-  complete(ollama.host, { model, messages: [{ role: 'user', content: 'marker-mail' }], carries });
+  complete(ollama.host, { model, messages: [{ role: 'user', content: 'marker-mail' }], carries, holdsMoney: false });
 
 describe('what the owner is told', () => {
   it('names what is kept, whose decision that was, and the model by its own name', () => {
@@ -299,7 +299,7 @@ describe('the door every request goes through', () => {
     const refused = await asks(CLAUDE, carrying(false, kind)).catch((e) => e);
     expect(refused).toBeInstanceOf(KeptBack);
     expect(refused.kinds).toEqual([kind]);
-    await expect(embed(ollama.host, CLAUDE, ['marker'], carrying(false, kind))).rejects.toThrow(KeptBack);
+    await expect(embed(ollama.host, CLAUDE, ['marker'], carrying(false, kind), false)).rejects.toThrow(KeptBack);
     expect(hostedBodies).toEqual([]);
   });
 
@@ -308,7 +308,7 @@ describe('the door every request goes through', () => {
     expect(await asks(CLAUDE, { ...carrying(false, 'mail'), shared: ['mail'] })).toBe('a');
     expect(await asks(CLAUDE, carrying(false, 'files', 'memory', 'other'))).toBe('b');
     expect(await asks(CLAUDE, undefined)).toBe('c');
-    expect(await embed(ollama.host, CLAUDE, ['x'], undefined)).toEqual([[1, 0]]);
+    expect(await embed(ollama.host, CLAUDE, ['x'], undefined, false)).toEqual([[1, 0]]);
     expect(hostedBodies).toHaveLength(4);
   });
 
@@ -458,6 +458,7 @@ describe('the door every request goes through', () => {
       model: 'not-asked-about',
       messages: [],
       carries: carrying(false, 'mail'),
+      holdsMoney: false,
       signal: AbortSignal.timeout(30),
     });
     await expect(asked).rejects.toMatchObject({ name: 'TimeoutError' });
@@ -1136,28 +1137,28 @@ describe('memory', () => {
   it('saves what the model wrote in a chat that holds mail, and asks no hosted model about it', async () => {
     addMemory(`Likes ${marker('mail')} a lot.`);
     const c = mind();
-    const saved = await save(c, { source: 'tool', carries: chatCarries(c, holding('mail')) });
+    const saved = await save(c, { source: 'tool', carries: chatCarries(c, holding('mail')), holdsMoney: false });
     expect(saved.text).toBe(marker('mail'));
-    expect(await matching(c, marker('mail'), 5, chatCarries(c, holding('mail')))).toHaveLength(2);
+    expect(await matching(c, marker('mail'), 5, chatCarries(c, holding('mail')), false)).toHaveLength(2);
     expect(hostedBodies).toEqual([]);
   });
 
   it('asks as ever for one from a chat that holds nothing', async () => {
     const c = mind();
-    await save(c, { source: 'tool', carries: chatCarries(c, UNLABELLED) });
+    await save(c, { source: 'tool', carries: chatCarries(c, UNLABELLED), holdsMoney: false });
     expect(kindsFoundIn(hostedBodies)).toEqual(['mail']);
   });
 
   it('a text the embedding model may not have doesn’t stop it for the next one', async () => {
     const c = mind();
-    await matching(c, 'kept', 5, chatCarries(c, holding('mail')));
-    await matching(c, 'free', 5, chatCarries(c, UNLABELLED));
+    await matching(c, 'kept', 5, chatCarries(c, holding('mail')), false);
+    await matching(c, 'free', 5, chatCarries(c, UNLABELLED), false);
     expect(hostedBodies).toEqual([expect.stringContaining('free')]);
   });
 
   it('looks for facts in no chat that holds mail', async () => {
     const [c, said] = [mind(on), [typedMessage('I am vegetarian.')]];
-    const from = (label: Label) => suggestMemories(c, said, { carries: chatCarries(c, label) });
+    const from = (label: Label) => suggestMemories(c, said, { carries: chatCarries(c, label), holdsMoney: false });
     await expect(from(holding('mail'))).rejects.toThrow(KeptBack);
     expect(hostedBodies).toEqual([]);
     await from(UNLABELLED).catch(() => undefined);
@@ -1479,6 +1480,7 @@ describe('the bench, which can replay a conversation of the owner’s', () => {
       { role: 'assistant', content: 'ok' },
     ],
     label: JSON.stringify(holding(kind)),
+    holdsMoney: false,
   });
   const replay = { model: CLAUDE, replayThinking: false };
 
@@ -1496,7 +1498,7 @@ describe('the bench, which can replay a conversation of the owner’s', () => {
   it('takes none that holds mail for its filler', () => {
     mkdirSync(userFixturesDir(), { recursive: true });
     for (const kind of ['mail', 'files'] as const) saveFixture(userFixturesDir(), fixture(kind));
-    expect(kindsFoundIn([fillerCorpus().split('// src/')[0]])).toEqual(['files']);
+    expect(kindsFoundIn([fillerCorpus(true).text.split('// src/')[0]])).toEqual(['files']);
   });
 });
 

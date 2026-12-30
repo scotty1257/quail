@@ -156,6 +156,47 @@ enum Methods {
         "schedules.add": [req("when", .text(min: 0, max: 100)), req("question", .text(min: 0, max: 4000))],
         "schedules.run": [req("id", .sequence)],
         "schedules.remove": [req("id", .sequence)],
+        // 1.36: the Money page, for the operator (the desktop app) alone.
+        "money.overview": [opt("month", MoneyShapes.month)],
+        "money.transactions": [
+            opt("q", .text(min: 0, max: 200)), opt("accountId", .sequence),
+            opt("category", .anyOf([MoneyShapes.category, .null])), opt("from", MoneyShapes.day),
+            opt("to", MoneyShapes.day), opt("before", .strict([req("on", MoneyShapes.day), req("id", .sequence)])),
+        ],
+        // The zod schema also wants a category or a note, and a category for `always`, which this flat list can't say.
+        "money.edit": [
+            req("ids", .arrayOf(.sequence, min: 1, max: 1000)), opt("category", .anyOf([MoneyShapes.category, .null])),
+            opt("note", .anyOf([.text(min: 0, max: 1000), .null])), opt("always", .bool),
+        ],
+        "money.unpair": [req("id", .sequence)],
+        "money.pair": [req("id", .sequence), req("with", .sequence)],
+        "money.account.save": [
+            opt("id", .sequence), req("name", MoneyShapes.accountName), req("kind", MoneyShapes.accountKind),
+            opt("currency", .matches("[A-Z]{3}")),
+            opt("balance", .strict([req("cents", MoneyShapes.cents), req("on", MoneyShapes.balanceDay)])),
+        ],
+        "money.account.remove": [req("id", .sequence)],
+        "money.balance": [req("accountId", .sequence), req("cents", MoneyShapes.cents), req("on", MoneyShapes.balanceDay)],
+        "money.budget": [
+            req("category", MoneyShapes.category), req("cents", .anyOf([MoneyShapes.centsFromZero, .null])),
+        ],
+        "money.holding.save": [
+            opt("id", .sequence), req("accountId", .sequence), req("symbol", .text(min: 0, max: 100)),
+            req("units", .text(min: 0, max: 40)), req("costCents", MoneyShapes.centsFromZero),
+        ],
+        "money.holding.remove": [req("id", .sequence)],
+        "money.rules": [],
+        "money.rule.remove": [req("id", .sequence)],
+        // Nor can it say that `part` is at most `parts`.
+        "money.upload": [
+            MoneyShapes.upload, req("part", .sequence), req("parts", whole(1...1024)), req("text", MoneyShapes.part),
+        ],
+        "money.preview": MoneyShapes.statement,
+        "money.import": MoneyShapes.statement,
+        "money.imports": [],
+        "money.undo": [req("importId", .sequence)],
+        "money.suggest": [],
+        "money.layout": [req("layout", .arrayOf(MoneyShapes.widget, min: 0, max: MoneyShapes.widgetIds.count))],
         "models.unload": [],
         "doctor.run": [],
         "stats.get": [opt("days", .count)],

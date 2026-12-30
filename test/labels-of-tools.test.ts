@@ -118,6 +118,8 @@ describe('every tool quail can offer', () => {
     screen: 'It shows any app, also Mail. Left out on purpose: chats that use it would ask before each look-up.',
     browser:
       'It shows any page, also one where the owner is signed in, such as their mail. Left out on purpose, as screen is: the sites it read go by EgressPolicy.signedInRead.',
+    money:
+      'It gives the owner’s money records, which none of the kinds stands for. A conversation with them stays on this Mac (Session.holdsMoney).',
     location: 'It says where the owner is, which none of the kinds of private data stands for.',
     skill: 'A skill is a text of the owner’s, of the project or of a plugin, and it doesn’t say which.',
     view3d: 'It gives the names and sizes in a part’s file, which anyone may have made.',

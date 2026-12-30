@@ -59,10 +59,18 @@ const NAV: [NavPage, string][] = [
   ['home', 'New'],
   ['sessions', 'Conversations'],
   ['projects', 'Projects'],
+  ['money', 'Money'],
   ['assistant', 'Assistant'],
   ['pictures', 'Pictures'],
   ['extensions', 'Extensions'],
 ];
+
+/**
+ * The pages `client` lists: Money is in the Mac app alone (DESKTOP_ONLY in router.ts), and Pictures only where the
+ * engine draws them.
+ */
+const pagesFor = (client: Client, pictures: boolean): [NavPage, string][] =>
+  NAV.filter(([page]) => (page !== 'money' || client === 'desktop') && (page !== 'pictures' || pictures));
 
 /**
  * The sidebar on a wide window: always Astryx's collapsed rail, with no button to widen it. The rail took the wide
@@ -771,7 +779,7 @@ export function ShellNav({
       collapsible={sidebarFor(client)}
     >
       <SideNavSection title="Pages" isHeaderHidden>
-        {NAV.filter(([page]) => page !== 'pictures' || pictures).map(([page, label]) => (
+        {pagesFor(client, pictures).map(([page, label]) => (
           <PageItem key={page} page={page} label={label} current={current} panel={panel} />
         ))}
       </SideNavSection>

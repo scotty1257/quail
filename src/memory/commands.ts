@@ -18,6 +18,7 @@ import {
   undoNewest,
 } from '../store/memory';
 import { literalMarkdown } from '../util/literalmarkdown';
+import { NO_SESSION } from '../util/llm';
 import { entitiesWithCounts } from './classify';
 import { searchEpisodes } from './episodes';
 import { recall } from './index';
@@ -105,10 +106,10 @@ function list(at: ReadIn): MemoryCommandResult {
   };
 }
 
-async function search(c: Config, q: string, at: ReadIn): Promise<MemoryCommandResult> {
+async function search(c: Config, q: string, at: ReadIn, holdsMoney: boolean): Promise<MemoryCommandResult> {
   if (!q) return error(`Usage: ${typed(at, 'search <text>')}`);
   // One more than is shown, to know whether there were more.
-  const found = await recall(c, q, MATCHES + 1);
+  const found = await recall(c, q, MATCHES + 1, holdsMoney);
   const facts = found.slice(0, MATCHES);
   const past = searchEpisodes(q, 5);
   if (!facts.length && !past.length) return info(`Nothing about "${q}".`);
@@ -233,13 +234,13 @@ function people(): MemoryCommandResult {
 
 /**
  * /memory and its subcommands, shared by the terminal, the CLI and (through the command host) the browser. `args` are
- * the words after /memory, `at` is where the answer is read, and `inUse` the model of the conversation it was typed in.
+ * the words after /memory, `at` is where the answer is read, and `job` tells of the conversation it was typed in.
  */
 export async function runMemoryCommand(
   c: Config,
   args: string[],
   at: ReadIn = 'conversation',
-  inUse?: string,
+  job = NO_SESSION,
 ): Promise<MemoryCommandResult> {
   const [sub = '', ...rest] = args;
   switch (sub) {
@@ -247,7 +248,7 @@ export async function runMemoryCommand(
     case 'list':
       return list(at);
     case 'search':
-      return search(c, rest.join(' ').trim(), at);
+      return search(c, rest.join(' ').trim(), at, job.holdsMoney);
     case 'edit': {
       const r = byId(rest[0]);
       const text = rest.slice(1).join(' ').trim();
@@ -272,7 +273,7 @@ export async function runMemoryCommand(
     case 'profile':
       if (rest[0] === 'rebuild') {
         try {
-          return { markdown: profileMarkdown(await rebuildProfile(c, inUse), at) };
+          return { markdown: profileMarkdown(await rebuildProfile(c, job.inUse), at) };
         } catch (e) {
           return error((e as Error).message);
         }

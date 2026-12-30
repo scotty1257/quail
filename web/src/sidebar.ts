@@ -1,12 +1,12 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import { type AppIcon, ChatPlusIn, Folder, MediaImage, MultiBubble, Puzzle, TaskList } from './icons';
+import { type AppIcon, ChatPlusIn, Folder, MediaImage, MultiBubble, Puzzle, TaskList, Wallet } from './icons';
 import type { Route } from './router';
 import { browserStorage } from './theme';
 
 /** The pages the sidebar lists, in the rail and in the phone's drawer. */
 export type NavPage = Extract<
   Route['page'],
-  'home' | 'sessions' | 'projects' | 'assistant' | 'pictures' | 'extensions'
+  'home' | 'sessions' | 'projects' | 'money' | 'assistant' | 'pictures' | 'extensions'
 >;
 
 /** Each page's icon, in the sidebar and beside the page's own heading. */
@@ -14,6 +14,7 @@ export const PAGE_ICON: Record<NavPage, AppIcon> = {
   home: ChatPlusIn,
   sessions: MultiBubble,
   projects: Folder,
+  money: Wallet,
   assistant: TaskList,
   pictures: MediaImage,
   extensions: Puzzle,

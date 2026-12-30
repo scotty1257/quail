@@ -39,6 +39,11 @@ export interface CaptureSource {
   label?: string;
   /** The session's model, which reads the conversation when the fast one would unload it (SessionJob.inUse). */
   model?: string;
+  /**
+   * Whether the conversation holds the owner's money records (Session.holdsMoney): nothing is captured from it, since
+   * memories are sent to every conversation and synced. Read as it goes, for it can become so meanwhile.
+   */
+  readonly holdsMoney: boolean;
   /** Whether the owner deleted the conversation since: nothing more is read of it, or saved. */
   isDeleted?(): boolean;
 }
@@ -54,6 +59,7 @@ export function liveSource(s: {
   mode: string;
   cwd: string;
   model?: string;
+  holdsMoney: boolean;
   conversation: { readonly view: { readonly messages: readonly Message[] } };
   labels: { readonly toSave: string };
 }): CaptureSource {
@@ -79,6 +85,9 @@ export function liveSource(s: {
     get model() {
       return s.model;
     },
+    get holdsMoney() {
+      return s.holdsMoney;
+    },
   };
 }
 
@@ -92,7 +101,8 @@ export interface Captured extends MemoryRecord {
  * Save the facts about the owner from what was said since the last capture. Reads from the session's cursor (from the
  * start when the conversation was compacted below it; duplicates are recognised), drops any fact that looks like a
  * secret, and saves the rest with `source: 'auto'` and the session id. The cursor moves even when nothing was saved,
- * so the same messages are never read twice. With `memory.capture` other than auto it does nothing.
+ * so the same messages are never read twice. With `memory.capture` other than auto it does nothing, nor for a
+ * conversation with money records.
  *
  * Most turns save nothing, by design. suggestMemories reads only the owner's own messages, and of those only what
  * passes the gate for the session's mode (src/memory/worth.ts): in chat a statement about themselves, which still
@@ -102,7 +112,7 @@ export interface Captured extends MemoryRecord {
  * memory count once.
  */
 export async function captureFromSession(c: Config, s: CaptureSource): Promise<Captured[]> {
-  if (c.memory.capture !== 'auto') return [];
+  if (c.memory.capture !== 'auto' || s.holdsMoney) return [];
   const total = s.messages.length;
   const fresh = unread(s);
   if (!fresh.some((m) => m.role === 'user')) {
@@ -152,13 +162,13 @@ interface Reading {
 const inFlight = new Map<string, Reading>();
 
 async function captureFacts(c: Config, s: CaptureSource, fresh: readonly Message[]): Promise<Captured[]> {
-  const job = { inUse: s.model, carries: chatCarries(c, labelInChat(s.label)) };
-  const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS, ...job });
+  const job = () => ({ inUse: s.model, carries: chatCarries(c, labelInChat(s.label)), holdsMoney: s.holdsMoney });
+  const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS, ...job() });
   const saved: Captured[] = [];
   for (const fact of facts) {
-    if (s.isDeleted?.()) break;
+    if (s.isDeleted?.() || s.holdsMoney) break;
     if (looksSecret(fact)) continue;
-    const from = { source: 'auto', sessionId: s.id, ...job } as const;
+    const from = { source: 'auto', sessionId: s.id, ...job() } as const;
     const { record, outcome, replaced } = await rememberFact(c, fact, from);
     if (outcome === 'duplicate') continue;
     // A fact that rewords one saved a moment ago takes its place in the list: one memory, reported once.
@@ -181,10 +191,10 @@ const sessionOf = (s: CaptureSource) => s.session ?? s.id;
 function pinned(s: CaptureSource): PinnedSource {
   const session = sessionOf(s);
   let cleared = false;
-  let { id, messages, label } = s;
+  let { id, messages, label, holdsMoney } = s;
   let wasSaved = false;
   const look = () => {
-    if (!cleared && sessionOf(s) === session) ({ id, messages, label } = s);
+    if (!cleared && sessionOf(s) === session) ({ id, messages, label, holdsMoney } = s);
   };
   return {
     get id() {
@@ -207,6 +217,10 @@ function pinned(s: CaptureSource): PinnedSource {
     },
     get model() {
       return s.model;
+    },
+    get holdsMoney() {
+      look();
+      return holdsMoney;
     },
     rekey(to) {
       // Read now, while the session still holds the conversation. A second copy is saved under its own id and stays there.

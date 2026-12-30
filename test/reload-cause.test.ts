@@ -102,6 +102,7 @@ describe('a model reload caused by another program', () => {
           model: 'local/ornith',
           messages: [{ role: 'user', content: 'sum up' }],
           carries: undefined,
+          holdsMoney: false,
         });
         void job.finally(used.release);
         return { ...list, until: used.until };

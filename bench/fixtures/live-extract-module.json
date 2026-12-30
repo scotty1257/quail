@@ -1,5 +1,6 @@
 {
  "version": 1,
+ "holdsMoney": false,
  "id": "live-extract-module",
  "source": "live:extract-module",
  "mode": "code",

@@ -9,11 +9,12 @@ import { mayHaveArrived } from '../llm/backend';
 import { type ReportedCost, requestCost } from '../llm/openrouter';
 import { missingKey, type RemoteModel, remoteModel } from '../llm/providers';
 import { keptBack, whyKept } from '../llm/share';
+import { MONEY_NOT_SENT } from '../llm/stayshere';
 import { resolvePath } from '../pathutil';
 import type { RequestCost } from '../util/cost';
 import { holdsSignIn, withShownAddresses } from '../util/http';
 import { drawnHere } from './imagegenlocal';
-import { defineTool, type ToolDef, type ToolResult } from './registry';
+import { defineTool, type ToolContext, type ToolDef, type ToolResult } from './registry';
 import { secretPathReason } from './sensitive';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, savedPictureNote, saveToolImage } from './toolimages';
 import { traitsFor } from './traits';
@@ -29,6 +30,10 @@ export interface ImageGenOptions {
 }
 
 const fail = (output: string, summary: string): ToolResult => ({ output, summary, isError: true });
+
+/** The answer in a conversation with the owner's money records, which the image model is not to hear of. */
+const staysHere = (ctx: ToolContext): ToolResult | undefined =>
+  ctx.holdsMoney ? fail(MONEY_NOT_SENT, 'not sent') : undefined;
 
 /** The bytes of a `data:image/…;base64,…` URL, or undefined for anything else (a link is never fetched). */
 function dataUrlBytes(url: unknown): Buffer | undefined {
@@ -121,7 +126,10 @@ function hostedImageGenTool(config: Config, options: ImageGenOptions): ToolDef {
     // or ask rule on read_file covers the file it sends to OpenRouter (see approvalFor).
     ruleTarget: (a) => a.image,
     alwaysAsk: (a, ctx) => (a.image ? secretPathReason(resolvePath(ctx.cwd, a.image), ctx.cwd) : undefined),
+    refusal: async (_, ctx) => staysHere(ctx),
     async run({ prompt, image }, ctx) {
+      const refused = staysHere(ctx);
+      if (refused) return refused;
       const model = config.imageModel;
       const remote = remoteModel('openrouter/x');
       if (!remote || missingKey(remote)) return fail(`No OpenRouter key. ${advice('imageKey')}`, 'no key');

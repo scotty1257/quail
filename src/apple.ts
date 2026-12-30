@@ -28,6 +28,7 @@ import {
 } from './calendar';
 import { parseEffect, type Seen, seen } from './store/assistant';
 import { getDb } from './store/db';
+import { keepReason } from './tools/kept';
 import { type Reader, tellable } from './tools/leftout';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from './tools/registry';
 import { countOf, firstLines } from './util/count';
@@ -1114,6 +1115,7 @@ export const remindersTool = defineTool({
   description: REMINDERS_DESCRIPTION.join(' '),
   schema: z.object({ action: z.enum(['add', 'list', 'events', 'add_event']), ...REMINDERS_FIELDS }),
   risk: (a) => (looksUp(a) ? 'safe' : 'write'),
+  alwaysAsk: (a, ctx) => (looksUp(a) ? undefined : keepReason(ctx, a.title, a.when)),
   // No publicResult: reminders are the user's, and an event can be anyone's words, since invitations land there too.
   traits: traitsFor({ planMode: 'hidden', readsOnly: looksUp }),
   brings: appleBrings,

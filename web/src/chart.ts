@@ -40,6 +40,13 @@ export function nearestIndex(x: number, w: number, count: number): number {
   return Math.min(count - 1, Math.max(0, Math.round((x / w) * (count - 1))));
 }
 
+/** Which of `places` (shares of the width, lowest first) is nearest to `share`; 0 when there are none. */
+export function nearestPlace(share: number, places: readonly number[]): number {
+  let best = 0;
+  for (let i = 1; i < places.length; i++) if (Math.abs(places[i] - share) < Math.abs(places[best] - share)) best = i;
+  return best;
+}
+
 /** How many points an arrow key moves with Shift held. */
 const BIG_STEP = 10;
 
@@ -63,12 +70,17 @@ function digitsOf(step: number): number {
   return 8;
 }
 
+/** The round step at or over `raw`, which is above zero: 1, 2, 2.5 or 5 times a power of ten. */
+export function roundStep(raw: number): number {
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 2.5, 5, 10].map((k) => k * magnitude).find((s) => s >= raw * (1 - 1e-9)) ?? 10 * magnitude;
+}
+
 /** Round values to rule across a chart from `lo` to `hi`, about `n` of them, and the digits their steps need. */
 export function scaleTicks(lo: number, hi: number, n: number): { values: number[]; digits: number } {
   const raw = (hi - lo) / n;
   if (!(raw > 0) || !Number.isFinite(raw)) return { values: [], digits: 0 };
-  const magnitude = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((k) => k * magnitude).find((s) => s >= raw * (1 - 1e-9)) ?? 10 * magnitude;
+  const step = roundStep(raw);
   const digits = digitsOf(step);
   const first = Math.ceil(lo / step - 1e-9);
   const last = Math.floor(hi / step + 1e-9);

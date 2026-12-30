@@ -325,6 +325,7 @@ describe('cutting a session', { timeout: 20_000 }, () => {
         source: 'session:test',
         mode: 'code' as const,
         system: sent.messages[0].content,
+        holdsMoney: false,
         tools: (sent.tools ?? []) as Fixture['tools'],
         messages: [...s.conversation.view.messages],
       };

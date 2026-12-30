@@ -41,6 +41,7 @@ async function ask(model: string, think: Think | undefined) {
     model,
     messages: [{ role: 'user', content: 'hi' }],
     carries: undefined,
+    holdsMoney: false,
     think,
   }));
 }

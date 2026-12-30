@@ -59,6 +59,18 @@ export const profilesDir = () => process.env.QUAIL_PROFILES_DIR || join(configDi
 /** The SQLite database: QUAIL_DB when set (`:memory:` works), else quail.db in the data directory. */
 export const dbPath = () => process.env.QUAIL_DB ?? join(dataDir(), 'quail.db');
 
+/** The Money page's records, apart from quail.db so they never sync: QUAIL_MONEY_DB, else money.db in dataDir(). */
+export const moneyDbPath = () => process.env.QUAIL_MONEY_DB || join(dataDir(), 'money.db');
+
+/** The copies of the money records, beside them (backUpMoney in src/money/db.ts). */
+export const moneyBackupsDir = () => join(dirname(moneyDbPath()), 'money-backups');
+
+/**
+ * Where long tool output goes in a conversation with money records, in place of the scratch folder that every
+ * conversation may read (scratchRoot in src/tools/output.ts).
+ */
+export const moneyScratchDir = () => join(dirname(moneyDbPath()), 'money-scratch');
+
 /** The real path of a file or folder, also of one that isn't there yet: making it must not change the answer. */
 function realPath(path: string): string {
   try {
@@ -108,12 +120,13 @@ export interface PrivatePath {
   isStart?: true;
 }
 
-/** The database's files, and what is left of a damaged one that was set aside (src/store/db.ts). */
-function databaseFiles(): PrivatePath[] {
-  const holds = 'your conversations and what you allowed quail to do by itself';
-  if (!dbPath() || dbPath() === ':memory:') return [];
-  const path = resolve(dbPath());
-  // Where quail.db is a link, SQLite keeps the others beside the file it leads to, and a damaged one is set aside there.
+const MONEY_RECORDS = 'your money records';
+
+/** The files of the database at `file`, and what is left of a damaged one that was set aside (src/store/db.ts). */
+function databaseFiles(file: string, holds: string): PrivatePath[] {
+  if (!file || file === ':memory:') return [];
+  const path = resolve(file);
+  // Where it is a link, SQLite keeps the others beside the file it leads to, and a damaged one is set aside there.
   const databases = [...new Set([path, realPath(path)])];
   return [
     ...databases.flatMap((db) => ['', '-wal', '-shm', '-journal'].map((end) => ({ path: db + end, holds }))),
@@ -127,7 +140,10 @@ function databaseFiles(): PrivatePath[] {
  */
 export function ownPrivatePaths(): PrivatePath[] {
   return [
-    ...databaseFiles(),
+    ...databaseFiles(dbPath(), 'your conversations and what you allowed quail to do by itself'),
+    ...databaseFiles(moneyDbPath(), MONEY_RECORDS),
+    { path: moneyBackupsDir(), holds: MONEY_RECORDS },
+    { path: moneyScratchDir(), holds: MONEY_RECORDS },
     { path: epochPath(), holds: 'what you allowed quail to do by itself' },
     { path: mailPasswordPath(), holds: 'the password of your mail' },
     // What a crash in the middle of writing it leaves beside it (writePrivateFile).
@@ -136,6 +152,7 @@ export function ownPrivatePaths(): PrivatePath[] {
     { path: demosDir(), holds: 'what you showed quail' },
     { path: keptDir(), holds: 'the files quail kept so that it can undo what it did' },
     { path: picturesDir(), holds: 'the pictures you had drawn and what you asked for' },
+    { path: slotsDir(), holds: 'how your conversations with local models begin' },
     // Also what a chat model is not to hear: the words of /image, and those of any conversation.
     { path: historyPath(), holds: 'what you typed to quail' },
     // What a crash leaves when the file is made shorter.
