@@ -2728,6 +2728,10 @@ assistant.notNow { effect, forGood? }; assistant.goOn { grant }; assistant.recei
 
 **Accepted** Nothing new to see: A6 uses it.
 
+**Landed** with only `assistant.goOn` new (notNow and receipts were there already), as protocol 1.34. The parity
+inventory has no rows per method, so `test/parity/inventory.ts` and `docs/parity/inventory.*` move to A6, with the
+Assistant page.
+
 #### A9. Mail: answer, send, draft
 
 Autonomy · wave 8 · **security-sensitive** · needs A1, A4a, IC, ID, C7b
