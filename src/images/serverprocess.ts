@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
+import { spawnGuarded } from '../sandbox';
 import { lastReason, plainReason } from './quotes';
 
 /** One `sd-server` that was started: whether it listens yet, what it says, why it ended, and a request to it. */
@@ -10,13 +10,16 @@ import { lastReason, plainReason } from './quotes';
 /** Where the steps to get the server and the model are. */
 export const GUIDE = 'docs/guide/pictures.md has the steps';
 
-/** What quail uses of a child process. */
+/** What quail uses of a server's process. */
 export interface ServerProcess {
   readonly stdout: Readable;
   readonly stderr: Readable;
-  kill(signal: 'SIGKILL'): unknown;
-  on(event: 'close', listener: () => void): unknown;
-  on(event: 'error', listener: (error: Error) => void): unknown;
+  /** Ends it at once. */
+  kill(): void;
+  /** Calls `then` once it has ended and all it said has been read. */
+  onEnded(then: () => void): void;
+  /** Calls `then` when the system could not start it. */
+  onStartError(then: (error: Error) => void): void;
 }
 
 /** Starts the server. The tests hand in their own (test/fake-sd.ts). */
@@ -26,12 +29,25 @@ export type SpawnServer = (
   options: { env: NodeJS.ProcessEnv; cwd: string },
 ) => ServerProcess;
 
-/** Starts the real one. It doesn't keep a quail that has finished from ending. */
+/**
+ * Starts the real one. It doesn't keep a quail that has finished from ending, and it ends with a quail that crashes or
+ * is killed, which stops nothing itself (spawnGuarded): it can hold 10 GB.
+ */
 export const spawnServer: SpawnServer = (command, args, options) => {
-  const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+  const { child, group, onEnded } = spawnGuarded(command, args, options);
   child.unref();
   for (const stream of [child.stdout, child.stderr]) (stream as Readable & { unref?(): void }).unref?.();
-  return child;
+  return {
+    stdout: child.stdout,
+    stderr: child.stderr,
+    kill: () => {
+      child.kill('SIGKILL');
+      // The setting may name a script that starts the server: what that started ends too.
+      group?.stop();
+    },
+    onEnded,
+    onStartError: (then) => void child.on('error', then),
+  };
 };
 
 /** What helps when a drawing fails for memory, which is the usual reason. */
@@ -84,8 +100,8 @@ export class RunningServer {
         this.isClosed = true;
         resolve();
       };
-      process.on('close', end);
-      process.on('error', (e) => {
+      process.onEnded(end);
+      process.onStartError((e) => {
         this.startError = (e as NodeJS.ErrnoException).code ?? e.message;
         end();
       });
@@ -107,7 +123,7 @@ export class RunningServer {
   /** Ends it now, whatever it does: it has nothing to save. */
   kill(): void {
     this.isStopped = true;
-    this.process.kill('SIGKILL');
+    this.process.kill();
   }
 
   /** Why it gives no more answers, and what to do. */

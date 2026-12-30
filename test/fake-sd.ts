@@ -128,30 +128,32 @@ export class FakeChild extends EventEmitter implements ServerProcess {
     }, sd.startDelayMs).unref();
   }
 
-  unref(): void {}
+  kill(): void {
+    this.end();
+  }
 
-  kill(): boolean {
-    this.end(null, 'SIGKILL');
-    return true;
+  onEnded(then: () => void): void {
+    this.on('close', then);
+  }
+
+  onStartError(then: (error: Error) => void): void {
+    this.on('error', then);
   }
 
   /** Ends by itself with `lastWords`, as a program does that got no memory. */
   die(lastWords: string): void {
     this.stderr.write(`[I] sampling started\n${lastWords}\n`);
-    this.end(null, 'SIGABRT');
+    this.end();
   }
 
-  private end(code: number | null, signal: NodeJS.Signals): void {
+  private end(): void {
     if (this.isGone) return;
     this.isGone = true;
     this.http.close();
     this.http.closeAllConnections();
     this.stdout.end();
     this.stderr.end();
-    setTimeout(() => {
-      this.emit('exit', code, signal);
-      this.emit('close', code, signal);
-    }, this.sd.closeDelayMs);
+    setTimeout(() => this.emit('close'), this.sd.closeDelayMs);
   }
 
   private async answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
