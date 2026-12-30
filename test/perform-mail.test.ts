@@ -224,6 +224,10 @@ describe('what a call to mail would do', () => {
       'cc "all" is for a reply. Name the people for a new mail.',
     );
     expect(problem({ action: 'send', to: ANA, cc: ' ALL ', subject: 'Keys', text: 'Hi.' })).toMatch(/^cc "all"/);
+    for (const list of [{ cc: `all, ${BO}` }, { cc: `${BO}; All` }, { to: `all, ${ANA}` }] as Args[])
+      expect(problem({ action: 'send', to: ANA, subject: 'Keys', text: 'Hi.', ...list })).toBe(
+        'cc "all" is for a reply. Name the people for a new mail.',
+      );
   });
 
   it.each([

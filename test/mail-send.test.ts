@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotDone } from '../src/autonomy/effect';
 import { type Config, DEFAULTS } from '../src/config';
 import { connectionOptions, mailAccount, passwordText, troubleOf } from '../src/mail/account';
-import { notTaken, type OutgoingMail, openOutbox } from '../src/mail/send';
+import { ID, notTaken, type OutgoingMail, openOutbox } from '../src/mail/send';
 import { mailPasswordPath } from '../src/paths';
 import { writePrivateFile } from '../src/privatefs';
+import { MESSAGE_ID } from '../src/tools/assistant/mail';
 import { FakeBox, type FakeMailbox, startMailServer } from './fakes/mail-server';
 
 let server: Awaited<ReturnType<typeof startMailServer>>;
@@ -884,5 +885,26 @@ describe('putting away', () => {
     await out.file([arrives('a')], 'read');
     await out.inSent('a@example.com');
     expect(server.box.asked.filter((c) => c === 'LOGOUT')).toHaveLength(2);
+  });
+});
+
+describe('the shape of an id', () => {
+  // The mail tool can't load send.ts (test/layering.test.ts), so it has a copy, to refuse on the card what this refuses.
+  it.each([
+    'lunch-1@example.com',
+    'a@b',
+    'CAF=x+y/z@mail.gmail.com',
+    'x'.repeat(250),
+    'ab',
+    'x'.repeat(251),
+    'a b@example.com',
+    '<a@example.com>',
+    'a@example.com>\r\nBcc: <eve@example.com',
+    'a\tb@example.com',
+    'a\u0000b@example.com',
+    'ä@example.com',
+    '',
+  ])('is the same for the mail tool as for sending: %j', (id) => {
+    expect(MESSAGE_ID.test(id)).toBe(ID.test(id));
   });
 });

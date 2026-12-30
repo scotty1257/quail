@@ -138,13 +138,21 @@ function addressNamed(name: string): string {
   return only;
 }
 
-/** The addresses of a list as a call gives it: an entry without an `@` is a name. */
+const isAll = (cc: string | undefined): boolean => cc?.trim().toLowerCase() === 'all';
+
+const ALL_IS_FOR_A_REPLY = 'cc "all" is for a reply. Name the people for a new mail.';
+
+/**
+ * The addresses of a list of a new mail as a call gives it: an entry without an `@` is a name. "all" is none, though a
+ * correspondent called "All Staff" would match it.
+ */
 function addressesIn(list: string | undefined): string[] {
   if (list === undefined || isBlank(list)) return [];
   const entries = list
     .split(/[,;\n]/)
     .map((entry) => entry.trim())
     .filter(Boolean);
+  if (entries.some(isAll)) throw new Unfit(ALL_IS_FOR_A_REPLY);
   return entries.map((entry) => (entry.includes('@') ? entry : addressNamed(entry)));
 }
 
@@ -180,13 +188,14 @@ function newestFromOthers(items: readonly InboxItem[], own: string): { item: Inb
   return undefined;
 }
 
-/** `Re: ` and the subject of the mail it answers, as mail programs write it. */
 /**
  * A Message-ID as src/mail/send.ts writes one, without its angle brackets. A reply to one that isn't would be refused
- * there after the owner said yes, so the card refuses it first.
+ * there after the owner said yes, so the card refuses it first. A copy of send.ts's ID, which this file can't load
+ * (test/layering.test.ts); test/mail-send.test.ts keeps the two the same.
  */
-const MESSAGE_ID = /^[^\s<>\p{Cc}]{3,250}$/u;
+export const MESSAGE_ID = /^[^\s<>\p{Cc}]{3,250}$/u;
 
+/** `Re: ` and the subject of the mail it answers, as mail programs write it. */
 const replySubject = (title: string): string => (/^re:/i.test(title.trim()) ? title.trim() : `Re: ${title.trim()}`);
 
 /**
@@ -238,8 +247,6 @@ function draftRow(id: number): { thread: string; text: string; made: number; lab
   return { ...args, made: row.made, label: row.label };
 }
 
-const isAll = (cc: string | undefined): boolean => cc?.trim().toLowerCase() === 'all';
-
 /** The object without the keys that have no value: a row keeps no argument that says nothing. */
 function filled(args: Record<string, string | number | undefined>): Record<string, string | number> {
   return Object.fromEntries(
@@ -270,7 +277,6 @@ export function planMail(a: MailArgs, own: string): MailPlan {
     const text = textOf(a.text);
     return { kind, ...replyIn(thread, isAll(a.cc), own), text, args: filled({ action: a.action, thread, cc, text }) };
   }
-  if (isAll(a.cc)) throw new Unfit('cc "all" is for a reply. Name the people for a new mail.');
   const to = people(addressesIn(a.to), own);
   if (!to.length) throw new Unfit('to is required for a new mail: an address, or the name of someone you write to.');
   const copied = people(addressesIn(a.cc), own).filter((address) => !to.includes(address));

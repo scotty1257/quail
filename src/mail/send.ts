@@ -258,8 +258,8 @@ async function handOver(
   }
 }
 
-/** A Message-ID without its angle brackets. */
-const ID = /^[^\s<>\p{Cc}]{3,250}$/u;
+/** A Message-ID without its angle brackets. src/tools/assistant/mail.ts has a copy (test/mail-send.test.ts). */
+export const ID = /^[^\s<>\p{Cc}]{3,250}$/u;
 
 /** What is wrong with a mail that no server should see, or undefined. */
 function problemOf(m: OutgoingMail): string | undefined {
