@@ -21,8 +21,8 @@ steps to run yourself, in order.
 ## Voice
 
 Voice is off in the container, so the page there shows no mic button, no Talk and no Read answers aloud. The engine
-offers voice only when it can both write down speech and speak, and it speaks with Caramel-2, which runs only on Apple
-Silicon (MLX). quail logs `Voice is off` and the reason when it starts.
+offers voice only when it can both write down speech and speak, and it speaks with Qwen3-TTS through MLX, which runs only on Apple
+Silicon. quail logs `Voice is off` and the reason when it starts.
 
 The image still carries the half that works on Linux, speech to text:
 

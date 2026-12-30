@@ -169,6 +169,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 - **`generate_image` draws on your Mac.** Ask for a picture in a conversation and quail draws it here: no key, no cost and no question first. If it can't, it says why and never sends the description to OpenRouter instead. Set `images.local = false` to use OpenRouter as before; quail web on a server still does.
+- **Answers are read aloud in a new voice.** A refined British woman, made on your Mac by Qwen3-TTS, reads answers in place of Caramel-2, and in a terminal she starts speaking while the sentence is still being made. `[voice] speed` sets her pace (default 1.06) and `[voice] name` can point at your own voice clip. Caramel-2, its tones and `bestOf` are gone: set the new voice up with the line `quail doctor` shows (about 3.1 GB, and sox).
 - Your open reminders are listed with the next one first and those without a date last, when you ask for them and in today's briefing, and each date is written out with its weekday.
 - When quail adds a reminder, an event or a note, its answer says which list, calendar or folder it is in, and for a reminder or an event also when it is.
 - **The Quail app and quail web feel quicker.**
