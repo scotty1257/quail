@@ -95,6 +95,7 @@ describe('playArgs', () => {
   it('plays raw 16-bit mono PCM from stdin with sox', () => {
     expect(playArgs(24000)).toEqual([
       '-q',
+      '--ignore-length',
       '-t',
       'raw',
       '-r',
@@ -107,6 +108,12 @@ describe('playArgs', () => {
       '1',
       '-',
     ]);
+  });
+  // Without it sox takes the bytes already waiting in Node's socket as the whole input, and cuts the rest.
+  it('has sox read to the end of the input, whatever length it finds at the start', () => {
+    const args = playArgs(24000);
+    expect(args).toContain('--ignore-length');
+    expect(args.indexOf('--ignore-length')).toBeLessThan(args.indexOf('-t'));
   });
 });
 

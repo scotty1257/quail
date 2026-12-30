@@ -35,9 +35,27 @@ export interface SpeakDeps {
   shutdown?: Shutdown;
 }
 
-/** sox `play` reading raw 16-bit mono PCM from stdin, so nothing touches the disk. */
+/**
+ * sox `play` reading raw 16-bit mono PCM from stdin, so nothing touches the disk. `--ignore-length` is needed because
+ * Node gives a child's stdin as a socket, not a pipe: sox takes the bytes waiting in it when it opens as the input's
+ * full length, and exits while quail is still feeding it (measured: about 1 s played of a 4.6 s chunk).
+ */
 export function playArgs(sampleRate: number): string[] {
-  return ['-q', '-t', 'raw', '-r', String(sampleRate), '-e', 'signed-integer', '-b', '16', '-c', '1', '-'];
+  return [
+    '-q',
+    '--ignore-length',
+    '-t',
+    'raw',
+    '-r',
+    String(sampleRate),
+    '-e',
+    'signed-integer',
+    '-b',
+    '16',
+    '-c',
+    '1',
+    '-',
+  ];
 }
 
 /** say's default rate in words per minute, which `rate` scales when say stands in for Qwen3-TTS. */
