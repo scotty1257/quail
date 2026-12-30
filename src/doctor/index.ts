@@ -6,6 +6,7 @@ import { desktopEnvCheck } from './desktop';
 import { localChecks } from './local';
 import { mcpChecks } from './mcp';
 import { modelChecks, thinkingCheck } from './models';
+import { picturesCheck } from './pictures';
 import { nvidiaCheck, openRouterCheck } from './providers';
 import { schedulesCheck } from './schedules';
 import { screenCheck } from './screen';
@@ -56,6 +57,7 @@ export async function runDoctor(
     webSearchCheck(config, at),
     voiceCheck(config, at),
     voiceOutputCheck(config, at),
+    ...[picturesCheck(config, at)].filter((c) => c !== undefined),
     ...[desktopEnvCheck()].filter((c) => c !== undefined),
     await screenCheck(process.platform, o.progress, at),
     // A page has no terminal to draw in, and neither have the app and quail web.
