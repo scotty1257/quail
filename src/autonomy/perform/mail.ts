@@ -32,6 +32,8 @@ const STOPPED_BEFORE = `Quail was stopped before it sent anything. ${NOTHING_SEN
 const NO_SENT_FOLDER = 'Your mail account has no Sent folder, so no copy was kept.';
 const NO_COPY = "Quail couldn't keep a copy in Sent.";
 const NOT_AS_SHOWN = `What was to be sent isn't what the card shows. ${NOTHING_SENT}`;
+const NOT_READY = `Quail couldn't get this mail ready to send. ${NOTHING_SENT}`;
+const CANT_TELL_NEWS = "Quail couldn't tell whether somebody wrote in this thread since. Read it again.";
 
 /** The arguments as the row keeps them. */
 const MAIL_ROW = z.object(MAIL_FIELDS);
@@ -83,8 +85,19 @@ function isAsShown(e: EffectRow, plan: MailPlan, own: string): boolean {
   );
 }
 
-/** The mail a row sends, from the settings as they are now. Throws NotDone. */
+/**
+ * The mail a row sends, from the settings as they are now. Throws NotDone, whatever went wrong: nothing has gone out
+ * yet, so an unreadable config or database must not leave the row `unknown`.
+ */
 function outgoingOf(e: EffectRow): { account: MailAccount; mail: OutgoingMail } {
+  try {
+    return workedOut(e);
+  } catch (error) {
+    throw error instanceof NotDone ? error : new NotDone(NOT_READY);
+  }
+}
+
+function workedOut(e: EffectRow): { account: MailAccount; mail: OutgoingMail } {
   const account = accountToSend();
   const plan = planOf(e, account.address);
   if (!isAsShown(e, plan, account.address)) throw new NotDone(NOT_AS_SHOWN);
@@ -163,6 +176,15 @@ const draftReceipt = (mail: OutgoingMail, more?: string): Receipt => ({
   ref: { messageId: mail.messageId },
 });
 
+/** The outbox, before anything is handed over: any failure to open it is NotDone. */
+async function outboxFor(account: MailAccount, signal: AbortSignal): Promise<Outbox> {
+  try {
+    return await beforeSending(openOutbox(account), signal);
+  } catch (error) {
+    throw error instanceof NotDone ? error : new NotDone(NOT_READY);
+  }
+}
+
 /** Stops an act that hasn't handed anything over yet: then nothing went out, which NotDone says. */
 function goOn(signal: AbortSignal): void {
   if (signal.aborted) throw new NotDone(STOPPED_BEFORE);
@@ -170,7 +192,7 @@ function goOn(signal: AbortSignal): void {
 
 async function send(e: EffectRow, { signal }: { signal: AbortSignal }): Promise<Receipt> {
   const { account, mail } = outgoingOf(e);
-  const outbox = await beforeSending(openOutbox(account), signal);
+  const outbox = await outboxFor(account, signal);
   const before = await wasSent(outbox, mail.messageId, signal);
   if (before === 'yes') return sentReceipt(mail, [], ["It was in Sent already, so quail didn't send it again."]);
   goOn(signal);
@@ -192,7 +214,7 @@ async function isInDrafts(outbox: Outbox, id: string, signal: AbortSignal): Prom
 
 async function leaveDraft(e: EffectRow, { signal }: { signal: AbortSignal }): Promise<Receipt> {
   const { account, mail } = outgoingOf(e);
-  const outbox = await beforeSending(openOutbox(account), signal);
+  const outbox = await outboxFor(account, signal);
   if (await isInDrafts(outbox, mail.messageId, signal)) return draftReceipt(mail, 'It was in Drafts already.');
   goOn(signal);
   await outbox.append('drafts', mail);
@@ -233,8 +255,9 @@ function writtenSince(e: EffectRow): { who: string; got: number } | undefined {
 }
 
 /**
- * Why a reply is out of date: somebody wrote in its thread after it was drafted (core 14). Asked before every claim, so
- * a database it can't read is no reason to stop: act() works the mail out again and refuses what doesn't fit.
+ * Why a reply is out of date: somebody wrote in its thread after it was drafted (core 14). Asked before every claim.
+ * Fails closed: what it can't read is a reason too, and always the same one, so a yes to it counts and the next claim
+ * doesn't ask again for it alone.
  */
 function stale(e: EffectRow): string | undefined {
   try {
@@ -245,7 +268,7 @@ function stale(e: EffectRow): string | undefined {
     const when = `${whenSaid(stamp.slice(0, 'YYYY-MM-DD HH:MM'.length))}${stamp.slice('YYYY-MM-DD HH:MM'.length)}`;
     return `${since.who} has written again since this was drafted (${when}). Read it again.`;
   } catch {
-    return undefined;
+    return CANT_TELL_NEWS;
   }
 }
 

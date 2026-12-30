@@ -77,8 +77,8 @@ function given(name: string, text: string | undefined, most: number): string | u
 
 /** The subject of a new mail, or one in place of a draft's. */
 function subjectGiven(subject: string | undefined): string | undefined {
-  if (subject !== undefined && /[\r\n]/.test(subject.trim()))
-    throw new Unfit('subject is one line. Write it without a line break.');
+  if (subject !== undefined && /\p{Cc}/u.test(subject.trim()))
+    throw new Unfit('subject is one line. Write it without a line break or a tab.');
   return given('subject', subject, MOST_SUBJECT);
 }
 
@@ -181,6 +181,12 @@ function newestFromOthers(items: readonly InboxItem[], own: string): { item: Inb
 }
 
 /** `Re: ` and the subject of the mail it answers, as mail programs write it. */
+/**
+ * A Message-ID as src/mail/send.ts writes one, without its angle brackets. A reply to one that isn't would be refused
+ * there after the owner said yes, so the card refuses it first.
+ */
+const MESSAGE_ID = /^[^\s<>\p{Cc}]{3,250}$/u;
+
 const replySubject = (title: string): string => (/^re:/i.test(title.trim()) ? title.trim() : `Re: ${title.trim()}`);
 
 /**
@@ -199,6 +205,10 @@ function replyIn(thread: string, all: boolean, own: string) {
     throw new Unfit(
       "The newest mail in that thread has no id, so quail can't answer it there. Write a new mail instead.",
     );
+  if (!MESSAGE_ID.test(mail.messageId))
+    throw new Unfit(
+      "The newest mail in that thread has an id quail can't use, so it can't answer it there. Write a new mail instead.",
+    );
   const sender = mail.from.toLowerCase();
   const others = all ? [...mail.to, ...mail.cc].map((a) => a.toLowerCase()) : [];
   const to = people([sender], own);
@@ -207,9 +217,12 @@ function replyIn(thread: string, all: boolean, own: string) {
     own,
   );
   const subject = replySubject(item.title);
+  if (/\p{Cc}/u.test(subject))
+    throw new Unfit('The subject of that thread has a line break or a tab in it. Write a new mail instead.');
   if (holdsUnseen(subject))
     throw new Unfit('The subject of that thread holds characters that nobody can see. Write a new mail instead.');
-  const references = [...new Set([...mail.references, mail.messageId])];
+  // A reference that isn't an id is only lost threading: the mail still answers the one in In-Reply-To.
+  const references = [...new Set([...mail.references.filter((id) => MESSAGE_ID.test(id)), mail.messageId])];
   return { to, cc, subject, reply: { thread, inReplyTo: mail.messageId, references } };
 }
 
@@ -257,6 +270,7 @@ export function planMail(a: MailArgs, own: string): MailPlan {
     const text = textOf(a.text);
     return { kind, ...replyIn(thread, isAll(a.cc), own), text, args: filled({ action: a.action, thread, cc, text }) };
   }
+  if (isAll(a.cc)) throw new Unfit('cc "all" is for a reply. Name the people for a new mail.');
   const to = people(addressesIn(a.to), own);
   if (!to.length) throw new Unfit('to is required for a new mail: an address, or the name of someone you write to.');
   const copied = people(addressesIn(a.cc), own).filter((address) => !to.includes(address));

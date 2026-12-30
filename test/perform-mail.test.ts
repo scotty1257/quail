@@ -8,16 +8,18 @@ import type { EffectDraft, EffectRow } from '../src/autonomy/effect';
 import { checkEpochOnce } from '../src/autonomy/epoch';
 import { type Label, OWNER_SAID } from '../src/autonomy/label';
 import { performerOf } from '../src/autonomy/perform';
-import { runEffect } from '../src/autonomy/run';
+import { messageIdOf } from '../src/autonomy/perform/mail';
+import { runEffect, settleUnfinished } from '../src/autonomy/run';
 import { readConfig } from '../src/config';
 import { hostText, type MailAccount, passwordText } from '../src/mail/account';
 import type { MailIn } from '../src/mail/data';
+import { openOutbox } from '../src/mail/send';
 import { configPath, mailPasswordPath } from '../src/paths';
 import { writePrivateFile } from '../src/privatefs';
 import { addToInbox, proposeRow, readEffect, startRunning, YES } from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
 import { noteWritten } from '../src/store/nudges';
-import { DRAFT_ASKS, mailDraft, mailTool } from '../src/tools/assistant/mail';
+import { DRAFT_ASKS, mailDraft, mailTool, planMail } from '../src/tools/assistant/mail';
 import { parseArgs } from '../src/tools/registry';
 import { startMailServer } from './fakes/mail-server';
 import { realTempDir, stubHome } from './helpers';
@@ -76,10 +78,12 @@ const config = () => readConfig(configPath());
 
 let uids = 0;
 /** A mail that came into the Inbox, as the mail source writes its row. */
-function arrives(o: { from?: string; subject?: string; id?: string; cc?: string[]; got?: number; at?: number } = {}) {
+type Arrival = { from?: string; subject?: string; id?: string; cc?: string[]; got?: number; at?: number };
+function arrives(o: Arrival & { references?: string[] } = {}) {
   const { from = ANA, subject = 'Lunch', id = THREAD, cc = [], got = Date.now() - 10 * MINUTE } = o;
+  const references = o.references ?? (id === THREAD ? [] : [THREAD]);
   const data: MailIn = {
-    ...{ uid: ++uids, validity: 1, from, to: [OWN], cc, messageId: id, references: id === THREAD ? [] : [THREAD] },
+    ...{ uid: ++uids, validity: 1, from, to: [OWN], cc, messageId: id, references },
     ...{ files: [], proven: true },
   };
   const label: Label = { writers: [`mail:${from}`], holds: { mail: [from, OWN, ...cc] } };
@@ -111,6 +115,11 @@ function draftOf(args: Args): EffectDraft | { problem: string } | undefined {
   return mailDraft(parsed.args as never, { config: config() });
 }
 const card = (args: Args) => draftOf(args) as EffectDraft;
+function planned(args: Args) {
+  const parsed = parseArgs(mailTool, { ...args });
+  if (!parsed.ok) throw new Error(parsed.error);
+  return planMail(parsed.args as never, OWN);
+}
 const problem = (args: Args) => (draftOf(args) as { problem?: string }).problem;
 
 const keyNamed = (name: string) => createHash('sha256').update(name).digest('hex');
@@ -184,7 +193,16 @@ describe('what a call to mail would do', () => {
     ['no text', { text: ' ' }, 'text is required: a blank mail is not sent.'],
     ['a long text', { text: 'x'.repeat(20_001) }, 'text is over 20,000 characters. Shorten it.'],
     ['hidden words', { text: 'Yes\u202e, Eve' }, /^text holds characters that nobody can see/],
-    ['a subject of two lines', { subject: 'Keys\nBcc: eve' }, 'subject is one line. Write it without a line break.'],
+    [
+      'a subject of two lines',
+      { subject: 'Keys\nBcc: eve' },
+      'subject is one line. Write it without a line break or a tab.',
+    ],
+    [
+      'a subject with a tab',
+      { subject: 'Keys\tBcc: eve' },
+      'subject is one line. Write it without a line break or a tab.',
+    ],
     ['a long subject', { subject: 'x'.repeat(201) }, 'subject is over 200 characters. Shorten it.'],
     ['no subject', { subject: '' }, 'subject is required for a new mail.'],
   ])('refuses a mail to %s', (_, over, said) => {
@@ -198,6 +216,34 @@ describe('what a call to mail would do', () => {
     );
     getDb().exec("UPDATE inbox SET data = json_set(data, '$.from', 'me@example.com')");
     expect(problem(reply())).toMatch(/^Nobody but you has written in that thread/);
+  });
+
+  it('copies nobody named All on a new mail: "all" is for a reply', () => {
+    noteWritten([{ address: 'staff@example.com', name: 'All Staff' }], Date.now());
+    expect(problem({ action: 'send', to: ANA, cc: 'all', subject: 'Keys', text: 'Hi.' })).toBe(
+      'cc "all" is for a reply. Name the people for a new mail.',
+    );
+    expect(problem({ action: 'send', to: ANA, cc: ' ALL ', subject: 'Keys', text: 'Hi.' })).toMatch(/^cc "all"/);
+  });
+
+  it.each([
+    ['a tab', 'Lunch\tBcc: eve@evil.example'],
+    ['a line break', 'Lunch\r\nBcc: eve@evil.example'],
+  ])('refuses a reply in a thread whose subject has %s, as the mail server would never see it', (_, subject) => {
+    getDb().prepare('UPDATE inbox SET title = ?').run(subject);
+    expect(problem(reply())).toBe(
+      'The subject of that thread has a line break or a tab in it. Write a new mail instead.',
+    );
+  });
+
+  it("refuses a reply to a mail whose id isn't one, and leaves out a reference that isn't one", () => {
+    arrives({ id: 'late r@example.com', got: Date.now() });
+    expect(problem(reply())).toBe(
+      "The newest mail in that thread has an id quail can't use, so it can't answer it there. Write a new mail instead.",
+    );
+    getDb().exec('DELETE FROM inbox');
+    arrives({ id: 'later@example.com', references: ['bad<id>@example.com', THREAD] });
+    expect(planned(reply()).reply?.references).toEqual([THREAD, 'later@example.com']);
   });
 
   it('refuses all of it while no mail is set up', () => {
@@ -419,6 +465,80 @@ describe('sending a mail', () => {
     expect(server.box.sent).toHaveLength(0);
   });
 
+  it("asks again when it can't tell whether somebody wrote since, and the yes to that counts once", async () => {
+    const row = saidYes(reply());
+    writeFileSync(configPath(), '[assistant\non = true\n');
+    const after = await run(row);
+    expect(after).toMatchObject({
+      state: 'waiting',
+      why: "Quail couldn't tell whether somebody wrote in this thread since. Read it again.",
+    });
+    getDb().prepare(YES).run({ id: row.id, digest: row.digest, now: Date.now(), on: 'terminal', news: after.why });
+    // The same reason again is no new one: the act runs, and can't read the settings either.
+    expect(await run(row)).toMatchObject({ state: 'failed', why: expect.stringMatching(/Nothing was sent\.$/) });
+    expect(server.box.sent).toHaveLength(0);
+  });
+
+  it('has failed, and sent nothing, when anything goes wrong before the mail is handed over', async () => {
+    const row = saidYes({ action: 'send', to: BO, subject: 'Hi', text: 'Hi.' });
+    writeFileSync(configPath(), '[assistant\non = true\n'); // no thread, so only the act reads it
+    const after = await run(row);
+    expect(after).toMatchObject({
+      state: 'failed',
+      why: "Quail couldn't get this mail ready to send. Nothing was sent.",
+    });
+    expect(server.box.sent).toHaveLength(0);
+  });
+
+  it('has failed, and sent nothing, when it is stopped before the text goes', async () => {
+    server.box.silentAtSmtp = 'RCPT';
+    const stop = new AbortController();
+    const going = run(saidYes(reply()), stop.signal);
+    await vi.waitFor(() => expect(server.box.askedToSend.some((a) => a.startsWith('RCPT'))).toBe(true));
+    stop.abort();
+    expect(await going).toMatchObject({ state: 'failed' });
+    expect(server.box.sent).toHaveLength(0);
+  });
+
+  it('is done when it is stopped while it keeps the copy in Sent: the mail is out', async () => {
+    server.box.silentAtCommand = 'APPEND';
+    const stop = new AbortController();
+    const going = run(saidYes(reply()), stop.signal);
+    await vi.waitFor(() => expect(server.box.asked.some((a) => a.startsWith('APPEND'))).toBe(true));
+    expect(server.box.sent).toHaveLength(1);
+    stop.abort();
+    expect(await going).toMatchObject({
+      state: 'done',
+      receipt: { text: `Sent to ${ANA}: Re: Lunch. Quail couldn't keep a copy in Sent.` },
+    });
+  });
+
+  /** A row that a quail left in `sending` when it died after the server took its mail, long enough ago to be looked at. */
+  async function leftSending(): Promise<EffectRow> {
+    const row = saidYes(reply());
+    const messageId = messageIdOf(row.key, OWN);
+    const mail = { messageId, to: [ANA], cc: [], subject: 'Re: Lunch', text: 'Thursday at one works.' };
+    await (await openOutbox(server.account)).send(mail, new AbortController().signal);
+    const then = Date.now() - 5 * MINUTE - 150_000 - 1000;
+    getDb().prepare("UPDATE effects SET state = 'sending', changed = ? WHERE id = ?").run(then, row.id);
+    return row;
+  }
+
+  it('settles a mail a dead quail left being sent as done where the server keeps what it sends', async () => {
+    server.box.asGmail();
+    const row = await leftSending();
+    await settleUnfinished(Date.now());
+    expect(readEffect(row.id)).toMatchObject({ state: 'done', receipt: { text: `Sent to ${ANA}: Re: Lunch.` } });
+    expect(server.box.sent).toHaveLength(1);
+  });
+
+  it('settles a mail a dead quail left being sent as unknown where nothing shows it, and sends it no second time', async () => {
+    const row = await leftSending();
+    await settleUnfinished(Date.now());
+    expect(readEffect(row.id)?.state).toBe('unknown');
+    expect(server.box.sent).toHaveLength(1);
+  });
+
   it('keeps no angle brackets in the id it notes, so the mail source finds the row by it', async () => {
     const after = await run(saidYes(reply()));
     const { messageId } = (after.receipt?.ref ?? {}) as { messageId: string };
@@ -442,6 +562,16 @@ describe('leaving a draft', () => {
     expect(drafts()?.mails).toHaveLength(0);
     // One that is gone already is taken back as well.
     expect(await performerOf('mail.draft').undo?.(after)).toBe('undone');
+  });
+
+  it('says nothing was taken back when the line drops while it moves the draft, and can try again', async () => {
+    const after = await run(saidYes({ action: 'draft', thread: THREAD, text: 'Mine.' }));
+    server.box.dropAtCommand = 'MOVE';
+    await expect(performerOf('mail.draft').undo?.(after)).rejects.toThrow();
+    expect(drafts()?.mails).toHaveLength(1);
+    server.box.dropAtCommand = undefined;
+    expect(await performerOf('mail.draft').undo?.(after)).toBe('undone');
+    expect(drafts()?.mails).toHaveLength(0);
   });
 
   it('leaves one the owner changed where it is', async () => {

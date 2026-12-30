@@ -237,6 +237,8 @@ export class FakeMailbox {
   saysToo: (items: string) => string[] = () => [];
   /** Every IMAP command, to check that nothing was marked, moved or removed. */
   readonly asked: string[] = [];
+  /** An SMTP command that gets no answer at all, such as `RCPT`. */
+  silentAtSmtp?: string;
   /** Every SMTP command. */
   readonly askedToSend: string[] = [];
 
@@ -729,6 +731,7 @@ class SmtpTalk {
   private run(line: string) {
     const what = line.slice(0, 4).toUpperCase();
     this.m.askedToSend.push(what === 'AUTH' ? 'AUTH ***' : line);
+    if (what === this.m.silentAtSmtp) return;
     const say = (s: string) => this.say(s + CRLF);
     const who = () => /<([^>]*)>/.exec(line)?.[1] ?? '';
     if (what === 'EHLO')
