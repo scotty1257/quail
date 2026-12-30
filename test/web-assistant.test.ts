@@ -359,7 +359,24 @@ async function render(engine: ReturnType<typeof fakeEngine>, atTheMac = false, c
     });
     await settle();
   };
-  return { node, buttons, button, click, connection, labels: () => buttons().map((b) => b.textContent) };
+  /**
+   * A key on a button, as a browser handles it: the button is pressed on Enter's keydown unless a listener cancelled it.
+   * The fake document has no default actions, so the press is sent here. Returns whether the key was taken.
+   */
+  const key = async (b: FakeNode, init: { key: string; repeat?: boolean }) => {
+    const timeStamp = await win.read();
+    const down = new FakeEvent('keydown', { ...init, timeStamp });
+    await act(async () => {
+      b.dispatchEvent(down);
+    });
+    if (!down.defaultPrevented && init.key === 'Enter')
+      await act(async () => {
+        b.dispatchEvent(new FakeEvent('click', { timeStamp }));
+      });
+    await settle();
+    return down.defaultPrevented;
+  };
+  return { node, buttons, button, click, key, connection, labels: () => buttons().map((b) => b.textContent) };
 }
 
 describe('the page', () => {
@@ -629,5 +646,63 @@ describe('the page, as time passes and the engine asks again', () => {
     const told = row?.querySelectorAll('.assistant-told').find((t) => t.textContent);
     expect(told?.textContent).toBe("Quail couldn't put it back: the list Groceries is gone.");
     expect(told?.hasAttribute('data-failed')).toBe(true);
+  });
+
+  it('takes no held Enter or Space as a press on a card, so a repeat can’t say yes to a new sentence', async () => {
+    let presses = 0;
+    const engine = fakeEngine([view({ waiting: [effect()] })], {
+      'assistant.answer': () => (presses++ ? { text: 'Done.' } : { text: 'Read it again.', said: 'A new sentence.' }),
+    });
+    const p = await render(engine, true);
+    const button = p.button('Do it, and from now on');
+    expect(await p.key(button, { key: 'Enter' })).toBe(false);
+    expect(engine.called('assistant.answer')).toHaveLength(1);
+    expect(await p.key(button, { key: 'Enter', repeat: true })).toBe(true);
+    expect(await p.key(button, { key: ' ', repeat: true })).toBe(true);
+    expect(engine.called('assistant.answer')).toHaveLength(1);
+  });
+
+  it('takes no held Enter on a receipt’s Allow', async () => {
+    const receipt = effect({ id: 30, state: 'done', can: ['fromNowOn'], offer: 'Old sentence.', receipt: 'Sent.' });
+    let presses = 0;
+    const engine = fakeEngine([view()], {
+      'assistant.receipts': (params: Record<string, unknown>) => ({ receipts: params.ids ? [] : [receipt] }),
+      'assistant.allow': () => (presses++ ? { text: 'Allowed.' } : { text: 'Read it again.', said: 'New sentence.' }),
+    });
+    const p = await render(engine, true);
+    await p.click(p.button('Let quail do this by itself'));
+    expect(await p.key(p.button('Allow'), { key: 'Enter' })).toBe(false);
+    expect(engine.called('assistant.allow')).toHaveLength(1);
+    expect(await p.key(p.button('Allow'), { key: 'Enter', repeat: true })).toBe(true);
+    expect(engine.called('assistant.allow')).toHaveLength(1);
+  });
+
+  it('takes no held key on any button of the page: cards, choices, what goes out, Pause and the receipts', async () => {
+    const receipt = effect({ id: 30, state: 'done', can: ['fromNowOn'], offer: 'Old sentence.', receipt: 'Sent.' });
+    const engine = fakeEngine(
+      [
+        view({
+          waiting: [effect()],
+          questions: [question()],
+          held: [effect({ id: 9, state: 'held', can: ['takeBack', 'sendNow'], due: AT + 5 * MINUTE })],
+        }),
+      ],
+      { 'assistant.receipts': (params: Record<string, unknown>) => ({ receipts: params.ids ? [] : [receipt] }) },
+    );
+    const p = await render(engine, true);
+    await p.click(p.button('Let quail do this by itself'));
+    const rows = p.node.querySelectorAll('.assistant-buttons');
+    const buttons = rows.flatMap((row) => row.querySelectorAll('button'));
+    expect(buttons.length).toBeGreaterThan(10);
+    for (const b of buttons) {
+      for (const key of ['Enter', ' ']) {
+        const down = new FakeEvent('keydown', { key, repeat: true });
+        b.dispatchEvent(down);
+        expect([b.textContent, key, down.defaultPrevented]).toEqual([b.textContent, key, true]);
+      }
+    }
+    expect(buttons.map((b) => b.textContent)).toEqual(
+      expect.arrayContaining(['Do it', 'Stop', 'Send now', 'This one', 'Pause for an hour', 'Allow']),
+    );
   });
 });

@@ -10,6 +10,7 @@ import { assistantClient } from '../../assistantclient';
 import { InOrder } from '../../inorder';
 import { receiptLine } from '../../receipts';
 import { parseRoute, routePath } from '../../router';
+import { ButtonRow } from './ButtonRow';
 import { CardButtons, type CardContext, pressed, SaidLines, Shown } from './Cards';
 
 /**
@@ -128,7 +129,7 @@ function ReceiptRow({
       <p className="assistant-receipt-meta">
         <InOrder text={inOneLine(meta)} />
       </p>
-      <div className="assistant-buttons">
+      <ButtonRow>
         <Button
           variant="ghost"
           size="sm"
@@ -137,7 +138,7 @@ function ReceiptRow({
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         />
-      </div>
+      </ButtonRow>
       <CardButtons
         buttons={buttons.filter((b) => !(asking && b.press === 'allow'))}
         folded={false}
@@ -155,7 +156,7 @@ function ReceiptRow({
               <InOrder text={inOneLine(v.stillAsks)} />
             </p>
           )}
-          <div className="assistant-buttons">
+          <ButtonRow>
             <Button
               variant="primary"
               size="sm"
@@ -169,7 +170,7 @@ function ReceiptRow({
               }}
             />
             <Button variant="secondary" size="sm" label="Not now" onClick={() => setAsking(undefined)} />
-          </div>
+          </ButtonRow>
         </div>
       )}
       {open && (

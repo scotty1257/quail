@@ -10,6 +10,7 @@ import { assistantClient } from '../assistantclient';
 import type { Connection } from '../connection';
 import { InOrder } from '../inorder';
 import { noteAssistant } from '../sidebar';
+import { ButtonRow } from './assistant/ButtonRow';
 import { type CardContext, EffectCard, HeldCard, QuestionCard } from './assistant/Cards';
 import { Receipts } from './assistant/Receipts';
 import { LoadError, Loading, Page, type Request, ResultLine, useBackInView, useBackOnline } from './page';
@@ -125,7 +126,7 @@ function StatusPart({ view, cameAt, ctx }: { view: AssistantView; cameAt: number
         </p>
       )}
       {paused && view.on && (
-        <div className="assistant-buttons">
+        <ButtonRow>
           <Button
             variant="primary"
             size="sm"
@@ -133,10 +134,10 @@ function StatusPart({ view, cameAt, ctx }: { view: AssistantView; cameAt: number
             isDisabled={pending}
             onClick={() => void run(() => assistantClient.resume(ctx.request))}
           />
-        </div>
+        </ButtonRow>
       )}
       {canPause && (
-        <div className="assistant-buttons">
+        <ButtonRow>
           <Button
             variant="secondary"
             size="sm"
@@ -158,7 +159,7 @@ function StatusPart({ view, cameAt, ctx }: { view: AssistantView; cameAt: number
             isDisabled={pending}
             onClick={() => pause('untilISay')}
           />
-        </div>
+        </ButtonRow>
       )}
     </section>
   );

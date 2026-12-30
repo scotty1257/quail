@@ -4,6 +4,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useState } from 'react';
 import type { EffectView } from '../../../../src/interaction/assistant';
 import { editOf } from '../../assistant';
+import { ButtonRow } from './ButtonRow';
 
 type Field = NonNullable<EffectView['fields']>[number];
 
@@ -73,7 +74,7 @@ export function EditFields({
           />
         );
       })}
-      <div className="assistant-buttons">
+      <ButtonRow>
         <Button
           variant="primary"
           size="sm"
@@ -86,7 +87,7 @@ export function EditFields({
           }}
         />
         <Button variant="secondary" size="sm" label="Back" isDisabled={pending} onClick={onBack} />
-      </div>
+      </ButtonRow>
     </div>
   );
 }

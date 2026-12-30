@@ -31,6 +31,7 @@ import {
 import { assistantClient } from '../../assistantclient';
 import { InOrder } from '../../inorder';
 import type { Request } from '../page';
+import { ButtonRow } from './ButtonRow';
 import { EditFields } from './EditFields';
 
 /**
@@ -251,7 +252,7 @@ export function CardButtons({
 }): ReactNode {
   if (!buttons.length) return null;
   return (
-    <div className="assistant-buttons">
+    <ButtonRow>
       {buttons.map((button) => (
         <Button
           key={button.press}
@@ -263,7 +264,7 @@ export function CardButtons({
           onClick={(e) => onPress(button, e)}
         />
       ))}
-    </div>
+    </ButtonRow>
   );
 }
 
@@ -452,7 +453,7 @@ export function QuestionCard({
         <Line text={`If you don't answer by ${momentSaid(q.until, engineNow(viewNow, cameAt))}: ${q.otherwise}`} />
       )}
       {q.choices.length > 0 ? (
-        <div className="assistant-buttons">
+        <ButtonRow>
           {q.choices.map((choice, i) => (
             <Button
               // By place: a question's choices never change.
@@ -466,7 +467,7 @@ export function QuestionCard({
               }}
             />
           ))}
-        </div>
+        </ButtonRow>
       ) : (
         <div className="assistant-reply">
           <TextInput label="Your answer" value={answer} onChange={setAnswer} isDisabled={pending} />
