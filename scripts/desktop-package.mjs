@@ -66,9 +66,11 @@ const CALENDARS_USAGE = 'Quail reads your calendars when you ask what is on, and
  * the rank is Alternate so Quail is offered for folders but never becomes their default app. Markdown is a document
  * type Quail edits, ranked Default so Launch Services offers it first; `npm run desktop:default-markdown` makes it
  * the default. The Markdown type is imported too, by its usual identifier and extensions, so a Mac that has no app
- * declaring it still files .md under it.
+ * declaring it still files .md under it. The assistant's notifications are alerts, which stay until they are answered:
+ * macOS shows the buttons of a notification (Stop, Open) only then.
  */
 const INFO = {
+  NSUserNotificationAlertStyle: 'alert',
   NSAppleEventsUsageDescription:
     'Quail uses Reminders, Calendar and Notes when you ask it to add a reminder, event or note, or read your reminders and events.',
   NSCalendarsFullAccessUsageDescription: CALENDARS_USAGE,

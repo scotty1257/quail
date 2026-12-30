@@ -48,8 +48,11 @@ import {
   type WebContents,
 } from 'electron';
 import { asEggLook } from '../src/art/egglook';
+import { presenceStep } from '../src/initiative/moment';
 import { Attention } from '../src/interaction/attention';
+import type { Presence } from '../src/keeper/types';
 import { configPath } from '../src/paths';
+import { appBundleOf, setOpenAtLogin } from '../src/util/openatlogin';
 import { nameInOneLine } from '../src/util/text';
 import { QUAIL_VERSION, REPOSITORY_URL } from '../src/version';
 import { TileSource } from '../src/web/tiles';
@@ -81,12 +84,23 @@ import { IPC } from './ipc';
 import { engineEnvWith, type KeyChange, keySaved, StoredKeys } from './keys';
 import { droppedFolder, linkAction } from './links';
 import { type DockCommand, dockFolders, dockMenu, isForDocuments, type MenuCommand, menuTemplate } from './menu';
-import { DEFAULT_NOTIFY, type EngineToMain, NO_CONVERSATIONS } from './messages';
+import {
+  type AssistantSaid,
+  DEFAULT_NOTIFY,
+  type EngineToMain,
+  NO_ASSISTANT,
+  NO_CONVERSATIONS,
+  type NoticeSaid,
+} from './messages';
 import { allowPermission, microphoneCheck, microphoneGrant } from './permissions';
 import {
+  type AssistantNotification,
+  assistantItem,
+  assistantNotification,
   type DoneEvent,
   doneStep,
   menuStatus,
+  noticePressed,
   suspendNote,
   type TrayCommand,
   type TrayMenuState,
@@ -220,6 +234,12 @@ let replyReady = false;
 
 /** The conversations that wait, run or have a new reply, as the engine last said, for the menu-bar icon's menu. */
 let conversations: TrayMenuState['conversations'] = NO_CONVERSATIONS;
+
+/** How the assistant stands, as the engine last said: Pause or Resume in the menu, and the glyph while it records. */
+let assistantSaid: Readonly<AssistantSaid> = NO_ASSISTANT;
+
+/** Where the owner is, as the engine was last told; undefined while the assistant is off, which needs none. */
+let ownerPresence: Presence | undefined;
 
 /** Gives the menu-bar icon its menu when what it says changed: an open menu closes when another takes its place. */
 const showTrayMenu = onlyChanges((state: TrayMenuState) =>
@@ -444,6 +464,7 @@ async function launch(reading: ReturnType<typeof readShellEnv>): Promise<void> {
   app.on('second-instance', bringForward);
   createTray();
   watchPower();
+  watchPresence();
   registerGlobalShortcuts();
 
   const shellEnv = await reading;
@@ -1044,9 +1065,73 @@ function tellWindowsPortsClosed(): void {
  * passes on only messages asEngineToMain has read field by field, so nothing here can throw on a malformed one.
  */
 function engineSaid(msg: EngineToMain): void {
-  if (msg.type === 'ready') notifySettings = msg.notify;
+  if (msg.type === 'ready') engineReady(msg);
   if (msg.type === 'attention') attention.onFrame({ sessionId: msg.sessionId, controller: msg.controller }, msg.cwd);
   if (msg.type === 'conversations') listConversations(msg);
+  if (msg.type === 'assistant') assistantChanged(msg);
+  if (msg.type === 'notice') presentNotice(msg);
+}
+
+/** A new engine takes the owner for away until it is told where they are, so it is told at once. */
+function engineReady(msg: Extract<EngineToMain, { type: 'ready' }>): void {
+  notifySettings = msg.notify;
+  openAtLogin(msg.openAtLogin === true);
+  if (ownerPresence) engine.tell({ type: 'presence', ...ownerPresence });
+}
+
+/** The menu bar shows how the assistant stands; where the owner is matters to it only while it is on. */
+function assistantChanged({ type: _, ...said }: Extract<EngineToMain, { type: 'assistant' }>): void {
+  assistantSaid = said;
+  if (said.state === 'off') ownerPresence = undefined;
+  openAtLogin(said.openAtLogin);
+  updateTray();
+}
+
+/**
+ * Writes or takes away the launch agent that opens the app at login, when that changed. Only the installed app does:
+ * a run from the checkout has no bundle to open. One that can't be written is a line in engine.log.
+ */
+const openAtLogin = onlyChanges((on: boolean) => {
+  const bundle = app.isPackaged ? appBundleOf(app.getPath('exe')) : undefined;
+  if (!bundle) return;
+  try {
+    setOpenAtLogin(on, bundle);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    appendEngineLog(`--- ${new Date().toISOString()} Quail could not change whether it opens at login: ${why}\n`);
+  }
+});
+
+/**
+ * Shows a notification of the assistant's, with its buttons (core 16.7). Stop takes back the one act it names, Open
+ * and a click bring Quail forward: none of them allows anything. macOS shows the buttons because Info.plist asks for
+ * alerts (scripts/desktop-package.mjs).
+ */
+function presentNotice(said: NoticeSaid): void {
+  if (!Notification.isSupported()) return;
+  const shown = assistantNotification(said);
+  const notification = new Notification({
+    title: shown.title,
+    body: shown.body,
+    silent: shown.silent,
+    actions: shown.buttons.map((text) => ({ type: 'button' as const, text })),
+  });
+  notifications.add(notification);
+  const pressed = (button: number | 'click') => {
+    notifications.delete(notification);
+    answerNotice(shown, button);
+  };
+  notification.on('click', () => pressed('click'));
+  notification.on('action', (_event, index) => pressed(index));
+  notification.on('close', () => notifications.delete(notification));
+  notification.show();
+}
+
+/** Carries out a press on an assistant notification (noticePressed). */
+function answerNotice(shown: AssistantNotification, button: number | 'click'): void {
+  const answer = noticePressed(shown, button);
+  if (answer === 'open') runTrayCommand('show');
+  else if (answer) engine.tell(answer.tell);
 }
 
 /** Lists the conversations in the menu-bar icon's menu. */
@@ -1062,6 +1147,7 @@ function listConversations({ waiting, running, unseen }: TrayMenuState['conversa
  */
 function engineStopped(stopped: EngineStopped): void {
   attention.reset();
+  assistantSaid = NO_ASSISTANT;
   listConversations(NO_CONVERSATIONS);
   tellWindowsPortsClosed();
   engineNotice?.close();
@@ -1106,18 +1192,22 @@ function updateDock(counts: { waiting: number; running: number }): void {
 
 /** The menu-bar icon, created once at launch. A Mac with no room in the menu bar still gets one; it just isn't seen. */
 function createTray(): void {
-  tray = new Tray(trayImage(trayState(dockCounts, replyReady).glyph));
+  tray = new Tray(trayImage(trayState(dockCounts, replyReady, isRecording()).glyph));
   updateTray();
 }
+
+/** Whether the assistant records anything now, which the menu-bar icon shows above all. */
+const isRecording = (): boolean => assistantSaid.recording.length > 0;
 
 /** Sets the menu-bar icon's glyph, count, tooltip and menu from the counts, a reply being ready and the lists. */
 function updateTray(): void {
   if (!tray) return;
-  const state = trayState(dockCounts, replyReady);
+  const state = trayState(dockCounts, replyReady, isRecording());
   tray.setImage(trayImage(state.glyph));
   tray.setTitle(state.title);
   tray.setToolTip(state.tooltip);
-  showTrayMenu({ status: menuStatus(state.status, conversations), conversations });
+  const assistant = assistantItem(assistantSaid.state);
+  showTrayMenu({ status: menuStatus(state.status, conversations), conversations, ...(assistant && { assistant }) });
 }
 
 /**
@@ -1156,6 +1246,11 @@ function markReply(event: DoneEvent): void {
 function runTrayCommand(command: TrayCommand): void {
   if (command === 'quit') {
     app.quit();
+    return;
+  }
+  // The engine says when it has paused or resumed, and the menu changes then; nothing comes to the front for it.
+  if (command === 'pauseAssistant' || command === 'resumeAssistant') {
+    engine.tell({ type: 'assistant', do: command === 'pauseAssistant' ? 'pause' : 'resume' });
     return;
   }
   app.focus({ steal: true });
@@ -1242,6 +1337,23 @@ function watchPower(): void {
     if (note) appendEngineLog(note);
   });
   powerMonitor.on('resume', () => engine.tell({ type: 'resumed' }));
+}
+
+/**
+ * Tells the engine where the owner is, each time that changed, by how long no key or mouse was used and whether the
+ * screen is locked: a hold of the assistant's runs out only while they could stop it. Looked at every second while the
+ * assistant is on, and not at all while it is off. A state macOS can't tell is taken for locked.
+ */
+function watchPresence(): void {
+  setInterval(() => {
+    if (assistantSaid.state === 'off') return;
+    const idle = powerMonitor.getSystemIdleState(1);
+    const locked = idle === 'locked' || idle === 'unknown';
+    const next = presenceStep(ownerPresence, powerMonitor.getSystemIdleTime() * 1000, locked, Date.now());
+    if (next === ownerPresence) return;
+    ownerPresence = next;
+    engine.tell({ type: 'presence', ...next });
+  }, LOOK_MS);
 }
 
 /** Brings forward a window showing the conversation (the focused one first), or opens one on it. */

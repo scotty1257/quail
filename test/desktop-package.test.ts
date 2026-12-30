@@ -78,6 +78,10 @@ describe('packagerOptions', () => {
     expect(Object.keys(info)).not.toContain('NSSpeechRecognitionUsageDescription');
   });
 
+  it("shows the assistant's notifications as alerts, so macOS gives them their Stop and Open buttons", () => {
+    expect(options(LOCAL_IDENTITY).extendInfo.NSUserNotificationAlertStyle).toBe('alert');
+  });
+
   it('gives the app and its plain helpers JIT and the microphone, and no camera, Bluetooth or location', () => {
     const { optionsForFile } = options(LOCAL_IDENTITY).osxSign;
     for (const file of [

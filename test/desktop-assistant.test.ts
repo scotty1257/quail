@@ -1,0 +1,506 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Engine, NoticeGate, startEngine, WAITING_AGAIN_MS } from '../electron/engine-core';
+import { GLYPH_POINTS, glyphPixels } from '../electron/glyphs';
+import {
+  asEngineToMain,
+  asMainToEngine,
+  type EngineToMain,
+  type MainToEngine,
+  NO_CONVERSATIONS,
+} from '../electron/messages';
+import {
+  assistantItem,
+  assistantNotification,
+  noticePressed,
+  type TrayCommand,
+  trayMenu,
+  trayState,
+} from '../electron/presence';
+import type { Desk, Told } from '../src/autonomy/desk';
+import { type Config, DEFAULTS } from '../src/config';
+import type { AssistantView } from '../src/interaction/assistant';
+import type { AssistantNotice, Keeper, KeeperParts } from '../src/keeper/types';
+import { appBundleOf, OPEN_LABEL, openAgentPath, setOpenAtLogin } from '../src/util/openatlogin';
+
+/**
+ * The assistant in the desktop app: its notifications (docs/superpowers/specs/2026-12-27-assistant/01-core.md, 16.7),
+ * Pause in the menu bar, the glyph while something records, where the owner is, and opening at login. A notification
+ * can stop something; none allows anything; by default none names anything private.
+ */
+
+/** A time of day on this Mac's clock, since the quiet hours go by that. */
+const at = (hour: number, minute = 0) => new Date(2026, 11, 28, hour, minute).getTime();
+const NOON = at(12);
+const NIGHT = at(23);
+const MINUTE = 60_000;
+const TITLE = 'Send a mail to Ana';
+
+const settings = (o: Partial<Config['assistant']> = {}): Config => ({
+  ...structuredClone(DEFAULTS),
+  assistant: { ...DEFAULTS.assistant, on: true, ...o },
+});
+
+const WAITING: AssistantNotice = { what: 'waiting', count: 1, title: TITLE };
+const HELD: AssistantNotice = { what: 'held', effect: 4, due: at(12, 10), title: TITLE };
+const AGAIN: AssistantNotice = { ...HELD, due: at(8, 14), again: true };
+const SCREEN: AssistantNotice = { what: 'held', effect: 5, due: at(16, 10), title: 'Fill in the form', screen: true };
+const UNKNOWN: AssistantNotice = { what: 'unknown', effect: 4, title: TITLE };
+const SOURCE: AssistantNotice = { what: 'source', source: 'calendar' };
+
+/** What the main process shows of a notice the gate let through: `title / body [buttons]`, and `(silent)`. */
+function shown(n: AssistantNotice, config = settings(), now = NOON): string | undefined {
+  const said = new NoticeGate(() => config).pass(n, now);
+  if (!said) return undefined;
+  // It crosses the process boundary, and is read there field by field.
+  const read = asEngineToMain(structuredClone({ type: 'notice', ...said }));
+  if (read?.type !== 'notice') throw new Error('the main process dropped the notice');
+  const { title, body, buttons, silent } = assistantNotification(read);
+  return `${title} / ${body} [${buttons.join(', ')}]${silent ? ' (silent)' : ''}`;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOON });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('a notification of the assistant (core 16.7)', () => {
+  it.each<[string, AssistantNotice, string]>([
+    ['something waits', WAITING, 'Quail is waiting for you / An action needs your answer. [Open]'],
+    ['something is held', HELD, 'Quail is about to send something / It goes out at 12:10. [Stop, Open]'],
+    [
+      'its hold started again',
+      AGAIN,
+      'Quail is about to send something / It was held while you were away. It goes out at 08:14. [Stop, Open]',
+    ],
+    ['it takes the screen', SCREEN, 'Quail is about to use your screen / It starts at 16:10. [Stop, Open]'],
+    [
+      'nobody can say whether it went',
+      UNKNOWN,
+      "Quail isn't sure something was sent / Look at it on the Assistant page. [Open]",
+    ],
+    [
+      'a source stopped',
+      SOURCE,
+      "Quail can't read your calendar any more / Open the Assistant page to see why. [Open]",
+    ],
+  ])('when %s, says so and offers only what can stop it', (_, notice, words) => {
+    expect(shown(notice)).toBe(words);
+  });
+
+  it('names nothing with the details off, as they are by default, and no title leaves the engine', () => {
+    expect(DEFAULTS.assistant.noticeDetails).toBe(false);
+    for (const n of [WAITING, HELD, UNKNOWN, SCREEN]) {
+      const said = new NoticeGate(() => settings()).pass(n, NOON);
+      expect(said?.details).toBe(false);
+      expect(JSON.stringify(said)).not.toContain('Send a mail');
+      expect(JSON.stringify(said)).not.toContain('form');
+    }
+    const nudge = { what: 'nudge', nudge: 1, kind: 'reply', title: 'Ana asks', text: 'Lunch?' } as const;
+    expect(JSON.stringify(new NoticeGate(() => settings()).pass(nudge, NOON))).not.toMatch(/Ana|Lunch/);
+  });
+
+  it("says the card's title with assistant.noticeDetails on", () => {
+    const details = settings({ noticeDetails: true });
+    expect(shown(WAITING, details)).toBe(`Quail is waiting for you / ${TITLE}. It needs your answer. [Open]`);
+    expect(shown(HELD, details)).toBe('Quail is about to send a mail to Ana / It goes out at 12:10. [Stop, Open]');
+  });
+
+  it('shows only what is held in the quiet hours, and that without sound', () => {
+    const night = () => settings({ quietHours: '22:00-7:30' });
+    expect(shown(HELD, night(), NIGHT)).toBe(
+      'Quail is about to send something / It goes out at 12:10. [Stop, Open] (silent)',
+    );
+    for (const n of [WAITING, UNKNOWN, SOURCE]) expect(shown(n, night(), NIGHT), n.what).toBeUndefined();
+    expect(shown(WAITING, night(), at(7, 30))).toBeDefined();
+    expect(shown(WAITING, settings({ quietHours: '' }), NIGHT)).toBeDefined();
+  });
+
+  it('says that something waits once, and not again within 10 minutes', () => {
+    const gate = new NoticeGate(() => settings());
+    expect(gate.pass(WAITING, NOON)).toBeDefined();
+    expect(gate.pass({ what: 'waiting', count: 2 }, NOON + 9 * MINUTE)).toBeUndefined();
+    // What is held is told each time: it can be stopped.
+    expect(gate.pass(HELD, NOON + 9 * MINUTE)).toBeDefined();
+    expect(gate.pass({ what: 'waiting', count: 3 }, NOON + WAITING_AGAIN_MS)?.notice).toEqual({
+      what: 'waiting',
+      count: 3,
+    });
+    // A clock set back doesn't keep them quiet for hours.
+    expect(gate.pass(WAITING, NOON - 2 * WAITING_AGAIN_MS)).toBeDefined();
+  });
+
+  it('one that was not shown in the quiet hours does not keep the next one back', () => {
+    const gate = new NoticeGate(() => settings({ quietHours: '22:00-7:30' }));
+    expect(gate.pass(WAITING, NIGHT)).toBeUndefined();
+    expect(gate.pass(WAITING, at(7, 31))).toBeDefined();
+  });
+
+  it('shows nothing while the assistant is off', () => {
+    const gate = new NoticeGate(() => settings({ on: false }));
+    for (const n of [WAITING, HELD, UNKNOWN, SOURCE]) expect(gate.pass(n, NOON)).toBeUndefined();
+  });
+});
+
+describe('a press on a notification', () => {
+  const held = assistantNotification({ notice: HELD, details: false, quiet: false });
+  const waiting = assistantNotification({ notice: WAITING, details: false, quiet: false });
+
+  it('takes back the act it is about with Stop, and that is all it can ask for', () => {
+    expect(noticePressed(held, 0)).toEqual({ tell: { type: 'assistant', do: 'takeBack', id: 4 } });
+  });
+
+  it('only opens Quail with Open, or a click on it', () => {
+    expect(noticePressed(held, 1)).toBe('open');
+    expect(noticePressed(held, 'click')).toBe('open');
+    expect(noticePressed(waiting, 0)).toBe('open');
+    expect(noticePressed(waiting, 'click')).toBe('open');
+  });
+
+  it('does nothing for a button it does not have', () => {
+    expect(noticePressed(held, 2)).toBeUndefined();
+    expect(noticePressed(waiting, 1)).toBeUndefined();
+    expect(noticePressed({ ...held, stop: undefined }, 0)).toBeUndefined();
+  });
+});
+
+describe('the messages of the assistant between the main process and the engine', () => {
+  it('reads what the menu bar and a notification ask for, and nothing that allows', () => {
+    for (const msg of [
+      { type: 'assistant', do: 'pause' },
+      { type: 'assistant', do: 'resume' },
+      { type: 'assistant', do: 'takeBack', id: 4 },
+      { type: 'assistant', do: 'react', id: 2, reaction: 'thanks' },
+      { type: 'assistant', do: 'screen' },
+    ])
+      expect(asMainToEngine({ ...msg, extra: 1 }), JSON.stringify(msg)).toEqual(msg);
+    for (const msg of [
+      { type: 'assistant', do: 'allow' },
+      { type: 'assistant', do: 'answer', id: 4 },
+      { type: 'assistant', do: 'sendNow', id: 4 },
+      { type: 'assistant', do: 'takeBack' },
+      { type: 'assistant', do: 'takeBack', id: '4' },
+      { type: 'assistant', do: 'takeBack', id: 0 },
+      { type: 'assistant', do: 'takeBack', id: 1.5 },
+      { type: 'assistant', do: 'react', reaction: 'x'.repeat(41) },
+    ])
+      expect(asMainToEngine(msg), JSON.stringify(msg)).toBeUndefined();
+  });
+
+  it('reads where the owner is, whole or not at all', () => {
+    expect(asMainToEngine({ type: 'presence', state: 'typing', since: 1, back: 0, extra: 1 })).toEqual({
+      type: 'presence',
+      state: 'typing',
+      since: 1,
+      back: 0,
+    });
+    expect(asMainToEngine({ type: 'presence', state: 'away', since: 1 })).toEqual({
+      type: 'presence',
+      state: 'away',
+      since: 1,
+    });
+    for (const msg of [
+      { type: 'presence', state: 'here', since: 1 },
+      { type: 'presence', state: 'typing' },
+      { type: 'presence', state: 'typing', since: Number.NaN },
+      { type: 'presence', state: 'typing', since: 1, back: 'now' },
+    ])
+      expect(asMainToEngine(msg), JSON.stringify(msg)).toBeUndefined();
+  });
+
+  it('reads how the assistant stands field by field, and takes what it cannot read for off', () => {
+    expect(
+      asEngineToMain({
+        type: 'assistant',
+        state: 'paused',
+        waiting: 2,
+        held: 1,
+        recording: ['screen'],
+        openAtLogin: true,
+      }),
+    ).toEqual({ type: 'assistant', state: 'paused', waiting: 2, held: 1, recording: ['screen'], openAtLogin: true });
+    expect(asEngineToMain({ type: 'assistant', state: 'on', waiting: -1, recording: ['camera', 'call'] })).toEqual({
+      type: 'assistant',
+      state: 'off',
+      waiting: 0,
+      held: 0,
+      recording: ['call'],
+      openAtLogin: false,
+    });
+  });
+
+  it('drops a notice it cannot read, and one that names no act for its Stop', () => {
+    for (const notice of [
+      { what: 'held', due: 1 },
+      { what: 'held', effect: 'x', due: 1 },
+      { what: 'held', effect: 4 },
+      { what: 'unknown' },
+      { what: 'source', source: 'diary' },
+      { what: 'waiting', count: 0 },
+      { what: 'allowed', effect: 4 },
+      'held',
+    ])
+      expect(asEngineToMain({ type: 'notice', notice, details: false, quiet: false }), JSON.stringify(notice)).toBe(
+        undefined,
+      );
+    expect(asEngineToMain({ type: 'notice', notice: { ...HELD, title: 7, again: 'yes' } })).toEqual({
+      type: 'notice',
+      notice: { what: 'held', effect: 4, due: HELD.due },
+      details: false,
+      quiet: false,
+    });
+  });
+});
+
+describe('the menu bar', () => {
+  const send = vi.fn<(c: TrayCommand) => void>();
+  beforeEach(() => send.mockReset());
+  const quiet = trayState({ waiting: 0, running: 0 }, false).status;
+  const labels = (assistant?: 'pause' | 'resume') =>
+    trayMenu(
+      { status: quiet, conversations: NO_CONVERSATIONS, ...(assistant && { assistant }) },
+      '/Users/me',
+      send,
+    ).map((m) => m.label ?? '-');
+
+  it('has Pause the Assistant above Quit while it works, and Resume while it is paused', () => {
+    expect(assistantItem('working')).toBe('pause');
+    expect(assistantItem('starting')).toBe('pause');
+    expect(assistantItem('elsewhere')).toBe('pause');
+    expect(assistantItem('paused')).toBe('resume');
+    expect(labels('pause').slice(-2)).toEqual(['Pause the Assistant', 'Quit Quail']);
+    expect(labels('resume').slice(-2)).toEqual(['Resume the Assistant', 'Quit Quail']);
+    const menu = trayMenu({ status: quiet, conversations: NO_CONVERSATIONS, assistant: 'pause' }, '/Users/me', send);
+    (menu[menu.length - 2].click as () => void)();
+    expect(send.mock.calls).toEqual([['pauseAssistant']]);
+  });
+
+  it('has neither while the assistant is off', () => {
+    expect(assistantItem('off')).toBeUndefined();
+    expect(labels()).not.toContain('Pause the Assistant');
+    expect(labels()).not.toContain('Resume the Assistant');
+  });
+
+  it('shows a glyph of its own while something records, whatever else there is', () => {
+    expect(trayState({ waiting: 2, running: 1 }, true, true)).toMatchObject({
+      glyph: 'recording',
+      title: '2',
+      tooltip: 'Quail: recording · 1 running · 2 waiting',
+    });
+    expect(trayState({ waiting: 0, running: 0 }, false, false).glyph).toBe('idle');
+    const dot = glyphPixels('recording', GLYPH_POINTS);
+    const alpha = (x: number, y: number) => dot[(y * GLYPH_POINTS + x) * 4 + 3];
+    // A dot in the middle, and no ring around it: like none of the other glyphs.
+    expect(alpha(7, 7)).toBe(255);
+    expect(alpha(2, 7)).toBe(0);
+  });
+});
+
+describe('opening at login', () => {
+  const APP = '/Applications/Quail.app';
+
+  it('is a launch agent that opens the app in the background when the owner logs in', () => {
+    setOpenAtLogin(true, APP);
+    expect(openAgentPath()).toBe(join(homedir(), 'Library', 'LaunchAgents', `${OPEN_LABEL}.plist`));
+    const plist = readFileSync(openAgentPath(), 'utf8');
+    expect(plist).toContain('<string>fly.quail.open</string>');
+    expect(plist).toContain(
+      '<array>\n<string>/usr/bin/open</string>\n<string>-g</string>\n<string>-a</string>\n<string>/Applications/Quail.app</string>\n</array>',
+    );
+    expect(plist).toContain('<key>RunAtLoad</key>\n<true/>');
+    expect(plist).not.toContain('StartCalendarInterval');
+  });
+
+  it.runIf(process.platform === 'darwin')('is a file macOS reads as the agent it means', () => {
+    setOpenAtLogin(true, APP);
+    const read = JSON.parse(
+      execFileSync('plutil', ['-convert', 'json', '-o', '-', openAgentPath()], { encoding: 'utf8' }),
+    );
+    expect(read).toMatchObject({
+      Label: OPEN_LABEL,
+      ProgramArguments: ['/usr/bin/open', '-g', '-a', APP],
+      RunAtLoad: true,
+    });
+    expect(read).not.toHaveProperty('StartCalendarInterval');
+  });
+
+  it('is written again only when it would say something else, and taken away when turned off', () => {
+    setOpenAtLogin(true, APP);
+    writeFileSync(openAgentPath(), 'as it was');
+    setOpenAtLogin(true, APP);
+    expect(readFileSync(openAgentPath(), 'utf8')).toContain('RunAtLoad');
+    setOpenAtLogin(false, APP);
+    expect(existsSync(openAgentPath())).toBe(false);
+    setOpenAtLogin(false, APP);
+    expect(existsSync(openAgentPath())).toBe(false);
+  });
+
+  it('opens nothing that is not an app', () => {
+    for (const app of ['Quail.app', '/bin/sh', '/Applications/Quail.app/../../bin/sh -c'])
+      expect(() => setOpenAtLogin(true, app), app).toThrow(/isn't the path of an app/);
+  });
+
+  it("finds the app's bundle from its executable", () => {
+    expect(appBundleOf('/Applications/Quail.app/Contents/MacOS/Quail')).toBe(APP);
+    for (const exe of [
+      '/usr/local/bin/electron',
+      'Quail.app/Contents/MacOS/Quail',
+      '/Applications/Quail/Contents/MacOS/Q',
+    ])
+      expect(appBundleOf(exe), exe).toBeUndefined();
+  });
+});
+
+describe('the engine of the app', () => {
+  let engine: Engine | undefined;
+  afterEach(async () => {
+    vi.useRealTimers();
+    await engine?.shutdown();
+    engine = undefined;
+  });
+
+  /** A desk that notes what it is asked, and shows `view`. */
+  function fakeDesk(view: Partial<AssistantView> = {}) {
+    const asked: unknown[][] = [];
+    const told = (text: string): Told => ({ ok: true, text });
+    /** Notes what it was asked, and gives `answer`. */
+    const noting =
+      (answer: unknown) =>
+      (...args: unknown[]) => {
+        asked.push(args);
+        return answer;
+      };
+    const desk = {
+      view: () => noting({ state: 'working', waiting: [], questions: [], held: [], recording: [], ...view })('view'),
+      pause: (o: unknown) => noting(told('Paused.'))('pause', o),
+      resume: (on: unknown) => noting(told('Quail goes on.'))('resume', on),
+      takeBack: async (id: unknown, on: unknown) => noting(told('Stopped.'))('takeBack', id, on),
+    } as unknown as Desk;
+    return { desk, asked };
+  }
+
+  function start(o: { config?: Config; view?: Partial<AssistantView> } = {}) {
+    vi.useRealTimers();
+    const posted: EngineToMain[] = [];
+    let handler: (msg: MainToEngine) => void = () => {};
+    const pokes: string[] = [];
+    const given: { parts?: KeeperParts } = {};
+    const { desk, asked } = fakeDesk(o.view);
+    const config = o.config ?? settings();
+    engine = startEngine({
+      config,
+      settings: () => config,
+      parent: { post: (msg) => posted.push(structuredClone(msg)), onMessage: (fn) => (handler = fn) },
+      roots: [homedir()],
+      closeDb: () => {},
+      log: () => {},
+      makeDesk: () => desk,
+      startKeeper: (_config, parts): Keeper => {
+        given.parts = parts;
+        return {
+          state: 'working',
+          start: () => {},
+          poke: (why) => void pokes.push(why),
+          lookAt: () => {},
+          stop: async () => {},
+        };
+      },
+    });
+    // What the main process sends crosses the boundary and is read as the engine reads it.
+    const send = (msg: unknown) => {
+      const read = asMainToEngine(structuredClone(msg));
+      if (read) handler(read);
+    };
+    return { posted, send, asked, pokes, parts: () => given.parts as KeeperParts };
+  }
+
+  const waitFor = async <T>(pick: () => T | undefined, what: string): Promise<T> => {
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      const found = pick();
+      if (found !== undefined) return found;
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+
+  it('has Stop in a notification reach takeBack, at the Mac, for the act it names', async () => {
+    const { posted, send, asked, parts } = start();
+    parts().notify(HELD);
+    const notice = posted.find((m) => m.type === 'notice');
+    const read = asEngineToMain(notice);
+    if (read?.type !== 'notice') throw new Error('no notice');
+    const pressed = noticePressed(assistantNotification(read), 0);
+    if (!pressed || pressed === 'open') throw new Error('Stop asks for nothing');
+    send(pressed.tell);
+    await waitFor(() => asked.find(([what]) => what === 'takeBack'), 'takeBack');
+    expect(asked.filter(([what]) => what !== 'view')).toEqual([['takeBack', 4, 'desktop']]);
+  });
+
+  it('pauses and resumes from the menu bar, and lets no message do more', async () => {
+    const { send, asked } = start();
+    send({ type: 'assistant', do: 'pause' });
+    send({ type: 'assistant', do: 'resume' });
+    for (const what of ['react', 'screen', 'answer', 'allow', 'sendNow']) send({ type: 'assistant', do: what, id: 4 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asked.filter(([what]) => what !== 'view')).toEqual([
+      ['pause', {}],
+      ['resume', 'desktop'],
+    ]);
+  });
+
+  it('tells the main process only the notices the gate lets through', () => {
+    const { posted, parts } = start({ config: settings({ quietHours: '' }) });
+    parts().notify(WAITING);
+    parts().notify({ what: 'waiting', count: 2 });
+    parts().notify(SOURCE);
+    expect(posted.filter((m) => m.type === 'notice')).toEqual([
+      { type: 'notice', notice: { what: 'waiting', count: 1 }, details: false, quiet: false },
+      { type: 'notice', notice: SOURCE, details: false, quiet: false },
+    ]);
+  });
+
+  it('takes the owner for away until the main process says where they are, and looks again when it does', () => {
+    const { send, parts, pokes } = start();
+    expect(parts().presence()?.state).toBe('locked');
+    send({ type: 'presence', state: 'typing', since: 5, back: 5 });
+    expect(parts().presence()).toEqual({ state: 'typing', since: 5, back: 5 });
+    expect(pokes).toEqual(['row']);
+    send({ type: 'presence', state: 'nowhere', since: 6 });
+    expect(parts().presence()).toEqual({ state: 'typing', since: 5, back: 5 });
+  });
+
+  it('tells the main process how the assistant stands when that changed', async () => {
+    const view = { state: 'paused' as const, held: [{}, {}] as AssistantView['held'], recording: ['screen' as const] };
+    const { posted, parts } = start({ config: settings({ openAtLogin: true }), view });
+    expect(posted[0]).toMatchObject({ type: 'ready', openAtLogin: true });
+    parts().changed();
+    parts().changed();
+    const said = await waitFor(() => posted.find((m) => m.type === 'assistant'), 'the assistant');
+    expect(said).toEqual({
+      type: 'assistant',
+      state: 'paused',
+      waiting: 0,
+      held: 2,
+      recording: ['screen'],
+      openAtLogin: true,
+    });
+    await new Promise((r) => setTimeout(r, 600));
+    expect(posted.filter((m) => m.type === 'assistant')).toHaveLength(1);
+  });
+
+  it('reads nothing of the assistant and tells nothing while it is off', async () => {
+    const { posted, parts, asked } = start({ config: settings({ on: false, openAtLogin: true }) });
+    parts().changed();
+    parts().notify(HELD);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(asked).toEqual([]);
+    expect(posted.map((m) => m.type)).toEqual(['ready']);
+    expect(posted[0]).not.toHaveProperty('openAtLogin');
+  });
+});

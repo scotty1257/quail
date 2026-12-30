@@ -142,10 +142,11 @@ export class EngineSupervisor<P> {
   }
 
   /**
-   * Tells a ready engine something that matters only now (the Mac woke). It is dropped while the engine starts or
-   * restarts, or after shutdown began: a later engine has nothing to do with it.
+   * Tells a ready engine something that matters only now: the Mac woke, where the owner is, or what they pressed in the
+   * menu bar or a notification. It is dropped while the engine starts or restarts, or after shutdown began: a later
+   * engine has nothing to do with it, and is told where the owner is when it is ready.
    */
-  tell(msg: Extract<MainToEngine, { type: 'resumed' }>): void {
+  tell(msg: Extract<MainToEngine, { type: 'resumed' | 'presence' | 'assistant' }>): void {
     if (this.child && this.ready && !this.stopping) this.child.postMessage(msg);
   }
 

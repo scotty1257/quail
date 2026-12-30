@@ -1,12 +1,15 @@
 import { basename } from 'node:path';
 import type { MenuItemConstructorOptions } from 'electron';
 import type { ConversationLists, ListedConversation } from '../src/engine/hub';
+import { noticeText } from '../src/interaction/assistant';
 import { type AttentionCounts, notificationFor } from '../src/interaction/attention';
 import { clipToWords } from '../src/interaction/describe';
+import type { KeeperState } from '../src/keeper/types';
 import { nameInOneLine } from '../src/util/text';
 import type { DesktopCommand } from '../web/src/desktop';
 import { asLabel } from './contextmenu';
 import type { TrayGlyph } from './glyphs';
+import type { AssistantAsked, NoticeSaid } from './messages';
 
 /**
  * The app's presence on the Mac beyond its windows: holding the Mac awake while a turn runs, the menu-bar icon and its
@@ -34,16 +37,17 @@ export interface TrayState {
 
 /**
  * The menu-bar icon for the counts across every conversation. Something waiting for you comes first, with its count
- * beside the icon; then a turn running; then a reply that was ready while Quail was in the background (`done`).
+ * beside the icon; then a turn running; then a reply that was ready while Quail was in the background (`done`). While
+ * the assistant records anything (the screen, a call) the glyph says so above all, and the tooltip too.
  */
-export function trayState(counts: AttentionCounts, done: boolean): TrayState {
+export function trayState(counts: AttentionCounts, done: boolean, recording = false): TrayState {
   const glyph: TrayGlyph = counts.waiting > 0 ? 'needs' : counts.running > 0 ? 'busy' : done ? 'done' : 'idle';
   const summary = countWords(counts);
   const quiet = glyph === 'done' ? 'a reply is ready' : 'nothing running';
   return {
-    glyph,
+    glyph: recording ? 'recording' : glyph,
     title: counts.waiting > 0 ? String(counts.waiting) : '',
-    tooltip: `Quail: ${summary || quiet}`,
+    tooltip: `Quail: ${recording ? 'recording · ' : ''}${summary || quiet}`,
     status: summary || quiet.charAt(0).toUpperCase() + quiet.slice(1),
   };
 }
@@ -53,13 +57,27 @@ const countWords = ({ running, waiting }: AttentionCounts): string =>
   [...(running > 0 ? [`${running} running`] : []), ...(waiting > 0 ? [`${waiting} waiting`] : [])].join(' · ');
 
 /** What an item in the menu-bar icon's menu asks for. */
-export type TrayCommand = 'show' | 'newConversation' | 'quit' | Extract<DesktopCommand, { kind: 'openConversation' }>;
+export type TrayCommand =
+  | 'show'
+  | 'newConversation'
+  | 'quit'
+  | 'pauseAssistant'
+  | 'resumeAssistant'
+  | Extract<DesktopCommand, { kind: 'openConversation' }>;
 
 /** What the menu-bar icon's menu shows, and so all that a new menu is built for. */
 export interface TrayMenuState {
   /** The status line (menuStatus). */
   status: string;
   conversations: Readonly<ConversationLists>;
+  /** Whether the menu offers to pause the assistant or to resume it (assistantItem); absent: neither. */
+  assistant?: 'pause' | 'resume';
+}
+
+/** What the menu offers for the assistant as it stands: nothing while it is off, Resume while it is paused. */
+export function assistantItem(state: KeeperState): TrayMenuState['assistant'] {
+  if (state === 'off') return undefined;
+  return state === 'paused' ? 'resume' : 'pause';
 }
 
 /** How many conversations each list in the menu names before "2 more…". */
@@ -79,14 +97,20 @@ export const menuStatus = (status: string, { waiting, running }: Readonly<Conver
 
 /**
  * The menu-bar icon's menu: the status line, the conversations that wait for you, that run and that have a new reply,
- * then Show Quail, New Conversation and Quit Quail.
+ * then Show Quail, New Conversation, Pause or Resume the Assistant while it is on, and Quit Quail.
  */
 export function trayMenu(
-  { status, conversations }: TrayMenuState,
+  { status, conversations, assistant }: TrayMenuState,
   home: string,
   send: (c: TrayCommand) => void,
 ): MenuItemConstructorOptions[] {
   const { waiting, running, unseen } = conversations;
+  const pauseOrResume: MenuItemConstructorOptions[] =
+    assistant === 'pause'
+      ? [{ label: 'Pause the Assistant', click: () => send('pauseAssistant') }]
+      : assistant === 'resume'
+        ? [{ label: 'Resume the Assistant', click: () => send('resumeAssistant') }]
+        : [];
   return [
     { label: status, enabled: false },
     ...listItems('Waiting for you', waiting, home, send),
@@ -96,8 +120,49 @@ export function trayMenu(
     { label: 'Show Quail', click: () => send('show') },
     { label: 'New Conversation', click: () => send('newConversation') },
     { type: 'separator' },
+    ...pauseOrResume,
     { label: 'Quit Quail', click: () => send('quit') },
   ];
+}
+
+/** A button of an assistant notification. Stop takes back what is held; Open brings Quail forward. */
+export type NoticeButton = 'Stop' | 'Open';
+
+/** An assistant notification as macOS is to show it. `stop` is the act its Stop button takes back. */
+export interface AssistantNotification {
+  title: string;
+  body: string;
+  /** In the quiet hours: no sound. */
+  silent: boolean;
+  buttons: NoticeButton[];
+  stop?: number;
+}
+
+/**
+ * What a notice of the assistant's looks like (01-core.md, 16.7): its words come from noticeText, which names nothing
+ * without `details`, and only what is held has Stop. Every one has Open, which is also what a click on it does.
+ */
+export function assistantNotification({ notice, details, quiet }: NoticeSaid): AssistantNotification {
+  const { title, body } = noticeText(notice, details);
+  const stop = notice.what === 'held' ? notice.effect : undefined;
+  return stop === undefined
+    ? { title, body, silent: quiet, buttons: ['Open'] }
+    : { title, body, silent: quiet, buttons: ['Stop', 'Open'], stop };
+}
+
+/**
+ * What a press on a notification does: Stop asks the engine to take back the one act it names, which can only stop
+ * something; Open and a click on the notification itself only bring Quail forward. A button it doesn't have does
+ * nothing.
+ */
+export function noticePressed(
+  shown: AssistantNotification,
+  pressed: number | 'click',
+): { tell: AssistantAsked } | 'open' | undefined {
+  const button = pressed === 'click' ? 'Open' : shown.buttons[pressed];
+  if (button === 'Open') return 'open';
+  if (button !== 'Stop' || shown.stop === undefined) return undefined;
+  return { tell: { type: 'assistant', do: 'takeBack', id: shown.stop } };
 }
 
 /** One list under its heading, each item opening its conversation; none is no heading either. */
