@@ -16,7 +16,7 @@ import { type CommandHost, runCommand } from '../src/interaction/slash';
 import { parseImageArgs } from '../src/interaction/slash/image';
 import { createSession } from '../src/modes';
 import { closeDb, loadSessionById } from '../src/store/db';
-import { App } from '../src/ui/app';
+import { App, type AppProps } from '../src/ui/app';
 import type * as surfaces from '../src/util/surface';
 import { FakeOllama } from './fake-ollama';
 import { ENDLESS, FakeSd, fakeImageServer } from './fake-sd';
@@ -35,7 +35,7 @@ vi.mock('../src/util/surface', async (original) => ({
 }));
 
 /** Everything a prompt may have in it that something on the way could take for its own. */
-const AWKWARD = '--weird "quoted" \'one\'\n> a line, `code` $HOME  two spaces\n🦉 @nobody and @no.png — é';
+const AWKWARD = '--weird "quoted" \'one\'\n> a line, `code` $HOME  two spaces\n🦉 @nobody and me@no.png — é';
 const UNSEEN = 'The chat model hasn’t seen this picture or its description.';
 
 const fake = new FakeOllama();
@@ -129,7 +129,57 @@ describe('what /image is asked', () => {
   it('reads a path with a space in it, in quotation marks or escaped', () => {
     for (const written of ['@"a b.png"', '@a\\ b.png'])
       expect(parsed(`make ${written} blue`, ['a b.png'])).toEqual({ ...PLAIN, file: 'a b.png', prompt: 'make blue' });
-    expect(parsed('say @"a b.png" and @"', [])).toEqual({ ...PLAIN, prompt: 'say @"a b.png" and @"' });
+    expect(parsed('say @"a b" and @"', [])).toEqual({ ...PLAIN, prompt: 'say @"a b" and @"' });
+  });
+
+  it('finds the picture whatever stands right beside its name', () => {
+    const asked = (words: string) => parsed(words, ['photo.png']);
+    const changed = (prompt: string) => ({ ...PLAIN, file: 'photo.png', prompt });
+    expect(asked('make @photo.png’s sky blue')).toEqual(changed('make ’s sky blue'));
+    expect(asked("make @photo.png's sky blue")).toEqual(changed("make 's sky blue"));
+    expect(asked('(@photo.png) at night')).toEqual(changed('() at night'));
+    expect(asked('make this (@photo.png) blue')).toEqual(changed('make this () blue'));
+    // Option+space, which is easily typed by accident.
+    expect(asked('@photo.png\u00a0make it night')).toEqual(changed('make it night'));
+    expect(asked('make\u00a0@photo.png blue')).toEqual(changed('make blue'));
+    // macOS puts such a space in a screenshot's name.
+    const shot = 'Shot 3.04\u202fPM.png';
+    expect(parsed('@Shot\\ 3.04\u202fPM.png make it night', [shot])).toMatchObject({
+      file: shot,
+      prompt: 'make it night',
+    });
+    // Another file, not this one with something after it.
+    expect(asked('a label for @photo.png.bak')).toEqual({ ...PLAIN, prompt: 'a label for @photo.png.bak' });
+  });
+
+  it('takes the comma that the cut leaves at the start with it, and nothing else', () => {
+    const words = (args: string) => parsed(args, ['photo.png']).prompt;
+    expect(words('@photo.png, make it night, please')).toBe('make it night, please');
+    expect(words('@photo.png , make it night')).toBe('make it night');
+    expect(words('--best @photo.png: make it night')).toBe(': make it night');
+    expect(words('make it night, as in @photo.png, please')).toBe('make it night, as in, please');
+    expect(parsed(', make it night').prompt).toBe(', make it night');
+  });
+
+  it('says which @name looks like a picture and isn’t there', () => {
+    expect(parsed('@"a b.png" at night').missing).toBe('a b.png');
+    expect(parsed("make @no.png's sky blue").missing).toBe('no.png');
+    expect(parsed('(@no.JPG) at night').missing).toBe('no.JPG');
+    expect(parsed('make @a.png look like @no.png', ['a.png']).missing).toBe('no.png');
+    expect(parsed('a sign for me@no.png and @nobody and @readme.md')).not.toHaveProperty('missing');
+  });
+
+  it('takes a dropped or pasted path for the picture only where one is written so', () => {
+    const there = ['/in/a b.png', '/in/c.png', 'c.png'];
+    const dropped = (args: string) => parseImageArgs(args, (path) => there.includes(path), { barePaths: true });
+    for (const written of ["'/in/a b.png'", '"/in/a b.png"', '/in/a\\ b.png'])
+      expect(dropped(`make ${written} blue`)).toEqual({ ...PLAIN, file: '/in/a b.png', prompt: 'make blue' });
+    expect(dropped('/in/c.png, make it night')).toEqual({ ...PLAIN, file: '/in/c.png', prompt: 'make it night' });
+    // A name in the words, and a path to nothing, are words.
+    for (const words of ['a sign that says c.png', 'a sign that says /in/no.png'])
+      expect(dropped(words)).toEqual({ ...PLAIN, prompt: words });
+    expect(parsed('/in/c.png at night', there)).toEqual({ ...PLAIN, prompt: '/in/c.png at night' });
+    expect(dropped('make @c.png like /in/c.png')).toEqual({ ...PLAIN, file: 'c.png', prompt: 'make like /in/c.png' });
   });
 });
 
@@ -190,8 +240,54 @@ describe('/image', () => {
     writeFileSync(join(cwd, 'a.png'), png(40, 24));
     expect((await done('')).notices).toEqual([['Say what to draw: /image a barn owl in flight, at dusk', 'warn']]);
     expect((await done('--best')).notices).toEqual([[expect.stringMatching(/^Say what to draw/), 'warn']]);
-    expect((await done('@a.png')).notices).toEqual([[expect.stringMatching(/^Say what to change/), 'warn']]);
+    for (const none of ['@a.png', '@a.png.', '(@a.png)', '@a.png, …!'])
+      expect((await done(none)).notices, none).toEqual([[expect.stringMatching(/^Say what to change/), 'warn']]);
     expect(pictures.jobs()).toEqual([]);
+    await done('@a.png 🌙');
+    expect(pictures.jobs()).toMatchObject([{ prompt: '🌙' }]);
+  });
+
+  it('draws nothing for an @name of a picture that isn’t there', async () => {
+    const { notices } = await done('make @no.png’s sky blue');
+    expect(notices).toEqual([['There is no picture at no.png. Check the name, or leave out the @.', 'warn']]);
+    expect(pictures.jobs()).toEqual([]);
+  });
+
+  describe('with a picture attached', () => {
+    const attached = (...pictures: Buffer[]) => pictures.map((bytes) => bytes.toString('base64'));
+    const [first, second] = [png(40, 24), png(24, 40)];
+
+    it('edits it', async () => {
+      const { notices } = await done('make it night', { images: attached(first) });
+      expect(notices).toEqual([]);
+      expect(sd.bodies).toMatchObject([{ prompt: 'make it night', ref_images: attached(first) }]);
+    });
+
+    it('edits the first of several, and says that it takes one', async () => {
+      const { notices } = await done('make it night', { images: attached(first, second) });
+      expect(notices).toEqual([['/image takes one picture, so it changes the first one attached.', 'info']]);
+      expect(sd.bodies).toMatchObject([{ ref_images: attached(first) }]);
+    });
+
+    it('refuses what it can’t take, to who typed it', async () => {
+      writeFileSync(join(cwd, 'a.png'), png(40, 24));
+      const why = async (args: string, images: string[]) => {
+        const refuse = vi.fn();
+        const { notices, said } = await done(args, { images, refuse, showDrawing: vi.fn() });
+        expect([notices, said]).toEqual([[], []]);
+        return refuse.mock.calls;
+      };
+      expect(await why('?', attached(first))).toEqual([
+        ['Say what to change in the picture: /image make it a moonlit night'],
+      ]);
+      expect(await why('make it like @a.png', attached(first))).toEqual([
+        ['/image takes one picture: the attached one, or the one after the @. Take one of them away.'],
+      ]);
+      expect(await why('make it night', attached(Buffer.from('no picture')))).toEqual([
+        ['That file is not a picture quail can read.'],
+      ]);
+      expect(pictures.jobs()).toEqual([]);
+    });
   });
 
   it('is refused in a browser, away from a Mac and with the setting off', async () => {
@@ -259,13 +355,15 @@ describe('/image from a client of the engine', () => {
       return frames.find((f) => f.kind === 'reply' && f.requestId === requestId) as {
         ok: boolean;
         result: Record<string, unknown>;
+        error?: { code: string; message: string };
       };
     };
     const { sessionId } = (await request('session.open', { cwd, mode: 'chat' })).result as { sessionId: string };
     const controllers = () => frames.flatMap((f) => (f.kind === 'event' && f.controller ? [f.controller] : []));
     const outputs = () => controllers().filter((c) => c.kind === 'command.output');
     const notices = () => frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'notice' ? [f.event] : []));
-    const invoke = (line: string) => request('command.invoke', { sessionId, line });
+    const invoke = (line: string, images?: string[]) =>
+      request('command.invoke', { sessionId, line, ...(images && { images }) });
     const say = async (text: string) => {
       const ended = () => controllers().filter((c) => c.kind === 'turn.ended').length;
       const before = ended();
@@ -300,6 +398,17 @@ describe('/image from a client of the engine', () => {
     await at.close();
   });
 
+  it('edits the picture that the app sends with it, which goes nowhere else', async () => {
+    const at = await chat('app');
+    const picture = png(40, 24).toString('base64');
+    expect((await at.invoke('/image make it night', [picture])).ok).toBe(true);
+    await until(() => sd.bodies.length > 0, 'the drawing');
+    expect(sd.bodies).toMatchObject([{ prompt: 'make it night', ref_images: [picture] }]);
+    expect(JSON.stringify(at.frames)).not.toContain(picture);
+    expect(JSON.stringify(loadSessionById(at.sessionId) ?? {})).not.toContain(picture);
+    await at.close();
+  });
+
   it('is offered to the app and not to a browser, which is refused', async () => {
     const names = async (at: Awaited<ReturnType<typeof chat>>) => {
       const { commands } = (await at.request('command.list', {})).result as { commands: { name: string }[] };
@@ -310,10 +419,13 @@ describe('/image from a client of the engine', () => {
     await app.close();
     const page = await chat('browser');
     expect(await names(page)).not.toContain('/image');
-    await page.invoke('/image an owl');
-    expect(page.notices().map((n) => n.text)).toEqual([
-      'Pictures are drawn in the Quail app or the terminal, on the Mac.',
-    ]);
+    // As a refusal, so the page puts the words and the picture back in the box.
+    for (const images of [undefined, [png(40, 24).toString('base64')]])
+      expect((await page.invoke('/image an owl', images)).error).toEqual({
+        code: 'invalid',
+        message: 'Pictures are drawn in the Quail app or the terminal, on the Mac.',
+      });
+    expect(page.notices()).toEqual([]);
     expect(page.outputs()).toEqual([]);
     expect(pictures.jobs()).toEqual([]);
     await page.close();
@@ -339,7 +451,7 @@ describe('/image from a client of the engine', () => {
 });
 
 describe('/image in the running terminal app', { timeout: 30_000 }, () => {
-  function open() {
+  function open(more: Partial<AppProps> = {}) {
     const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
     Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
     const stdout = Object.assign(new PassThrough(), { columns: 160, rows: 40 }) as unknown as NodeJS.WriteStream;
@@ -348,7 +460,7 @@ describe('/image in the running terminal app', { timeout: 30_000 }, () => {
       frame = chunk;
     });
     const session = createSession({ config, mode: 'chat', cwd, model: 'small' });
-    const app = render(createElement(App, { session, version: 'test', showBanner: false }), {
+    const app = render(createElement(App, { session, version: 'test', showBanner: false, ...more }), {
       ...{ stdin, stdout, debug: true, patchConsole: false, exitOnCtrlC: false },
     });
     const last = () => frame.replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
@@ -373,6 +485,24 @@ describe('/image in the running terminal app', { timeout: 30_000 }, () => {
     await until(() => last().includes('Hello back.'), 'the queued message');
     expect(JSON.stringify(fake.requests)).not.toContain('snowy');
     expect(JSON.stringify(session.conversation.view.messages)).not.toContain('snowy');
+    app.unmount();
+  });
+
+  it('edits a picture whose path was dropped in or pasted with ctrl+v', async () => {
+    writeFileSync(join(cwd, 'pasted.png'), png(40, 24));
+    const { app, last, type } = open();
+    await type(`/image ${join(cwd, 'pasted.png')} make it night`);
+    await until(() => last().includes(UNSEEN), 'the picture');
+    expect(sd.bodies).toMatchObject([{ prompt: 'make it night', ref_images: [png(40, 24).toString('base64')] }]);
+    app.unmount();
+  });
+
+  it('runs as the first prompt of the command line, which the model never hears', async () => {
+    const { app, session, last } = open({ initialPrompt: { text: '/image a snowy owl', own: {} } });
+    await until(() => last().includes(UNSEEN), 'the picture');
+    expect(sd.bodies).toMatchObject([{ prompt: 'a snowy owl' }]);
+    expect(fake.requests).toEqual([]);
+    expect(session.conversation.view.messages).toEqual([]);
     app.unmount();
   });
 

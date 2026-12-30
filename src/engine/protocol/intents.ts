@@ -211,7 +211,7 @@ export const methodSchemas = {
   'command.list': z.strictObject({ sessionId: sessionId.optional() }),
   /**
    * `images` (1.25) go with the turn a custom command, a skill or an MCP prompt starts. Quail's own commands take none,
-   * so a client keeps them for the message after one of those.
+   * so a client keeps them for the message after one of those. Only /image does (1.34): the first is the picture to edit.
    */
   'command.invoke': z.strictObject({ sessionId, line: z.string(), images: z.array(z.string()).optional() }),
   /**

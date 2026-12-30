@@ -100,7 +100,7 @@ enum Methods {
         "decision.answer": [sessionId, req("decisionId", .nonEmptyString), req("answer", answer)],
         // 1.16: with a conversation, its project's own commands and skills too.
         "command.list": [opt("sessionId", .nonEmptyString)],
-        // 1.25: the images of the message it starts.
+        // 1.25: the images of the message it starts. 1.34: the first is the picture that /image edits.
         "command.invoke": [sessionId, req("line", .string), opt("images", .array(.string))],
         // 1.25: the clipboard took the text of a copy effect.
         "copy.done": [sessionId, req("copyId", .text(min: 1, max: 64))],

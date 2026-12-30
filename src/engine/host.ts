@@ -1204,7 +1204,9 @@ export class SessionHost {
       return !refusal;
     };
     const outcome = findBuiltin(cmd)
-      ? await this.withCommandHost(live, sender, requestId, (host) => runCommand({ ...host, refuse, maySave }, line))
+      ? await this.withCommandHost(live, sender, requestId, (host) =>
+          runCommand({ ...host, refuse, maySave, images }, line),
+        )
       : 'unknown';
     if (refused !== undefined) return refused;
     if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });

@@ -93,6 +93,7 @@ export function commandHostFor(
   let session = h.s;
   const host: CommandHost = {
     atThisMachine: true,
+    barePaths: true,
     session: () => session,
     busy: () => (giveUp ? h.isWorking() : h.busy()),
     commands: () => h.commands,

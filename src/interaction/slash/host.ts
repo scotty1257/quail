@@ -193,6 +193,13 @@ export interface CommandHost {
    * for a browser, which may be anywhere and anyone's, so what would change that computer itself is refused.
    */
   atThisMachine?: boolean;
+  /**
+   * The pictures attached to the line, in base64: only /image takes one, and any other command leaves them. They came
+   * over the wire, so what each one is shows in its bytes.
+   */
+  images?: readonly string[];
+  /** A path to a picture without an `@` is one the owner dropped in or pasted, as it is in a message (Sender). */
+  barePaths?: boolean;
   /** The terminal, for checks that ask it something (/doctor); absent in a browser. */
   tty?: NodeJS.WriteStream;
   /**
@@ -234,6 +241,12 @@ export function overtaken({ host, cmd }: CommandContext): string | undefined {
   if (!host.busy()) return undefined;
   if (host.closing?.()) return `The conversation was closed before ${cmd} could finish, so nothing was changed.`;
   return `quail started working before ${cmd} could finish, so nothing was changed. Run ${cmd} again when quail is done.`;
+}
+
+/** Says why a command did nothing: to who typed it alone where others read the transcript too, or as a notice. */
+export function refuse(host: CommandHost, why: string, tone: Tone = 'warn'): void {
+  if (host.refuse) host.refuse(why);
+  else host.notice(why, tone);
 }
 
 /**

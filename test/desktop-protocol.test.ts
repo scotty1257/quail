@@ -130,6 +130,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-assistant-settle.json',
       'request-assistant-take-back.json',
       'request-assistant-wrong.json',
+      'request-command-invoke-image.json',
       'request-config-set.json',
       'request-copy-done.json',
       'request-decision-answer.json',

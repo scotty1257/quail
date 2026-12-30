@@ -431,11 +431,11 @@ the open todos, or the next time it lists them.
 
 1.25 adds one optional parameter and one optional field to `command.invoke`, and changes no earlier shape. `images` go
 to the model with the turn a custom command, a skill or an MCP prompt starts, as they do in a `turn.submit`. Quail's own
-commands take none, so a client keeps them for the message after one of those. When a turn started at once, the reply
-names it in `turnId`; without one, the command waits in the queue. `turn.started` also gets an optional `line`: the
-slash command that started the turn, as it was typed, which `input` shows in place of the prompt it stands for. A client
-that sent a command which waited knows its message by it. A message the owner typed has none, and neither has a
-replayed one.
+commands take none, so a client keeps them for the message after one of those; only `/image` does, since 1.34. When a
+turn started at once, the reply names it in `turnId`; without one, the command waits in the queue. `turn.started` also
+gets an optional `line`: the slash command that started the turn, as it was typed, which `input` shows in place of the
+prompt it stands for. A client that sent a command which waited knows its message by it. A message the owner typed has
+none, and neither has a replayed one.
 
 A `queue.updated` event names each of its `items` in `ids`, in the same order. `queue.send` and `queue.recall` take that
 `id` beside the place and the words, and then act on that message or, once it is no longer queued, on none; without it
@@ -982,6 +982,11 @@ They are for a window of Quail.app alone, by its connection and never by what a 
 `untrusted` for each of them and is never sent the frame, also on `quail web` that runs on the owner's Mac, and one that
 confirmed with a passkey. The hub offers the capability only to those windows, and only where pictures are drawn: on a
 Mac, with `images.local` on. The stdio helper offers none of it and answers these methods with `unavailable`.
+
+`/image` edits the first of the `images` that come with its `command.invoke`, and a notice says so when there were
+more. It is for the owner at the Mac, as without a picture. When nothing is drawn, the reply is `invalid` with why, so
+the client can put the line and its pictures back in the box: anyone else asked, no words say what to change, bytes that
+are no PNG, JPEG, WebP or GIF, a file named with an `@` that isn't there, or one named beside an attached picture.
 
 The `pictures` frame is `{ kind: "pictures", jobs }`. The hub sends it at most twice a second when a job changed, and
 always once one ended. A job is `{ id, prompt, promptCut?, shape, quality, state, progress?, error?, picture? }`:
