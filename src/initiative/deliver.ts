@@ -10,7 +10,6 @@ import { getDb, inTransaction } from '../store/db';
 import {
   addTone,
   chooseChannel,
-  correspondent,
   demoteNudge,
   dropNudge,
   dropStale,
@@ -33,6 +32,7 @@ import { type Asks, counts, type Way, wayOf } from './gate';
 import { NUDGE_KINDS } from './kinds';
 import { atBreak } from './moment';
 import { type GateAt, momentOf } from './notices';
+import { senderOf } from './sender';
 import { type Facts, reasonOf, type Tone, type WeighedRow, weigh } from './weigh';
 import { CHANNELS, type Channel, type Choice, channelFor, type Moment } from './when';
 
@@ -98,20 +98,6 @@ function elsewhereOf(mail: InboxItem): Facts['elsewhere'] {
   if (revs.includes('gone')) return 'gone';
   const readBefore = mailIn.safeParse(mail.data).data?.read === true;
   return revs.includes('read') || readBefore ? 'read' : undefined;
-}
-
-/** Who wrote a mail, as far as code can stand behind it. None when its data can't be read: then nothing interrupts. */
-function senderOf(mail: InboxItem, tones: readonly Tone[]): Facts['sender'] {
-  const data = mailIn.safeParse(mail.data).data;
-  if (!data?.from) return undefined;
-  const address = data.from.toLowerCase();
-  const sooner = tones.some((t) => t.say === 'sooner' && t.person === `mail:${address}`);
-  return {
-    address,
-    ...(data.name && { name: data.name }),
-    proven: data.proven,
-    known: sooner || correspondent(address) !== undefined,
-  };
 }
 
 /** Whether the owner said yes to every event a nudge is about, or pressed to hear sooner of it. */

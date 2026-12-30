@@ -10,7 +10,6 @@ import { dropStateRow, ofLiveMission, parseInbox, putStateRow, stateRows, wake }
 import { getDb, inTransaction } from '../store/db';
 import {
   addNudge,
-  correspondent,
   liveTones,
   type NewNudge,
   type NudgeSaid,
@@ -19,6 +18,7 @@ import {
 } from '../store/nudges';
 import { headText, plainLine } from '../util/text';
 import type { NudgeKind } from './kinds';
+import { isFromAddress, personOf, senderOf } from './sender';
 import {
   beforeSorting,
   codeSays,
@@ -34,7 +34,6 @@ import {
   withoutSorting,
 } from './sort';
 import type { Tone } from './weigh';
-import type { Sender } from './whose';
 
 /**
  * The runner `initiative` (docs/superpowers/specs/2026-12-27-assistant/spec-initiative.md, 5 and 10): the part of what
@@ -80,37 +79,11 @@ interface Came {
   person?: Writer;
 }
 
-/**
- * The sender as far as code can stand behind them. `who` says only that the server proved the domain; the label names
- * the address itself only where nobody else at that domain could have written the From.
- */
-function personOf(item: InboxItem, data: MailIn): Writer | undefined {
-  const from = data.from.toLowerCase();
-  if (!data.proven || !from || item.who !== `mail:${from}`) return undefined;
-  return item.label.writers.includes(`mail:${from}`)
-    ? `mail:${from}`
-    : `domain:${from.slice(from.lastIndexOf('@') + 1)}`;
-}
-
-/**
- * What code knows of who wrote a mail. Known only for an address proven as itself that the owner has written to, or
- * said quail may tell them sooner of: a proven domain lets anyone there write any From.
- */
-function senderOf(item: InboxItem, data: MailIn, tones: readonly Tone[]): Sender {
-  const address = data.from.toLowerCase();
-  const isPerson = personOf(item, data) === `mail:${address}`;
-  const sooner = tones.some((t) => t.say === 'sooner' && t.person === `mail:${address}`);
-  return {
-    ...{ address, ...(data.name && { name: data.name }), proven: data.proven },
-    known: isPerson && (sooner || correspondent(address) !== undefined),
-  };
-}
-
 /** A mail that waits for sorting, or undefined: none whose data can't be read, a mission's, or one sorted already. */
 function cameOf(item: InboxItem, tones: readonly Tone[]): Came | undefined {
   const data = mailIn.safeParse(item.data).data;
   if (!isNewMail(item) || !data || data.sorted !== undefined || ofLiveMission(item.id)) return undefined;
-  const sender = senderOf(item, data, tones);
+  const sender = senderOf(item, tones) ?? { address: '', proven: false, known: false };
   const person = personOf(item, data);
   return {
     ...{ item, data },
@@ -301,8 +274,8 @@ function peopleOf(earlier: readonly InboxItem[], tones: readonly Tone[]): Set<st
       for (const address of [...(out?.to ?? []), ...(out?.cc ?? [])]) people.add(address.toLowerCase());
       continue;
     }
-    const data = mailIn.safeParse(item.data).data;
-    if (data && isKnown(senderOf(item, data, tones))) people.add(data.from.toLowerCase());
+    const sender = senderOf(item, tones);
+    if (sender && isKnown(sender)) people.add(sender.address);
   }
   return people;
 }
@@ -314,7 +287,7 @@ function peopleOf(earlier: readonly InboxItem[], tones: readonly Tone[]): Set<st
  */
 function goesOnWith(item: InboxItem, now: number): { ref: string; who?: 'person' } | undefined {
   const data = mailIn.safeParse(item.data).data;
-  if (!item.thread || !data || !personOf(item, data)) return undefined;
+  if (!item.thread || !data || !isFromAddress(item, data)) return undefined;
   const ref = topicOf(item);
   const open = getDb()
     .prepare("SELECT 1 FROM nudges WHERE topic = ? AND state IN ('new', 'ready', 'shown') LIMIT 1")
@@ -326,7 +299,8 @@ function goesOnWith(item: InboxItem, now: number): { ref: string; who?: 'person'
     .all({ thread: item.thread, id: item.id })
     .flatMap((row) => parseInbox(row) ?? []);
   if (!peopleOf(earlier, tones).has(data.from.toLowerCase())) return undefined;
-  return isKnown(senderOf(item, data, tones)) ? { ref, who: 'person' } : { ref };
+  const sender = senderOf(item, tones);
+  return sender && isKnown(sender) ? { ref, who: 'person' } : { ref };
 }
 
 /**

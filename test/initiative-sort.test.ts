@@ -4,6 +4,7 @@ import { createDesk } from '../src/autonomy/desk';
 import { type Label, OWNER_SAID } from '../src/autonomy/label';
 import { NOT_SORTED_HERE, PER_REQUEST, type Sorted } from '../src/background/triage';
 import type { Config } from '../src/config';
+import { factsOf as deliverFacts } from '../src/initiative/deliver';
 import { initiativeRunner, RETRY_MS, SORT, sortedToday } from '../src/initiative/initiative';
 import { nudgesRunner } from '../src/initiative/nudges';
 import {
@@ -25,7 +26,7 @@ import { configPath } from '../src/paths';
 import * as store from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
 import * as nudges from '../src/store/nudges';
-import { addTone, addWant, noteWritten, nudgesAbout } from '../src/store/nudges';
+import { addNudge, addTone, addWant, type NewNudge, noteWritten, nudgesAbout, readNudge } from '../src/store/nudges';
 import { FakeOpenAI } from './fake-openai';
 import { backgroundConfigFor, backgroundHome, HOSTED, toFake } from './fakes/background';
 
@@ -627,6 +628,33 @@ describe('what the review found', () => {
     woken.length = 0;
     k.runner.onInbox?.([answer], ({ ref, who }) => void woken.push({ ref, ...(who && { who }) }));
     expect(woken).toEqual([{ ref: SORT }]);
+  });
+
+  it('sorts as usual a mail in Ana’s conversation whose From is hers but whose domain alone is proven', async () => {
+    near.responder = sortsAll('digest');
+    const k = keeper();
+    mailFrom(ANA, { thread: 'lunch', title: 'Lunch?' });
+    await k.until(NOW + MINUTE);
+    expect(nudgesAbout('mail:lunch')).toHaveLength(1);
+    const forged = mailFrom(ANA, { writer: 'domain', thread: 'lunch', title: 'Re: Lunch?', at: k.now, got: k.now });
+    const woken: string[] = [];
+    k.runner.onInbox?.([forged], ({ ref }) => void woken.push(ref));
+    expect(woken).toEqual([SORT]);
+  });
+
+  it('tells deliver that a From whose domain alone is proven is nobody the owner knows', () => {
+    const facts = (writer: 'address' | 'domain') => {
+      const mail = mailFrom(ANA, { writer });
+      const line: NewNudge = {
+        ...{ key: `test|${mail.id}`, topic: `mail:${mail.thread}`, kind: 'reply', title: 'Lunch?', label: mail.label },
+        ...{ woke: [mail.id], said: { by: 'model', welcome: 'sure', loss: 'real', fades: 'hours' }, at: NOW },
+      };
+      const n = readNudge(addNudge(line, NOW) ?? 0);
+      if (!n) throw new Error('no line');
+      return deliverFacts(n, configFor(), NOW).sender;
+    };
+    expect(facts('address')).toMatchObject({ address: ANA, proven: true, known: true });
+    expect(facts('domain')).toMatchObject({ address: ANA, proven: true, known: false });
   });
 
   it('never interrupts with what sorting wrote, whatever the owner said of the sender', async () => {
