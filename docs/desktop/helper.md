@@ -1074,10 +1074,13 @@ are `YYYY-MM-DD`. The shapes of the records are in `src/money/types.ts`, and tha
 - `money.edit`: takes `ids` (at most 1,000), and a `category`, a `note` or both, where null clears it. `always: true`
   makes the category the rule for the merchant of those rows, who has to be one. It replies with `{ changed }`, which
   doesn't count other rows that a rule changed. `money.unpair` splits the transfer that `id` is one side of, and
-  replies with `{ done }`.
-- `money.account.save` adds an account or changes the one with `id`, and replies with `{ account }`. The first one needs
-  a `currency`, which stays from then on. `money.balance` sets what an account held on a day, 1970-01-01 at the earliest, and replies the same way.
-  `money.account.remove` replies with `{ removed }`.
+  replies with `{ done }`. `money.pair` takes that back: it pairs `id` again with `with`, the one it was split from, and
+  replies with `{ done }`, false when they weren't split from each other or one is gone or in another transfer.
+- `money.account.save` adds an account or changes the one with `id`, and replies with `{ account, signsKept? }`.
+  `signsKept` is true when the kind went from what you own to what you owe, or back, on an account with imported
+  transactions, which keep their sign. The first account needs a `currency`, which stays from then on. `money.balance`
+  sets what an account held on a day, 1970-01-01 at the earliest, and replies with `{ account }`. `money.account.remove`
+  replies with `{ removed }`.
 - `money.budget` takes a `category` and the `cents` of a month, null for no limit, and replies with both.
 - `money.holding.save` takes `accountId`, `symbol` (a name will do), `units` as decimal text and `costCents`. It replies
   with the holding as it was saved and the `name` found for it. `money.holding.remove` replies with the one it removed.
@@ -1094,7 +1097,8 @@ import and with the client. One that is too large stays refused under its name f
 
 - `money.preview`: takes `upload`, `accountId` and, when the owner has said how the columns are to be read, `mapping`. It
   replies with what an import would do, or with the question to ask first (`read.kind` is `ask`). When the rows are too
-  many for one frame, `leftOut` says how many of them and of the skipped lines are not there.
+  many for one frame, `leftOut` says how many of them and of the skipped lines are not there. `reversed` is true when
+  the account has these rows with the opposite sign; `money.import` refuses such a file.
 - `money.import`: takes the same and replies with `{ importId?, added }`. There is no `importId` when nothing was new.
 - `money.undo`: takes an `importId` and replies with `{ removed }`.
 
