@@ -457,6 +457,8 @@ describe("quail's own records", () => {
       'demos',
       'kept',
       'pictures',
+      'history.jsonl',
+      '.history.jsonl.',
     ]);
     for (const { path, holds } of ownPrivatePaths()) {
       const short = path.replace(home, '~');
@@ -496,6 +498,8 @@ describe("quail's own records", () => {
       'demos',
       'kept',
       'pictures',
+      'history.jsonl',
+      '.history.jsonl.',
     ]);
   });
 

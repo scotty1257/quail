@@ -136,6 +136,10 @@ export function ownPrivatePaths(): PrivatePath[] {
     { path: demosDir(), holds: 'what you showed quail' },
     { path: keptDir(), holds: 'the files quail kept so that it can undo what it did' },
     { path: picturesDir(), holds: 'the pictures you had drawn and what you asked for' },
+    // Also what a chat model is not to hear: the words of /image, and those of any conversation.
+    { path: historyPath(), holds: 'what you typed to quail' },
+    // What a crash leaves when the file is made shorter.
+    { path: join(dataDir(), '.history.jsonl.'), holds: 'what you typed to quail', isStart: true },
   ];
 }
 
