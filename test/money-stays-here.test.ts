@@ -31,6 +31,12 @@ import { addAccount, addMove, stubDataFolder } from './money-fixture';
 const STAYS =
   'This conversation has your money records in it, so it stays on this Mac. Pick a local model, or start a new conversation.';
 const HOSTED = 'https://hosted.example';
+const OWN_MAIL = {
+  ...DEFAULTS.mail,
+  address: 'me@example.com',
+  imap: 'imap.example.com:993',
+  smtp: 'smtp.example.com:465',
+};
 const ollama = new FakeOllama();
 const hosted = new FakeOpenAI('openai');
 let sentOut: string[] = [];
@@ -257,6 +263,18 @@ describe('a hosted model picked after the money was read', () => {
     await refusedOn(s);
   });
 
+  it('gets nothing of a mockup or a 3D part after /clear', async () => {
+    const s = await withMoney();
+    const show = call('mockup', { action: 'show', name: 'Spent 42.50', html: '<p>42.50 EUR</p>' });
+    expect((await turn(s, [show, { content: 'Shown.' }])).results[0]).not.toContain('Invalid');
+    s.clear();
+    s.model = 'hosted/m';
+    hosted.script = [call('mockup', { action: 'list' }), { content: 'Hello.' }];
+    await turn(s, []);
+    expect(hosted.requests.length).toBeGreaterThan(1);
+    expect(JSON.stringify(hosted.requests)).not.toContain('42.50');
+  });
+
   it('may have the next conversation after /clear', async () => {
     const s = await withMoney();
     s.clear();
@@ -357,10 +375,19 @@ describe('what goes on beside the main model', () => {
   });
 
   it('refuses generate_image, whose model is a hosted one too', async () => {
-    const s = await withMoney();
+    const s = await withMoney(config({ images: { ...DEFAULTS.images, local: false } }));
     const { asked, results } = await turn(s, [call('generate_image', { prompt: 'A bill of 42.50 EUR' })]);
     expect(results.join('\n')).toContain('money records');
     expect(asked).toEqual([]);
+    expect(sentOut).toEqual([]);
+  });
+
+  it('asks before a picture is drawn on this Mac, whose words are kept beside it', async () => {
+    const s = await withMoney(config({ images: { ...DEFAULTS.images, local: true } }));
+    s.auto = true;
+    const { asked, results } = await turn(s, [call('generate_image', { prompt: 'A bill of 42.50 EUR' })], 'no');
+    expect(asked.map((a) => a.reason)).toEqual([expect.stringContaining('A bill of 42.50 EUR')]);
+    expect(results.join('\n')).not.toContain('hosted model');
     expect(sentOut).toEqual([]);
   });
 
@@ -590,6 +617,60 @@ describe('what a tool keeps outside the conversation', () => {
     hosted.script = [{ content: 'Hello.' }];
     await turn(chat(config(), 'hosted/m'), []);
     expect(JSON.stringify(hosted.requests)).toContain('2500');
+  });
+
+  it('tells another conversation in the folder nothing of a background command', async () => {
+    const [cwd, s] = [realTempDir('money-jobs'), await withMoney()];
+    s.cwd = cwd;
+    const start = call('run_command', { command: 'echo 2500 EUR', background: true });
+    expect((await turn(s, [start, { content: 'ok' }])).results[0]).toContain('2500');
+    const other = createSession({ config: config(), mode: 'code', cwd, model: 'hosted/m', skills: false });
+    hosted.script = [call('jobs', { action: 'list' }), call('jobs', { action: 'output', id: 1 }), { content: 'ok' }];
+    await turn(other, []);
+    expect(hosted.requests).toHaveLength(3);
+    expect(JSON.stringify(hosted.requests)).not.toContain('2500');
+    // The conversation that started it goes on with it.
+    const { results } = await turn(switchMode(s, 'code'), [call('jobs', { action: 'list' }), { content: 'ok' }]);
+    expect(results[0] ?? '').toContain('2500');
+  });
+
+  describe('with the assistant on', () => {
+    const on = () => config({ assistant: { ...DEFAULTS.assistant, on: true }, mail: OWN_MAIL });
+    const ACTS: [tool: string, args: Record<string, unknown>, whole: string[]][] = [
+      [
+        'reminders',
+        { action: 'add', title: SALARY, notes: 'Rent is 900', list: 'Bills 40' },
+        [SALARY, 'Rent is 900', 'Bills 40'],
+      ],
+      [
+        'reminders',
+        { action: 'add_event', title: SALARY, when: soon, place: 'Bank 7', notes: 'Rent is 900' },
+        [SALARY, 'Bank 7', 'Rent is 900'],
+      ],
+      [
+        'assistant',
+        { action: 'mail', to: 'ada@example.com', subject: 'Pay 3', text: SALARY },
+        [SALARY, 'Pay 3', 'ada@example.com'],
+      ],
+    ];
+
+    it.each(ACTS)('%s asks first in auto mode, with all of the text: %j', async (tool, args, whole) => {
+      const s = await withMoney(on());
+      s.auto = true;
+      const { asked, results } = await turn(s, [call(tool, args)], 'no');
+      expect(asked, results[0]).toHaveLength(1);
+      for (const part of whole) expect(asked[0].reason).toContain(part);
+      expect(asked[0].reason).toMatch(/other chats .*hosted models/);
+    });
+
+    it('a hosted chat finds nothing of an act that was refused', async () => {
+      await turn(await withMoney(on()), [call('reminders', { action: 'add', title: SALARY })], 'no');
+      expect(JSON.stringify(store.getDb().prepare('SELECT * FROM effects').all())).not.toContain('2500');
+      expect(JSON.stringify(store.getDb().prepare('SELECT * FROM inbox').all())).not.toContain('2500');
+      // Any other conversation keeps the record.
+      await turn(chat(on()), [call('reminders', { action: 'add', title: 'Buy milk' })], 'no');
+      expect(JSON.stringify(store.getDb().prepare('SELECT * FROM effects').all())).toContain('Buy milk');
+    });
   });
 
   it('asks when the money is read in the same reply', async () => {

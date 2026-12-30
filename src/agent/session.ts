@@ -1328,13 +1328,13 @@ export class Session {
    */
   clear(o: { archiveAs?: string } = {}) {
     const { unsaid } = this;
-    this.egress.reset();
     // The mockups and the part in the 3D viewer stay in their panes. They have no label, and can hold the words of what
     // was read, so they go with a conversation that a model which isn't on this Mac may not have.
-    if (keptBack(false, this.carries()).length) {
+    if (this.holdsMoney || keptBack(false, this.carries()).length) {
       this.mockups?.forget();
       this.viewer3d?.forget();
     }
+    this.egress.reset();
     this.labels.reset();
     this.openable = new Openable(this.openable.most);
     // A yes to a site was for the conversation that ends here.
@@ -3282,7 +3282,8 @@ export class Session {
     state.refusal = undefined;
     this.guessedWindow = undefined;
     // The slot now holds the prefix and the first exchange: saved once, for the next conversation's first request.
-    if (reply && this.slotCache?.model === this.model) await this.slotCache.save(opts.signal);
+    // Not with money records in it, as after a first reply that failed: the file would hold them.
+    if (reply && !this.holdsMoney && this.slotCache?.model === this.model) await this.slotCache.save(opts.signal);
     return { reply, cutOffAt, salvaged, hitLimit, stop, stoppedBy };
   }
 
@@ -3905,9 +3906,10 @@ export class Session {
 
   /**
    * Asks where models run, once the conversation has read a secret, a file outside the project, money records or
-   * something else the owner keeps on this Mac: until the server has said so, sendsOutTo takes them to run elsewhere. Without a `model`, as when
-   * a command or a subagent may yet name any, all the servers on this Mac are asked; with one, only the server that can
-   * say it. A stop, or a server that takes too long, ends the wait, and what it hasn't said stays unknown.
+   * something else the owner keeps on this Mac: until the server has said so, sendsOutTo takes them to run elsewhere.
+   * Without a `model`, as when a command or a subagent may yet name any, all the servers on this Mac are asked; with
+   * one, only the server that can say it. A stop, or a server that takes too long, ends the wait, and what it hasn't
+   * said stays unknown.
    */
   async learnWhereModelsRun(signal?: AbortSignal, model?: string): Promise<void> {
     if (!this.holdsMoney && !this.policy.anyRead() && !keptBack(false, this.carries()).length) return;

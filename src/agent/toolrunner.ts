@@ -410,7 +410,7 @@ export class ToolRunner {
         state.stepFailed = true;
         if (isText) state.textNotRun(name, risk);
         state.answered(false);
-        if (proposed && goesThroughRow(proposed)) this.host.actions.turnedDown(proposed, 'declined', answer.id);
+        if (proposed) this.keepTurnedDown(proposed, 'declined', answer.id);
         yield answer.refuse(declinedResult(name, feedback), 'declined', 'declined');
         if (asked.declined === 'no') return 'stop'; // hand control back to the user
         return;
@@ -444,7 +444,7 @@ export class ToolRunner {
         if (edited.judged) {
           ({ risk, egress, reads } = edited.judged);
           ({ covers } = edited.judged.need);
-          if (proposed && goesThroughRow(proposed)) this.host.actions.turnedDown(proposed, 'edited', answer.id);
+          if (proposed) this.keepTurnedDown(proposed, 'edited', answer.id);
           proposed = edited.proposed;
         }
         answer.risk = risk;
@@ -894,6 +894,14 @@ export class ToolRunner {
     const told = await this.host.actions.actNow(proposed, by, callId, signal);
     const { output, summary, isError, effect, effectKey } = told;
     return { output, summary, isError, effect, effectKey, brings: broughtBy(told, tool, args) };
+  }
+
+  /**
+   * Keeps for the record that the owner said no to an act, or changed it. Not of a conversation with money records: the
+   * row has the act's words, which other conversations may be told, and to those they have just said no.
+   */
+  private keepTurnedDown(act: Proposed, as: 'declined' | 'edited', callId: string): void {
+    if (goesThroughRow(act) && !this.host.egress.holdsMoney) this.host.actions.turnedDown(act, as, callId);
   }
 
   /** Plan mode only reads: whether it keeps a call of this risk from running. */

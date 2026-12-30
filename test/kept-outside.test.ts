@@ -7,6 +7,15 @@ import { loadAgents, taskTool } from '../src/custom/agents';
 import type { Skill } from '../src/custom/skills';
 import { resourceTools } from '../src/mcp/resources';
 import { toolsFor } from '../src/modes';
+import { askLaterTool } from '../src/tools/assistant/ask-later';
+import { assistantTool } from '../src/tools/assistant/assistant';
+import { draftReplyTool } from '../src/tools/assistant/draft-reply';
+import { finishTool } from '../src/tools/assistant/finish';
+import { freeTimeTool } from '../src/tools/assistant/free-time';
+import { inboxTool } from '../src/tools/assistant/inbox';
+import { laterTool } from '../src/tools/assistant/later';
+import { mailTool } from '../src/tools/assistant/mail';
+import { assistantRemindersTool } from '../src/tools/assistant/reminders';
 import { apiDocsTool } from '../src/tools/code';
 import { toolSurface } from '../src/tools/meta';
 import { macNotesTool, notesTool } from '../src/tools/personal';
@@ -24,6 +33,7 @@ const KEEPS: Record<string, Record<string, unknown>[]> = {
   memory: [{ action: 'save', text: TEXT }],
   notes: [{ action: 'add', text: TEXT }],
   todos: [{ action: 'add', text: TEXT }],
+  assistant: [{ action: 'mail', to: 'ada@example.com', subject: 'Pay', text: TEXT }],
   reminders: [
     { action: 'add', title: TEXT },
     { action: 'add_event', title: TEXT, when: '2099-05-04' },
@@ -32,13 +42,17 @@ const KEEPS: Record<string, Record<string, unknown>[]> = {
 /**
  * The rest: they only read or work something out, keep what they have with the conversation (plan, mockup, view3d), or
  * act on files, programs, pages, MCP servers and other models, each of which has rules of its own. call_tool runs
- * another tool, whose own rules hold.
+ * another tool, whose own rules hold. generate_image asks when it draws on this Mac (test/money-stays-here.test.ts), and
+ * is refused otherwise.
  */
 const KEEPS_NOTHING = new Set(
   `api_docs ask_expert ask_user browser calculate code_nav company edit_file exit_plan fetch_url generate_image grep jobs
   list_dir list_resources location mockup money now places plan quote read_file read_resource route run_command screen
   skill task tool_search call_tool view3d weather web_search write_file`.split(/\s+/),
 );
+
+/** What only an assistant's own work gets. No money tool is there (canAskMoney), so nothing they keep comes from it. */
+const IN_THE_BACKGROUND = [askLaterTool, draftReplyTool, finishTool, freeTimeTool, inboxTool, laterTool, mailTool];
 
 const modes: Mode[] = ['ask', 'chat', 'code', 'work'];
 const skill: Skill = {
@@ -53,6 +67,8 @@ const all = [
   notesTool, // in place of the Mac's, on an engine elsewhere
   macNotesTool,
   remindersTool,
+  assistantRemindersTool,
+  assistantTool,
   apiDocsTool,
   skillTool([skill]),
   taskTool(loadAgents('/work')),
@@ -76,11 +92,20 @@ const reasonOf = (tool: ToolDef, args: Record<string, unknown>, holdsMoney: bool
 
 describe('what a tool keeps outside a conversation with money records', () => {
   it('is asked of every tool there is', () => {
-    // Both kinds of notes have one name. A tool that is defined and missing from `all` makes these differ.
-    expect(new Set(all.map((t) => t.name)).size + 1).toBe(definitions().length);
+    // There are two tools called notes, and two called reminders. One that is defined and missing from `all` makes
+    // these differ.
+    const names = [...all, ...IN_THE_BACKGROUND].map((t) => t.name);
+    expect(new Set(names).size + 2).toBe(definitions().length);
     expect(all.map((t) => t.name)).toEqual(
       expect.arrayContaining(['skill', 'task', 'screen', 'tool_search', 'call_tool']),
     );
+  });
+
+  it('is nothing of what a chat lacks: the tools for work in the background', () => {
+    const config = { ...structuredClone(DEFAULTS), assistant: { ...DEFAULTS.assistant, on: true } };
+    const names = modes.flatMap((mode) => toolsFor(mode, config, true, undefined, true)).map((t) => t.name);
+    expect(names).toContain('assistant');
+    for (const { name } of IN_THE_BACKGROUND) expect(names).not.toContain(name);
   });
 
   it('is known of every tool', () => {

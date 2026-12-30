@@ -92,6 +92,14 @@ describe('the prompt cache on disk', () => {
     expect(existsSync(join(slotsDir(), String(save.body.filename)))).toBe(true);
   });
 
+  it('keeps no conversation with money records there', async () => {
+    const s = await session();
+    s.egress.holdMoney();
+    llama.script = [{ content: 'one' }];
+    await run(s, 'hi');
+    expect(actions()).toEqual([]);
+  });
+
   it('still saves when the server was not up yet at the restore (quail starts it for the first request)', async () => {
     const real = globalThis.fetch;
     let refused = false;

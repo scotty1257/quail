@@ -110,6 +110,8 @@ export interface Job {
   envAtStart?: EnvValues;
   /** What the conversation that started it had read by then: its command line can repeat some of that. */
   hasRead?: Label;
+  /** That conversation held the owner's money records by then (Session.holdsMoney): no other one is told of the job. */
+  holdsMoney?: boolean;
 }
 
 const jobs = new Map<number, Job>();
@@ -230,7 +232,7 @@ process.once('exit', killAllJobs);
  */
 export function takeJobNotices(cwd: string): string[] {
   // Nobody labels a notice, so a command line that may repeat what a chat is held to is left to `jobs`, which does.
-  const lineOf = (j: Job) => (j.hasRead && gatedKinds(j.hasRead).length ? '' : ` (\`${j.command}\`)`);
+  const lineOf = (j: Job) => (j.holdsMoney || (j.hasRead && gatedKinds(j.hasRead).length) ? '' : ` (\`${j.command}\`)`);
   const out: string[] = [];
   for (const j of listJobs(cwd)) {
     if (isRunning(j) || j.reported) continue;
@@ -250,6 +252,8 @@ const jobLine = (j: Job, what = j.command) =>
 
 /** What a model reads in place of a job's command line and output, when it may not have what these can hold. */
 function jobLeftOut(j: Job, ctx: ToolContext): string | undefined {
+  if (j.holdsMoney && !ctx.holdsMoney)
+    return "Left out: the conversation that started it has the user's money records in it.";
   const kinds = keptOf(j.hasRead ?? UNLABELLED, ctx);
   if (!kinds.length) return undefined;
   return leftOutFor(kinds, ctx.model ?? 'this model', 'the conversation that started it holds');
@@ -547,6 +551,7 @@ export const runCommandTool = defineTool({
     if (background) {
       const job = startJob(command, ctx.cwd, sandbox, ctx.offline, ctx.envAtStart);
       job.hasRead = ctx.hasRead;
+      job.holdsMoney = ctx.holdsMoney;
       // Give it a moment so the model sees startup errors or the "listening on" line.
       const until = Date.now() + 3000;
       while (

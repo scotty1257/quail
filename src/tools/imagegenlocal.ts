@@ -5,6 +5,7 @@ import { readPicture } from '../images/library';
 import type { Pictures } from '../images/pictures';
 import { stopped } from '../images/server';
 import { resolvePath } from '../pathutil';
+import { keepReason } from './kept';
 import type { ToolContext, ToolDef, ToolResult } from './registry';
 import { readTaintReason } from './sensitive';
 import { savedPictureNote, saveToolImage } from './toolimages';
@@ -57,6 +58,15 @@ export function drawnHere(hosted: ToolDef, pictures: () => Pictures): ToolDef {
     readTaint: ({ image }, cwd, secretsOnly) => {
       const read = typeof image === 'string' && readTaintReason(resolvePath(cwd, image), cwd, { secretsOnly });
       return read ? `read ${read}` : undefined;
+    },
+    // What `hosted` refuses with money records may be drawn here. The words are kept with the picture.
+    refusal: undefined,
+    alwaysAsk(args, ctx) {
+      const reasons = [
+        keepReason(ctx, String(args.prompt)),
+        hosted.alwaysAsk?.(args as never, ctx) as string | undefined,
+      ];
+      return reasons.filter(Boolean).join('; ') || undefined;
     },
     async run(args, ctx) {
       try {

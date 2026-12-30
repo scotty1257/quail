@@ -7,6 +7,7 @@ import { parseEffect, parseQuestion, type QuestionRow, stopHeld } from '../../st
 import { getDb } from '../../store/db';
 import { countOf } from '../../util/count';
 import { plainLine } from '../../util/text';
+import { keepReason } from '../kept';
 import { tellable } from '../leftout';
 import { defineTool, type Risk, type ToolContext, type ToolResult, traitsFor } from '../registry';
 import { effectTool } from './effecttools';
@@ -216,6 +217,11 @@ export const assistantTool = defineTool({
   traits: traitsFor({ planMode: 'hidden', readsOnly: (a) => a.action === 'status' }),
   // A mail leaves this machine once the owner says yes, as the mail tool's does (its trait sendsOut).
   sendsTo: (a) => (a.action === 'mail' ? true : undefined),
+  // A chat asks before each mail anyway. With money records the question says so, and has all that the mail would tell.
+  alwaysAsk(a, ctx) {
+    const why = a.action === 'mail' ? keepReason(ctx, a.to, a.subject, a.text) : undefined;
+    return why && `${why}, and the mail goes to other people`;
+  },
   brings: (a) => (a.action === 'mail' ? MAIL_LOOKED_UP : QUAIL_SAID),
   label: (a) =>
     `${a.action}${a.id === undefined ? '' : ` #${a.id}`}${a.to ? ` to ${plainLine(a.to).slice(0, 60)}` : ''}`,
