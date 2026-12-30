@@ -1,6 +1,6 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { getEventListeners } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -116,6 +116,43 @@ for line in sys.stdin:
     ]);
   });
 
+  it('rejects with what onPcm throws, interrupts the helper once, and keeps the queue going', async () => {
+    const python = fakePython(`
+import signal, struct, sys, time
+def send(kind, payload=b""):
+    sys.stdout.buffer.write(struct.pack("<I", len(payload) + 1) + kind + payload)
+    sys.stdout.buffer.flush()
+def on_int(signum, frame):
+    raise KeyboardInterrupt
+signal.signal(signal.SIGINT, on_int)
+send(b"R")
+n = 0
+for line in sys.stdin:
+    n += 1
+    try:
+        send(b"W", struct.pack("<h", n))
+        if n == 1:
+            send(b"W", struct.pack("<h", n))
+            while True:
+                time.sleep(1)
+        send(b"D")
+    except KeyboardInterrupt:
+        send(b"C")
+`);
+    let calls = 0;
+    const failed = synthesize(plan(python), 'Hello.', {
+      onPcm: () => {
+        calls++;
+        throw new Error('the player is gone');
+      },
+    });
+    const next = synthesize(plan(python), 'Again.');
+    await expect(failed).rejects.toThrow('the player is gone');
+    expect(calls).toBe(1);
+    // The same helper, so the model stayed loaded: it counts this as its second request.
+    expect([...(await next).pcm]).toEqual([2]);
+  }, 10_000);
+
   it('rejects with the helper message when the helper reports an error', async () => {
     const python = fakePython(`
 import struct, sys
@@ -214,6 +251,7 @@ class Model:
             if mode in ("slow", "long"):
                 time.sleep(0.3 if mode == "slow" else 0.02)
             yield Result([0.5 * math.sin(2 * math.pi * int(hz) * (i * 4800 + n) / 24000) for n in range(4800)])
+        open(os.environ["FAKE_RECORD"] + ".done", "w").close()
 
 def load_model(path):
     if os.environ.get("FAKE_LOAD_ERROR"):
@@ -332,11 +370,19 @@ describe.skipIf(!sox)('Qwen3-TTS helper', () => {
     return (crossings / 2) * (24000 / (pcm.length / 2));
   }
 
-  it('streams several W frames before D, at 24 kHz', async () => {
+  it('sends the first W while the model is still speaking', async () => {
+    const h = startHelper();
+    h.ask('slow 440');
+    await h.until('W');
+    // The fake model leaves this once it has yielded its last piece, 6 s after its first.
+    expect(existsSync(`${h.record}.done`)).toBe(false);
+  });
+
+  it('answers with W frames of whole samples and then D, at 24 kHz', async () => {
     const h = startHelper();
     h.ask('tone 440');
     const got = await h.until('D');
-    expect(kinds(got)).toMatch(/^RW{2,}D$/);
+    expect(kinds(got)).toMatch(/^RW+D$/);
     for (const f of got.filter((f) => f.kind === 'W')) expect(f.payload.length % 2).toBe(0);
     const expected = (0.6 * 24000) / 1.06;
     expect(Math.abs(audio(got).length / 2 - expected)).toBeLessThan(expected * 0.1);

@@ -321,13 +321,15 @@ const helperSandbox = (): Confinement => confinement(realRoot(tmpdir()), [], { i
 /** A request waiting on the helper: its PCM chunks so far, and how to settle it. */
 interface Pending {
   resolve: (speech: Speech) => void;
-  reject: (e: Error) => void;
+  reject: (e: unknown) => void;
   signal: AbortSignal;
   /** The listener on `signal`, taken off once the request is settled: the pieces of one answer share a signal. */
   onAbort: () => void;
   chunks: Int16Array[];
   /** Given each piece of the audio as it arrives. */
   onPcm?: (pcm: Int16Array) => void;
+  /** What onPcm threw: the request is rejected with it once the helper has finished with the request. */
+  failure?: { error: unknown };
 }
 
 /**
@@ -437,8 +439,7 @@ class VoiceHelper {
       const copy = Buffer.from(payload);
       const pcm = new Int16Array(copy.buffer, copy.byteOffset, copy.byteLength / 2);
       p.chunks.push(pcm);
-      // What was already on its way when the request was stopped is not to be heard.
-      if (!p.signal.aborted) p.onPcm?.(pcm);
+      this.hand(p, pcm);
     } else if (kind === 'D') {
       this.settle(p, () => p.resolve({ pcm: concat(p.chunks), sampleRate: QWEN_SAMPLE_RATE }));
     } else if (kind === 'E') {
@@ -448,10 +449,27 @@ class VoiceHelper {
     }
   }
 
+  /**
+   * Give a piece to the request's listener, unless it is stopped or has failed: what was already on its way is not to
+   * be heard. A listener that throws would otherwise leave the request pending, and every later one queued behind it.
+   * The helper is interrupted as for an abort, and the request stays pending until the helper answers, so that none of
+   * its frames is taken for the next one's.
+   */
+  private hand(p: Pending, pcm: Int16Array) {
+    if (p.signal.aborted || p.failure) return;
+    try {
+      p.onPcm?.(pcm);
+    } catch (error) {
+      p.failure = { error };
+      this.child?.kill('SIGINT');
+    }
+  }
+
   private settle(p: Pending, done: () => void) {
     if (this.pending === p) this.pending = undefined;
     p.signal.removeEventListener('abort', p.onAbort);
-    done();
+    if (p.failure) p.reject(p.failure.error);
+    else done();
   }
 
   private failPending(e: Error) {
