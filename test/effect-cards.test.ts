@@ -171,19 +171,25 @@ describe('the answers to a card', () => {
 });
 
 describe('the row of what an act did', () => {
-  const stored = (effect: unknown): Message[] => [
+  const stored = (effect: unknown, effectKey: unknown = 'k41'): Message[] => [
     { role: 'user', content: 'put the dentist on Thursday at two', kind: 'typed' } as Message,
     {
       role: 'assistant',
       content: '',
       tool_calls: [{ function: { name: 'reminders', arguments: { action: 'add_event' } } }],
     },
-    { role: 'tool', content: 'Added to the calendar Home: Dentist.', tool_name: 'reminders', effect } as StoredMessage,
+    {
+      role: 'tool',
+      content: 'Added to the calendar Home: Dentist.',
+      tool_name: 'reminders',
+      effect,
+      effectKey,
+    } as StoredMessage,
   ];
 
   it('is kept beside the result, and never goes to the model', () => {
     const [, , result] = stored(41);
-    expect(shownEffect(result)).toBe(41);
+    expect(shownEffect(result)).toEqual({ effect: 41, effectKey: 'k41' });
     expect(canonicalMessage(result)).toEqual({
       role: 'tool',
       content: 'Added to the calendar Home: Dentist.',
@@ -195,8 +201,18 @@ describe('the row of what an act did', () => {
     expect(shownEffect(stored(effect)[2])).toBeUndefined();
   });
 
+  it.each(['missing', null, '', 41])(
+    'names no row when its key is %j: nothing could tell it from a later row',
+    (key) => {
+      const messages = stored(41, key);
+      if (key === 'missing') delete (messages[2] as StoredMessage).effectKey;
+      expect(shownEffect(messages[2])).toBeUndefined();
+      expect(replayedResults(messages, 1)[0]).not.toHaveProperty('effect');
+    },
+  );
+
   it('is there again in a conversation opened again, for the terminal and the page', () => {
-    expect(replayedResults(stored(41), 1)[0]).toMatchObject({ effect: 41 });
+    expect(replayedResults(stored(41), 1)[0]).toMatchObject({ effect: 41, effectKey: 'k41' });
     const frames = replayFrames(stored(41), []).map(({ body }, i) => ({ seq: i + 1, ...body }));
     const blocks = replay(frames).blocks;
     expect(blocks.find((b) => b.kind === 'tool')).toMatchObject({ effect: 41 });

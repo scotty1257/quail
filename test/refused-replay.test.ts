@@ -546,7 +546,9 @@ describe('a reopened call that would leave something behind', () => {
     s.tools.push(postTool);
     const [live] = await turn(s, [post('Yes.')]);
     expect(live).toMatchObject({ output: 'Done: Send a mail to ana@example.com.', summary: 'sent' });
-    expect(reopened(s.conversation.view.messages, s.tools)).toEqual([{ output: '', summary: 'earlier', effect: 1 }]);
+    expect(reopened(s.conversation.view.messages, s.tools)).toEqual([
+      { output: '', summary: 'earlier', effect: 1, effectKey: expect.stringMatching(/./) },
+    ]);
   });
 
   it('is known by quail’s own acts alone: a page, a file or another server can hold the same words', async () => {

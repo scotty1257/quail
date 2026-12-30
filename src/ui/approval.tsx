@@ -134,6 +134,7 @@ export function Approval({
   const heading = req.shown ? inOneLine(req.shown.title) : (titles[req.tool.name] ?? verb);
   const words: ApprovalWords = {
     title: [req.agent ? `[${req.agent} agent]` : '', heading, subject(req)].filter(Boolean).join(' '),
+    ...(req.shown && { titleWhole: true }),
     preview,
     reasons: why,
     question: asked,
@@ -216,7 +217,7 @@ export function Approval({
       borderBottom={false}
       borderLeftColor={color}
     >
-      <Text wrap={fit.folded ? 'truncate-middle' : 'wrap'}>
+      <Text wrap={fit.folded && !words.titleWhole ? 'truncate-middle' : 'wrap'}>
         {req.agent ? <Text color={theme.think}>[{req.agent} agent] </Text> : null}
         <Text bold color={isPlan ? theme.accent : color}>
           {heading}

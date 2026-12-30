@@ -189,8 +189,8 @@ export function replayedResults(messages: readonly Message[], index: number): To
  * it, so a call that was undone last week says so today.
  */
 function withEffect(ended: ToolResult, result: Message | undefined): ToolResult {
-  const effect = result && shownEffect(result);
-  return effect === undefined ? ended : { ...ended, effect };
+  const row = result && shownEffect(result);
+  return row ? { ...ended, ...row } : ended;
 }
 
 /** How one call of a reopened transcript ends, from its stored result (replayedResults). */

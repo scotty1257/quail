@@ -27,7 +27,7 @@ import { RepeatedCalls } from './repeats';
 /** What a stored tool result keeps beside its text and pictures (see StoredMessage): never sent to the model. */
 export type ShownBeside = Pick<
   ToolResult,
-  'map' | 'sources' | 'shownImages' | 'weather' | 'finance' | 'card' | 'effect'
+  'map' | 'sources' | 'shownImages' | 'weather' | 'finance' | 'card' | 'effect' | 'effectKey'
 > & {
   failed?: boolean;
   shareable?: boolean;
@@ -386,11 +386,12 @@ export class CallAnswer {
    * A call that was handed over (Actions.propose): done, or waiting for its time or for the owner. None of that is a
    * refusal, so nothing counts it as one, and only one that failed ends as an error.
    */
-  defer({ output, summary, isError, effect }: Answered, ms = 0): AgentEvent {
+  defer({ output, summary, isError, effect, effectKey }: Answered, ms = 0): AgentEvent {
     this.outcome({ ok: !isError, output, summary });
-    this.answer(output, undefined, { ...(isError && { failed: true }), ...(effect !== undefined && { effect }) });
+    const row = effect === undefined ? {} : { effect, effectKey };
+    this.answer(output, undefined, { ...(isError && { failed: true }), ...row });
     const failed = isError ? { isError } : {};
-    return this.end({ output, summary, ...failed, ...(effect === undefined ? {} : { effect }) }, ms);
+    return this.end({ output, summary, ...failed, ...row }, ms);
   }
 
   /** A call turned down before it ran (permissions, a hook, plan mode, the user): the model reads `history`. */

@@ -269,8 +269,12 @@ export class ToolRunner {
       if (shown?.finance) message.finance = shown.finance;
       if (shown?.card) message.card = shown.card;
       if (shown?.failed) message.failed = true;
-      // The row of what the call did for the owner: a reopened conversation asks it what came of it, for its Undo.
-      if (shown?.effect !== undefined) message.effect = shown.effect;
+      // The row of what the call did for the owner, by its id and its key: a reopened conversation asks it what came of
+      // it, for its Undo, and only while the id still names that row. Without its key it is kept not at all.
+      if (shown?.effect !== undefined && shown.effectKey) {
+        message.effect = shown.effect;
+        message.effectKey = shown.effectKey;
+      }
       this.host.add(message);
       // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, a
       // rewrite, so not a prefix break.
@@ -396,7 +400,9 @@ export class ToolRunner {
     let shownSend: ToolContext['shownSend'];
     let { covers } = need;
     if (need.ask && !refused) {
-      const asked = await this.askToRun(tool, args, risk, need, answer.label, opts, proposed?.shown);
+      // Only what is done through its row is what its card says: any other call runs as its tool runs it.
+      const shown = proposed && goesThroughRow(proposed) ? proposed.shown : undefined;
+      const asked = await this.askToRun(tool, args, risk, need, answer.label, opts, shown);
       if ('declined' in asked) {
         const feedback =
           typeof asked.declined === 'object' && 'feedback' in asked.declined ? asked.declined.feedback : undefined;
@@ -677,6 +683,7 @@ export class ToolRunner {
       finance: result.finance,
       card: result.card,
       effect: result.effect,
+      effectKey: result.effectKey,
       failed: !!traits.writesPath && !!result.isError,
       // A picture taken while the owner's setting was off never goes, so it has to have been on all along.
       shareable:
@@ -881,8 +888,8 @@ export class ToolRunner {
     signal: AbortSignal,
   ): Promise<ToolResult> {
     const told = await this.host.actions.actNow(proposed, by, callId, signal);
-    const { output, summary, isError, effect } = told;
-    return { output, summary, isError, effect, brings: broughtBy(told, tool, args) };
+    const { output, summary, isError, effect, effectKey } = told;
+    return { output, summary, isError, effect, effectKey, brings: broughtBy(told, tool, args) };
   }
 
   /** Plan mode only reads: whether it keeps a call of this risk from running. */
@@ -1154,8 +1161,8 @@ const LEFT_OUT = 'left out';
  * result, so that a part of a result that is added later doesn't slip through.
  */
 function resultLeftOut(leftOut: string, result: ToolResult): ToolResult {
-  const { isError, wrote, edited, effect, ownerNotice, progressed, idle, moved, textHeldBack } = result;
-  const ofTheCall = { isError, wrote, edited, effect, ownerNotice, progressed, idle, moved, textHeldBack };
+  const { isError, wrote, edited, effect, effectKey, ownerNotice, progressed, idle, moved, textHeldBack } = result;
+  const ofTheCall = { isError, wrote, edited, effect, effectKey, ownerNotice, progressed, idle, moved, textHeldBack };
   return { ...ofTheCall, output: leftOut, summary: LEFT_OUT };
 }
 
@@ -1163,13 +1170,14 @@ function resultLeftOut(leftOut: string, result: ToolResult): ToolResult {
  * The same of an act, which has happened or waits. Its summary is one of quail's own and says how it stands, and without
  * that the model would do it again.
  */
-function actLeftOut(leftOut: string, act: Pick<ToolResult, 'summary' | 'isError' | 'effect'>): Answered {
-  const { summary = 'done', isError, effect } = act;
+function actLeftOut(leftOut: string, act: Pick<ToolResult, 'summary' | 'isError' | 'effect' | 'effectKey'>): Answered {
+  const { summary = 'done', isError, effect, effectKey } = act;
   return {
     output: `${leftOut} The owner reads beside this call: "${summary}". Do not make it again.`,
     summary,
     isError,
     effect,
+    effectKey,
   };
 }
 

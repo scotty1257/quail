@@ -351,8 +351,25 @@ describe('an act in a chat', () => {
     standIn('mail.send');
     const h = harness([mail().tool]);
     await h.run({ text: 'Yes.' });
+    // By its id and its key: a database put back from an older copy gives the id to another row.
+    const key = rows()[0].key;
     expect(h.messages.at(-1)).toMatchObject({ role: 'tool', content: 'Done: Send a mail to Ana.', effect: 1 });
+    expect((h.messages.at(-1) as StoredMessage).effectKey).toBe(key);
     expect(JSON.stringify(canonicalMessage(h.messages.at(-1) as StoredMessage))).not.toContain('effect');
+    expect(JSON.stringify(canonicalMessage(h.messages.at(-1) as StoredMessage))).not.toContain(key);
+  });
+
+  it('shows no card for a call that a chat runs as its tool does, not through a row', async () => {
+    // A to-do is never done through a row in a chat (inChats false): its card would describe what does not run.
+    const preview = vi.fn(async () => 'Add the to-do "Milk".');
+    const { tool } = acting(() => draftFor('todo.add', { recipients: [], shown: { title: 'Add a to-do', rows: [] } }), {
+      preview,
+    } as Partial<ToolDef>);
+    const h = harness([tool], { rules: { ask: ['post'] }, approve: () => 'no' });
+    await h.run({ text: 'Milk' });
+    expect(h.asked).toHaveLength(1);
+    expect(h.asked[0].shown).toBeUndefined();
+    expect(h.asked[0].preview).toBe('Add the to-do "Milk".');
   });
 
   it('keeps all that led to it, and all that its answer holds', async () => {

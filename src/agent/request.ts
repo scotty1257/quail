@@ -84,8 +84,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  *
  * `kind` stays out of the request too: the same bytes reach the model whether a message carries one or not.
  *
- * `effect` is the id of the row in `effects` of what the call did for the owner (ToolResult.effect): a reopened
- * transcript asks that row what came of it, and offers its Undo from there. The model never sees it.
+ * `effect` is the id of the row in `effects` of what the call did for the owner (ToolResult.effect), and `effectKey` that
+ * row's key: a reopened transcript asks that row what came of it, and offers its Undo from there, while the row with that
+ * id still has that key. The model never sees either.
  *
  * `failed` marks the result of a call that changed no file though it was made to: one quail refused, or an edit or a
  * write that failed. A reopened transcript goes by it once compaction has taken the words that said so.
@@ -138,6 +139,7 @@ export type StoredMessage = Message & {
   finance?: FinanceDisplay;
   card?: CardDisplay;
   effect?: number;
+  effectKey?: string;
   failed?: true;
   unstarted?: true;
   ownWords?: string;
@@ -276,12 +278,15 @@ export function shownCard(m: Message): CardDisplay | undefined {
 }
 
 /**
- * The id of the row a stored tool result names for what its call did for the owner, or undefined. Read as strictly as
- * the protocol reads it: anything but a whole number above 0 names no row.
+ * The row a stored tool result names for what its call did for the owner, by its id and its key, or undefined. Read as
+ * strictly as the protocol reads an id (a whole number above 0), and one without its key names no row: nothing could
+ * tell it from another row that has its id since.
  */
-export function shownEffect(m: Message): number | undefined {
-  const effect = m.role === 'tool' ? (m as StoredMessage).effect : undefined;
-  return typeof effect === 'number' && Number.isSafeInteger(effect) && effect > 0 ? effect : undefined;
+export function shownEffect(m: Message): { effect: number; effectKey: string } | undefined {
+  if (m.role !== 'tool') return undefined;
+  const { effect, effectKey } = m as StoredMessage;
+  const isId = typeof effect === 'number' && Number.isSafeInteger(effect) && effect > 0;
+  return isId && typeof effectKey === 'string' && effectKey !== '' ? { effect, effectKey } : undefined;
 }
 
 /** What a model reads in place of `count` images quail no longer has. */

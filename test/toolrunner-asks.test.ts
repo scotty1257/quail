@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { ApprovalRequest, Session } from '../src/agent/session';
 import type { Label } from '../src/autonomy/label';
 import { DEFAULTS } from '../src/config';
+import { approvalChoices } from '../src/interaction/approvals';
 import { createSession } from '../src/modes';
 import { see } from '../src/store/assistant';
 import { closeDb } from '../src/store/db';
@@ -167,6 +168,23 @@ describe('what the owner is asked about', () => {
       ],
       body: 'About lunch.',
     });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['event.move', { action: 'move_event', id: 2, when: '2027-01-01 10:00' }],
+    ['reminder.done', { action: 'done', id: 1 }],
+  ])('%s offers no "always" and no "don\u2019t ask again", as it asks each time', async (kind, args) => {
+    standIn(kind as 'event.move');
+    const [asked] = await calling(chat(true), args);
+    expect(asked.shown).toBeDefined();
+    expect(asked.reason).toBeTruthy();
+    const answers = approvalChoices(asked).map((c) => c.answer);
+    expect(answers).toEqual(['yes', 'feedback']);
+    expect(
+      approvalChoices(asked)
+        .map((c) => c.label)
+        .join(' '),
+    ).not.toMatch(/always|don't ask again/i);
   });
 
   it('can be an event that is running, which goes on for longer', async () => {

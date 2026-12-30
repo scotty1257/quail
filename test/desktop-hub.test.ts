@@ -29,8 +29,11 @@ import * as store from '../src/store/db';
 import { activeRecords, addRecord } from '../src/store/memory';
 import { FakeOllama, held } from './fake-ollama';
 import { FakeViewer } from './fake-viewer';
+import { noStandIns, standIn } from './fakes/performers';
 import { NO_LOCAL_SERVER } from './helpers';
 import { isRunInSandbox } from './own-sandbox';
+
+vi.mock('../src/autonomy/perform', async (real) => (await import('./fakes/performers')).withStandIns(await real()));
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
@@ -2142,5 +2145,72 @@ describe('todos.set (protocol 1.24)', () => {
     early.set(`{"id":${id},"done":true}`);
     await vi.waitFor(() => expect(early.replies).toMatchObject([{ ok: false, error: { code: 'invalid' } }]));
     expect(doneOf(id)).toBe(0);
+  });
+});
+
+describe('an act for the owner in a chat, through the hub', () => {
+  /** The assistant's reminders tool is the Mac's alone, and CI runs on Linux. */
+  const realPlatform = process.platform;
+  const pretendPlatform = (platform: NodeJS.Platform) =>
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  afterEach(() => {
+    pretendPlatform(realPlatform);
+    noStandIns();
+  });
+
+  it('asks with the card of what it would do, and the row after it names that act, until the id is another one’s', async () => {
+    pretendPlatform('darwin');
+    const act = standIn('event.add');
+    const config = testConfig();
+    const freshHub = async () => {
+      await hub.closeAll();
+      hub = new SessionHub({ config: { ...config, assistant: { ...config.assistant, on: true } }, roots: [root] });
+    };
+    await freshHub();
+    const when = `${new Date().getFullYear() + 1}-06-01 10:00`;
+    fake.script = [
+      { tool_calls: [{ function: { name: 'reminders', arguments: { action: 'add_event', title: 'Dentist', when } } }] },
+      { content: 'Added.' },
+    ];
+    const a = client();
+    const cwd = projectDir();
+    const { sessionId } = (await a.result('session.open', { cwd, mode: 'chat' })) as { sessionId: string };
+    await a.result('turn.submit', { sessionId, text: 'put the dentist in for June' });
+    const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'the approval');
+    expect(asked.shown).toMatchObject({ title: 'Add an event: Dentist' });
+    // The card takes the place of the tool's own preview and of the call's arguments.
+    expect(asked).not.toHaveProperty('preview');
+    expect(asked).not.toHaveProperty('args');
+    await a.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'yes' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    expect(act.did).toHaveLength(1);
+    const ended = a.events().find((f) => f.event?.type === 'tool_end')?.event as { result: Record<string, unknown> };
+    expect(ended.result.effect).toBe(act.did[0].id);
+    expect(ended.result).not.toHaveProperty('effectKey');
+    for (const f of a.frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
+    const { receipts } = (await a.result('assistant.receipts', { ids: [act.did[0].id] })) as {
+      receipts: Array<{ id: number; state: string; can: string[] }>;
+    };
+    expect(receipts).toMatchObject([{ id: act.did[0].id, state: 'done' }]);
+
+    // Opened again it names the same row; once the database holds another row by that id, it names none.
+    const effectOf = async (c: ReturnType<typeof client>) => {
+      await c.result('session.open', { cwd, mode: 'chat', resume: sessionId });
+      const replayed = await waitFor(() => c.events().find((f) => f.event?.type === 'tool_end'), 'the replayed row');
+      return (replayed.event as { result: Record<string, unknown> }).result.effect;
+    };
+    await freshHub();
+    expect(await effectOf(client())).toBe(act.did[0].id);
+    await freshHub();
+    // The rows are frozen once written, so the conversation's key is the one changed: the two no longer agree, as after
+    // a put-back copy that gave the id to another act.
+    const saved = store.loadSessionById(sessionId);
+    if (!saved) throw new Error('the conversation was not saved');
+    const elsewhere = saved.messages.map((m) =>
+      'effectKey' in m ? { ...m, effectKey: 'an act of the older copy' } : m,
+    );
+    expect(elsewhere).not.toEqual(saved.messages);
+    store.saveSession({ id: sessionId, mode: 'chat', model: saved.model, title: saved.title, cwd }, elsewhere);
+    expect(await effectOf(client())).toBeUndefined();
   });
 });

@@ -41,6 +41,8 @@ export interface Answered {
   isError?: boolean;
   /** The row's id. It goes out as ToolResult.effect, so a transcript can offer Undo. */
   effect?: number;
+  /** The row's key (ToolResult.effectKey), which says that `effect` is still that row. */
+  effectKey?: string;
   /** What the row it speaks of holds, which the session has read with it. Absent when it speaks of none. */
   brings?: Label;
 }

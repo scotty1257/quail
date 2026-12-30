@@ -68,6 +68,11 @@ export function scrollLine(o: { first: number; shown: number; total: number; wid
 /** The box's words, each as one line of text before wrapping. */
 export interface ApprovalWords {
   title: string;
+  /**
+   * The title is never cut, and takes the rows it needs: an act for the owner names its event or reminder there alone,
+   * and a cut name could be said yes to unread.
+   */
+  titleWhole?: boolean;
   preview: string[];
   /** Why it asks. When the sandbox blocked the command, this is the question too. */
   reasons: string[];
@@ -88,7 +93,7 @@ export interface ApprovalFit {
   shown: number;
   /** The preview doesn't fit, so a line under it says what part of it shows. */
   scrolls: boolean;
-  /** The title, and each answer but the selected one, are cut to one line. */
+  /** The title (but a whole one, ApprovalWords.titleWhole), and each answer but the selected one, are cut to one line. */
   folded: boolean;
   /** The reasons, cut with an ellipsis if even so there is no room for them. */
   reasons: string[];
@@ -129,7 +134,7 @@ export function approvalFit(words: ApprovalWords, o: { width: number; maxRows: n
     return { ...base, spaced: false, ...windowed(want, o.maxRows - whole) };
 
   const selected = rows([words.options[o.sel] ?? '']);
-  const others = 1 + rows(question) + words.options.length - 1 + selected;
+  const others = titleRows(words, width) + rows(question) + words.options.length - 1 + selected;
   const cut = cutReasons(reasons, width, o.maxRows - others - Math.min(want, PREVIEW_MIN));
   return {
     ...base,
@@ -183,10 +188,11 @@ export const isAnswerCut = (option: string, width: number) => textRows([option],
 
 /** The box while a text box is open in it. The command being edited is in that box, so its preview may go. */
 function typingFit(
-  { title, preview, reasons }: ApprovalWords,
+  words: ApprovalWords,
   typing: NonNullable<ApprovalWords['typing']>,
   o: { width: number; maxRows: number; blanks: number },
 ): ApprovalFit {
+  const { title, preview, reasons } = words;
   const round = textRows([typing.hint, ...(typing.note ? [typing.note] : [])], o.width) + TEXT_BOX_EDGE;
   const whole = textRows([title, ...reasons], o.width) + round;
   const spare = o.maxRows - whole - o.blanks - preview.length - typing.lines;
@@ -199,7 +205,7 @@ function typingFit(
       scrolls: false,
       lines: typing.lines + spare,
     };
-  const others = 1 + round;
+  const others = titleRows(words, o.width) + round;
   const least = typing.edits ? 1 : 1 + PREVIEW_MIN;
   const cut = cutReasons(reasons, o.width, o.maxRows - others - least);
   const room = o.maxRows - others - textRows(cut, o.width);
@@ -208,6 +214,10 @@ function typingFit(
   const lines = Math.max(1, Math.min(NOTE_LINES, room - PREVIEW_LEAST));
   return { ...base, ...windowed(preview.length, room - lines), lines };
 }
+
+/** The rows the title takes once the box is folded: one, cut, or all it needs when it is whole. */
+const titleRows = ({ title, titleWhole }: ApprovalWords, width: number): number =>
+  titleWhole ? textRows([title], width) : 1;
 
 /** The preview's rows in `room`: all of them, or as many as leave a row for the line that says there are more. */
 function windowed(want: number, room: number): { shown: number; scrolls: boolean } {

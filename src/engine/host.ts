@@ -17,6 +17,7 @@ import { namedAsRan } from '../agent/storedcall';
 import { pipedAlone, typedWords } from '../attachments';
 import type { Surface } from '../autonomy/desk';
 import type { EffectShown, FileShown } from '../autonomy/effect';
+import { isKeptRow } from '../autonomy/glance';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { type Expansion, expandCommand, loadCommands, parseSlash } from '../custom/commands';
 import { ownCommands, ownHelp } from '../custom/owncommands';
@@ -1681,7 +1682,7 @@ export class SessionHost {
   private replayInto(live: Live): void {
     const { session } = live;
     const { messages, numbering } = session.conversation.view;
-    for (const item of replayFrames(messages, session.tools, numbering.turns)) this.sendReplayed(live, item);
+    for (const item of replayedForClients(messages, session.tools, numbering.turns)) this.sendReplayed(live, item);
   }
 
   /**
@@ -1791,7 +1792,7 @@ export class SessionHost {
     const { messages, numbering } = session.conversation.view;
     const saved = live.turn ? withoutOpenCalls(messages) : messages;
     const replayed: Array<Omit<ReplayBody, 'body'> & { body: object }> = [
-      ...replayFrames(saved, session.tools, numbering.turns),
+      ...replayedForClients(saved, session.tools, numbering.turns),
       ...settingsProblems(session).map((text) => ({ body: { event: { type: 'notice', text } } })),
       ...holding,
       ...waiting,
@@ -2681,11 +2682,15 @@ function runningAfter(event: AgentEvent, call: CallStart | undefined): CallStart
 
 /**
  * The event as the app receives it. A tool result drops `display` (ANSI colour codes the app can't use) and an output
- * over OUTPUT_LIMIT_CHARS is cut and marked `truncated`. Every other event passes through unchanged.
+ * over OUTPUT_LIMIT_CHARS is cut and marked `truncated`. The row of what a call did for the owner (`effect`) goes along
+ * only while the row with that id has the key kept with it (isKeptRow), and the key never does: after a database was put
+ * back from an older copy the id can be another act's, and a page would offer that one's Undo. Every other event passes
+ * through unchanged.
  */
 export function projectEvent(event: AgentEvent): AgentEvent {
   if (event.type !== 'tool_end') return event;
-  const { display: _display, ...result } = event.result;
+  const { display: _display, effect, effectKey, ...rest } = event.result;
+  const result = effect !== undefined && isKeptRow(effect, effectKey) ? { ...rest, effect } : rest;
   if (result.output.length <= OUTPUT_LIMIT_CHARS) return { ...event, result };
   const cut: ToolResult & { truncated: true } = {
     ...result,
@@ -2693,6 +2698,17 @@ export function projectEvent(event: AgentEvent): AgentEvent {
     truncated: true,
   };
   return { ...event, result: cut };
+}
+
+/** A saved conversation as replayFrames gives it, with each event as a client receives it (projectEvent). */
+function replayedForClients(
+  messages: Parameters<typeof replayFrames>[0],
+  tools: ToolDef[],
+  turnsBefore: number,
+): ReplayBody[] {
+  return replayFrames(messages, tools, turnsBefore).map((item) =>
+    'event' in item.body ? { ...item, body: { event: projectEvent(item.body.event) } } : item,
+  );
 }
 
 /**

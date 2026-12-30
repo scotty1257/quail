@@ -66,6 +66,18 @@ describe('an act for the owner', () => {
     expect(box).toContain("Yes, and don't ask again for reminders and events this session");
     expect(box).toContain('Yes, and always allow reminders in this project');
   });
+
+  it.each([12, 9])('is never cut in its title, which alone names the event, in %i rows', (maxRows) => {
+    // An event's or a reminder's name is only in the title: a cut one could be said yes to unread.
+    const name = `Dentist with Dr Ana Example at the clinic on the corner of ${'the long street '.repeat(5)}end`;
+    const title = `Add an event: ${name}`;
+    expect(title.length).toBeGreaterThanOrEqual(150);
+    const long = { ...event, shown: { ...event.shown, title } } as ApprovalRequest;
+    const lines = drawn(long, { maxRows });
+    const squeezed = (text: string) => text.replace(/\s+/g, '');
+    expect(squeezed(lines.join(' '))).toContain(squeezed(title));
+    expect(lines.join('\n')).not.toMatch(/Add an event: .*…/);
+  });
 });
 
 describe('text to approve', () => {
