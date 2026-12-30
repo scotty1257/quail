@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeMoneyDb, getMoneyDb } from '../src/money/db';
+import { followedValue } from '../src/money/followed';
 import { addHolding, portfolio, resetPrices } from '../src/money/prices';
 import {
   listHoldings,
@@ -13,8 +14,8 @@ import {
   setCurrency,
 } from '../src/money/records';
 import { MoneyRefusal } from '../src/money/refusal';
-import { MAX_CENTS } from '../src/money/types';
-import { chartReply, FakeYahoo, type Json } from './fake-yahoo';
+import { type FollowedFund, MAX_CENTS } from '../src/money/types';
+import { chartReply, dailyReply, FakeYahoo, type Json, type Session } from './fake-yahoo';
 
 /** What holdings are worth, at Yahoo's prices or the last ones known, and what is stored of it by day. */
 
@@ -444,5 +445,201 @@ describe('values by day', () => {
     await portfolio(signal);
     removeAccount(accountId);
     expect(values()).toEqual([]);
+  });
+});
+
+// ── funds without a ticker ──────────────────────────────────────────────────
+
+const SPARTAN: FollowedFund = {
+  name: 'Spartan 500',
+  balanceCents: 5_000_000,
+  on: '2026-03-02',
+  fee: '0.10',
+  followedFee: '0.015',
+};
+/** A holding as it is typed that is a fund without a ticker. */
+const typedFund = (fund: Partial<FollowedFund> = {}, more: { id?: number; symbol?: string } = {}) => ({
+  accountId,
+  symbol: 'FXAIX',
+  costCents: 4_000_000,
+  ...more,
+  fund: { ...SPARTAN, ...fund },
+});
+const follow = (...typed: Parameters<typeof typedFund>) => addHolding(typedFund(...typed), signal);
+const sessions = (list: Session[], meta: Json = {}, symbol = 'FXAIX') => {
+  yahoo.charts[symbol] = dailyReply(list, { symbol, ...meta });
+};
+
+describe('the value of a fund that follows another', () => {
+  const year = { growth: 1.02, until: '2026-12-15' };
+  const fund = { ...SPARTAN, on: '2025-12-15' };
+
+  it('is the balance moved by the return, less the difference between the fees', () => {
+    expect(followedValue(fund, year)).toBe(5_095_665);
+  });
+
+  it('takes no fee off twice: with the same one, only the return counts', () => {
+    expect(followedValue({ ...fund, followedFee: '0.1' }, year)).toBe(5_100_000);
+  });
+
+  it('gains the difference when it is the cheaper one', () => {
+    expect(followedValue({ ...fund, fee: '0.015', followedFee: '0.10' }, year)).toBe(5_104_335);
+  });
+
+  it('is the balance until there is a close after its day', () => {
+    expect(followedValue({ ...fund, on: '2026-12-15' }, { growth: 1, until: '2026-12-15' })).toBe(5_000_000);
+    expect(followedValue({ ...fund, on: '2026-12-20' }, { growth: 1, until: '2026-12-18' })).toBe(5_000_000);
+  });
+});
+
+describe('a fund without a ticker', () => {
+  beforeEach(() =>
+    sessions([
+      ['2026-02-27', 100],
+      ['2026-03-02', 200],
+      ['2026-03-03', 190, 200],
+      ['2026-03-04', 199.5, 210],
+    ]),
+  );
+
+  it('is saved with the symbol it follows, and valued by the return since its balance', async () => {
+    yahoo.searches['fidelity 500'] = {
+      quotes: [{ symbol: 'FXAIX', quoteType: 'MUTUALFUND', longname: 'Fidelity 500 Index Fund' }],
+    };
+    const saved = await follow({}, { symbol: 'fidelity 500' });
+    expect(saved).toEqual({ id: saved.id, accountId, symbol: 'FXAIX', costCents: 4_000_000, fund: SPARTAN });
+    expect(listHoldings()).toEqual([saved]);
+    const cents = followedValue(SPARTAN, { growth: 1.05, until: '2026-03-04' });
+    expect(cents).toBeGreaterThan(5_249_900);
+    // No price: the figure is an estimate, and the followed fund's own price would say nothing of it.
+    expect(await portfolio(signal)).toEqual({
+      cents,
+      costCents: 4_000_000,
+      asOf: Date.now(),
+      holdings: [{ ...saved, name: 'Spartan 500', cents }],
+    });
+    expect(listInvestmentValues()).toEqual([{ accountId, on: '2026-03-04', cents }]);
+  });
+
+  it('sends Yahoo what it follows and a standard range, and nothing of the fund', async () => {
+    await follow();
+    await portfolio(signal);
+    expect(yahoo.asked.map(String)).toEqual([
+      'https://query1.finance.yahoo.com/v8/finance/chart/FXAIX?range=1mo&interval=1d',
+    ]);
+  });
+
+  it('stands beside a share of what it follows', async () => {
+    await add('AAPL');
+    sessions([['2026-03-02', 50]], {}, 'AAPL');
+    await follow({}, { symbol: 'AAPL' });
+    expect((await portfolio(signal))?.holdings).toMatchObject([
+      { units: '1', cents: 10000 },
+      { name: 'Spartan 500', cents: 5_000_000 },
+    ]);
+  });
+
+  it('shares a request with another since the same day, and asks again after 15 minutes', async () => {
+    await follow();
+    await follow({ name: 'Spartan 500 B' });
+    later(14 * MINUTE);
+    await portfolio(signal);
+    expect(yahoo.asked).toHaveLength(1);
+    later(MINUTE);
+    await portfolio(signal);
+    expect(yahoo.asked).toHaveLength(2);
+  });
+
+  it('goes on from a new balance and day, and becomes a share and back', async () => {
+    const { id } = await follow();
+    const changed = await follow({ balanceCents: 6_000_000, on: '2026-03-04' }, { id });
+    expect(listHoldings()).toEqual([changed]);
+    expect((await portfolio(signal))?.cents).toBe(6_000_000);
+    const share = await add('AAPL', '2', { id });
+    expect(listHoldings()).toEqual([share]);
+    expect(share).not.toHaveProperty('fund');
+    expect(getMoneyDb().prepare('SELECT count(*) AS n FROM followed_funds').get()?.n).toBe(0);
+    const again = await follow({}, { id });
+    expect(listHoldings()).toEqual([again]);
+  });
+
+  it('goes with its holding, and with its account', async () => {
+    const rows = () => getMoneyDb().prepare('SELECT count(*) AS n FROM followed_funds').get()?.n;
+    removeHolding((await follow()).id);
+    expect(rows()).toBe(0);
+    await follow();
+    removeAccount(accountId);
+    expect(rows()).toBe(0);
+  });
+
+  it('uses the last return when Yahoo is down and says so, but takes no new day without one', async () => {
+    const { id } = await follow();
+    const { cents } = (await portfolio(signal))!;
+    const fetchedAt = Date.now();
+    later(20 * MINUTE);
+    isDown = true;
+    const worth = await portfolio(signal);
+    expect(worth).toMatchObject({ cents, asOf: fetchedAt, holdings: [{ cents, stale: true }] });
+    later(2 * MINUTE);
+    expect((await follow({ balanceCents: 6_000_000 }, { id })).fund?.balanceCents).toBe(6_000_000);
+    await expect(follow({ on: '2026-03-03' }, { id })).rejects.toThrow(UNREACHABLE);
+    expect(listHoldings()[0].fund?.on).toBe('2026-03-02');
+  });
+
+  it.each<[string, Partial<FollowedFund>, string]>([
+    ['no name', { name: '  ' }, 'Give the fund a name.'],
+    ['a long name', { name: 'x'.repeat(101) }, 'Use a name of 100 characters or fewer.'],
+    ['no balance', { balanceCents: 0 }, 'The balance has to be above zero.'],
+    ['a balance below zero', { balanceCents: -1 }, 'The balance has to be above zero.'],
+    ['a huge balance', { balanceCents: MAX_CENTS + 1 }, 'The balance can be at most 10 billion. Check it.'],
+    ['tomorrow', { on: '2026-03-05' }, "The balance can't be from a day that is still to come. Check its day."],
+    ['no day', { on: '2026-02-30' }, 'The day of the balance has to be one of the calendar, written like 2026-03-14.'],
+    ['an old day', { on: '2017-03-03' }, 'The balance can be 9 years old at most. Type a newer one.'],
+    ...['', '-1', '10.1', '11', '0.12345', '0,1', 'low', '.', '1e1'].map(
+      (fee): [string, Partial<FollowedFund>, string] => [
+        `the fee "${fee}"`,
+        { fee },
+        'Its fee has to be a number from 0 to 10 with at most 4 decimals, like 0.015.',
+      ],
+    ),
+    [
+      'a wrong followed fee',
+      { followedFee: 'x' },
+      'The fee of the fund it follows has to be a number from 0 to 10 with at most 4 decimals, like 0.015.',
+    ],
+  ])('refuses %s before Yahoo is asked', async (_, fund, message) => {
+    const error = await follow(fund).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MoneyRefusal);
+    expect((error as Error).message).toBe(message);
+    expect(yahoo.asked).toEqual([]);
+    expect(listHoldings()).toEqual([]);
+  });
+
+  it('takes fees from 0 to 10, a day of nine years ago, and a name without the spaces around it', async () => {
+    sessions([['2017-03-03', 100]]);
+    const { fund } = await follow({ name: ' Spartan 500 ', on: '2017-03-04', fee: '10.0000', followedFee: '.015' });
+    expect(fund).toMatchObject({ name: 'Spartan 500', fee: '10.0000', followedFee: '.015' });
+    expect((await follow({ fee: '0' })).fund?.fee).toBe('0');
+  });
+
+  it('refuses what can’t be followed: an index, a currency, another currency, and no close by that day', async () => {
+    sessions([['2026-03-02', 6000]], { instrumentType: 'INDEX' }, '^GSPC');
+    await expect(follow({}, { symbol: 'S&P 500' })).rejects.toThrow(
+      '^GSPC is an index, which leaves out dividends. Choose a fund or an ETF that tracks it, like FXAIX.',
+    );
+    sessions([['2026-03-02', 60_000]], { instrumentType: 'CRYPTOCURRENCY' }, 'BTC-USD');
+    await expect(follow({}, { symbol: 'bitcoin' })).rejects.toThrow(
+      'BTC-USD is not a share, an ETF or a fund. Choose one of those to follow.',
+    );
+    sessions([['2026-03-02', 60]], { currency: 'EUR' }, 'VUSA.DE');
+    await expect(follow({}, { symbol: 'VUSA.DE' })).rejects.toThrow('VUSA.DE is priced in EUR');
+    await expect(follow({ on: '2026-02-26' })).rejects.toThrow(
+      'Yahoo Finance has no price of FXAIX from 2026-02-26 or shortly before. Choose a later balance, or another fund to follow.',
+    );
+    expect(listHoldings()).toEqual([]);
+  });
+
+  it('refuses one that would be worth more than quail keeps', async () => {
+    await expect(follow({ balanceCents: MAX_CENTS })).rejects.toThrow(/worth more than quail can keep/);
   });
 });

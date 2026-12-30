@@ -9,11 +9,13 @@ import {
   type Budget,
   balanceNeeded,
   DEFAULT_LAYOUT,
+  type FollowedFund,
   type Holding,
   isOwed,
   type Portfolio,
   type Rule,
   type Transaction,
+  type TypedHolding,
   type WidgetPlace,
 } from './types';
 
@@ -477,17 +479,43 @@ export function setBudget(category: string, cents: number | null): void {
 
 /** Every holding, oldest first. */
 export function listHoldings(): Holding[] {
-  return all<Holding>(
+  type Row = { id: number; accountId: number; symbol: string; units: string; costCents: number };
+  const funds = new Map(
+    all<FollowedFund & { id: number }>(
+      `SELECT holding_id AS id, name, balance_cents AS balanceCents, day AS "on", fee, followed_fee AS followedFee
+       FROM followed_funds`,
+    ).map(({ id, ...fund }) => [id, fund]),
+  );
+  return all<Row>(
     'SELECT id, account_id AS accountId, symbol, units, cost_cents AS costCents FROM holdings ORDER BY id',
-  ).map((row) => ({ ...row }));
+  ).map(({ units, ...row }) => {
+    const fund = funds.get(row.id);
+    return fund ? { ...row, fund } : { ...row, units };
+  });
+}
+
+/** Makes the holding a fund without a ticker, or one that has a ticker when there is no `fund`. */
+function saveFund(holdingId: number, fund: FollowedFund | undefined): void {
+  run('DELETE FROM followed_funds WHERE holding_id = ?', holdingId);
+  if (!fund) return;
+  const { name, balanceCents, on, fee, followedFee } = fund;
+  run(
+    'INSERT INTO followed_funds(holding_id, name, balance_cents, day, fee, followed_fee) VALUES (?, ?, ?, ?, ?, ?)',
+    holdingId,
+    name,
+    balanceCents,
+    on,
+    fee,
+    followedFee,
+  );
 }
 
 /**
  * Adds a holding, or changes the one with `id`. When that moves the last one out of an account, the account's values
  * end today; one added to an account whose values ended today lets them go on.
  */
-export function saveHolding(holding: Omit<Holding, 'id'> & { id?: number }): Holding {
-  const { id, accountId, symbol, units, costCents } = holding;
+export function saveHolding(holding: TypedHolding): Holding {
+  const { id, accountId, symbol, units = '', costCents, fund } = holding;
   const values = [accountId, symbol, units, costCents];
   return inMoneyTransaction(() => {
     run(
@@ -497,13 +525,16 @@ export function saveHolding(holding: Omit<Holding, 'id'> & { id?: number }): Hol
     );
     if (id === undefined) {
       const added = run('INSERT INTO holdings(account_id, symbol, units, cost_cents) VALUES (?, ?, ?, ?)', ...values);
-      return { id: Number(added.lastInsertRowid), accountId, symbol, units, costCents };
+      const newId = Number(added.lastInsertRowid);
+      saveFund(newId, fund);
+      return { ...holding, id: newId };
     }
     const before = get<{ accountId: number }>('SELECT account_id AS accountId FROM holdings WHERE id = ?', id);
     if (!before) throw new MoneyRefusal('That holding is no longer there.');
     run('UPDATE holdings SET account_id = ?, symbol = ?, units = ?, cost_cents = ? WHERE id = ?', ...values, id);
+    saveFund(id, fund);
     endValues(before.accountId);
-    return { id, accountId, symbol, units, costCents };
+    return { ...holding, id };
   });
 }
 
@@ -575,6 +606,40 @@ export function savePrice(symbol: string, { name, currency, price, at }: Price):
     name,
     currency,
     price,
+    at,
+  );
+}
+
+/** What a symbol made of its money since the end of a day, as last known. */
+export interface StoredReturn {
+  name: string;
+  currency: string;
+  /** What one became, with dividends: 1.02 is a gain of 2%. */
+  growth: number;
+  /** The day of the last close in it. */
+  until: string;
+  /** When it was fetched, in ms. */
+  at: number;
+}
+
+export function getReturn(symbol: string, since: string): StoredReturn | undefined {
+  const row = get<StoredReturn>(
+    'SELECT name, currency, growth, until, fetched AS at FROM returns WHERE symbol = ? AND since = ?',
+    symbol,
+    since,
+  );
+  return row && { ...row };
+}
+
+export function saveReturn(symbol: string, since: string, { name, currency, growth, until, at }: StoredReturn): void {
+  run(
+    'INSERT OR REPLACE INTO returns(symbol, since, name, currency, growth, until, fetched) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    symbol,
+    since,
+    name,
+    currency,
+    growth,
+    until,
     at,
   );
 }

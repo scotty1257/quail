@@ -24,6 +24,8 @@ const BUSY_TIMEOUT_MS = 5000;
  * makes them again, also after one was undone.
  *
  * `prices` has the last price of each symbol, in whole units of its currency, and when it was fetched.
+ * A row of `followed_funds` makes its holding a fund without a ticker: the holding's symbol is what it follows, and its
+ * units are ''. `returns` has what a symbol made of its money from the end of the day `since` to the day `until`.
  * `investment_values` has what an account's holdings were worth by day; one without cents marks the day they were gone.
  */
 const SCHEMA = `
@@ -67,6 +69,14 @@ const SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS prices (
     symbol TEXT PRIMARY KEY, name TEXT NOT NULL, currency TEXT NOT NULL, price REAL NOT NULL, fetched INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS followed_funds (
+    holding_id INTEGER PRIMARY KEY REFERENCES holdings(id) ON DELETE CASCADE, name TEXT NOT NULL,
+    balance_cents INTEGER NOT NULL, day TEXT NOT NULL, fee TEXT NOT NULL, followed_fee TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS returns (
+    symbol TEXT NOT NULL, since TEXT NOT NULL, name TEXT NOT NULL, currency TEXT NOT NULL, growth REAL NOT NULL,
+    until TEXT NOT NULL, fetched INTEGER NOT NULL, PRIMARY KEY (symbol, since)
   );
   CREATE TABLE IF NOT EXISTS investment_values (
     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, day TEXT NOT NULL, cents INTEGER,

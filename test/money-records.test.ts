@@ -621,12 +621,23 @@ describe('budgets, holdings and the currency', () => {
     const accountId = account().id;
     const holding = saveHolding({ accountId, symbol: 'BTC-GBP', units: '0.00000001', costCents: 1 });
     expect(listHoldings()).toEqual([holding]);
-    const changed = { ...holding, units: '123456789.12345678' };
+    const changed = { ...holding, units: '123456789.12345678', fund: undefined };
     expect(saveHolding(changed)).toEqual(changed);
     expect(listHoldings()).toEqual([changed]);
     expect(removeHolding(holding.id)).toBe(true);
     expect(removeHolding(holding.id)).toBe(false);
     expect(() => saveHolding(changed)).toThrow(/no longer there/);
+  });
+
+  it('opens a database from before there were funds without a ticker', () => {
+    const accountId = account().id;
+    const share = saveHolding({ accountId, symbol: 'AAPL', units: '1', costCents: 1 });
+    getMoneyDb().exec('DROP TABLE followed_funds; DROP TABLE returns');
+    closeMoneyDb();
+    expect(listHoldings()).toEqual([share]);
+    const fund = { name: 'Spartan 500', balanceCents: 100, on: '2026-03-02', fee: '0.10', followedFee: '0.015' };
+    const followed = saveHolding({ accountId, symbol: 'FXAIX', costCents: 1, fund });
+    expect(listHoldings()).toEqual([share, followed]);
   });
 
   it('keeps the currency once an account exists', () => {

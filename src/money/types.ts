@@ -65,20 +65,42 @@ export interface Budget {
   cents: number;
 }
 
-export interface Holding {
-  id: number;
-  accountId: number;
-  symbol: string;
-  /** Text, so that up to 8 decimals are kept exactly. */
-  units: string;
-  costCents: number;
+/** A fund without a ticker, like one of a workplace plan. Its value is worked out from a public fund that it follows. */
+export interface FollowedFund {
+  name: string;
+  balanceCents: number;
+  /** The day the balance is from, at its end. */
+  on: string;
+  /** Yearly fees in percent, as text so they stay as typed: its own, and that of what it follows. */
+  fee: string;
+  followedFee: string;
 }
+
+/** A holding as it is typed: so many units of what has a ticker, or a fund that follows it. */
+export type TypedHolding = {
+  /** Absent for a new one. */
+  id?: number;
+  accountId: number;
+  /** Of what is held, or of what the fund follows. */
+  symbol: string;
+  costCents: number;
+} & (
+  | {
+      /** Text, so that up to 8 decimals are kept exactly. */
+      units: string;
+      fund?: undefined;
+    }
+  | { units?: undefined; fund: FollowedFund }
+);
+
+export type Holding = TypedHolding & { id: number };
 
 export interface Portfolio {
   cents: number;
   costCents: number;
   /** When the oldest price in it was fetched; absent when no holding has one. */
   asOf?: number;
+  /** One that follows a fund has no `price`, and its `cents` are an estimate. */
   holdings: (Holding & { name: string; price?: number; cents?: number; stale?: true })[];
 }
 
