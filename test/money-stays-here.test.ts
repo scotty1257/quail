@@ -767,4 +767,27 @@ describe('the money tool on a hosted model', () => {
     expect((await turn(s, [])).notices).toEqual([]);
     expect(hosted.requests).toHaveLength(3);
   });
+
+  it('reads nothing while the server at an address on this Mac has not said where the model runs', async () => {
+    setProviders({ ...DEFAULT_PROVIDERS, mine: { baseUrl: `${hosted.base}/v1`, apiKey: 'test-key' } });
+    const real = globalThis.fetch;
+    let answer = () => new Response('busy', { status: 503 });
+    vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url === `${hosted.base}/api/tags` ? Promise.resolve(answer()) : real(input, init);
+    });
+    const s = chat(config(), 'mine/m');
+    hosted.script = [MONEY, { content: 'It does not say.' }];
+    const { results } = await turn(s, []);
+    expect(results[0]).toContain('has not said that it runs the model itself');
+    expect(results[0]).not.toContain('42');
+    expect(s.holdsMoney).toBe(false);
+    // So the conversation goes on, and once the server says that it is no Ollama, the money can be read.
+    answer = () => new Response('', { status: 404 });
+    hosted.script = [MONEY, { content: 'You spent 42.50.' }];
+    const after = await turn(s, []);
+    expect(after.notices).toEqual([]);
+    expect(after.results[0]).toContain('42');
+    expect(s.holdsMoney).toBe(true);
+  });
 });

@@ -51,6 +51,7 @@ import {
   loadedModelsWithin,
   makeRoomFor,
   modelSeesImages,
+  runsOnThisMac,
   type Stats,
   toolsSentTo,
   visionAtOnce,
@@ -2284,9 +2285,14 @@ export class Session {
   private async moneyRefusal(signal: AbortSignal): Promise<string | undefined> {
     if (this.turn.atThisMac !== true)
       return 'Money records can only be asked about in the Quail app or the terminal on the Mac they are on. Tell the user that.';
-    await this.learnWhereThisRuns(signal);
-    if (runsHere(this.config.host, routeModel(this.config, this.model))) return undefined;
-    return 'Questions about money need a model on this Mac, and this one is hosted. Nothing was read. Tell the user to pick a local model and ask again.';
+    const { host } = this.config;
+    const model = routeModel(this.config, this.model);
+    // As the next request asks it (chatStream): with an easier question here, that one would refuse what was read.
+    if (await runsOnThisMac(host, model, signal)) return undefined;
+    const why = runsHere(host, model)
+      ? 'the server of this one has not said that it runs the model itself'
+      : 'this one is hosted';
+    return `Questions about money need a model on this Mac, and ${why}. Nothing was read. Tell the user to pick a local model and ask again.`;
   }
 
   /** From here on the conversation holds money records. Saved at once: a quail that is killed must not forget it. */
