@@ -16,6 +16,7 @@ import {
   type Nudge,
   type NudgeWeighed,
   parseNudge,
+  type SetOut,
   withdrawNudges,
 } from '../store/nudges';
 import { plainLine } from '../util/text';
@@ -230,19 +231,30 @@ const waysToday = (now: number): number =>
       .get({ since: now - DAY })?.n ?? 0,
   );
 
+/** What the newest reminder to leave for an event, of any state of it, set out from: undefined for one from home. */
+function setOutOf(external: string): SetOut | undefined {
+  const prefix = `leave|${external}|`;
+  const row = getDb()
+    .prepare('SELECT * FROM nudges WHERE substr(key, 1, length(?)) = ? ORDER BY id DESC LIMIT 1')
+    .get(prefix, prefix);
+  return row ? parseNudge(row)?.about?.setOut : undefined;
+}
+
 /**
- * Whether the way to this state of an event was worked out from the event before it, which is over now: the calendar
- * may no longer have that one, and to work it out anew would be to set out from home instead.
+ * Where the owner sets out for `m`. Once the event before it is over the calendar may no longer have it, and fromFor
+ * would say home: then the place the last reminder for `m` set out from still holds, through a new title or guest.
  */
-function setOutBefore(m: Meeting, now: number): boolean {
-  const prefix = `leave|${m.external}|${m.rev}|`;
-  return getDb()
-    .prepare('SELECT * FROM nudges WHERE substr(key, 1, length(?)) = ?')
-    .all(prefix, prefix)
-    .some((row) => {
-      const end = parseNudge(row)?.about?.setOut?.end;
-      return end !== undefined && end <= now;
-    });
+function originOf(
+  config: Config,
+  meetings: readonly Meeting[],
+  m: Meeting,
+  now: number,
+): { from: string; setOut?: SetOut } | undefined {
+  const kept = setOutOf(m.external);
+  if (kept && kept.end <= now) return { from: kept.from, setOut: kept };
+  const found = fromFor(config, meetings, m);
+  if (!found?.prior) return found && { from: found.from };
+  return { from: found.from, setOut: { external: found.prior.external, end: found.prior.end, from: found.from } };
 }
 
 /** The meetings around the next 18 hours, the one before an event included. */
@@ -260,8 +272,7 @@ export function waysDue(config: Config, now: number): string[] {
   if (!meetings) return [];
   const room = WAYS_A_DAY - waysToday(now);
   const refs = waysAhead(meetings, now).flatMap((m) => {
-    if (setOutBefore(m, now)) return [];
-    const from = fromFor(config, meetings, m);
+    const from = originOf(config, meetings, m, now);
     if (!from) return [];
     const key = wayKey(from.from, by);
     return hasNudge(leaveKey(m, key)) ? [] : [`${WAY}${m.external}|${m.rev}|${key}`];
@@ -287,18 +298,18 @@ export async function wayJob(config: Config, ref: string, now: number, signal: A
   const by = config.assistant.travelBy;
   if (!asked || !meetings || !m || by === 'off' || !waysAhead(meetings, now).includes(m))
     return 'Way: the event changed meanwhile.';
-  const from = fromFor(config, meetings, m);
+  const from = originOf(config, meetings, m, now);
   if (!from || wayKey(from.from, by) !== asked.key) return 'Way: where you leave from changed meanwhile.';
   const key = leaveKey(m, asked.key);
   if (hasNudge(key)) return 'Way: asked already.';
   const way = await wayTo(config, m.place, from.from, signal);
   const calendar = labelOf(FROM_THE_APPS);
   if (!way) {
-    const id = addNudge({ ...noWayRule(m, { key: asked.key, prior: from.prior, now }), label: calendar }, now);
+    const id = addNudge({ ...noWayRule(m, { key: asked.key, setOut: from.setOut, now }), label: calendar }, now);
     if (id !== undefined) chooseChannel(id, 'silent', NO_WAY, now);
     return 'Way: the map knows none.';
   }
-  const made = leaveRule(m, { way, key: asked.key, prior: from.prior });
+  const made = leaveRule(m, { way, key: asked.key, setOut: from.setOut });
   inTransaction(() => {
     write(made, labelOf(calendar, fromSite('openstreetmap.org')), now);
     const topic = made.topic;

@@ -133,9 +133,22 @@ export function wayTo(
   from: string | undefined,
   signal: AbortSignal,
 ): Promise<Way | undefined> {
-  const asked = ways.then(() => findWay(config, place, from, signal));
+  const asked = ways.then(() => {
+    signal.throwIfAborted();
+    return findWay(config, place, from, signal);
+  });
   ways = asked.catch(() => undefined);
-  return asked;
+  return untilStopped(asked, signal);
+}
+
+/** The answer, or a refusal as soon as the signal ends: a way stopped while it waits for the one ahead stops at once. */
+function untilStopped<T>(answer: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+    answer.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
 }
 
 async function findWay(

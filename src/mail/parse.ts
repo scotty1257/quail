@@ -361,9 +361,11 @@ export function bouncedTo(report: string): string[] {
   const failed: string[] = [];
   let recipient: { final?: string; original?: string } = {};
   for (const [name, value] of headerLines(report)) {
+    // `rfc822; ana@example.com`, which some servers write in angle brackets.
     const address = value
       .slice(value.indexOf(';') + 1)
       .trim()
+      .replace(/^<(.*)>$/, '$1')
       .toLowerCase();
     if (name === 'final-recipient') recipient = { ...recipient, final: address };
     else if (name === 'original-recipient') recipient = { ...recipient, original: address };

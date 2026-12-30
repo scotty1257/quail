@@ -180,6 +180,13 @@ export interface NudgeWeighed {
   meetingUntil?: number;
 }
 
+/** The event a way to the next one sets out from: its name, when it ends, and its place as the map was asked it. */
+export interface SetOut {
+  external: string;
+  end: number;
+  from: string;
+}
+
 /** What a nudge made by code is about: these events, as they were in that look. `rev: null`: the event is gone. */
 export interface About {
   events: readonly { external: string; rev: string | null }[];
@@ -187,8 +194,11 @@ export interface About {
   way?: string;
   /** For a way: what the map found, for whyWords(). isStill() doesn't look at it. */
   travel?: Way;
-  /** For a way from the event before: that one, and when it ends. isStill() doesn't look at it either. */
-  setOut?: { external: string; end: number };
+  /**
+   * For a way from the event before: that one, when it ends, and its place, which the way sets out from. isStill()
+   * doesn't look at it either.
+   */
+  setOut?: SetOut;
 }
 
 /** The calendar as quail last saw it, by the events' lasting names. A Meeting has more, which nobody needs here. */
@@ -247,7 +257,7 @@ const ABOUT = z.object({
   travel: z
     .object({ from: z.string(), to: z.string(), seconds: z.number(), by: z.enum(['car', 'bike', 'foot']) })
     .optional(),
-  setOut: z.object({ external: z.string(), end: z.number() }).optional(),
+  setOut: z.object({ external: z.string(), end: z.number(), from: z.string() }).optional(),
 }) satisfies z.ZodType<About>;
 
 const YES = z.literal(true).optional();

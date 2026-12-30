@@ -741,6 +741,7 @@ it('knows a mail that came back, and one a program sent', () => {
   const two = `${report}\r\nFinal-Recipient: rfc822; Late@Example.com\r\nAction: delayed\r\n`;
   expect(bouncedTo(two)).toEqual(['gone@example.com']);
   expect(bouncedTo('Original-Recipient: rfc822;a@example.com\nAction: failed')).toEqual(['a@example.com']);
+  expect(bouncedTo('Final-Recipient: rfc822; <Ana@Example.com>\nAction: failed')).toEqual(['ana@example.com']);
   expect(bouncedTo('Action: failed')).toEqual([]);
   const by = (raw: string) => sentBy(headerLines(raw));
   expect(by('Auto-Submitted: auto-replied\nList-Id: x')).toEqual({ auto: true, list: true });

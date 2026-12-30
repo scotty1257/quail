@@ -1,5 +1,5 @@
 import type { Meeting } from '../keeper/agenda';
-import type { NewNudge, NudgeSaid } from '../store/nudges';
+import type { NewNudge, NudgeSaid, SetOut } from '../store/nudges';
 import { leaveAt } from './moment';
 import type { Way } from './travel';
 import { clockSaid, daySaid, isSameDay } from './why';
@@ -196,13 +196,14 @@ export const leaveKey = (m: Pick<Meeting, 'external' | 'rev'>, way: string): str
 
 /**
  * What a reminder to leave is about: only the event it is for. The place of the one before it is in the way's key, so a
- * new place there gives a new reminder, and a new title, guest or end there changes nothing. That one, and when it
- * ends, is kept, so that the start isn't worked out anew once it is over and the calendar no longer has it.
+ * new place there gives a new reminder, and a new title, guest or end there changes nothing. That one, when it ends
+ * and its place are kept, so that once it is over, and the calendar may no longer have it, a new reminder for this
+ * event still sets out from there (originOf in jobs.ts).
  */
-const leaveAbout = (m: Meeting, key: string, prior: Meeting | undefined) => ({
+const leaveAbout = (m: Meeting, key: string, setOut: SetOut | undefined) => ({
   events: [{ external: m.external, rev: m.rev }],
   way: key,
-  ...(prior && { setOut: { external: prior.external, end: prior.end } }),
+  ...(setOut && { setOut }),
 });
 
 const howSaid = (by: Way['by']): string => (by === 'foot' ? 'on foot' : `by ${by}`);
@@ -211,7 +212,7 @@ const howSaid = (by: Way['by']): string => (by === 'foot' ? 'on foot' : `by ${by
  * When to leave (3.3): written at once with the time to say it, so the summary can name it hours ahead and the time
  * holds without a network. It names the address the map found and how, so a wrong guess shows.
  */
-export function leaveRule(m: Meeting, o: { way: Way; key: string; prior?: Meeting }): Made {
+export function leaveRule(m: Meeting, o: { way: Way; key: string; setOut?: SetOut }): Made {
   const { leave, tell } = leaveAt(m.start, o.way.seconds * 1000);
   const minutes = Math.max(1, Math.round(o.way.seconds / 60));
   const traffic = o.way.by === 'car' ? " Traffic isn't counted." : '';
@@ -219,7 +220,7 @@ export function leaveRule(m: Meeting, o: { way: Way; key: string; prior?: Meetin
     ...{ key: leaveKey(m, o.key), topic: `event:${uidOf(m.external)}`, kind: 'leave' },
     title: `Leave by ${clockSaid(leave)} for ${nameOf(m)}.`,
     body: `${minutes} minute${minutes === 1 ? '' : 's'} ${howSaid(o.way.by)} to ${o.way.to}.${traffic}`,
-    about: { ...leaveAbout(m, o.key, o.prior), travel: o.way },
+    about: { ...leaveAbout(m, o.key, o.setOut), travel: o.way },
     woke: [],
     said: rule('sure', 'serious', 'minutes'),
     ...{ at: tell, after: tell, by: leave + 10 * MINUTE },
@@ -227,12 +228,12 @@ export function leaveRule(m: Meeting, o: { way: Way; key: string; prior?: Meetin
 }
 
 /** The same key when the map knows no way: kept to itself, so the place isn't asked about again. */
-export function noWayRule(m: Meeting, o: { key: string; prior?: Meeting; now: number }): Made {
+export function noWayRule(m: Meeting, o: { key: string; setOut?: SetOut; now: number }): Made {
   return {
     ...{ key: leaveKey(m, o.key), topic: `event:${uidOf(m.external)}`, kind: 'leave' },
     title: `Quail couldn't work out the way to ${m.place.trim()}.`,
     body: `The map doesn’t know the place, or it is too near or too far. ${nameOf(m)} starts at ${whenSaid(m.start, o.now)}.`,
-    about: leaveAbout(m, o.key, o.prior),
+    about: leaveAbout(m, o.key, o.setOut),
     woke: [],
     said: rule('unlikely', 'nothing', 'hours'),
     at: o.now,

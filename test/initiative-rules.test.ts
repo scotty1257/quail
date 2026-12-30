@@ -252,10 +252,13 @@ describe('leave', () => {
   });
 
   it('names how, and keeps the event it sets out from beside it, not among what it is about', () => {
-    const lunch = meeting('L', { title: 'Lunch', place: 'Odenplan 1', start: at(12), end: at(13) });
-    const made = leaveRule(DENTIST, { way: { ...way, by: 'foot', seconds: 60 }, key: 'k', prior: lunch });
+    const setOut = { external: 'L', end: at(13), from: 'Odenplan 1' };
+    const made = leaveRule(DENTIST, { way: { ...way, by: 'foot', seconds: 60 }, key: 'k', setOut });
     expect(made.body).toBe('1 minute on foot to Kungsgatan 12, Stockholm.');
-    expect(made.about).toMatchObject({ events: [{ external: 'D', rev: '1' }], setOut: { external: 'L', end: at(13) } });
+    expect(made.about).toMatchObject({
+      events: [{ external: 'D', rev: '1' }],
+      setOut: { external: 'L', end: at(13), from: 'Odenplan 1' },
+    });
   });
 
   it('keeps it to itself when the map knows no way', () => {
@@ -388,6 +391,25 @@ function quailMoved(uid: string, from: number, to: number, when: number): number
     shown: { title: uid, rows: [] },
   };
   return quailActed(draft, { cause: 'chat:1', when, state: 'done', ref, key: `move-${uid}-${to}` });
+}
+
+/** The owner pressed Undo on an act of quail's. */
+const undo = (id: number, when: number) =>
+  getDb().prepare("UPDATE effects SET state = 'undone', changed = ? WHERE id = ?").run(when, id);
+
+/** An act of quail's that added an event, done, with its receipt. */
+function quailAdded(m: Meeting, when: number): number {
+  const ref = {
+    ...{ uid: m.external, calendar: 'Home', title: m.title, place: m.place, notes: '', allDay: false },
+    ...{ start: stampOf(new Date(m.start)), end: stampOf(new Date(m.end)) },
+  };
+  const draft: EffectDraft = {
+    kind: 'event.add',
+    scope: 'calendar:Home',
+    recipients: [],
+    shown: { title: m.title, rows: [] },
+  };
+  return quailActed(draft, { cause: 'chat:1', when, state: 'done', ref, key: `add-${m.external}` });
 }
 
 /** A mail quail sent for the owner, done, with the Message-ID its receipt names. */
@@ -691,6 +713,60 @@ describe('the runner, from the calendar', () => {
     expect(keys.map(({ key }) => key)).toEqual(['moved|C|3', 'moved|C|4', 'moved|C|5']);
   });
 
+  it('says nothing of the owner’s Undo of quail’s move, but of the organiser moving it back while it stands', async () => {
+    const coffee = meeting('C', { title: 'Coffee', people: [JONAS] });
+    const there = { ...coffee, rev: '2', start: at(15), end: at(16) };
+    const k = keeper();
+    const act = quailMoved('C', at(14), at(15), NOW - 10 * MINUTE);
+    calendarHas(NOW, there);
+    eventRow('event.changed', coffee, there);
+    await k.pass();
+    // The owner presses Undo: it is back at 14:00, and that was quail too.
+    undo(act, NOW - 5 * MINUTE);
+    const undone = { ...coffee, rev: '3' };
+    calendarHas(NOW, undone);
+    eventRow('event.changed', there, undone);
+    await k.pass();
+    expect(getDb().prepare("SELECT count(*) AS n FROM nudges WHERE kind = 'moved'").get()?.n).toBe(0);
+
+    // Tea is moved by quail too, and Jonas moves it back to 14:00 while the move stands: that is his.
+    const tea = meeting('T', { title: 'Tea', people: [JONAS] });
+    const moved = { ...tea, rev: '2', start: at(15), end: at(16) };
+    quailMoved('T', at(14), at(15), NOW - 10 * MINUTE);
+    calendarHas(NOW, moved);
+    eventRow('event.changed', tea, moved);
+    await k.pass();
+    const back = { ...tea, rev: '3' };
+    calendarHas(NOW, back);
+    eventRow('event.changed', moved, back);
+    await k.pass();
+    expect(openOf('moved').map(({ key }) => key)).toEqual(['moved|T|3']);
+  });
+
+  it('says nothing of an event quail added that is gone by the owner’s Undo, but of one gone while it stands', async () => {
+    const lunch = meeting('A', { title: 'Lunch', people: [JONAS] });
+    const act = quailAdded(lunch, NOW - 10 * MINUTE);
+    calendarHas(NOW, lunch);
+    eventRow('event.new', null, lunch);
+    const k = keeper();
+    await k.pass();
+    undo(act, NOW - 5 * MINUTE);
+    calendarHas(NOW);
+    eventRow('event.gone', lunch, null);
+    await k.pass();
+    expect(getDb().prepare("SELECT count(*) AS n FROM nudges WHERE kind = 'moved'").get()?.n).toBe(0);
+
+    const walk = meeting('W', { title: 'Walk', people: [JONAS] });
+    quailAdded(walk, NOW - 10 * MINUTE);
+    calendarHas(NOW, walk);
+    eventRow('event.new', null, walk);
+    await k.pass();
+    calendarHas(NOW);
+    eventRow('event.gone', walk, null);
+    await k.pass();
+    expect(openOf('moved').map(({ title }) => title)).toEqual(['Walk is no longer in your calendar for 14:00.']);
+  });
+
   it('knows quail’s move of one date of a series by the uid Calendar keeps that date under', async () => {
     const date = meeting('S/2026-12-28', { title: 'Therapy', people: [JONAS], ownUid: 'S-28' });
     const there = { ...date, rev: '2', start: at(15), end: at(16) };
@@ -816,6 +892,20 @@ describe('the runner, on the way', () => {
     expect(dentist()).toMatchObject([
       { key: first.key, state: 'shown', body: "24 minutes by car to Kungsgatan 12, Stockholm. Traffic isn't counted." },
     ]);
+
+    // Then the dentist gets another title: the new reminder still sets out from where lunch was, not from home.
+    k.now = at(13, 22);
+    const renamed = { ...DENTIST, rev: '2', title: 'Dentist, Dr Berg' };
+    calendarHas(k.now, renamed);
+    eventRow('event.changed', DENTIST, renamed);
+    expect(k.runner.due?.(k.now, { catchingUp: false }).filter((ref) => ref.startsWith('way:'))).toEqual([
+      `way:D|2|${wayKey('Odenplan 1', 'car')}`,
+    ]);
+    await k.pass();
+    expect(dentist()).toMatchObject([{ key: `leave|D|2|${wayKey('Odenplan 1', 'car')}` }]);
+    expect(
+      readNudge(Number(getDb().prepare("SELECT max(id) AS id FROM nudges WHERE kind = 'leave'").get()?.id)),
+    ).toMatchObject({ about: { setOut: { external: 'L', end: at(13), from: 'Odenplan 1' } } });
   });
 
   it('says a reminder with the words of one shown in the last hour again in its place, without counting', async () => {

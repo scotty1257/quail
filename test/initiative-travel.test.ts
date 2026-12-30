@@ -150,6 +150,28 @@ describe('fromFor', () => {
 describe('wayTo', () => {
   const signal = new AbortController().signal;
 
+  it('stops a way that waits for the one ahead at once when it is stopped', async () => {
+    fakeMap();
+    const answer = globalThis.fetch;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal('fetch', async (input: string | URL) => {
+      await held;
+      return answer(input);
+    });
+    const settings = config({ travelFrom: 'Storgatan 1' });
+    const ahead = wayTo(settings, 'Kungsgatan 12', undefined, signal);
+    const stop = new AbortController();
+    const queued = wayTo(settings, 'Folktandvården Odenplan', undefined, stop.signal);
+    stop.abort(new Error('stopped'));
+    await expect(queued).rejects.toThrow('stopped');
+    release();
+    expect((await ahead)?.to).toBe('Kungsgatan 12, Stockholm');
+    expect(asked.filter(({ searchParams }) => searchParams.get('q') === 'Folktandvården Odenplan')).toEqual([]);
+  });
+
   it('works out one way after another, its questions to Nominatim at least the pace apart', async () => {
     MAP_PACE.gapMs = 40;
     fakeMap();
