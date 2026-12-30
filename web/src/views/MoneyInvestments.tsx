@@ -28,7 +28,9 @@ import { FigureTable, HoldingsBar, NetWorthChart } from './MoneyCharts';
 import { ChangeText, movedOver, UnsurePrices } from './MoneyWidgets';
 import { ResultLine, RowForm, usePending } from './page';
 
-/* The Investments tab: what the holdings are worth, how that went, and the holdings, which are added and changed here. */
+/*
+ * The Investments tab: what the holdings are worth, how that went, and the holdings, which are added and changed here.
+ */
 
 type Held = Portfolio['holdings'][number];
 

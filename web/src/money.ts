@@ -23,7 +23,9 @@ import { type Extent, roundStep, yOn } from './chart';
 
 export type MoneyReply = MethodResult<'money.overview'>;
 
-/** The Overview with the day it was asked for: on the last day of a month that alone tells whether the month is over. */
+/**
+ * The Overview with the day it was asked for: on the last day of a month that alone tells whether the month is over.
+ */
 export interface Shown extends Overview {
   today: string;
 }
@@ -168,7 +170,9 @@ const dayAndMonth = (on: string): string => dayWords(on, { day: 'numeric', month
 export const weekdayText = (on: string): string =>
   dayWords(on, { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
 
-/** Whether the month shown is still going on, as it is on its last day: the engine compares days with days until then. */
+/**
+ * Whether the month shown is still going on, as it is on its last day: the engine compares days with days until then.
+ */
 export const isUnderWay = (o: Pick<Shown, 'month' | 'today'>): boolean => o.month === monthOf(o.today);
 
 /** How many days are left after today in the month shown; 0 when it is over. */
@@ -228,8 +232,8 @@ const rounded = (n: number) => Math.round(n * 10) / 10;
 
 /**
  * A smooth path through points at any spacing: a monotone cubic (Fritsch and Carlson, with Butland's mean of the two
- * slopes at a point), so between two points it never goes above the higher or below the lower. One point is a dot, under
- * a round line cap.
+ * slopes at a point), so between two points it never goes above the higher or below the lower. One point is a dot,
+ * under a round line cap.
  */
 export function smoothPath(points: { x: number; y: number }[]): string {
   if (points.length === 0) return '';
@@ -348,7 +352,8 @@ export const NET_WORTH_RANGES: readonly { key: NetWorthRange; label: string; sai
 
 /**
  * The points a line of net worth is drawn through: the first and the newest day of the range, and between them the last
- * known day of each month, or of each 7 or 14 days counted back from the newest. Every day would draw paydays as stairs.
+ * known day of each month, or of each 7 or 14 days counted back from the newest. Every day would draw paydays as
+ * stairs.
  */
 export function netWorthPoints(all: DayValue[], range: NetWorthRange): DayValue[] {
   const newest = all.at(-1);
@@ -394,7 +399,9 @@ export function placesByDay(days: readonly string[]): number[] {
 /** How many months apart the names under a line may stand; whole years above that. */
 const MONTH_STEPS = [1, 2, 3, 6, 12];
 
-/** The names of months under a line from one day to another, at most `most`, each at its first day. January is its year. */
+/**
+ * The names of months under a line from one day to another, at most `most`, each at its first day. January is its year.
+ */
 export function monthTicks(from: string, to: string, most: number): { share: number; label: string }[] {
   const [first, last] = [dayNumber(from), dayNumber(to)];
   const starts: string[] = [];

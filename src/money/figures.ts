@@ -15,7 +15,8 @@ export interface Overview {
   month: string;
   currency: string;
   /**
-   * The day of the oldest transaction up to today: before it a zero only means that nothing is known. Absent without one.
+   * The day of the oldest transaction up to today: before it a zero only means that nothing is known. Absent without
+   * one.
    */
   knownFrom?: string;
   /**
@@ -58,8 +59,8 @@ export interface MoneyData {
   /** Absent when there are no holdings. */
   investments?: Portfolio;
   /**
-   * What each account's holdings were worth on the days it was stored, and null on a day they were gone. They count when
-   * the holdings are gone too.
+   * What each account's holdings were worth on the days it was stored, and null on a day they were gone. They count
+   * when the holdings are gone too.
    */
   investmentValues?: { accountId: number; on: string; cents: number | null }[];
 }
@@ -156,8 +157,8 @@ function unusualOf(now: Transaction[], usual: Transaction[][]): Overview['unusua
 // --- Balances ---
 
 /**
- * What the account held at the end of a day, from its nearest known balance and the transactions between; undefined when
- * that day comes before all that is known of it. It knows typed balances and transactions, not holdings, so for an
+ * What the account held at the end of a day, from its nearest known balance and the transactions between; undefined
+ * when that day comes before all that is known of it. It knows typed balances and transactions, not holdings, so for an
  * account with investments it can differ from the Overview. It goes through every transaction: for a run of days, use
  * dailyBalances.
  */
@@ -369,7 +370,9 @@ export interface Moved {
   merchants: { merchant: string; cents: number }[];
 }
 
-/** What these transactions come to, counted as the overview counts a month. Moves between own accounts are in neither. */
+/**
+ * What these transactions come to, counted as the overview counts a month. Moves between own accounts are in neither.
+ */
 export function movedBy(transactions: Transaction[]): Moved {
   const moves = transactions.filter((t) => t.transferId === undefined);
   const count = moves.filter(isMoneyIn).length;

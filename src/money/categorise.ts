@@ -58,7 +58,9 @@ function requestFor(batch: MerchantMoves[]) {
   };
 }
 
-/** The model's categories by number, as it wrote them; undefined when the request failed or the answer can't be read. */
+/**
+ * The model's categories by number, as it wrote them; undefined when the request failed or the answer can't be read.
+ */
 async function answerFor(
   c: Config,
   batch: MerchantMoves[],

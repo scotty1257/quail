@@ -3,13 +3,17 @@
  * it too. Amounts are whole cents and dates are `YYYY-MM-DD` text, so neither a float nor a time zone can move them.
  */
 
-/** The most any one amount may be, either side of zero. SQLite can hold more than a number can, and won't read it back. */
+/**
+ * The most any one amount may be, either side of zero. SQLite can hold more than a number can, and won't read it back.
+ */
 export const MAX_CENTS = 1_000_000_000_000;
 
 /** The first day a balance can be of: net worth has a value for each day or month since. */
 export const FIRST_BALANCE_DAY = '1970-01-01';
 
-/** How many characters a text from a statement keeps. A bank's are far shorter, and a page of them has to fit a reply. */
+/**
+ * How many characters a text from a statement keeps. A bank's are far shorter, and a page of them has to fit a reply.
+ */
 export const STATEMENT_TEXT_CHARS = 500;
 
 export type AccountKind = 'checking' | 'savings' | 'card' | 'cash' | 'loan' | 'property' | 'investment';
@@ -111,9 +115,9 @@ export type Read =
       /** How a CSV file was read. */
       mapping?: CsvMapping;
       /**
-       * The lines of a CSV file leave out empty cells at their end. A comma that belongs to a cell can then have moved an
-       * amount without a sign of it, so the owner has to check the amounts. Also set when a transaction was skipped for
-       * having more cells than the header: the same may have happened to others.
+       * The lines of a CSV file leave out empty cells at their end. A comma that belongs to a cell can then have moved
+       * an amount without a sign of it, so the owner has to check the amounts. Also set when a transaction was skipped
+       * for having more cells than the header: the same may have happened to others.
        */
       uneven?: true;
       /** An OFX file's. A CSV file can name one for each row, and rows in another than the accounts' are skipped. */
@@ -128,7 +132,9 @@ export type Read =
       /** The first lines below the header, then any further down that its answers read differently. */
       sample: string[][];
       guess: Partial<CsvMapping>;
-      /** Whether money out has a minus is open too: `flip` in the guess is none, and only a person's answer settles it. */
+      /**
+       * Whether money out has a minus is open too: `flip` in the guess is none, and only a person's answer settles it.
+       */
       sign?: true;
     };
 

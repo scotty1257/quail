@@ -201,7 +201,9 @@ export async function addHolding(
 
 type Valued = Portfolio['holdings'][number];
 
-/** The holding with its value, as far as a price in your currency is known. One worth too much counts as having none. */
+/**
+ * The holding with its value, as far as a price in your currency is known. One worth too much counts as having none.
+ */
 function valued(holding: Holding, price: Price | undefined, now: number): Valued {
   const name = price?.name ?? holding.symbol;
   if (!price || price.currency !== getCurrency()) return { ...holding, name };
@@ -232,8 +234,8 @@ function storeValues(holdings: Valued[], prices: Map<string, Price | undefined>)
 }
 
 /**
- * Every holding with its value, and their sums; undefined when there are none. When Yahoo fails, the last price known is
- * used and marked `stale`. A holding without any has no `cents` and is in neither sum. Also stores today's values.
+ * Every holding with its value, and their sums; undefined when there are none. When Yahoo fails, the last price known
+ * is used and marked `stale`. A holding without any has no `cents` and is in neither sum. Also stores today's values.
  * After `patience` ms it goes on with the prices it has, as when Yahoo fails; the requests go on, for the next call.
  */
 export async function portfolio(signal: AbortSignal, patience?: number): Promise<Portfolio | undefined> {

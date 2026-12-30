@@ -55,8 +55,8 @@ function evenRun(charges: Transaction[]): { run: Transaction[]; period: Period }
 }
 
 /**
- * The day of the month a bill falls on. A charge on a month's last day may have been moved there from a later day, as the
- * 31st is in February, so the latest day in the run counts then.
+ * The day of the month a bill falls on. A charge on a month's last day may have been moved there from a later day, as
+ * the 31st is in February, so the latest day in the run counts then.
  */
 function billingDay(run: Transaction[], latest: string): number {
   const isMonthEnd = dayOfMonth(latest) === daysIn(monthOf(latest));

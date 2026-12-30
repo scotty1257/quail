@@ -56,7 +56,8 @@ import {
 /*
  * The Money page of the Mac app: its figures, its tabs, the month and the Overview's widgets, which the owner arranges.
  * What the widgets show is in MoneyWidgets.tsx, their charts in MoneyCharts.tsx, and the accounts in MoneyAccounts.tsx.
- * The other tabs and importing have a file each: MoneyTransactions, MoneyBudgets, MoneyInvestments and MoneyImport, whose list to undo is in MoneyImports.
+ * The other tabs and importing have a file each: MoneyTransactions, MoneyBudgets, MoneyInvestments and MoneyImport,
+ * whose list to undo is in MoneyImports.
  */
 
 const TABS: [MoneyTab | 'overview', string][] = [

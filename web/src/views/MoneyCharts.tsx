@@ -138,7 +138,9 @@ function Readout({ title, lines }: { title: string; lines: readonly string[] }):
 
 const spoken = (title: string, lines: readonly string[]) => `${title}: ${lines.join(', ')}`;
 
-/** A value by day, such as net worth, through `points`, one or more, thinned from `known`, which has every known day. */
+/**
+ * A value by day, such as net worth, through `points`, one or more, thinned from `known`, which has every known day.
+ */
 export function NetWorthChart({
   label = 'Net worth over time',
   points,
@@ -562,7 +564,9 @@ export function BarButtons({
   );
 }
 
-/** Each budget as a bar that fills up. Over its limit it is in the error colour, with a sign and the amount in words. */
+/**
+ * Each budget as a bar that fills up. Over its limit it is in the error colour, with a sign and the amount in words.
+ */
 export function Meters({ o }: { o: Shown }): ReactNode {
   const { budgets, currency } = o;
   const meters = budgets.map((b) => ({ ...b, ...meter(b.spent, b.limit, currency) }));

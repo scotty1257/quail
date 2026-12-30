@@ -42,8 +42,8 @@ const KEEPS: Record<string, Record<string, unknown>[]> = {
 /**
  * The rest: they only read or work something out, keep what they have with the conversation (plan, mockup, view3d), or
  * act on files, programs, pages, MCP servers and other models, each of which has rules of its own. call_tool runs
- * another tool, whose own rules hold. generate_image asks when it draws on this Mac (test/money-stays-here.test.ts), and
- * is refused otherwise.
+ * another tool, whose own rules hold. generate_image asks when it draws on this Mac (test/money-stays-here.test.ts),
+ * and is refused otherwise.
  */
 const KEEPS_NOTHING = new Set(
   `api_docs ask_expert ask_user browser calculate code_nav company edit_file exit_plan fetch_url generate_image grep jobs

@@ -130,7 +130,9 @@ function matchRows(accountId: number, rows: StatementRow[]): Match[] {
   return matches;
 }
 
-/** The rows without those that repeat a bank id: ids that differing rows share are gone by now, so it is one row twice. */
+/**
+ * The rows without those that repeat a bank id: ids that differing rows share are gone by now, so it is one row twice.
+ */
 function withoutRepeats(rows: StatementRow[]): StatementRow[] {
   const seen = new Set<string>();
   return rows.filter(({ bankId }) => !bankId || (!seen.has(bankId) && seen.add(bankId)));
@@ -333,8 +335,8 @@ export function listImports(): ImportRecord[] {
 }
 
 /**
- * Takes an import back: its rows, but for those that another import contained too, the balance it set and the columns it
- * remembered. Says how many rows went.
+ * Takes an import back: its rows, but for those that another import contained too, the balance it set and the columns
+ * it remembered. Says how many rows went.
  */
 export function undoImport(importId: number): { removed: number } {
   return inMoneyTransaction(() => {
