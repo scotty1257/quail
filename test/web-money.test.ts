@@ -22,6 +22,7 @@ import {
   movedWidget,
   netWorthPoints,
   paceWords,
+  paidHelp,
   parseAmount,
   placesByDay,
   roseText,
@@ -493,5 +494,24 @@ describe('the layout', () => {
 
   it('has 4 columns, 2 on a narrow window and 1 on a phone', () => {
     expect([1100, 700, 358].map(gridColumns)).toEqual([4, 2, 1]);
+  });
+});
+
+describe('what the field for the total paid says', () => {
+  it('gives the price of one once both figures are there', () => {
+    expect(paidHelp('10', 100000, 'GBP')).toBe('For all of them together. That is £100.00 each.');
+    expect(paidHelp(' 2.5 ', 100000, 'GBP')).toContain('£400.00 each');
+    expect(paidHelp('10', 0, 'GBP')).toContain('£0.00 each');
+  });
+
+  it('says it is not the price of one while a figure is missing or can’t be read', () => {
+    const asks = 'For all of them together, in GBP. Not the price of one.';
+    for (const units of ['', ' ', '0', '-1', 'ten']) expect(paidHelp(units, 100000, 'GBP'), units).toBe(asks);
+    expect(paidHelp('10', undefined, 'GBP')).toBe(asks);
+    expect(paidHelp('10', -100, 'GBP')).toBe(asks);
+  });
+
+  it('gives no price that would round to nothing', () => {
+    expect(paidHelp('1000000', 100, 'GBP')).toBe('For all of them together, in GBP.');
   });
 });

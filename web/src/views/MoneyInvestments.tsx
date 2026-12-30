@@ -13,6 +13,7 @@ import {
   NET_WORTH_RANGES,
   type NetWorthRange,
   netWorthPoints,
+  paidHelp,
   parseAmount,
   type Shown,
   shownName,
@@ -244,7 +245,9 @@ function Holdings({
 }): ReactNode {
   const holdings = o.investments?.holdings ?? [];
   if (holdings.length === 0)
-    return <p className="money-empty">No holdings yet. Add a share or a fund that you own to see what it is worth.</p>;
+    return (
+      <p className="money-empty">No investments yet. Add a share or a fund that you own to see what it is worth.</p>
+    );
   const accounts = new Map(o.accounts.map((a) => [a.id, shownName(a.name)]));
   const subjects = rowSubjects(holdings.map((h) => ({ name: shownName(h.name), more: accounts.get(h.accountId) })));
   return (
@@ -382,10 +385,11 @@ function HoldingForm({
     },
   );
   const submit = () => {
-    if (symbol.trim() === '') save.fail('Type a symbol or a name, like AAPL.');
-    else if (units.trim() === '') save.fail('Type how many you hold.');
+    if (symbol.trim() === '') save.fail('Type a ticker symbol, like AAPL, or a name.');
+    else if (units.trim() === '') save.fail('Type how many you own.');
+    else if (cost.trim() === '') save.fail('Type the total you paid.');
     else if (costCents === undefined) save.fail(amountHelp(currency));
-    else if (costCents < 0) save.fail('What you paid can’t be below zero.');
+    else if (costCents < 0) save.fail('The total you paid can’t be below zero.');
     else if (accountId === undefined) save.fail('Choose the account it is in.');
     else save.start();
   };
@@ -403,12 +407,28 @@ function HoldingForm({
   return (
     <RowForm opener={opener} onSave={submit} onCancel={onClose}>
       <div ref={fields} className="money-form">
-        <TextInput label="Symbol or name" value={symbol} onChange={setSymbol} />
-        <TextInput label="How many" value={units} onChange={setUnits} />
-        <TextInput label="What you paid in all" value={cost} onChange={setCost} />
+        <TextInput
+          label="Share or fund"
+          description="Its ticker symbol, like AAPL, or its name."
+          value={symbol}
+          onChange={setSymbol}
+        />
+        <TextInput
+          label="How many you own"
+          description="Shares or units. Part of one is fine, like 2.5."
+          value={units}
+          onChange={setUnits}
+        />
+        <TextInput
+          label="Total you paid"
+          description={paidHelp(units, costCents, currency)}
+          value={cost}
+          onChange={setCost}
+        />
         {accounts.length > 1 && (
           <Selector
             label="Account"
+            description="The investment account it is in."
             options={accounts.map((a, i) => ({ value: String(a.id), label: names[i] }))}
             placeholder="Choose an account"
             value={accountId === undefined ? undefined : String(accountId)}
@@ -429,7 +449,7 @@ function HoldingForm({
         </>
       ) : (
         <div className={h && 'money-form-end'}>
-          <FormEnd save={save} label={h ? 'Save' : 'Add holding'} onCancel={onClose} />
+          <FormEnd save={save} label={h ? 'Save' : 'Add investment'} onCancel={onClose} />
           {h && <Button ref={removal.askRef} variant="ghost" label="Remove…" onClick={removal.ask} />}
         </div>
       )}
@@ -469,11 +489,15 @@ function AddHolding({
     );
   return (
     <div className="money-add">
-      {!hasAccount && <p className="money-note money-lead">A holding is in an investment account. Add one first.</p>}
+      {!hasAccount && (
+        <p className="money-note money-lead">
+          First add the account your investments are in, like your broker. Then add what you own in it.
+        </p>
+      )}
       <Button
         ref={button}
         size="sm"
-        label={hasAccount ? 'Add a holding' : 'Add an investment account'}
+        label={hasAccount ? 'Add an investment' : 'Add an investment account'}
         onClick={() => onOpen(true)}
       />
     </div>

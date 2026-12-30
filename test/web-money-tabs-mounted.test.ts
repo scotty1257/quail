@@ -1243,15 +1243,15 @@ describe('the investments', () => {
       'money.holding.remove': () => APPLE,
     });
     await open(request, INVESTMENTS);
-    await page.press('Add a holding');
-    await type('Symbol or name', 'aple');
-    await type('How many', '10');
-    await type('What you paid in all', '1,000');
+    await page.press('Add an investment');
+    await type('Share or fund', 'aple');
+    await type('How many you own', '10');
+    await type('Total you paid', '1,000');
     await page.submit();
     expect(said()).toContain(UNKNOWN);
-    expect(typed('Symbol or name')).toBe('aple');
+    expect(typed('Share or fund')).toBe('aple');
     isKnown = true;
-    await type('Symbol or name', 'apple');
+    await type('Share or fund', 'apple');
     await page.submit();
     expect(asked('money.holding.save').at(-1)).toEqual({
       accountId: 4,
@@ -1267,16 +1267,30 @@ describe('the investments', () => {
     expect(page.controls('Remove it')).toHaveLength(0);
   });
 
+  it('say that the total paid is asked for, and what that makes one', async () => {
+    const { request, asked } = engine();
+    await open(request, INVESTMENTS);
+    await page.press('Add an investment');
+    expect(page.text()).toContain('For all of them together, in GBP. Not the price of one.');
+    await type('Share or fund', 'apple');
+    await type('How many you own', '10');
+    await page.submit();
+    expect(said()).toContain('Type the total you paid.');
+    expect(asked('money.holding.save')).toEqual([]);
+    await type('Total you paid', '1,000');
+    expect(page.text()).toContain('For all of them together. That is £100.00 each.');
+  });
+
   it('take “Saved as” and its way back away with the next action', async () => {
     const { request } = engine({ 'money.holding.save': () => APPLE });
     await open(request, INVESTMENTS);
-    await page.press('Add a holding');
-    await type('Symbol or name', 'apple');
-    await type('How many', '10');
-    await type('What you paid in all', '1,000');
+    await page.press('Add an investment');
+    await type('Share or fund', 'apple');
+    await type('How many you own', '10');
+    await type('Total you paid', '1,000');
     await page.submit();
     expect(said()).toContain('Saved as Apple Inc. (AAPL).');
-    await page.press('Add a holding');
+    await page.press('Add an investment');
     expect(said()).not.toContain('Saved as');
     expect(page.controls('Remove it')).toHaveLength(0);
   });
@@ -1336,6 +1350,7 @@ describe('the investments', () => {
     });
     await open(request, INVESTMENTS);
     await page.press('Add an investment account');
+    expect(page.text()).toContain('Leave the balance empty if you will add the shares and funds in it.');
     await type('Name', 'Broker');
     await page.submit();
     expect(asked('money.account.save')).toEqual([{ name: 'Broker', kind: 'investment' }]);

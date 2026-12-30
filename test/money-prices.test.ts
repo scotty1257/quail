@@ -80,7 +80,7 @@ describe('adding a holding', () => {
 
   it.each(['0', '0.000', '-1', '1,5', '1e3', '', '0.123456789', 'ten'])('refuses the amount "%s"', async (units) => {
     await expect(add('AAPL', units)).rejects.toThrow(
-      'The amount has to be a number above zero with at most 8 decimals, like 1.5.',
+      'How many you own has to be a number above zero with at most 8 decimals, like 1.5.',
     );
     expect(yahoo.asked).toEqual([]);
   });

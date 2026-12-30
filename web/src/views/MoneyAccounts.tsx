@@ -89,7 +89,7 @@ function DayField({ value, onChange, today }: { value: string; onChange: (on: st
   type Day = NonNullable<Parameters<typeof DateInput>[0]['value']>;
   return (
     <DateInput
-      label="On"
+      label="As of"
       value={value as Day}
       min={FIRST_BALANCE_DAY as Day}
       max={today as Day}
@@ -251,6 +251,9 @@ export function NewAccountForm({
         <TextInput label={`${balanceLabel(kind)} (optional)`} value={amount} onChange={setAmount} />
         <DayField value={on} onChange={setOn} today={today} />
       </div>
+      {kind === 'investment' && (
+        <p className="money-note">Leave the balance empty if you will add the shares and funds in it.</p>
+      )}
       {currency === undefined && (
         <p className="money-note">All your accounts are in one currency, which can’t be changed later.</p>
       )}

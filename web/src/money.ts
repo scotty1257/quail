@@ -114,6 +114,20 @@ export const typedBalance = (kind: AccountKind, cents: number, currency: string)
 /** An amount as its field shows it, which `parseAmount` reads back. */
 export const typedAmount = (cents: number, currency: string): string => (cents / 100).toFixed(decimalsOf(currency));
 
+/**
+ * What the field for the total paid says under it. Once both figures are there it gives the price of one, which looks
+ * wrong at once when that was typed in place of the total.
+ */
+export function paidHelp(units: string, costCents: number | undefined, currency: string): string {
+  const count = Number(units.trim() || Number.NaN);
+  if (!(count > 0) || costCents === undefined || costCents < 0)
+    return `For all of them together, in ${currency}. Not the price of one.`;
+  const each = costCents / count;
+  // An amount too small to show would read as nothing paid.
+  if (!Number.isFinite(each) || (each > 0 && each < 1)) return `For all of them together, in ${currency}.`;
+  return `For all of them together. That is ${money(each, currency)} each.`;
+}
+
 export const KIND_NAMES: Record<AccountKind, string> = {
   checking: 'Checking',
   savings: 'Savings',

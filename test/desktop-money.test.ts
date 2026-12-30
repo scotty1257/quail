@@ -458,7 +458,9 @@ describe('accounts, balances, budgets, holdings and rules', () => {
     const typed = { accountId, symbol: 'apple', units: '1.5', costCents: 100 };
     const saved = await answer('money.holding.save', typed);
     expect(saved).toEqual({ id: saved.id, ...typed, symbol: 'AAPL', name: 'AAPL Inc.' });
-    expect((await refused('money.holding.save', { ...typed, units: '1,5' }))?.message).toMatch(/^The amount has to be/);
+    expect((await refused('money.holding.save', { ...typed, units: '1,5' }))?.message).toMatch(
+      /^How many you own has to be/,
+    );
     expect((await refused('money.holding.save', { ...typed, symbol: 'NOPE' }))?.message).toMatch(
       /^Yahoo Finance has nothing called "NOPE"/,
     );

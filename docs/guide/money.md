@@ -53,8 +53,10 @@ takes out balances you typed.
   CSV** saves everything the filters find.
 - **Budgets** sets a monthly limit for a category, beside what you usually spend: the average of the last three whole
   months. Transactions without a category count in no budget.
-- **Investments** values what you hold. Add an account of the kind Investments first. Type a symbol or a name, and check
-  what quail found. Its history starts on the day you add a holding. Net worth counts it from that day, and the rise is
+- **Investments** values what you hold. Add an account of the kind Investments first, like your broker. Then add what is
+  in it: the share or fund, by its ticker symbol or its name, how many you own, and the total you paid for all of them.
+  Under the total, quail shows what that makes for one. Check what quail found. Its history starts on the day you add
+  a holding. Net worth counts it from that day, and the rise is
   part of the change shown: quail can't tell shares you had already from shares you just paid for. A note under the line
   names an account that joined.
 

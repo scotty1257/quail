@@ -111,7 +111,7 @@ async function refreshPrice(symbol: string, signal: AbortSignal): Promise<void> 
 
 function checkUnits(units: string): void {
   if (!/^\d+(\.\d{1,8})?$/.test(units) || !/[1-9]/.test(units))
-    throw new MoneyRefusal('The amount has to be a number above zero with at most 8 decimals, like 1.5.');
+    throw new MoneyRefusal('How many you own has to be a number above zero with at most 8 decimals, like 1.5.');
 }
 
 function checkAccount(id: number): void {
