@@ -6,8 +6,9 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { localDay } from '../../../src/money/dates';
 import type { Overview } from '../../../src/money/figures';
 import { type Account, type AccountKind, FIRST_BALANCE_DAY } from '../../../src/money/types';
+import { type Next, useFocusAfterRow } from '../focus';
 import {
-  AMOUNT_HELP,
+  amountHelp,
   dayText,
   isOwed,
   KIND_NAMES,
@@ -19,7 +20,7 @@ import {
 } from '../money';
 import { rowAction, rowSubjects } from '../rowname';
 import { Confirm, useConfirmedDelete } from './Confirm';
-import { onEscape, type Request, ResultLine, RowForm, usePending } from './page';
+import { type Request, ResultLine, RowForm, usePending } from './page';
 
 /* The accounts of the Money page: the Accounts widget's list, and the forms that add, change and remove one. */
 
@@ -35,6 +36,14 @@ const KINDS = Object.entries(KIND_NAMES).map(([value, label]) => ({ value, label
 
 /** The label of a balance's field. What is owed is typed as it is on the bill, and stored below zero. */
 const balanceLabel = (kind: AccountKind): string => (isOwed(kind) ? 'What you owe' : 'Balance');
+
+/**
+ * The page's button that adds an account, in the Accounts widget or on the page without accounts: where the focus goes
+ * when an account or the form that had it is gone. Without that widget, the first control of the page's own.
+ */
+export const addAccountButton: Next = () =>
+  document.querySelector<HTMLElement>('[data-add-account]') ??
+  document.querySelector('.money-controls')?.querySelector<HTMLElement>('button');
 
 const NAME_CHARS = 100;
 
@@ -121,7 +130,9 @@ export function BalanceForm({
 }): ReactNode {
   const { request, onChanged, now } = deeds;
   const today = localDay(now());
-  const [amount, setAmount] = useState(account.balance ? typedBalance(account.kind, account.balance.cents) : '');
+  const [amount, setAmount] = useState(
+    account.balance ? typedBalance(account.kind, account.balance.cents, currency) : '',
+  );
   const [on, setOn] = useState(today);
   const fields = useFirstField();
   const cents = parseAmount(amount, currency);
@@ -137,7 +148,7 @@ export function BalanceForm({
   return (
     <RowForm
       opener={opener}
-      onSave={() => (cents === undefined ? save.fail(AMOUNT_HELP) : save.start())}
+      onSave={() => (cents === undefined ? save.fail(amountHelp(currency)) : save.start())}
       onCancel={onClose}
     >
       <div ref={fields} className="money-form">
@@ -162,32 +173,35 @@ function currencies(): { value: string; label: string }[] {
 export function NewAccountForm({
   currency,
   deeds,
+  opener,
   onClose,
 }: {
   currency?: string;
   deeds: AccountDeeds;
+  opener: React.RefObject<HTMLElement | null>;
   onClose: () => void;
 }): ReactNode {
   const { request, onChanged, now } = deeds;
   const today = localDay(now());
   const [name, setName] = useState('');
   const [kind, setKind] = useState<AccountKind>('checking');
-  const [chosen, setChosen] = useState('USD');
+  const [chosen, setChosen] = useState<string>();
   const [amount, setAmount] = useState('');
   const [on, setOn] = useState(today);
   // Kept when the balance after it is refused, so that pressing Save again doesn't add a second account.
-  const added = useRef<number>(undefined);
+  const [added, setAdded] = useState<number>();
   const fields = useFirstField();
-  const cents = amount.trim() === '' ? undefined : parseAmount(amount, currency ?? chosen);
+  const counted = currency ?? chosen;
+  const cents = amount.trim() === '' || !counted ? undefined : parseAmount(amount, counted);
   const save = useSave(
     async () => {
       const { account } = await request('money.account.save', {
-        ...(added.current !== undefined && { id: added.current }),
+        ...(added !== undefined && { id: added }),
         name: name.trim(),
         kind,
-        ...(currency === undefined && added.current === undefined && { currency: chosen }),
+        ...(currency === undefined && added === undefined && { currency: chosen }),
       });
-      added.current = account.id;
+      setAdded(account.id);
       if (cents !== undefined)
         await request('money.balance', { accountId: account.id, cents: storedBalance(kind, cents), on });
     },
@@ -199,22 +213,17 @@ export function NewAccountForm({
   /** Cancel after the account was added and its balance refused: it is there, so the page shows it. */
   const cancel = () => {
     onClose();
-    if (added.current !== undefined) onChanged();
+    if (added !== undefined) onChanged();
   };
   const submit = () => {
     const problem = nameProblem(name);
     if (problem) save.fail(problem);
-    else if (amount.trim() !== '' && cents === undefined) save.fail(AMOUNT_HELP);
+    else if (!counted) save.fail('Choose a currency for your accounts.');
+    else if (amount.trim() !== '' && cents === undefined) save.fail(amountHelp(counted));
     else save.start();
   };
   return (
-    <form
-      onKeyDown={onEscape(cancel)}
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit();
-      }}
-    >
+    <RowForm opener={opener} onSave={submit} onCancel={cancel}>
       <div ref={fields} className="money-form">
         <TextInput label="Name" value={name} onChange={setName} />
         <Selector label="Kind" options={KINDS} value={kind} onChange={(to) => to && setKind(to as AccountKind)} />
@@ -223,6 +232,8 @@ export function NewAccountForm({
             label="Currency"
             options={currencies()}
             hasSearch
+            placeholder="Choose a currency"
+            isDisabled={added !== undefined}
             value={chosen}
             onChange={(to) => to && setChosen(to)}
           />
@@ -234,34 +245,62 @@ export function NewAccountForm({
         <p className="money-note">All your accounts are in one currency, which can’t be changed later.</p>
       )}
       <FormEnd save={save} label="Add account" onCancel={cancel} />
-    </form>
+    </RowForm>
   );
 }
 
-/** Changes an account's name and kind, or removes it after a question that says what goes with it. */
+/**
+ * Changes an account's name and kind, or removes it after a question that says what goes with it. A kind on the other
+ * side, of what you own or of what you owe, makes the balance count the other way: then it is asked for again.
+ */
 function AccountForm({
   account,
+  isHeld,
+  currency,
   deeds,
   opener,
   onClose,
 }: {
   account: Account;
+  isHeld: boolean;
+  currency: string;
   deeds: AccountDeeds;
   opener: React.RefObject<HTMLElement | null>;
   onClose: () => void;
 }): ReactNode {
-  const { request, onChanged } = deeds;
+  const { request, onChanged, now } = deeds;
+  const today = localDay(now());
   const [name, setName] = useState(account.name);
   const [kind, setKind] = useState(account.kind);
-  const problem = nameProblem(name);
+  const [amount, setAmount] = useState('');
+  const [on, setOn] = useState(today);
+  const needsBalance = account.balance !== undefined && !isHeld && isOwed(kind) !== isOwed(account.kind);
+  const cents = parseAmount(amount, currency);
   const fields = useFirstField();
   const done = () => {
     onClose();
     onChanged();
   };
   const save = useSave(async () => {
-    await request('money.account.save', { id: account.id, name: name.trim(), kind });
+    const { id } = account;
+    await request('money.account.save', { id, name: name.trim(), kind });
+    if (!needsBalance || cents === undefined) return;
+    try {
+      await request('money.balance', { accountId: id, cents: storedBalance(kind, cents), on });
+    } catch (e) {
+      // The new kind with the old balance would count what is owed as owned.
+      await request('money.account.save', { id, name: account.name, kind: account.kind });
+      throw e;
+    }
   }, done);
+  const submit = () => {
+    const problem = nameProblem(name);
+    if (problem) save.fail(problem);
+    else if (needsBalance && amount.trim() === '')
+      save.fail(`Type ${isOwed(kind) ? 'what you owe' : 'the balance'}, since it counts the other way now.`);
+    else if (needsBalance && cents === undefined) save.fail(amountHelp(currency));
+    else save.start();
+  };
   const removal = useConfirmedDelete(
     async () => {
       await request('money.account.remove', { id: account.id });
@@ -270,10 +309,16 @@ function AccountForm({
     save.fail,
   );
   return (
-    <RowForm opener={opener} onSave={() => (problem ? save.fail(problem) : save.start())} onCancel={onClose}>
+    <RowForm opener={opener} onSave={submit} onCancel={onClose}>
       <div ref={fields} className="money-form">
         <TextInput label="Name" value={name} onChange={setName} />
         <Selector label="Kind" options={KINDS} value={kind} onChange={(to) => to && setKind(to as AccountKind)} />
+        {needsBalance && (
+          <>
+            <TextInput label={balanceLabel(kind)} value={amount} onChange={setAmount} />
+            <DayField value={on} onChange={setOn} today={today} />
+          </>
+        )}
       </div>
       {removal.confirming ? (
         <Confirm
@@ -318,10 +363,12 @@ function AccountRow({
 }): ReactNode {
   const [form, setForm] = useState<'balance' | 'account'>();
   const [balanceButton, editButton] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
+  const row = useRef<HTMLLIElement>(null);
+  useFocusAfterRow(row, addAccountButton);
   const close = () => setForm(undefined);
   const action = (label: string) => ({ label, 'aria-label': rowAction(label, subject) });
   return (
-    <li className="money-row">
+    <li ref={row} className="money-row" data-row="account">
       <div className="money-row-words">
         <span className="money-row-name">{shownName(account.name)}</span>
         <span className="money-row-note">{balanceNote(account, isHeld, localDay(deeds.now()))}</span>
@@ -346,7 +393,14 @@ function AccountRow({
           {form === 'balance' ? (
             <BalanceForm account={account} currency={currency} deeds={deeds} opener={balanceButton} onClose={close} />
           ) : (
-            <AccountForm account={account} deeds={deeds} opener={editButton} onClose={close} />
+            <AccountForm
+              account={account}
+              isHeld={isHeld}
+              currency={currency}
+              deeds={deeds}
+              opener={editButton}
+              onClose={close}
+            />
           )}
         </div>
       )}
@@ -357,6 +411,7 @@ function AccountRow({
 /** Every account with its balance today, and the ways to add, change and remove one. */
 export function AccountList({ o, deeds }: { o: Overview; deeds: AccountDeeds }): ReactNode {
   const [isAdding, setAdding] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
   const held = new Set(o.investments?.holdings.map((h) => h.accountId));
   const subjects = rowSubjects(o.accounts.map((a) => ({ name: a.name, more: KIND_NAMES[a.kind] })));
   return (
@@ -374,9 +429,9 @@ export function AccountList({ o, deeds }: { o: Overview; deeds: AccountDeeds }):
         ))}
       </ul>
       {isAdding ? (
-        <NewAccountForm currency={o.currency} deeds={deeds} onClose={() => setAdding(false)} />
+        <NewAccountForm currency={o.currency} deeds={deeds} opener={addButton} onClose={() => setAdding(false)} />
       ) : (
-        <Button size="sm" label="Add an account" onClick={() => setAdding(true)} />
+        <Button ref={addButton} data-add-account="" size="sm" label="Add an account" onClick={() => setAdding(true)} />
       )}
     </>
   );

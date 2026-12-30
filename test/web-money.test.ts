@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { addDays } from '../src/money/dates';
-import { overviewOf } from '../src/money/figures';
-import { DEFAULT_LAYOUT } from '../src/money/types';
+import { DEFAULT_LAYOUT, type WidgetId } from '../src/money/types';
 import { nearestPlace } from '../web/src/chart';
 import {
+  amountHelp,
   axisOf,
   barsAround,
   calendarCells,
@@ -12,6 +12,7 @@ import {
   droppedWidget,
   gridColumns,
   holdingShares,
+  isKnown,
   lineRuns,
   meter,
   money,
@@ -29,12 +30,13 @@ import {
   summaryOf,
   tableOf,
   typedBalance,
+  unusualWords,
   withoutBalance,
 } from '../web/src/money';
-import { DATA, firstReply as firstReplyOf, fullReply, MONTH, TODAY } from './money-page-fixture';
+import { DATA, FIRST, MONTH, shownFor, TODAY } from './money-page-fixture';
 
-const full = fullReply().overview!;
-const first = firstReplyOf().overview!;
+const full = shownFor(DATA);
+const first = shownFor(FIRST);
 
 /** Every number in a path, as [x, y] pairs. */
 const pairs = (path: string) => {
@@ -68,10 +70,26 @@ describe('amounts', () => {
       ['1.234', undefined],
       ['12,34,56', undefined],
       ['€20', undefined],
+      ['1 234 567,50', 123456750],
+      ['1\u202f234', 123400],
+      ["1'234.5", 123450],
+      ['- £ 20', -2000],
+      ['12 50', undefined],
+      ['1234 567', undefined],
+      ["12'50", undefined],
       ['ten', undefined],
       ['', undefined],
     ];
     for (const [text, cents] of cases) expect(parseAmount(text, 'GBP'), text).toBe(cents);
+  });
+
+  it('writes and reads a currency without cents without them', () => {
+    expect(money(123400, 'JPY')).toBe('¥1,234');
+    expect(typedBalance('card', -123400, 'JPY')).toBe('1234');
+    expect(parseAmount('1,234', 'JPY')).toBe(123400);
+    expect(parseAmount('12.50', 'JPY')).toBeUndefined();
+    expect(amountHelp('JPY')).toBe('Write the amount like 1234.');
+    expect(amountHelp('GBP')).toBe('Write the amount like 1234.56.');
   });
 
   it('keeps what is owed as a negative balance, and shows it as it was typed', () => {
@@ -79,8 +97,8 @@ describe('amounts', () => {
     expect(storedBalance('loan', 0)).toBe(0);
     expect(Object.is(storedBalance('card', 0), 0)).toBe(true);
     expect(storedBalance('savings', 500)).toBe(500);
-    expect(typedBalance('card', -61240)).toBe('612.40');
-    expect(typedBalance('savings', -500)).toBe('-5.00');
+    expect(typedBalance('card', -61240, 'GBP')).toBe('612.40');
+    expect(typedBalance('savings', -500, 'GBP')).toBe('-5.00');
   });
 
   it('shows a name from a statement on one line, cut where it is too long', () => {
@@ -257,7 +275,7 @@ describe('net worth over time', () => {
     expect(withoutBalance(full)).toEqual({ typed: [], unpriced: [] });
     expect(withoutBalance(first).typed.map((a) => a.name)).toEqual(['Everyday checking']);
     const holding = { ...DATA.investments!.holdings[0], cents: undefined, price: undefined };
-    const o = overviewOf({ ...DATA, investments: { cents: 0, costCents: 0, holdings: [holding] } }, MONTH, TODAY);
+    const o = shownFor({ ...DATA, investments: { cents: 0, costCents: 0, holdings: [holding] } });
     expect(withoutBalance(o)).toMatchObject({ typed: [], unpriced: [{ name: 'Brokerage' }] });
   });
 });
@@ -285,7 +303,7 @@ describe('the words of a month', () => {
     expect(changeOf('in', full)).toMatchObject({ tone: 'flat', text: 'Same as 1–22 Nov' });
     expect(changeOf('left', full)).toMatchObject({ tone: 'down', isGood: false });
     expect(changeOf('rate', full)?.text).toMatch(/^\d+ points?$/);
-    expect(changeOf('out', fullReply('2026-11').overview!)?.when).toBe('vs October');
+    expect(changeOf('out', shownFor(DATA, '2026-11'))?.when).toBe('vs October');
   });
 
   it('says nothing of a change when nothing was known before', () => {
@@ -293,9 +311,39 @@ describe('the words of a month', () => {
     expect(paceWords(first)).toEqual({ amount: '£12', rest: 'spent so far' });
   });
 
+  /** The month of `today`, and the same month seen the day after it ended. */
+  it.each([
+    ['2026-11', '2026-11-30', '2026-12-01', '1–30 Oct', 'October'],
+    ['2026-02', '2026-02-28', '2026-03-01', '1–28 Jan', 'January'],
+    ['2025-12', '2025-12-31', '2026-01-01', '1–30 Nov', 'November'],
+  ])('names the days compared in %s until the month is over', (month, last, after, days, whole) => {
+    const data = { ...DATA, transactions: DATA.transactions.map((t, i) => ({ ...t, id: i })) };
+    // Records from before every one of these months.
+    data.transactions.push({ ...data.transactions[0], id: 999, on: '2025-08-02' });
+    const [lastDay, dayAfter] = [shownFor(data, month, last), shownFor(data, month, after)];
+    expect(changeOf('out', lastDay)?.text + (changeOf('out', lastDay)?.when ?? '')).toContain(days);
+    expect(paceWords(lastDay).rest).toContain(`in ${days}`);
+    expect(summaryOf('pace', lastDay)).toContain(`in ${days}.`);
+    expect(unusualWords(lastDay)).toContain(`days 1–${Number(last.slice(8))}`);
+    expect(sparkOf('out', lastDay).map((m) => m.month)).not.toContain(month);
+    expect(changeOf('out', dayAfter)?.text + (changeOf('out', dayAfter)?.when ?? '')).toContain(whole);
+    expect(paceWords(dayAfter).rest).toContain(`in ${whole}`);
+    // The whole month before, its 31st day included.
+    expect(summaryOf('pace', dayAfter)).toContain(`against ${money(dayAfter.out.before!, 'GBP')} in ${whole}.`);
+    expect(unusualWords(dayAfter)).toBe('Against the average of the 3 months before');
+    expect(sparkOf('out', dayAfter).map((m) => m.month)).toContain(month);
+  });
+
+  it('names one day on the first of a month', () => {
+    const o = shownFor(DATA, '2026-12', '2026-12-01');
+    expect(changeOf('out', o)?.text + (changeOf('out', o)?.when ?? '')).toContain('1 Nov');
+    expect(paceWords(o).rest).toMatch(/on 1 Nov$/);
+    expect(unusualWords(o)).toContain('day 1 ');
+  });
+
   it('says how the running total compares', () => {
-    expect(paceWords(full).rest).toBe('more than by this day in November');
-    expect(paceWords(fullReply('2026-11').overview!).rest).toMatch(/than in October$|^The same/);
+    expect(paceWords(full).rest).toBe('more than in 1–22 Nov');
+    expect(paceWords(shownFor(DATA, '2026-11')).rest).toMatch(/than in October$|^The same/);
   });
 
   it('draws only whole months that are known in a tile, and leaves out one without a rate', () => {
@@ -329,6 +377,37 @@ describe('what a holding is of the whole', () => {
     const [a, b] = DATA.investments!.holdings;
     const shares = holdingShares({ cents: a.cents!, costCents: 0, holdings: [a, { ...b, cents: undefined }] });
     expect(shares).toMatchObject([{ name: 'World index fund', share: 1 }]);
+  });
+});
+
+describe('a month nothing is known of', () => {
+  const ABOUT_A_MONTH = [
+    ...['in', 'out', 'left', 'rate', 'cashflow', 'pace'],
+    ...['categories', 'budgets', 'calendar', 'merchants', 'unusual'],
+  ] as WidgetId[];
+  /** Fourteen months of records from November 2025, seen in the summer before. */
+  const early = shownFor(DATA, '2025-06');
+
+  it('comes before the first record; one after it is known, with nothing in it too', () => {
+    expect(isKnown(early, '2025-06')).toBe(false);
+    expect(isKnown(first, '2026-11')).toBe(false);
+    expect(isKnown(first, MONTH)).toBe(true);
+    const quiet = shownFor({ ...DATA, transactions: DATA.transactions.filter((t) => t.on < '2026-10') });
+    expect(isKnown(quiet, MONTH)).toBe(true);
+    expect(tableOf('out', quiet).rows.at(-1)).toEqual(['December 2026', '£0.00']);
+    // More than a year without a record: the figures of the month before say that it is known.
+    const old = shownFor({ ...DATA, transactions: [{ ...DATA.transactions[0], on: '2024-03-01' }] });
+    expect(isKnown(old, MONTH)).toBe(true);
+  });
+
+  it.each(ABOUT_A_MONTH)('has no figure in the table or the summary of %s', (id) => {
+    expect(tableOf(id, early).rows).toEqual([]);
+    expect(summaryOf(id, early)).toBe('');
+  });
+
+  it('is left out of tables that go back over it', () => {
+    for (const id of ['cashflow', 'in', 'out', 'left', 'rate'] as const)
+      expect(tableOf(id, first).rows.map(([month]) => month)).toEqual(['December 2026']);
   });
 });
 

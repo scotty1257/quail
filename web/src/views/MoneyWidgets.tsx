@@ -1,17 +1,19 @@
 import { Button } from '@astryxdesign/core/Button';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import { withGlyph } from '../../../src/interaction/financewords';
-import { addMonths, localDay } from '../../../src/money/dates';
-import type { Overview } from '../../../src/money/figures';
-import type { Account, WidgetId } from '../../../src/money/types';
+import { addMonths } from '../../../src/money/dates';
+import type { WidgetId } from '../../../src/money/types';
 import { countOf } from '../../../src/util/count';
+import { useFocusAfter } from '../focus';
 import {
   type Change,
   changeOf,
   type DayValue,
   daysLeft,
   dayText,
+  isKnown,
   isUnderWay,
+  isUnknown,
   type MoneyReply,
   money,
   monthName,
@@ -23,12 +25,15 @@ import {
   percentText,
   rankedRows,
   roseText,
+  type Shown,
   type StatId,
   shownName,
   sparkOf,
   statText,
   tableOf,
+  unknownText,
   unusualRows,
+  unusualWords,
   weekdayText,
   withoutBalance,
 } from '../money';
@@ -53,7 +58,7 @@ import {
 
 /** What a widget is drawn from. */
 export interface WidgetProps {
-  o: Overview;
+  o: Shown;
   usual: MoneyReply['usual'];
   range: NetWorthRange;
   onRange: (range: NetWorthRange) => void;
@@ -101,13 +106,33 @@ function movedOver(from: number, to: number, currency: string, when: string): Ch
   };
 }
 
-/** Why net worth can't be worked out, with a way to type each balance that is missing. */
-function MissingBalances({ o, deeds }: { o: Overview; deeds: AccountDeeds }): ReactNode {
+/**
+ * Opens the form for one missing balance. It goes once that balance is known, and hands the focus to what the Net worth
+ * widget has then: the next missing balance, or the line's own controls.
+ */
+function MissingButton({
+  name,
+  button,
+  onOpen,
+}: {
+  name: string;
+  button?: RefObject<HTMLButtonElement | null>;
+  onOpen: () => void;
+}): ReactNode {
+  const own = useRef<HTMLButtonElement>(null);
+  const ref = button ?? own;
+  useFocusAfter(ref, () => document.querySelector('[data-widget="networth"]')?.querySelector<HTMLElement>('button'));
+  return <Button ref={ref} size="sm" label={`Type the balance of ${name}`} onClick={onOpen} />;
+}
+
+/** Why net worth can't be worked out, with a way to type each balance that is missing. Nothing when none is. */
+function MissingBalances({ o, deeds }: { o: Shown; deeds: AccountDeeds }): ReactNode {
   const { typed, unpriced } = withoutBalance(o);
-  const [open, setOpen] = useState<Account>();
+  const [asked, setAsked] = useState<number>();
+  const [isOpen, setOpen] = useState(false);
+  // The button of the account asked for, which is a new one each time the form closes.
   const opener = useRef<HTMLButtonElement>(null);
-  if (typed.length === 0 && unpriced.length === 0)
-    return <Empty>There is no day on which every balance is known.</Empty>;
+  const open = isOpen ? typed.find((a) => a.id === asked) : undefined;
   return (
     <>
       {unpriced.length > 0 && (
@@ -117,25 +142,29 @@ function MissingBalances({ o, deeds }: { o: Overview; deeds: AccountDeeds }): Re
         </Empty>
       )}
       {typed.length > 0 && (
-        <Empty>
-          Net worth needs the balance of every account. {typed.length === 1 ? 'One is' : `${typed.length} are`} missing.
-        </Empty>
+        <>
+          <Empty>
+            Net worth needs the balance of every account. {typed.length === 1 ? 'One is' : `${typed.length} are`}{' '}
+            missing.
+          </Empty>
+          <div className="row-actions">
+            {typed
+              .filter((a) => a !== open)
+              .map((a) => (
+                <MissingButton
+                  // Another button once it is the one asked for, since its ref is another.
+                  key={a.id === asked ? 'asked' : a.id}
+                  name={shownName(a.name)}
+                  button={a.id === asked ? opener : undefined}
+                  onOpen={() => {
+                    setAsked(a.id);
+                    setOpen(true);
+                  }}
+                />
+              ))}
+          </div>
+        </>
       )}
-      <div className="row-actions">
-        {typed
-          .filter((a) => a.id !== open?.id)
-          .map((a) => (
-            <Button
-              key={a.id}
-              size="sm"
-              label={`Type the balance of ${shownName(a.name)}`}
-              onClick={(e) => {
-                opener.current = e.currentTarget as HTMLButtonElement;
-                setOpen(a);
-              }}
-            />
-          ))}
-      </div>
       {open && (
         <div className="money-row-form">
           <p className="money-row-name">{shownName(open.name)}</p>
@@ -145,7 +174,7 @@ function MissingBalances({ o, deeds }: { o: Overview; deeds: AccountDeeds }): Re
             currency={o.currency}
             deeds={deeds}
             opener={opener}
-            onClose={() => setOpen(undefined)}
+            onClose={() => setOpen(false)}
           />
         </div>
       )}
@@ -156,9 +185,13 @@ function MissingBalances({ o, deeds }: { o: Overview; deeds: AccountDeeds }): Re
 function NetWorth({ o, range, onRange, deeds }: WidgetProps): ReactNode {
   const points: DayValue[] = netWorthPoints(o.netWorth, range);
   const [first, last] = [points[0], points.at(-1)];
-  if (!first || !last) return <MissingBalances o={o} deeds={deeds} />;
+  if (!first || !last) {
+    const { typed, unpriced } = withoutBalance(o);
+    if (typed.length + unpriced.length > 0) return <MissingBalances o={o} deeds={deeds} />;
+    return <Empty>There is no day on which every balance is known.</Empty>;
+  }
   // The newest day every account is known may be some days back: the figure is that day's, so it says so.
-  const isToday = last.on === localDay(deeds.now());
+  const isToday = last.on === o.today;
   return (
     <>
       <div className="money-hero-row">
@@ -182,7 +215,7 @@ function NetWorth({ o, range, onRange, deeds }: WidgetProps): ReactNode {
 }
 
 /** What a tile says when it has no figure to compare. */
-function rateNote(o: Overview): string {
+function rateNote(o: Shown): string {
   if (o.rate) return 'of what came in';
   return isUnderWay(o) ? 'No income yet this month' : `No income in ${monthName(o.month)}`;
 }
@@ -241,7 +274,7 @@ function Pace({ o }: WidgetProps): ReactNode {
 }
 
 /** "Nothing was spent in December." */
-const NothingSpent = ({ o }: { o: Overview }) => <Empty>Nothing was spent in {monthName(o.month)}.</Empty>;
+const NothingSpent = ({ o }: { o: Shown }) => <Empty>Nothing was spent in {monthName(o.month)}.</Empty>;
 
 /** Opens the transactions of a category in the month shown. */
 const openCategory =
@@ -272,17 +305,20 @@ function Budgets({ o, onGo }: WidgetProps): ReactNode {
   return (
     <>
       <Meters o={o} />
-      {isUnderWay(o) && <p className="money-note">{countOf(left, 'day')} left in the month</p>}
+      {isUnderWay(o) && (
+        <p className="money-note">
+          {left > 0 ? `${countOf(left, 'day')} left in the month` : 'The last day of the month'}
+        </p>
+      )}
     </>
   );
 }
 
-function Upcoming({ o, deeds }: WidgetProps): ReactNode {
+function Upcoming({ o }: WidgetProps): ReactNode {
   if (o.upcoming.length === 0)
     return (
       <Empty>Nothing that repeats is expected in the next 30 days. A bill shows here once it was paid 3 times.</Empty>
     );
-  const today = localDay(deeds.now());
   return (
     <>
       <ul className="money-rows">
@@ -293,7 +329,7 @@ function Upcoming({ o, deeds }: WidgetProps): ReactNode {
               <div className="money-row-words">
                 <span className="money-row-name">{shownName(bill.merchant)}</span>
                 <span className="money-row-note">
-                  {bill.on < today ? `Was expected ${weekdayText(bill.on)}` : weekdayText(bill.on)}
+                  {bill.on < o.today ? `Was expected ${weekdayText(bill.on)}` : weekdayText(bill.on)}
                 </span>
               </div>
               <div className="money-row-words money-row-end">
@@ -318,16 +354,17 @@ function Calendar({ o }: WidgetProps): ReactNode {
   );
 }
 
+/** Why no category stands out. */
+function noneUnusual(o: Shown, usual: MoneyReply['usual']): string {
+  if (usual.length > 0) return 'Every category is at its usual spending.';
+  return isKnown(o, addMonths(o.month, -3))
+    ? `Nothing was spent in ${monthName(o.month)} or in the three months before.`
+    : 'This compares a month with the three whole months before it, and there are not three yet.';
+}
+
 function Unusual(props: WidgetProps): ReactNode {
   const { o, usual } = props;
-  if (o.unusual.length === 0)
-    return (
-      <Empty>
-        {usual.length === 0
-          ? 'This compares a month with the three whole months before it, and there are not three yet.'
-          : 'Every category is at its usual spending.'}
-      </Empty>
-    );
+  if (o.unusual.length === 0) return <Empty>{noneUnusual(o, usual)}</Empty>;
   return (
     <>
       <Legend
@@ -342,11 +379,7 @@ function Unusual(props: WidgetProps): ReactNode {
         isAround
         onOpen={openCategory(props)}
       />
-      <p className="money-note">
-        {isUnderWay(o)
-          ? 'Against the average by this day of the last 3 months'
-          : 'Against the average of the 3 months before'}
-      </p>
+      <p className="money-note">{unusualWords(o)}</p>
     </>
   );
 }
@@ -385,7 +418,7 @@ function Investments({ o, onGo }: WidgetProps): ReactNode {
       {unpriced.length > 0 && (
         <Empty>
           Quail has no price for {holdingNames(unpriced)}
-          {isPriced ? ', so the figures above leave it out' : ''}.
+          {isPriced ? `, so the figures above leave ${unpriced.length === 1 ? 'it' : 'them'} out` : ''}.
         </Empty>
       )}
       {stale.length > 0 && <Empty>Quail could only use an old price for {holdingNames(stale)}.</Empty>}
@@ -415,7 +448,7 @@ const BODIES: Record<WidgetId, (props: WidgetProps) => ReactNode> = {
 const LISTS = new Set<WidgetId>(['upcoming', 'accounts']);
 
 /** A widget's figures as a table: for net worth the points its line is drawn through. */
-export function widgetTable(id: WidgetId, o: Overview, range: NetWorthRange): ReturnType<typeof tableOf> | undefined {
+export function widgetTable(id: WidgetId, o: Shown, range: NetWorthRange): ReturnType<typeof tableOf> | undefined {
   if (LISTS.has(id)) return undefined;
   const table = tableOf(id, id === 'networth' ? { ...o, netWorth: netWorthPoints(o.netWorth, range) } : o);
   return table.rows.length > 0 ? table : undefined;
@@ -424,6 +457,9 @@ export function widgetTable(id: WidgetId, o: Overview, range: NetWorthRange): Re
 /** What a widget shows under its name. */
 export function WidgetBody({ id, ...props }: WidgetProps & { id: WidgetId }): ReactNode {
   const Body = BODIES[id];
+  // Without a budget the widget is about making one, whatever the month.
+  const needsBudget = id === 'budgets' && props.o.budgets.length === 0;
+  if (isUnknown(id, props.o) && !needsBudget) return <Empty>{unknownText(props.o)}</Empty>;
   return (
     <>
       <Summary

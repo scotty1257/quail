@@ -230,15 +230,17 @@ export function Retry({
   onRetry,
   next,
   label = 'Retry',
+  isDisabled,
 }: {
   onRetry: () => void;
   next?: Next;
   label?: string;
+  isDisabled?: boolean;
 }): ReactNode {
   const button = useRef<HTMLButtonElement>(null);
   const firstLoaded = useFirstLoaded(button);
   useFocusAfter(button, next ?? firstLoaded);
-  return <Button ref={button} variant="ghost" size="sm" label={label} onClick={onRetry} />;
+  return <Button ref={button} variant="ghost" size="sm" label={label} isDisabled={isDisabled} onClick={onRetry} />;
 }
 
 /**

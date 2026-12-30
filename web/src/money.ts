@@ -22,6 +22,11 @@ import { type Extent, roundStep, yOn } from './chart';
 
 export type MoneyReply = MethodResult<'money.overview'>;
 
+/** The Overview with the day it was asked for: on the last day of a month that alone tells whether the month is over. */
+export interface Shown extends Overview {
+  today: string;
+}
+
 export interface DayValue {
   on: string;
   cents: number;
@@ -47,9 +52,13 @@ function formatOf(currency: string, options: Intl.NumberFormatOptions): Intl.Num
   return made;
 }
 
+/** How many decimals the page writes: none for a currency without cents (JPY), and never more than cents. */
+const decimalsOf = (currency: string): number =>
+  Math.min(2, formatOf(currency, {}).resolvedOptions().maximumFractionDigits ?? 2);
+
 /** Cents as money: `short` in whole units, `sign` with a plus on what is above zero. */
 export function money(cents: number, currency: string, { short = false, sign = false } = {}): string {
-  const digits = short ? 0 : 2;
+  const digits = short ? 0 : decimalsOf(currency);
   return formatOf(currency, {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
@@ -64,27 +73,33 @@ const signOf = (currency: string): string =>
     .formatToParts(0)
     .find((part) => part.type === 'currency')?.value ?? currency;
 
+/** Groups of three digits with a space or an apostrophe between them, as some countries write thousands. */
+const SPACED_GROUPS = /^-?\d{1,3}(?:[\s'’]\d{3})+(?:[.,]\d{1,2})?$/;
 const WITH_POINT = /^(-?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/;
 const WITH_COMMA = /^(-?)(\d{1,3}(?:\.\d{3})+|\d+),(\d{1,2})$/;
 
 /**
  * The cents of an amount someone typed, or undefined when it could mean two things (1.234), is in another currency or
- * is no amount. `1,234` is a thousand and more, as the page itself writes it.
+ * is no amount. `1,234` is a thousand and more, as the page itself writes it. `12 50` could be 12.50 or 1250.
  */
 export function parseAmount(text: string, currency: string): number | undefined {
-  const bare = text
-    .replace(/[\s'’]/g, '')
+  const alone = text
     .replace('−', '-')
     .replace(signOf(currency).trim(), '')
-    .replace(currency, '');
+    .replace(currency, '')
+    .trim()
+    .replace(/^-\s+/, '-');
+  const bare = SPACED_GROUPS.test(alone) ? alone.replace(/[\s'’]/g, '') : alone;
   const [, minus, whole, decimals = ''] = WITH_POINT.exec(bare) ?? WITH_COMMA.exec(bare) ?? [];
   if (whole === undefined) return undefined;
+  if (Number(decimals) > 0 && decimalsOf(currency) === 0) return undefined;
   const cents = Number(whole.replace(/[.,]/g, '')) * 100 + Number(decimals.padEnd(2, '0'));
   return minus && cents ? -cents : cents;
 }
 
 /** What a field that could not be read as an amount says. */
-export const AMOUNT_HELP = 'Write the amount like 1234.56.';
+export const amountHelp = (currency: string): string =>
+  `Write the amount like ${decimalsOf(currency) === 0 ? '1234' : '1234.56'}.`;
 
 /** The kinds of account whose balance is money you owe. */
 export const isOwed = (kind: AccountKind): boolean => kind === 'card' || kind === 'loan';
@@ -93,7 +108,8 @@ export const isOwed = (kind: AccountKind): boolean => kind === 'card' || kind ==
 export const storedBalance = (kind: AccountKind, cents: number): number => (isOwed(kind) && cents ? -cents : cents);
 
 /** A stored balance as its field shows it. */
-export const typedBalance = (kind: AccountKind, cents: number): string => (storedBalance(kind, cents) / 100).toFixed(2);
+export const typedBalance = (kind: AccountKind, cents: number, currency: string): string =>
+  (storedBalance(kind, cents) / 100).toFixed(decimalsOf(currency));
 
 export const KIND_NAMES: Record<AccountKind, string> = {
   checking: 'Checking',
@@ -149,8 +165,8 @@ const dayAndMonth = (on: string): string => dayWords(on, { day: 'numeric', month
 export const weekdayText = (on: string): string =>
   dayWords(on, { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
 
-/** Whether the month shown is still going on: the engine sends its days up to today. */
-export const isUnderWay = (o: Pick<Overview, 'month' | 'days'>): boolean => o.days.length < daysIn(o.month);
+/** Whether the month shown is still going on, as it is on its last day: the engine compares days with days until then. */
+export const isUnderWay = (o: Pick<Shown, 'month' | 'today'>): boolean => o.month === monthOf(o.today);
 
 /** How many days are left after today in the month shown; 0 when it is over. */
 export const daysLeft = (o: Pick<Overview, 'month' | 'days'>): number => daysIn(o.month) - o.days.length;
@@ -415,16 +431,26 @@ export interface Change {
   isGood?: boolean;
 }
 
-/** The days a month is compared with: "1–22 Nov" while it is going on, and the whole month's name once it is over. */
-function comparedDays(o: Overview): string {
+/** The days a month is compared with: "1–22 Nov" until it is over, and then the whole month's name. */
+function comparedDays(o: Shown): string {
   const before = addMonths(o.month, -1);
   if (!isUnderWay(o)) return monthName(before);
   const last = Math.min(o.days.length, daysIn(before));
   return `${last > 1 ? '1–' : ''}${last} ${monthShort(before)}`;
 }
 
+/** The same in a sentence: "in 1–22 Nov", "on 1 Nov" or "in November". */
+const whenCompared = (o: Shown): string => `${isUnderWay(o) && o.days.length === 1 ? 'on' : 'in'} ${comparedDays(o)}`;
+
+/** What the categories furthest from usual are held against: the same days of three months, or all of them. */
+export function unusualWords(o: Shown): string {
+  if (!isUnderWay(o)) return 'Against the average of the 3 months before';
+  const days = o.days.length === 1 ? 'day 1' : `days 1–${o.days.length}`;
+  return `Against the average of ${days} in the 3 months before`;
+}
+
 /** How a tile's figure moved; undefined when nothing was known the month before. */
-export function changeOf(id: StatId, o: Overview): Change | undefined {
+export function changeOf(id: StatId, o: Shown): Change | undefined {
   const figure: Compared | undefined = o[id];
   if (figure?.before === undefined) return undefined;
   // In whole units, or in whole points of a rate: what the tile shows.
@@ -455,14 +481,52 @@ export const statText = (id: StatId, value: number | undefined, currency: string
   return id === 'rate' ? percent(value) : money(value, currency, { short });
 };
 
-/** The months from the first in which anything moved: a zero before it would only mean that nothing is known. */
-function knownMonths(o: Overview): Overview['months'] {
-  const first = o.months.findIndex((m) => m.in !== 0 || m.out !== 0);
-  return first < 0 ? [] : o.months.slice(first);
+/**
+ * The first month something is known of, as far as the page can tell: the first with money in or out, or the month before
+ * the one shown when the engine compares with it. Undefined when nothing is known of the month shown.
+ */
+function firstKnownMonth(o: Overview): string | undefined {
+  const moved = o.months.find((m) => m.in !== 0 || m.out !== 0)?.month;
+  const compared = o.out.before === undefined ? undefined : addMonths(o.month, -1);
+  // What came back on another day can leave a month at zero that has records.
+  const own = o.days.some((d) => d.cents > 0) || o.uncategorised > 0 ? o.month : undefined;
+  return [moved, compared, own].filter((month) => month !== undefined).sort()[0];
 }
 
+/**
+ * Whether anything is known of a month: a zero before the first record would only mean that nothing is. Every widget,
+ * readout, table and summary asks here; a month after the first record is known, also with nothing in it.
+ */
+export function isKnown(o: Overview, month: string): boolean {
+  const first = firstKnownMonth(o);
+  return first !== undefined && month >= first;
+}
+
+const knownMonths = (o: Overview): Overview['months'] => o.months.filter((m) => isKnown(o, m.month));
+
+/** The widgets about the month shown. The others are about today. */
+const ABOUT_THE_MONTH = new Set<WidgetId>([
+  'in',
+  'out',
+  'left',
+  'rate',
+  'cashflow',
+  'pace',
+  'categories',
+  'budgets',
+  'calendar',
+  'merchants',
+  'unusual',
+]);
+
+/** Whether a widget is about a month that nothing is known of, and so has no figure to show. */
+export const isUnknown = (id: WidgetId, o: Overview): boolean => ABOUT_THE_MONTH.has(id) && !isKnown(o, o.month);
+
+/** What such a widget says instead. */
+export const unknownText = (o: Overview): string => `Nothing is known of ${monthTitle(o.month)} yet.`;
+
 /** The whole months a tile's line is drawn through. A month without income has no rate. */
-export function sparkOf(id: StatId, o: Overview): { month: string; value?: number }[] {
+export function sparkOf(id: StatId, o: Shown): { month: string; value?: number }[] {
   const over = knownMonths(o).filter((m) => m.month !== o.month || !isUnderWay(o));
   return over.map((m) => {
     const value = STAT_VALUE[id](m);
@@ -471,13 +535,12 @@ export function sparkOf(id: StatId, o: Overview): { month: string; value?: numbe
 }
 
 /** How the month's running total compares: an amount to stand out, and the rest of the sentence. */
-export function paceWords(o: Overview): { amount?: string; rest: string } {
+export function paceWords(o: Shown): { amount?: string; rest: string } {
   const short = (cents: number) => money(cents, o.currency, { short: true });
   if (o.out.before === undefined)
     return { amount: short(o.out.now), rest: isUnderWay(o) ? 'spent so far' : `spent in ${monthName(o.month)}` };
   const more = o.out.now - o.out.before;
-  const before = monthName(addMonths(o.month, -1));
-  const when = isUnderWay(o) ? `by this day in ${before}` : `in ${before}`;
+  const when = whenCompared(o);
   if (Math.round(more / 100) === 0) return { rest: `The same as ${when}` };
   return { amount: short(Math.abs(more)), rest: `${more > 0 ? 'more' : 'less'} than ${when}` };
 }
@@ -695,10 +758,14 @@ const TABLES: Record<WidgetId, (o: Overview) => Table> = {
 };
 
 /** What a widget shows as a table, with exact figures. For net worth that is every point of `o.netWorth`. */
-export const tableOf = (id: WidgetId, o: Overview): Table => TABLES[id](o);
+export function tableOf(id: WidgetId, o: Overview): Table {
+  const table = TABLES[id](o);
+  return isUnknown(id, o) ? { ...table, rows: [] } : table;
+}
 
 /** A chart in a sentence, for whoever can't see it; '' for a widget whose words say it all, or with nothing to draw. */
-export function summaryOf(id: WidgetId, o: Overview): string {
+export function summaryOf(id: WidgetId, o: Shown): string {
+  if (isUnknown(id, o)) return '';
   const exact = (cents: number) => money(cents, o.currency);
   switch (id) {
     case 'networth': {
@@ -722,9 +789,7 @@ export function summaryOf(id: WidgetId, o: Overview): string {
       return `${exact(ins)} in and ${exact(outs)} out over ${countOf(months.length, 'month')}.`;
     }
     case 'pace': {
-      const before = o.pace.before[o.days.length - 1] ?? o.pace.before.at(-1);
-      const compared =
-        before === undefined ? '' : `, against ${exact(before)} by then in ${monthName(addMonths(o.month, -1))}`;
+      const compared = o.out.before === undefined ? '' : `, against ${exact(o.out.before)} ${whenCompared(o)}`;
       return o.days.length ? `${exact(o.out.now)} spent by day ${o.days.length}${compared}.` : '';
     }
     case 'categories':

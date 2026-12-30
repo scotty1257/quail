@@ -2,11 +2,21 @@ import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
-import { type DragEvent, type ReactNode, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type DragEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { addMonths, localDay, monthOf } from '../../../src/money/dates';
 import type { WidgetId, WidgetPlace } from '../../../src/money/types';
 import type { Connection } from '../connection';
 import { carriesFiles } from '../filedrop';
+import { useFocusAfter } from '../focus';
 import { NavArrowLeft, NavArrowRight } from '../icons';
 import {
   droppedWidget,
@@ -16,6 +26,7 @@ import {
   movedWidget,
   type NetWorthRange,
   removedWidgets,
+  type Shown,
   type tableOf,
   WIDGET_NAMES,
 } from '../money';
@@ -23,7 +34,7 @@ import type { MoneyRoute, MoneyTab } from '../router';
 import { rowAction } from '../rowname';
 import { useWidth } from '../usewidth';
 import { FinanceTabs } from './FinanceParts';
-import { type AccountDeeds, NewAccountForm } from './MoneyAccounts';
+import { type AccountDeeds, addAccountButton, NewAccountForm } from './MoneyAccounts';
 import { WidgetBody, type WidgetProps, widgetTable } from './MoneyWidgets';
 import {
   ErrorLine,
@@ -119,6 +130,21 @@ function soonText(tab: MoneyTab, { category, month }: MoneyRoute): string {
   return `Your transactions${about} will be here. This tab isn’t ready yet.`;
 }
 
+/** The day it is, looked at each minute and when the window comes back: a page left open goes on over midnight. */
+function useToday(now: () => number): string {
+  const [today, setToday] = useState(() => localDay(now()));
+  const look = useCallback(() => setToday(localDay(now())), [now]);
+  useBackInView(look);
+  useEffect(() => {
+    const timer = setInterval(look, 60_000);
+    return () => clearInterval(timer);
+  }, [look]);
+  return today;
+}
+
+/** What the engine said, with the day it was asked. */
+type Answer = Omit<MoneyReply, 'overview'> & { overview: Shown | null };
+
 function OverviewTab({
   request,
   connection,
@@ -133,17 +159,20 @@ function OverviewTab({
   /** Told whether there is no account yet. */
   onEmpty: (isEmpty: boolean) => void;
 }): ReactNode {
-  const thisMonth = monthOf(localDay(now()));
+  const today = useToday(now);
+  const thisMonth = monthOf(today);
   // A month still to come has nothing in it: an address that names one shows this month.
   const month = route.month && route.month < thisMonth ? route.month : thisMonth;
-  const { data, error, loading, reload } = useLoad(
-    () => request('money.overview', month === thisMonth ? {} : { month }),
-    [request, month],
-  );
+  const { data, error, loading, reload } = useLoad(async (): Promise<Answer> => {
+    const reply = await request('money.overview', month === thisMonth ? {} : { month });
+    return { ...reply, overview: reply.overview && { ...reply.overview, today } };
+  }, [request, month, today]);
   useBackOnline(connection, reload);
   useBackInView(reload);
-  // The figures of the month before this one was asked for are not shown under its name.
-  const shown = data && (data.overview === null || data.overview.month === month) ? data : undefined;
+  const isAnswered = data && (data.overview === null || data.overview.month === month);
+  // Another month's figures stay in place while this one's are on their way, and go when they can't be had.
+  const isWaiting = !isAnswered && error === undefined;
+  const shown = isAnswered || isWaiting ? data : undefined;
   const isEmpty = shown?.overview === null;
   useLayoutEffect(() => onEmpty(isEmpty), [onEmpty, isEmpty]);
   const deeds: AccountDeeds = { request, onChanged: reload, now };
@@ -156,14 +185,16 @@ function OverviewTab({
           title={error}
           role="alert"
           collapsible={false}
-          endContent={<Retry label="Try again" onRetry={reload} />}
+          endContent={
+            <Retry label={loading ? 'Trying again…' : 'Try again'} isDisabled={loading === true} onRetry={reload} />
+          }
         />
       )}
       {isEmpty && <NoAccounts deeds={deeds} onImport={onImport} />}
       {!isEmpty && (shown || month !== thisMonth || !error) && (
         <Board
           data={shown}
-          isLoading={loading === true && error === undefined}
+          isWaiting={isWaiting}
           controls={<MonthPicker month={month} last={thisMonth} onShow={show} />}
           request={request}
           onGo={onGo}
@@ -203,11 +234,9 @@ function NoAccounts({ deeds, onImport }: { deeds: AccountDeeds; onImport: (file?
   const [isAdding, setAdding] = useState(false);
   const [isOver, setOver] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-  const close = () => {
-    setAdding(false);
-    // The button that opened the form is back once the page is drawn again.
-    queueMicrotask(() => button.current?.focus());
-  };
+  const invite = useRef<HTMLElement>(null);
+  // The first account brings the widgets in this page's place.
+  useFocusAfter(invite, addAccountButton);
   /** Takes files alone, and keeps them from the window, which would hand them to a message box (filedrop.ts). */
   const over = (e: DragEvent) => {
     if (!carriesFiles(e.dataTransfer)) return;
@@ -222,6 +251,7 @@ function NoAccounts({ deeds, onImport }: { deeds: AccountDeeds; onImport: (file?
   };
   return (
     <section
+      ref={invite}
       className="money-invite"
       aria-labelledby="money-invite-title"
       data-over={isOver ? '' : undefined}
@@ -237,11 +267,11 @@ function NoAccounts({ deeds, onImport }: { deeds: AccountDeeds; onImport: (file?
         anything is added.
       </p>
       {isAdding ? (
-        <NewAccountForm deeds={deeds} onClose={close} />
+        <NewAccountForm deeds={deeds} opener={button} onClose={() => setAdding(false)} />
       ) : (
         <div className="row-actions">
           <Button variant="primary" label="Choose a file" onClick={() => onImport()} />
-          <Button ref={button} label="Add an account by hand" onClick={() => setAdding(true)} />
+          <Button ref={button} data-add-account="" label="Add an account by hand" onClick={() => setAdding(true)} />
         </div>
       )}
     </section>
@@ -312,14 +342,15 @@ function useFocusOn() {
 /** The overview's controls and its widgets, which can be arranged. */
 function Board({
   data,
-  isLoading,
+  isWaiting,
   controls,
   request,
   onGo,
   deeds,
 }: {
-  data: MoneyReply | undefined;
-  isLoading: boolean;
+  data: Answer | undefined;
+  /** The month's figures are on their way; `data` may still be another month's. */
+  isWaiting: boolean;
   controls: ReactNode;
   request: Request;
   onGo: (route: MoneyRoute) => void;
@@ -349,6 +380,7 @@ function Board({
     isFirst: at === 0,
     isLast: at === all.length - 1,
     columns: wide,
+    canSize: columns > 1,
     isDragged: dragged === id,
     onMove: (by) => {
       focusOn(id, ...(by < 0 ? (['earlier', 'later'] as const) : (['later', 'earlier'] as const)));
@@ -393,14 +425,14 @@ function Board({
       <p className="sr-only" role="status">
         <span key={note.nth}>{note.text}</span>
       </p>
-      {!overview && isLoading && <Loading text="Loading your money…" />}
+      {!overview && isWaiting && <Loading text="Loading your money…" />}
       {overview && layout && (
         <>
           {isEditing && <RemovedWidgets removed={removedWidgets(layout)} onAdd={add} />}
           {layout.length === 0 && !isEditing && (
             <p className="money-empty">There are no widgets on this page. Add some with Edit widgets.</p>
           )}
-          <div className="money-grid">
+          <div className="money-grid" aria-busy={isWaiting}>
             {layout.map((widget, at) => (
               <Widget
                 key={widget.id}
@@ -445,6 +477,8 @@ interface Editing {
   isFirst: boolean;
   isLast: boolean;
   columns: WidgetPlace['columns'];
+  /** There is more than one column, so a width changes something. */
+  canSize: boolean;
   isDragged: boolean;
   onMove: (by: -1 | 1) => void;
   onSize: (columns: WidgetPlace['columns']) => void;
@@ -485,12 +519,14 @@ function EditBar({ id, editing }: { id: WidgetId; editing: Editing }): ReactNode
         onClick={() => editing.onMove(1)}
       />
       <Button size="sm" variant="ghost" label="Remove" aria-label={`Remove ${name}`} onClick={editing.onRemove} />
-      <FinanceTabs
-        label={`Width of ${name}`}
-        tabs={SIZES}
-        chosen={`${editing.columns}`}
-        onChoose={(size) => editing.onSize(Number(size) as WidgetPlace['columns'])}
-      />
+      {editing.canSize && (
+        <FinanceTabs
+          label={`Width of ${name}`}
+          tabs={SIZES}
+          chosen={`${editing.columns}`}
+          onChoose={(size) => editing.onSize(Number(size) as WidgetPlace['columns'])}
+        />
+      )}
     </div>
   );
 }
@@ -579,9 +615,15 @@ function FigureTable({ name, head, rows }: { name: string } & ReturnType<typeof 
         <tbody>
           {rows.map((row, i) => (
             <tr key={i}>
-              {row.map((cell, column) => (
-                <td key={head[column]}>{cell}</td>
-              ))}
+              {row.map((cell, column) =>
+                column === 0 ? (
+                  <th key={head[column]} scope="row">
+                    {cell}
+                  </th>
+                ) : (
+                  <td key={head[column]}>{cell}</td>
+                ),
+              )}
             </tr>
           ))}
         </tbody>

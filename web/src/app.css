@@ -7472,6 +7472,11 @@ button.row-title:disabled {
   gap: var(--spacing-4);
 }
 
+/* Another month's figures, until this one's are there. */
+.money-grid[aria-busy="true"] {
+  opacity: 0.5;
+}
+
 .money-board[data-columns="2"] > .money-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -8173,7 +8178,7 @@ button.row-title:disabled {
   padding-inline-end: 0;
 }
 
-.money-table th {
+.money-table th[scope="col"] {
   position: sticky;
   inset-block-start: 0;
   background-color: var(--color-background-surface);

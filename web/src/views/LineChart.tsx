@@ -22,8 +22,8 @@ const TIP_GAP = 4;
 const TIP_BESIDE = 12;
 
 /**
- * A chart of `count` points, evenly spaced unless `places` says where, with a crosshair, which follows the pointer or, with the chart focused, the
- * arrow keys, Home and End; Escape puts it away. What is drawn is the caller's (`children`, inside the insets) and so
+ * A chart of `count` points, evenly spaced unless `places` says where, with a crosshair, which follows the pointer or,
+ * with the chart focused, the arrow keys, Home and End; Escape puts it away. What is drawn is the caller's (`children`, inside the insets) and so
  * are the words by the crosshair (`tip`) and those a screen reader hears for a point (`said`): to it the chart is a
  * slider over the points, and the drawing is hidden.
  */

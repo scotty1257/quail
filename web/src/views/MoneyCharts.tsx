@@ -9,7 +9,6 @@ import {
   useState,
 } from 'react';
 import { addMonths, daysIn } from '../../../src/money/dates';
-import type { Overview } from '../../../src/money/figures';
 import type { Portfolio } from '../../../src/money/types';
 import { xOf, yOn } from '../chart';
 import { WarningTriangle } from '../icons';
@@ -24,6 +23,7 @@ import {
   dayReadout,
   dayText,
   holdingShares,
+  isKnown,
   lineRuns,
   meter,
   money,
@@ -35,6 +35,7 @@ import {
   type NetWorthRange,
   percentText,
   placesByDay,
+  type Shown,
   type StatId,
   smoothPath,
   sparkOf,
@@ -195,7 +196,7 @@ export function NetWorthChart({
 }
 
 /** The whole months of a tile, small and without an axis. Nothing with fewer than two to join. */
-export function Spark({ id, o }: { id: StatId; o: Overview }): ReactNode {
+export function Spark({ id, o }: { id: StatId; o: Shown }): ReactNode {
   const months = sparkOf(id, o);
   const values = months.flatMap((m) => (m.value === undefined ? [] : [m.value]));
   if (values.length < 2) return null;
@@ -246,13 +247,14 @@ function barPath({ x, y, w, h }: { x: number; y: number; w: number; h: number },
 }
 
 /** Twelve months of money in, above one zero line, and out, below it. */
-export function CashFlowChart({ o }: { o: Overview }): ReactNode {
+export function CashFlowChart({ o }: { o: Shown }): ReactNode {
   const { months, currency } = o;
   const values = months.flatMap((m) => [Math.max(0, m.in), Math.min(0, -m.out)]);
   const axis = axisOf(values, currency, { fromZero: true, unsigned: true, lines: 4 });
   const places = months.map((_, i) => (i + 0.5) / months.length);
   const line = (i: number): [string, string[]] => {
     const m = months[i];
+    if (!isKnown(o, m.month)) return [monthTitle(m.month), ['Not known']];
     const [ins, outs, left] = [m.in, m.out, m.in - m.out].map((cents) => money(cents, currency));
     return [monthTitle(m.month), [`In ${ins}`, `Out ${outs}`, `Left over ${left}`]];
   };
@@ -302,7 +304,7 @@ export function CashFlowChart({ o }: { o: Overview }): ReactNode {
 }
 
 /** The month's running total over the one before it, day by day. The month before is left out when it is not known. */
-export function PaceChart({ o }: { o: Overview }): ReactNode {
+export function PaceChart({ o }: { o: Shown }): ReactNode {
   const { now, before } = o.pace;
   const previous = addMonths(o.month, -1);
   const count = Math.max(daysIn(o.month), before.length);
@@ -558,7 +560,7 @@ export function BarButtons({
 }
 
 /** Each budget as a bar that fills up. Over its limit it is in the error colour, with a sign and the amount in words. */
-export function Meters({ o }: { o: Overview }): ReactNode {
+export function Meters({ o }: { o: Shown }): ReactNode {
   const { budgets, currency } = o;
   const meters = budgets.map((b) => ({ ...b, ...meter(b.spent, b.limit, currency) }));
   const words: MarkWords = (i) => {
@@ -592,7 +594,7 @@ const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 const STEPS = [0, 1, 2, 3, 4, 5] as const;
 
 /** The month as a calendar: the more was spent on a day, the deeper its blue. Days to come are outlined. */
-export function HeatMap({ o }: { o: Overview }): ReactNode {
+export function HeatMap({ o }: { o: Shown }): ReactNode {
   const cells = calendarCells(o.days, o.month);
   const words: MarkWords = (i) => {
     const [title, line] = dayReadout(cells[i].on, o.days[i]?.cents, o.currency);
@@ -682,7 +684,7 @@ export function HoldingsBar({ investments, currency }: { investments: Portfolio;
 }
 
 /** A chart in a sentence, for a screen reader, before the chart itself. */
-export function Summary({ id, o }: { id: Parameters<typeof summaryOf>[0]; o: Overview }): ReactNode {
+export function Summary({ id, o }: { id: Parameters<typeof summaryOf>[0]; o: Shown }): ReactNode {
   const text = summaryOf(id, o);
   return text ? <p className="sr-only">{text}</p> : null;
 }

@@ -2,6 +2,7 @@ import type { MethodResult } from '../src/engine/protocol/results';
 import { addDays, addMonths, dayIn } from '../src/money/dates';
 import { type MoneyData, overviewOf, usualSpending } from '../src/money/figures';
 import { DEFAULT_LAYOUT, type Transaction } from '../src/money/types';
+import type { Shown } from '../web/src/money';
 
 /**
  * Made-up money for the tests of the Money page, worked out by the engine's own functions so that the page is tested
@@ -86,26 +87,33 @@ export const DATA: MoneyData = {
 };
 
 /** What `money.overview` answers for `data`. */
-export function replyFor(data: MoneyData, month = MONTH): MoneyReply {
+export function replyFor(data: MoneyData, month = MONTH, today = TODAY): MoneyReply {
   return {
-    overview: overviewOf(data, month, TODAY),
+    overview: overviewOf(data, month, today),
     layout: [...DEFAULT_LAYOUT],
-    usual: usualSpending(data, month, TODAY),
+    usual: usualSpending(data, month, today),
     invested: [],
   };
 }
 
+/** A month's figures as the page holds them: with the day they were asked for. */
+export const shownFor = (data: MoneyData, month = MONTH, today = TODAY): Shown => ({
+  ...overviewOf(data, month, today),
+  today,
+});
+
 export const fullReply = (month = MONTH): MoneyReply => replyFor(DATA, month);
 
 /** The first days with quail: one account without a balance, one purchase, nothing before it. */
-export const firstReply = (): MoneyReply =>
-  replyFor({
-    currency: 'GBP',
-    accounts: [{ id: 1, name: 'Everyday checking', kind: 'checking' }],
-    balances: [],
-    transactions: rows([['2026-12-19', -1240, 'Noodle Bar', 'Eating out']]),
-    budgets: [],
-  });
+export const FIRST: MoneyData = {
+  currency: 'GBP',
+  accounts: [{ id: 1, name: 'Everyday checking', kind: 'checking' }],
+  balances: [],
+  transactions: rows([['2026-12-19', -1240, 'Noodle Bar', 'Eating out']]),
+  budgets: [],
+};
+
+export const firstReply = (month = MONTH): MoneyReply => replyFor(FIRST, month);
 
 export const emptyReply = (): MoneyReply => ({
   overview: null,
