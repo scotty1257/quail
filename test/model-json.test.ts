@@ -59,14 +59,16 @@ describe('sorting a fact', () => {
     ],
   ])('keeps the kind, the names and that it is sensitive after %s', async (_, reply) => {
     client.complete.mockResolvedValue(reply);
-    expect(await classifyFact(config(), 'Has a sick beagle named Pepper.', { carries: undefined })).toEqual(pepper);
+    expect(
+      await classifyFact(config(), 'Has a sick beagle named Pepper.', { carries: undefined, holdsMoney: false }),
+    ).toEqual(pepper);
   });
 
   it('is a plain fact when the reply was cut off', async () => {
     client.complete.mockResolvedValue(
       '{"kind": "relationship", "sensitive": true, "entities": [{"name": "Pepper", "kind": "pet"}, {"name": "An',
     );
-    expect(await classifyFact(config(), 'Has a sick beagle.', { carries: undefined })).toEqual({
+    expect(await classifyFact(config(), 'Has a sick beagle.', { carries: undefined, holdsMoney: false })).toEqual({
       kind: 'fact',
       sensitive: false,
       entities: [],
@@ -130,7 +132,7 @@ describe('finding facts in a conversation', () => {
 
   it('keeps every fact of a list with a trailing comma', async () => {
     client.complete.mockResolvedValue('{"facts": ["Is vegetarian.", "Lives in Leeds.",]}');
-    expect(await memory.suggestMemories(config(), said, { carries: undefined })).toEqual([
+    expect(await memory.suggestMemories(config(), said, { carries: undefined, holdsMoney: false })).toEqual([
       'Is vegetarian.',
       'Lives in Leeds.',
     ]);
@@ -138,7 +140,7 @@ describe('finding facts in a conversation', () => {
 
   it('takes no fact from a list that was cut off', async () => {
     client.complete.mockResolvedValue('{"facts": ["Is vegetarian.", "Lives in Lee');
-    expect(await memory.suggestMemories(config(), said, { carries: undefined })).toEqual([]);
+    expect(await memory.suggestMemories(config(), said, { carries: undefined, holdsMoney: false })).toEqual([]);
   });
 });
 

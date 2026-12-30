@@ -238,9 +238,8 @@ describe.runIf(process.platform === 'darwin')('the servers quail started', () =>
     const c = config();
     const unloading = unload(c);
     router.script = [{ content: 'A title' }];
-    expect(await completeFast(c, { messages: [{ role: 'user', content: 'name it' }], carries: undefined })).toBe(
-      'A title',
-    );
+    const request = { messages: [{ role: 'user', content: 'name it' }], carries: undefined };
+    expect(await completeFast(c, request, { holdsMoney: false })).toBe('A title');
     await unloading;
     expect(router.requests).toHaveLength(1);
   });

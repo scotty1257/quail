@@ -63,7 +63,7 @@ async function embedOne(
   c: Config,
   text: string,
   carries: Carried | undefined,
-  holdsMoney = false,
+  holdsMoney: boolean,
 ): Promise<number[] | undefined> {
   if (!c.models.embed || embedPaused()) return; // no embedding model set: keyword recall only
   // Known before it is asked: a refusal says nothing of the model, which other conversations go on using.
@@ -206,7 +206,7 @@ export type RememberOptions = CarryingJob & {
 };
 
 /** A fact the owner wrote themselves. */
-const BY_THE_OWNER: RememberOptions = { source: 'user', carries: undefined };
+const BY_THE_OWNER: RememberOptions = { source: 'user', carries: undefined, holdsMoney: false };
 
 /** What saving a fact did: a new memory, one that replaced an older memory, or nothing because it was known. */
 export interface Remembered {
@@ -268,9 +268,10 @@ export async function backfillEmbeddings(c: Config) {
 
 /**
  * Hybrid recall: semantic similarity when an embedding model is available, merged with
- * keyword (FTS) hits so exact names still match. `query` is what the owner typed.
+ * keyword (FTS) hits so exact names still match. `query` is what the owner typed, and `holdsMoney` says that it was in
+ * a conversation with their money records.
  */
-export async function recall(c: Config, query: string, k = 8, holdsMoney = false): Promise<store.Memory[]> {
+export async function recall(c: Config, query: string, k: number, holdsMoney: boolean): Promise<store.Memory[]> {
   return (await matching(c, query, k, undefined, holdsMoney)).slice(0, k);
 }
 
@@ -284,7 +285,7 @@ export async function matching(
   query: string,
   k: number,
   carries: Carried | undefined,
-  holdsMoney = false,
+  holdsMoney: boolean,
 ): Promise<store.Memory[]> {
   const scored = new Map<number, { m: store.Memory; score: number }>();
   const q = query.trim() ? await embedOne(c, query, carries, holdsMoney) : undefined;

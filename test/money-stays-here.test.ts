@@ -13,6 +13,7 @@ import { type ChatOptions, chatStream, embed } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { resetEmbedState } from '../src/memory';
 import { type CaptureSource, captureFromSession, liveSource } from '../src/memory/capture';
+import { runMemoryCommand } from '../src/memory/commands';
 import { searchEpisodes, summariseEpisode } from '../src/memory/episodes';
 import { createSession } from '../src/modes';
 import { closeMoneyDb, getMoneyDb } from '../src/money/db';
@@ -424,6 +425,20 @@ describe('what goes on beside the main model', () => {
     for (let i = 0; i < 30; i++) store.addMemory(`Fact number ${i}`);
     await turn(s, [call('memory', { action: 'search', text: 'fact number' })]);
     expect(sentOut).toEqual([]);
+  });
+});
+
+describe('/memory search', () => {
+  it('looks up what was typed in a chat with money records without a hosted embedding model', async () => {
+    store.addMemory('Fact number 1');
+    const { markdown } = await runMemoryCommand(config(), ['search', 'fact'], 'conversation', {
+      inUse: 'small',
+      holdsMoney: true,
+    });
+    expect(markdown).toContain('Fact number 1');
+    expect(sentOut).toEqual([]);
+    await runMemoryCommand(config(), ['search', 'fact'], 'conversation', { inUse: 'small', holdsMoney: false });
+    expect(sentOut).toHaveLength(1);
   });
 });
 

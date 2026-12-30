@@ -223,7 +223,7 @@ describe('memory and the messages a command wrote', () => {
   it('remembers from the typed line and from what an edit adds, never from the rest', async () => {
     const diary = wrote({ typedLine: '/diary I am a nurse' });
     const said = [diary, reply(), resent(wrote(), `${WROTE}\nI live in Ghent.`), reply()];
-    await suggestMemories(config, said, { carries: undefined });
+    await suggestMemories(config, said, { carries: undefined, holdsMoney: false });
     expect(shownFor('facts')).toEqual([`USER: /diary I am a nurse\nUSER: ${LINE}\nI live in Ghent.`]);
   });
 

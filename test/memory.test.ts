@@ -66,11 +66,11 @@ describe('when the embedding model fails', () => {
     client.embed.mockResolvedValueOnce(undefined).mockResolvedValue([[1, 0, 0]]);
     client.listModels.mockRejectedValue(new Error('connect ECONNREFUSED'));
     const c = config();
-    await memory.recall(c, 'tea');
-    await memory.recall(c, 'tea');
+    await memory.recall(c, 'tea', 8, false);
+    await memory.recall(c, 'tea', 8, false);
     expect(client.embed).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(61_000);
-    await memory.recall(c, 'tea');
+    await memory.recall(c, 'tea', 8, false);
     expect(client.embed).toHaveBeenCalledTimes(2);
   });
 
@@ -79,9 +79,9 @@ describe('when the embedding model fails', () => {
     client.embed.mockResolvedValue(undefined);
     client.listModels.mockResolvedValue([{ name: 'qwen3.5:4b', size: 1, modified: new Date() }]);
     const c = config();
-    await memory.recall(c, 'tea');
+    await memory.recall(c, 'tea', 8, false);
     vi.advanceTimersByTime(10 * 60_000);
-    await memory.recall(c, 'tea');
+    await memory.recall(c, 'tea', 8, false);
     expect(client.embed).toHaveBeenCalledTimes(1);
   });
 });
@@ -93,7 +93,7 @@ describe('embeddings of a different length', () => {
     client.embed.mockResolvedValue([[1, 0, 0, 0]]);
     client.complete.mockResolvedValue('{"match": 1, "relation": "update"}');
     const c = config();
-    expect((await memory.recall(c, 'zzz')).map((m) => m.id)).toEqual([]);
+    expect((await memory.recall(c, 'zzz', 8, false)).map((m) => m.id)).toEqual([]);
     await saveId(c, 'Moved to Lisbon.');
     expect(askedToCompare()).toBe(false);
     expect(store.allMemories().map((m) => m.text)).toContain('Lives in Porto.');
@@ -107,6 +107,7 @@ describe('suggesting memories at the end of a chat', () => {
     client.complete.mockResolvedValue('{"facts": []}');
     await memory.suggestMemories(config(), [typedMessage('Add an NVIDIA provider; my key is in .zshrc')], {
       carries: undefined,
+      holdsMoney: false,
     });
     const system = client.complete.mock.calls[0][1].messages[0].content as string;
     expect(system).toMatch(/who they are, a standing preference, a relationship, a routine, a goal/);
@@ -124,7 +125,7 @@ describe('suggesting memories at the end of a chat', () => {
     const context = `<context>\nCurrent time: now\nWhat you remember about the user:\n${facts}\n</context>`;
     const words = 'I always want metric units, I am a nurse in Leeds.';
     const said: Message[] = [typedMessage(words, `${context}\n\n${words}`), { role: 'assistant', content: 'Noted.' }];
-    await memory.suggestMemories(config(), said, { carries: undefined });
+    await memory.suggestMemories(config(), said, { carries: undefined, holdsMoney: false });
     const transcript = client.complete.mock.calls[0][1].messages[1].content as string;
     expect(transcript).toContain('I always want metric units');
     expect(transcript).not.toContain('fact number 3 ');
@@ -136,7 +137,7 @@ describe('suggesting memories at the end of a chat', () => {
       { role: 'user', content: '[automatic check] npm test failed: 3 tests broken' },
       typedMessage('I live in Leeds.'),
     ];
-    await memory.suggestMemories(config(), said, { carries: undefined });
+    await memory.suggestMemories(config(), said, { carries: undefined, holdsMoney: false });
     const transcript = client.complete.mock.calls[0][1].messages[1].content as string;
     expect(transcript).not.toContain('automatic check');
     expect(transcript).toContain('I live in Leeds.');
@@ -232,7 +233,7 @@ describe('with no embedding model set (the default)', () => {
     const id = await saveId(c, 'The user deploys with fly.io.');
     expect(id).toBeGreaterThan(0);
     await memory.backfillEmbeddings(c);
-    expect((await memory.recall(c, 'fly.io')).map((m) => m.text)).toContain('The user deploys with fly.io.');
+    expect((await memory.recall(c, 'fly.io', 8, false)).map((m) => m.text)).toContain('The user deploys with fly.io.');
     expect(client.embed).not.toHaveBeenCalled();
     expect(client.listModels).not.toHaveBeenCalled();
   });

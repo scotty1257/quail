@@ -167,7 +167,7 @@ async function askedOnce(
       carries: { holds: kindsIn(label), background: true, shared },
       signal,
     },
-    { paid: (cost, paidModel) => noteSpent({ what: 'triage', model: paidModel, cost }) },
+    { holdsMoney: false, paid: (cost, paidModel) => noteSpent({ what: 'triage', model: paidModel, cost }) },
   );
   return parsed(reply, new Set(sent.map(({ id }) => id)), new Set(wants.map(({ id }) => id)));
 }

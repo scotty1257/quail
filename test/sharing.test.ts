@@ -1137,28 +1137,28 @@ describe('memory', () => {
   it('saves what the model wrote in a chat that holds mail, and asks no hosted model about it', async () => {
     addMemory(`Likes ${marker('mail')} a lot.`);
     const c = mind();
-    const saved = await save(c, { source: 'tool', carries: chatCarries(c, holding('mail')) });
+    const saved = await save(c, { source: 'tool', carries: chatCarries(c, holding('mail')), holdsMoney: false });
     expect(saved.text).toBe(marker('mail'));
-    expect(await matching(c, marker('mail'), 5, chatCarries(c, holding('mail')))).toHaveLength(2);
+    expect(await matching(c, marker('mail'), 5, chatCarries(c, holding('mail')), false)).toHaveLength(2);
     expect(hostedBodies).toEqual([]);
   });
 
   it('asks as ever for one from a chat that holds nothing', async () => {
     const c = mind();
-    await save(c, { source: 'tool', carries: chatCarries(c, UNLABELLED) });
+    await save(c, { source: 'tool', carries: chatCarries(c, UNLABELLED), holdsMoney: false });
     expect(kindsFoundIn(hostedBodies)).toEqual(['mail']);
   });
 
   it('a text the embedding model may not have doesn’t stop it for the next one', async () => {
     const c = mind();
-    await matching(c, 'kept', 5, chatCarries(c, holding('mail')));
-    await matching(c, 'free', 5, chatCarries(c, UNLABELLED));
+    await matching(c, 'kept', 5, chatCarries(c, holding('mail')), false);
+    await matching(c, 'free', 5, chatCarries(c, UNLABELLED), false);
     expect(hostedBodies).toEqual([expect.stringContaining('free')]);
   });
 
   it('looks for facts in no chat that holds mail', async () => {
     const [c, said] = [mind(on), [typedMessage('I am vegetarian.')]];
-    const from = (label: Label) => suggestMemories(c, said, { carries: chatCarries(c, label) });
+    const from = (label: Label) => suggestMemories(c, said, { carries: chatCarries(c, label), holdsMoney: false });
     await expect(from(holding('mail'))).rejects.toThrow(KeptBack);
     expect(hostedBodies).toEqual([]);
     await from(UNLABELLED).catch(() => undefined);

@@ -33,7 +33,10 @@ const KEEPS: Record<string, Record<string, unknown>[]> = {
   memory: [{ action: 'save', text: TEXT }],
   notes: [{ action: 'add', text: TEXT }],
   todos: [{ action: 'add', text: TEXT }],
-  assistant: [{ action: 'mail', to: 'ada@example.com', subject: 'Pay', text: TEXT }],
+  assistant: [
+    { action: 'mail', to: 'ada@example.com', subject: 'Pay', text: TEXT },
+    { action: 'message', to: 'Ada', text: TEXT },
+  ],
   reminders: [
     { action: 'add', title: TEXT },
     { action: 'add_event', title: TEXT, when: '2099-05-04' },

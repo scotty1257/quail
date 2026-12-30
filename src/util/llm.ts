@@ -5,7 +5,7 @@ import type { Carried } from '../llm/share';
 import { fastModel } from '../models/providerstart';
 import type { Paid } from './cost';
 
-/** What a background job is told about the session it belongs to. A job of no session is given nothing. */
+/** What a background job is told about the session it belongs to. A job of no session says that it holds no money. */
 export type SessionJob = {
   /** Told what the job cost (see complete). */
   paid?: Paid;
@@ -16,8 +16,11 @@ export type SessionJob = {
       /** Session.holdsMoney (see ChatOptions). Goes with `inUse`, so that no job of a session can forget to say. */
       holdsMoney: boolean;
     }
-  | { inUse?: undefined; holdsMoney?: undefined }
+  | { inUse?: undefined; holdsMoney: false }
 );
+
+/** What a job is told that belongs to no session. */
+export const NO_SESSION: SessionJob = { holdsMoney: false };
 
 /** A job about one text, whose caller says what of the owner's can be in it (ChatOptions.carries). */
 export type CarryingJob = SessionJob & { carries: Carried | undefined };
@@ -37,7 +40,7 @@ export const chatCarries = (c: Config, label: Label): Carried => ({
 export function completeFast(
   c: Config,
   o: Omit<ChatOptions, 'tools' | 'model' | 'numCtx' | 'keepAlive' | 'holdsMoney'>,
-  { inUse, paid, holdsMoney = false }: SessionJob = {},
+  { inUse, paid, holdsMoney }: SessionJob,
 ): Promise<string> {
   const model = fastModel(c, inUse);
   const settings = { model, numCtx: requestCtx(c, model), keepAlive: keepAlive(c, model) };

@@ -35,7 +35,7 @@ afterEach(() => store.closeDb());
 describe('classifyFact', () => {
   it('classifies a preference', async () => {
     client.complete.mockResolvedValue(shape({ kind: 'preference', sensitive: false, entities: [] }));
-    expect(await classifyFact(config(), 'Prefers metric units.', { carries: undefined })).toEqual({
+    expect(await classifyFact(config(), 'Prefers metric units.', { carries: undefined, holdsMoney: false })).toEqual({
       kind: 'preference',
       sensitive: false,
       entities: [],
@@ -45,14 +45,14 @@ describe('classifyFact', () => {
   it('falls back to fact when the model returns junk', async () => {
     for (const reply of ['not json', shape({ kind: 'weather', sensitive: 'yes' }), shape({ entities: 3 })]) {
       client.complete.mockResolvedValueOnce(reply);
-      expect(await classifyFact(config(), 'Something.', { carries: undefined })).toEqual({
+      expect(await classifyFact(config(), 'Something.', { carries: undefined, holdsMoney: false })).toEqual({
         kind: 'fact',
         sensitive: false,
         entities: [],
       });
     }
     client.complete.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
-    expect(await classifyFact(config(), 'Something.', { carries: undefined })).toEqual({
+    expect(await classifyFact(config(), 'Something.', { carries: undefined, holdsMoney: false })).toEqual({
       kind: 'fact',
       sensitive: false,
       entities: [],
@@ -71,9 +71,9 @@ describe('classifyFact', () => {
         ],
       }),
     );
-    expect((await classifyFact(config(), 'Has a beagle named Pepper.', { carries: undefined })).entities).toEqual([
-      { name: 'Pepper', kind: 'pet' },
-    ]);
+    expect(
+      (await classifyFact(config(), 'Has a beagle named Pepper.', { carries: undefined, holdsMoney: false })).entities,
+    ).toEqual([{ name: 'Pepper', kind: 'pet' }]);
   });
 });
 
@@ -152,6 +152,7 @@ describe('saveMemory', () => {
       source: 'auto',
       sessionId: 'abc123',
       carries: undefined,
+      holdsMoney: false,
     });
     expect(r).toMatchObject({ text: 'Has type 1 diabetes.', kind: 'identity', sensitive: true, source: 'auto' });
     expect(r.sessionId).toBe('abc123');

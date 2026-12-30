@@ -218,9 +218,11 @@ export const assistantTool = defineTool({
   // A mail leaves this machine once the owner says yes, as the mail tool's does (its trait sendsOut).
   sendsTo: (a) => (a.action === 'mail' ? true : undefined),
   // A chat asks before each mail anyway. With money records the question says so, and has all that the mail would tell.
+  // A message is asked about already, so that none goes out without it once they can be sent.
   alwaysAsk(a, ctx) {
-    const why = a.action === 'mail' ? keepReason(ctx, a.to, a.subject, a.text) : undefined;
-    return why && `${why}, and the mail goes to other people`;
+    if (a.action !== 'mail' && a.action !== 'message') return undefined;
+    const why = keepReason(ctx, a.to, a.subject, a.text);
+    return why && `${why}, and the ${a.action} goes to other people`;
   },
   brings: (a) => (a.action === 'mail' ? MAIL_LOOKED_UP : QUAIL_SAID),
   label: (a) =>

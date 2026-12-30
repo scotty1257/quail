@@ -148,8 +148,8 @@ export async function cmdExport(ctx: CommandContext) {
 /** /memory and its subcommands (src/memory/commands.ts). */
 export async function cmdMemory(ctx: CommandContext) {
   const { host, rest } = ctx;
-  const { config, model } = host.session();
-  const r = await runMemoryCommand(config, rest, 'conversation', model);
+  const { config, model, holdsMoney } = host.session();
+  const r = await runMemoryCommand(config, rest, 'conversation', { inUse: model, holdsMoney });
   if (r.markdown) host.say(r.markdown);
   if (r.notice) host.notice(r.notice.text, r.notice.tone);
 }

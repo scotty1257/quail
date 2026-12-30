@@ -314,7 +314,7 @@ export const memoryTool = defineTool({
     const query = text?.trim();
     const shown = query ? 8 : 20;
     const hits = query
-      ? await rejectOnStop(ctx.signal, matching(ctx.config, query, shown, ctx.carries(), ctx.holdsMoney))
+      ? await rejectOnStop(ctx.signal, matching(ctx.config, query, shown, ctx.carries(), ctx.holdsMoney === true))
       : store.allMemories(-1);
     if (query && !hits.length && !store.ftsQuery(query)) return unsearchable(query);
     const found = query ? searchEpisodes(query, 4) : []; // one more than is shown, to know whether these are all
