@@ -2,7 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import { withGlyph } from '../../../src/interaction/financewords';
 import { addMonths } from '../../../src/money/dates';
-import type { WidgetId } from '../../../src/money/types';
+import type { Portfolio, WidgetId } from '../../../src/money/types';
 import { countOf } from '../../../src/util/count';
 import { useFocusAfter } from '../focus';
 import {
@@ -77,7 +77,7 @@ function Stat({ children }: { children: ReactNode }): ReactNode {
 }
 
 /** A change with its arrow, in its colour, and what it is against. */
-function ChangeText({ change }: { change: Change }): ReactNode {
+export function ChangeText({ change }: { change: Change }): ReactNode {
   const { tone, text, when, isGood } = change;
   return (
     <p className="money-note">
@@ -94,7 +94,7 @@ function ChangeText({ change }: { change: Change }): ReactNode {
 }
 
 /** How a value moved over a time, with its share of what it was where that says something. */
-function movedOver(from: number, to: number, currency: string, when: string): Change {
+export function movedOver(from: number, to: number, currency: string, when: string): Change {
   const moved = to - from;
   if (Math.round(moved / 100) === 0) return { tone: 'flat', text: `No change ${when}`, when: '' };
   const share = from > 0 ? ` (${percentText(Math.abs(moved) / from)})` : '';
@@ -393,6 +393,24 @@ function holdingNames(names: string[]): string {
   return shown.length < 2 ? shown.join('') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
 }
 
+/** Which holdings have no price, or only an old one, so the figures leave them out or may be off. */
+export function UnsurePrices({ investments: { holdings } }: { investments: Portfolio }): ReactNode {
+  const unpriced = holdings.filter((h) => h.cents === undefined).map((h) => h.name);
+  const stale = holdings.filter((h) => h.cents !== undefined && h.stale).map((h) => h.name);
+  const isPriced = unpriced.length < holdings.length;
+  return (
+    <>
+      {unpriced.length > 0 && (
+        <Empty>
+          Quail has no price for {holdingNames(unpriced)}
+          {isPriced ? `, so the figures above leave ${unpriced.length === 1 ? 'it' : 'them'} out` : ''}.
+        </Empty>
+      )}
+      {stale.length > 0 && <Empty>Quail could only use an old price for {holdingNames(stale)}.</Empty>}
+    </>
+  );
+}
+
 function Investments({ o, onGo }: WidgetProps): ReactNode {
   const { investments, currency } = o;
   if (!investments?.holdings.length)
@@ -403,9 +421,7 @@ function Investments({ o, onGo }: WidgetProps): ReactNode {
       </>
     );
   const { holdings, cents, costCents } = investments;
-  const unpriced = holdings.filter((h) => h.cents === undefined).map((h) => h.name);
-  const stale = holdings.filter((h) => h.cents !== undefined && h.stale).map((h) => h.name);
-  const isPriced = unpriced.length < holdings.length;
+  const isPriced = holdings.some((h) => h.cents !== undefined);
   return (
     <>
       {isPriced && (
@@ -415,13 +431,7 @@ function Investments({ o, onGo }: WidgetProps): ReactNode {
           <HoldingsBar investments={investments} currency={currency} />
         </>
       )}
-      {unpriced.length > 0 && (
-        <Empty>
-          Quail has no price for {holdingNames(unpriced)}
-          {isPriced ? `, so the figures above leave ${unpriced.length === 1 ? 'it' : 'them'} out` : ''}.
-        </Empty>
-      )}
-      {stale.length > 0 && <Empty>Quail could only use an old price for {holdingNames(stale)}.</Empty>}
+      <UnsurePrices investments={investments} />
     </>
   );
 }

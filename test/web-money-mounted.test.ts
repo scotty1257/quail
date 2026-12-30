@@ -1,102 +1,21 @@
-import { createElement, useState } from 'react';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_LAYOUT, type WidgetId, type WidgetPlace } from '../src/money/types';
 import { WIDGET_NAMES } from '../web/src/money';
-import type { MoneyRoute } from '../web/src/router';
 import * as widths from '../web/src/usewidth';
-import type { Request } from '../web/src/views/page';
 import { FakeEvent, type FakeNode } from './fake-dom';
-import { DATA, emptyReply, firstReply, fullReply, MONTH, type MoneyReply, replyFor, TODAY } from './money-page-fixture';
-import { fakePage } from './mounted-page';
+import { engine, moneyPage, NOW, type Params } from './money-mounted';
+import { DATA, emptyReply, firstReply, fullReply, type MoneyReply, replyFor, TODAY } from './money-page-fixture';
 
 /*
  * The Money page as its owner uses it, on a fake document and an engine that answers with made-up figures: the empty
- * page, each widget from a full and from a first month, another month, tables, edit mode and the accounts.
+ * page, each widget from a full and from a first month, another month, tables, edit mode and the accounts. Importing
+ * and the other tabs are in web-money-tabs-mounted.test.ts.
  */
 
 vi.mock('../web/src/usewidth', { spy: true });
+vi.mock('@astryxdesign/core/Selector', async () => (await import('./money-mounted')).selectorMock);
 
-/** Astryx's list opens in the browser's top layer, which the fake document has none of: a button with its options. */
-vi.mock('@astryxdesign/core/Selector', () => ({
-  Selector: (p: {
-    label: string;
-    value?: string;
-    placeholder?: string;
-    isDisabled?: boolean;
-    options: { value: string; label: string }[];
-    onChange: (to: string) => void;
-  }) =>
-    createElement(
-      'div',
-      null,
-      createElement(
-        'button',
-        { type: 'button', 'aria-label': p.label, 'aria-disabled': p.isDisabled },
-        p.options.find((o) => o.value === p.value)?.label ?? p.placeholder,
-      ),
-      p.options.map((o) =>
-        createElement('div', { key: o.value, role: 'option', onClick: () => p.onChange(o.value) }, o.label),
-      ),
-    ),
-}));
-
-const page = fakePage();
-let views: typeof import('../web/src/views/Money');
-beforeAll(async () => {
-  // Astryx's tabs read the styles around them to scroll the chosen one into view.
-  vi.stubGlobal('getComputedStyle', () => ({}));
-  views = await import('../web/src/views/Money');
-});
-afterEach(() => page.close());
-afterAll(() => vi.unstubAllGlobals());
-
-type Params = Record<string, unknown>;
-type Answers = Record<string, (params: Params) => unknown>;
-
-/** An engine that answers by method name and records every call; an answer that throws is the engine refusing. */
-function engine(answers: Answers = {}) {
-  const calls: [string, Params][] = [];
-  const all: Answers = {
-    'money.overview': (p) => fullReply((p.month as string) ?? MONTH),
-    'money.layout': ({ layout }) => ({ layout }),
-    ...answers,
-  };
-  const request = (async (method: string, params: Params) => {
-    calls.push([method, params]);
-    return all[method](params);
-  }) as unknown as Request;
-  return { request, calls, asked: (method: string) => calls.filter(([m]) => m === method).map(([, p]) => p) };
-}
-
-/** Noon of the fixture's today, on this machine's clock. */
-const NOW = new Date(2026, 11, 22, 12).getTime();
-
-/** The page on a route of its own, which it follows as the app does. */
-function Followed({
-  request,
-  route,
-  went,
-  now,
-}: {
-  request: Request;
-  route: MoneyRoute;
-  went: MoneyRoute[];
-  now: () => number;
-}) {
-  const [at, setAt] = useState(route);
-  const goTo = (next: MoneyRoute) => {
-    went.push(next);
-    setAt(next);
-  };
-  return createElement(views.MoneyPage, { request, route: at, onGo: goTo, onReplace: goTo, now });
-}
-
-/** Opens the page and says where it went. */
-async function open(request: Request, route: MoneyRoute = { page: 'money' }, now = () => NOW) {
-  const went: MoneyRoute[] = [];
-  await page.show(createElement(Followed, { request, route, went, now }));
-  return { went };
-}
+const { page, open, said, fields, type, choose } = moneyPage();
 
 const widget = (id: WidgetId): FakeNode => {
   const node = page.win.document.querySelector(`[data-widget="${id}"]`);
@@ -104,11 +23,6 @@ const widget = (id: WidgetId): FakeNode => {
   return node;
 };
 const order = () => page.win.document.querySelectorAll('[data-widget]').map((w) => w.getAttribute('data-widget'));
-const said = () =>
-  page.win.document
-    .querySelectorAll('[role="status"], [role="alert"]')
-    .map((n) => n.textContent)
-    .join(' ');
 
 describe('the empty page', () => {
   it('asks for a statement, or an account by hand', async () => {
@@ -119,8 +33,10 @@ describe('the empty page', () => {
     await open(request);
     expect(page.text()).toContain('Drop a bank statement here');
     for (const name of ['Edit widgets', 'Import a statement', 'Budgets']) expect(page.controls(name)).toHaveLength(0);
+    const pick = vi.fn();
+    Object.assign(page.win.document.querySelectorAll('input').find((n) => n.hasAttribute('accept'))!, { click: pick });
     await page.press('Choose a file');
-    expect(said()).toContain('statement');
+    expect(pick).toHaveBeenCalledTimes(1);
     await page.press('Add an account by hand');
     for (const field of ['Name', 'Currency', 'Balance (optional)']) expect(page.controls(field), field).toHaveLength(1);
     await type('Name', 'Everyday');
@@ -173,27 +89,6 @@ describe('the empty page', () => {
     ]);
   });
 });
-
-/** The fields with this name: a button can have it too. */
-const fields = (name: string) => page.controls(name).filter((c) => c.localName === 'input');
-
-/** Types into the field with this name. */
-async function type(name: string, value: string) {
-  const [field] = fields(name);
-  field.focus();
-  Object.assign(field, { value });
-  field.dispatchEvent(new FakeEvent('input'));
-  await page.key('Shift');
-}
-
-/** Opens the list with this name and takes one of its options. */
-async function choose(list: string, option: string) {
-  const box = page.controls(list)[0]?.parentNode;
-  const found = box?.querySelectorAll('[role="option"]').find((o) => o.textContent.includes(option));
-  if (!found) throw new Error(`no option ${option}`);
-  found.dispatchEvent(new FakeEvent('click'));
-  await page.key('Shift');
-}
 
 describe('the overview', () => {
   it('draws every widget from a full month', async () => {
@@ -738,24 +633,5 @@ describe('an account corrected from what you own to what you owe', () => {
     await choose('Kind', 'Loan');
     expect(page.controls('What you owe (optional)')).toHaveLength(1);
     expect(widget('accounts').textContent).not.toContain(REMOVED);
-  });
-});
-
-describe('the other tabs', () => {
-  it('say one plain sentence, and name the filter they were opened with', async () => {
-    const { request, asked } = engine();
-    const { went } = await open(request, {
-      page: 'money',
-      tab: 'transactions',
-      category: 'Eating out',
-      month: '2026-11',
-    });
-    expect(page.text()).toContain('Eating out');
-    expect(page.text()).toContain('November 2026');
-    expect(asked('money.overview')).toHaveLength(0);
-    await page.press('Budgets');
-    expect(went.at(-1)).toEqual({ page: 'money', tab: 'budgets', month: '2026-11' });
-    await page.press('Overview');
-    expect(went.at(-1)).toEqual({ page: 'money', month: '2026-11' });
   });
 });

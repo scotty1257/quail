@@ -8137,6 +8137,10 @@ button.row-title:disabled {
   min-width: 0;
 }
 
+.money-note + form {
+  margin-block-start: var(--spacing-3);
+}
+
 .money-form + .money-note {
   margin-block-end: var(--spacing-3);
 }
@@ -8183,6 +8187,216 @@ button.row-title:disabled {
   inset-block-start: 0;
   background-color: var(--color-background-surface);
   color: var(--color-text-secondary);
+}
+
+/* Importing: the results, and the file whose turn it is, in parts one under the other. */
+.money-import {
+  margin-block: var(--spacing-4);
+}
+
+.money-import-results,
+.money-import-part,
+.money-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-3);
+}
+
+.money-import-results {
+  justify-items: start;
+}
+
+.money-import-results > .money-rows {
+  inline-size: 100%;
+}
+
+.money-import-results + .money-import-file {
+  margin-block-start: var(--spacing-4);
+  padding-block-start: var(--spacing-4);
+  border-block-start: 1px solid var(--color-border);
+}
+
+.money-import-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.money-import-leave {
+  margin-block-start: var(--spacing-3);
+}
+
+/* Words come first in these tables, so only the amount stands at the end. */
+.money-table:is(.money-sample, .money-statement) :is(th, td):not(:last-child) {
+  text-align: start;
+}
+
+/* A date or an amount stays in one piece, so a file with many columns scrolls on a phone. */
+.money-table.money-sample :is(th, td) {
+  min-inline-size: calc(var(--spacing-10) * 2);
+  overflow-wrap: break-word;
+}
+
+.money-statement :is(th, td):is(:first-child, :last-child) {
+  inline-size: 1px;
+  white-space: nowrap;
+}
+
+/* A list of accounts as wide as the page is hard to read across. */
+.money-import-file > .money-form {
+  max-inline-size: calc(var(--spacing-10) * 9);
+}
+
+.money-mapping {
+  display: grid;
+  gap: var(--spacing-1);
+  margin: 0;
+  font-size: var(--quail-weather-size);
+}
+
+.money .money-mapping > div {
+  display: flex;
+  gap: var(--spacing-2);
+}
+
+.money-mapping dt {
+  flex: 0 0 calc(var(--spacing-10) * 2.5);
+  color: var(--color-text-secondary);
+}
+
+.money-mapping dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Room for the first rows without a scroll of its own; all of them scroll. */
+.money-table-box:has(> .money-statement) {
+  max-block-size: calc(var(--spacing-10) * 10);
+}
+
+.money-table-box + .astryx-button {
+  justify-self: start;
+}
+
+.money-skipped {
+  color: var(--color-text-secondary);
+  font-size: var(--quail-weather-size);
+}
+
+.money-skipped > summary {
+  cursor: pointer;
+}
+
+/* The filters stand two by two on a phone, so the list starts on the first screen. */
+.money-board[data-columns="1"] > .money-filters > :where(div, label) {
+  flex-basis: calc(var(--spacing-10) * 3);
+}
+
+/* The tabs of lists: transactions, budgets and holdings. */
+.money-list[aria-busy="true"] {
+  opacity: 0.5;
+}
+
+.money-list > .money-rows {
+  margin-block-start: var(--spacing-3);
+}
+
+.money-list > .money-rows:first-child {
+  margin-block-start: 0;
+}
+
+.money-list + .astryx-button,
+.money-rules,
+.money-selected {
+  margin-block: var(--spacing-3);
+}
+
+/* What to do with the selected rows stays in reach while a long list scrolls under it, as Conversations has it. */
+.money-selected {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--spacing-2) var(--spacing-3);
+  padding: var(--spacing-3) var(--spacing-4);
+}
+
+/* The page's scroller keeps its padding above a stuck row, where the list would show through. */
+.money-selected::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: calc(100% + 1px);
+  block-size: var(--spacing-4);
+  background-color: var(--quail-chat-fill);
+}
+
+.money-selected-count {
+  flex: none;
+  align-self: center;
+}
+
+.money-selected > .money-form {
+  flex: 1 1 calc(var(--spacing-10) * 4);
+  margin: 0;
+}
+
+.money-row :is(button, input) {
+  scroll-margin-block: calc(var(--spacing-10) * 4) var(--spacing-4);
+}
+
+.money-board > .field-line:not(:empty) {
+  margin-block-end: var(--spacing-3);
+}
+
+.money-rules > .money-note {
+  margin-block-end: var(--spacing-3);
+}
+
+.money-lead {
+  margin-block-end: var(--spacing-3);
+}
+
+.money-always {
+  margin-block-end: var(--spacing-3);
+}
+
+.money-add {
+  margin-block-start: var(--spacing-3);
+}
+
+/* As wide for either word, so the bars stand under each other. */
+.money-board:not([data-columns="1"]) .money-row[data-row="budget"] > .money-row-actions {
+  justify-content: flex-end;
+  min-inline-size: calc(var(--spacing-10) * 2.5);
+}
+
+/* Under the words and not under the box that selects the row. */
+.money-board[data-columns="1"] .money-row[data-row="transaction"] > .money-row-actions {
+  margin-inline-start: var(--spacing-6);
+}
+
+.money-shares + .money-note {
+  margin-block-start: var(--spacing-3);
+}
+
+.money-budget {
+  flex: 1 1 calc(var(--spacing-10) * 5);
+  max-inline-size: calc(var(--spacing-10) * 9);
+}
+
+.money-board[data-columns="1"] .money-budget {
+  flex-basis: 100%;
+  max-inline-size: none;
+}
+
+/* The place a statement can be dropped on, which is the whole page. */
+.money[data-over] {
+  border-radius: var(--radius-container);
+  outline: var(--spacing-0-5) dashed var(--quail-page);
+  outline-offset: var(--spacing-2);
 }
 
 /* The page before there is an account: one place to drop a statement on. */

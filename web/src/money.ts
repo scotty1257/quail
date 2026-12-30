@@ -107,7 +107,10 @@ export const storedBalance = (kind: AccountKind, cents: number): number => (isOw
 
 /** A stored balance as its field shows it. */
 export const typedBalance = (kind: AccountKind, cents: number, currency: string): string =>
-  (storedBalance(kind, cents) / 100).toFixed(decimalsOf(currency));
+  typedAmount(storedBalance(kind, cents), currency);
+
+/** An amount as its field shows it, which `parseAmount` reads back. */
+export const typedAmount = (cents: number, currency: string): string => (cents / 100).toFixed(decimalsOf(currency));
 
 export const KIND_NAMES: Record<AccountKind, string> = {
   checking: 'Checking',
@@ -157,6 +160,8 @@ export const monthName = (month: string): string => dayWords(`${month}-01`, { mo
 export const monthShort = (month: string): string => monthName(month).slice(0, 3);
 /** "22 Dec 2026" */
 export const dayText = (on: string): string => dayWords(on, { day: 'numeric', month: 'short', year: 'numeric' });
+/** "22 December 2026" */
+export const dayLong = (on: string): string => dayWords(on, { day: 'numeric', month: 'long', year: 'numeric' });
 /** "22 December" */
 const dayAndMonth = (on: string): string => dayWords(on, { day: 'numeric', month: 'long' });
 /** "Fri 1 Jan" */

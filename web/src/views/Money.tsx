@@ -15,7 +15,7 @@ import {
 import { addMonths, localDay, monthOf } from '../../../src/money/dates';
 import type { WidgetId, WidgetPlace } from '../../../src/money/types';
 import type { Connection } from '../connection';
-import { carriesFiles } from '../filedrop';
+import { carriesFiles, isFolder } from '../filedrop';
 import { useFocusAfter } from '../focus';
 import { NavArrowLeft, NavArrowRight } from '../icons';
 import {
@@ -27,21 +27,25 @@ import {
   type NetWorthRange,
   removedWidgets,
   type Shown,
-  type tableOf,
   WIDGET_NAMES,
 } from '../money';
 import type { MoneyRoute, MoneyTab } from '../router';
 import { rowAction } from '../rowname';
 import { useWidth } from '../usewidth';
+import { takeFiles } from './Composer';
 import { FinanceTabs } from './FinanceParts';
 import { type AccountDeeds, addAccountButton, NewAccountForm } from './MoneyAccounts';
+import { MoneyBudgets } from './MoneyBudgets';
+import { FigureTable } from './MoneyCharts';
+import { isImporting, MoneyImport, useImports } from './MoneyImport';
+import { MoneyInvestments } from './MoneyInvestments';
+import { MoneyTransactions } from './MoneyTransactions';
 import { WidgetBody, type WidgetProps, widgetTable } from './MoneyWidgets';
 import {
   ErrorLine,
   Loading,
   Page,
   type Request,
-  ResultLine,
   Retry,
   RisingBanner,
   useBackInView,
@@ -50,8 +54,9 @@ import {
 } from './page';
 
 /*
- * The Money page of the Mac app: its tabs, the month and the Overview's widgets, which the owner arranges. What the
- * widgets show is in MoneyWidgets.tsx, their charts in MoneyCharts.tsx, and the accounts in MoneyAccounts.tsx.
+ * The Money page of the Mac app: its figures, its tabs, the month and the Overview's widgets, which the owner arranges.
+ * What the widgets show is in MoneyWidgets.tsx, their charts in MoneyCharts.tsx, and the accounts in MoneyAccounts.tsx.
+ * The other tabs and importing have a file each: MoneyTransactions, MoneyBudgets, MoneyInvestments and MoneyImport.
  */
 
 const TABS: [MoneyTab | 'overview', string][] = [
@@ -67,26 +72,34 @@ export interface MoneyPageProps {
   route: MoneyRoute;
   /** Goes to another tab or category, which Back leaves again. */
   onGo: (route: MoneyRoute) => void;
-  /** Shows another month in place, so Back leaves the page and not a month. */
+  /** Shows another month or filter in place, so Back leaves the page and not a month. */
   onReplace: (route: MoneyRoute) => void;
   /** The clock, which a test sets. */
   now?: () => number;
 }
 
-export function MoneyPage(props: MoneyPageProps): ReactNode {
-  const { route, onGo } = props;
-  const [importNote, setImportNote] = useState({ text: '', nth: 0 });
-  /**
-   * Every way to import a statement comes here: the page's button, the empty page's, and a file dropped on it, which is
-   * given. Reading one is still to be built, so this only says so.
-   */
-  const importStatement = useCallback((_file?: File) => {
-    const text = 'Importing a statement isn’t ready yet. For now, add an account by hand.';
-    setImportNote((last) => ({ text, nth: last.nth + 1 }));
-  }, []);
-  // Without an account the page is one invitation, with nothing around it to press instead.
-  const [isEmpty, setEmpty] = useState(false);
+export function MoneyPage({ request, connection, route, onGo, onReplace, now = Date.now }: MoneyPageProps): ReactNode {
   const tab = route.tab ?? 'overview';
+  const today = useToday(now);
+  const thisMonth = monthOf(today);
+  // A month still to come has nothing in it: an address that names one shows this month. The other two tabs are about
+  // today, whatever month the transactions are filtered by.
+  const isByMonth = tab === 'overview' || tab === 'budgets';
+  const month = isByMonth && route.month && route.month < thisMonth ? route.month : thisMonth;
+  const figures = useFigures({ request, connection, month, today });
+  const { data, isWaiting, error, isLoading, version, changed } = figures;
+  const layout = useLayout(request, data?.layout);
+  const imports = useImports();
+  const isBusyImporting = isImporting(imports);
+  const picker = useRef<HTMLInputElement>(null);
+  const pickFiles = () => picker.current?.click();
+  const { isOver, ...dropping } = useFileDrop(imports.add);
+  const o = data?.overview;
+  // Without an account the page is one invitation, with nothing around it to press instead.
+  const isEmpty = o === null;
+  const deeds: AccountDeeds = { request, onChanged: changed, now };
+  const known = o ? { accounts: o.accounts, currency: o.currency } : isEmpty ? { accounts: [] } : undefined;
+
   const goTo = (next: string) => {
     const named = TABS.find(([key]) => key === next)?.[0];
     if (!named || named === tab) return;
@@ -96,15 +109,47 @@ export function MoneyPage(props: MoneyPageProps): ReactNode {
       ...(route.month && { month: route.month }),
     });
   };
+  const months = (
+    <MonthPicker
+      month={month}
+      last={thisMonth}
+      onShow={(to) =>
+        onReplace({ page: 'money', ...(route.tab && { tab: route.tab }), ...(to !== thisMonth && { month: to }) })
+      }
+    />
+  );
   return (
     <Page
       title="Money"
       page="money"
       width="wide"
-      actions={!isEmpty && <Button variant="primary" label="Import a statement" onClick={() => importStatement()} />}
+      actions={!isEmpty && <Button variant="primary" label="Import a statement" data-import="" onClick={pickFiles} />}
     >
-      <div className="money">
-        <ResultLine text={importNote.text} nth={importNote.nth} />
+      <div className="money" data-over={isOver && !isEmpty ? '' : undefined} {...dropping}>
+        <input
+          ref={picker}
+          type="file"
+          accept=".csv,.ofx,.qfx,.txt,.tsv"
+          multiple
+          hidden
+          aria-label="Statements to import"
+          onChange={(e) => {
+            const files = takeFiles(e.target);
+            if (files.length > 0) imports.add(files);
+          }}
+        />
+        {error !== undefined && (
+          <RisingBanner
+            status="error"
+            title={error}
+            role="alert"
+            collapsible={false}
+            endContent={
+              <Retry label={isLoading ? 'Trying again…' : 'Try again'} isDisabled={isLoading} onRetry={changed} />
+            }
+          />
+        )}
+        {isBusyImporting && <MoneyImport imports={imports} known={known} deeds={deeds} />}
         {!isEmpty && (
           <TabList aria-label="Money" value={tab} onChange={goTo} hasDivider>
             {TABS.map(([key, label]) => (
@@ -112,22 +157,53 @@ export function MoneyPage(props: MoneyPageProps): ReactNode {
             ))}
           </TabList>
         )}
-        {route.tab === undefined ? (
-          <OverviewTab {...props} onImport={importStatement} onEmpty={setEmpty} />
-        ) : (
-          <p className="money-empty">{soonText(route.tab, route)}</p>
+        {isEmpty && !isBusyImporting && <NoAccounts deeds={deeds} isOver={isOver} onPick={pickFiles} />}
+        {!isEmpty && tab === 'overview' && (data || month !== thisMonth || !error) && (
+          <Board data={data} isWaiting={isWaiting} controls={months} layout={layout} onGo={onGo} deeds={deeds} />
+        )}
+        {!isEmpty && tab !== 'overview' && (
+          <OtherTab
+            tab={tab}
+            data={data}
+            isWaiting={isWaiting}
+            route={route}
+            months={months}
+            version={version}
+            deeds={deeds}
+            onReplace={onReplace}
+          />
         )}
       </div>
     </Page>
   );
 }
 
-/** What a tab that is still to be built says, with what it was opened to show. */
-function soonText(tab: MoneyTab, { category, month }: MoneyRoute): string {
-  if (tab === 'budgets') return 'Your monthly limits will be here. This tab isn’t ready yet.';
-  if (tab === 'investments') return 'What you hold and its value will be here. This tab isn’t ready yet.';
-  const about = [category && ` for ${category}`, month && ` in ${monthTitle(month)}`].filter(Boolean).join('');
-  return `Your transactions${about} will be here. This tab isn’t ready yet.`;
+/** Transactions, Budgets or Investments, once the accounts and their currency are known. */
+function OtherTab({
+  tab,
+  data,
+  isWaiting,
+  route,
+  months,
+  version,
+  deeds,
+  onReplace,
+}: {
+  tab: MoneyTab;
+  data: Answer | undefined;
+  isWaiting: boolean;
+  route: MoneyRoute;
+  months: ReactNode;
+  version: number;
+  deeds: AccountDeeds;
+  onReplace: (route: MoneyRoute) => void;
+}): ReactNode {
+  if (!data?.overview) return isWaiting && <Loading text="Loading your money…" />;
+  const o = data.overview;
+  if (tab === 'budgets')
+    return <MoneyBudgets o={o} usual={data.usual} isWaiting={isWaiting} months={months} deeds={deeds} />;
+  if (tab === 'investments') return <MoneyInvestments o={o} invested={data.invested} deeds={deeds} />;
+  return <MoneyTransactions o={o} route={route} version={version} deeds={deeds} onReplace={onReplace} />;
 }
 
 /** The day it is, looked at each minute and when the window comes back: a page left open goes on over midnight. */
@@ -145,64 +221,60 @@ function useToday(now: () => number): string {
 /** What the engine said, with the day it was asked. */
 type Answer = Omit<MoneyReply, 'overview'> & { overview: Shown | null };
 
-function OverviewTab({
+/**
+ * The page's figures for a month, which every tab reads. They are asked for again when the window or the connection is
+ * back, and by `changed` after each change; `version` counts those, for a tab that reads more than the figures.
+ */
+function useFigures({
   request,
   connection,
-  route,
-  onGo,
-  onReplace,
-  now = Date.now,
-  onImport,
-  onEmpty,
-}: MoneyPageProps & {
-  onImport: (file?: File) => void;
-  /** Told whether there is no account yet. */
-  onEmpty: (isEmpty: boolean) => void;
-}): ReactNode {
-  const today = useToday(now);
-  const thisMonth = monthOf(today);
-  // A month still to come has nothing in it: an address that names one shows this month.
-  const month = route.month && route.month < thisMonth ? route.month : thisMonth;
+  month,
+  today,
+}: Pick<MoneyPageProps, 'request' | 'connection'> & { month: string; today: string }) {
   const { data, error, loading, reload } = useLoad(async (): Promise<Answer> => {
-    const reply = await request('money.overview', month === thisMonth ? {} : { month });
+    const reply = await request('money.overview', month === monthOf(today) ? {} : { month });
     return { ...reply, overview: reply.overview && { ...reply.overview, today } };
   }, [request, month, today]);
-  useBackOnline(connection, reload);
-  useBackInView(reload);
+  const [version, setVersion] = useState(0);
+  const changed = useCallback(() => {
+    reload();
+    setVersion((n) => n + 1);
+  }, [reload]);
+  useBackOnline(connection, changed);
+  useBackInView(changed);
   const isAnswered = data && (data.overview === null || data.overview.month === month);
   // Another month's figures stay in place while this one's are on their way, and go when they can't be had.
   const isWaiting = !isAnswered && error === undefined;
-  const shown = isAnswered || isWaiting ? data : undefined;
-  const isEmpty = shown?.overview === null;
-  useLayoutEffect(() => onEmpty(isEmpty), [onEmpty, isEmpty]);
-  const deeds: AccountDeeds = { request, onChanged: reload, now };
-  const show = (to: string) => onReplace(to === thisMonth ? { page: 'money' } : { page: 'money', month: to });
-  return (
-    <>
-      {error !== undefined && (
-        <RisingBanner
-          status="error"
-          title={error}
-          role="alert"
-          collapsible={false}
-          endContent={
-            <Retry label={loading ? 'Trying again…' : 'Try again'} isDisabled={loading === true} onRetry={reload} />
-          }
-        />
-      )}
-      {isEmpty && <NoAccounts deeds={deeds} onImport={onImport} />}
-      {!isEmpty && (shown || month !== thisMonth || !error) && (
-        <Board
-          data={shown}
-          isWaiting={isWaiting}
-          controls={<MonthPicker month={month} last={thisMonth} onShow={show} />}
-          request={request}
-          onGo={onGo}
-          deeds={deeds}
-        />
-      )}
-    </>
-  );
+  return {
+    data: isAnswered || isWaiting ? data : undefined,
+    isWaiting,
+    error,
+    isLoading: loading === true,
+    version,
+    changed,
+  };
+}
+
+/** Takes files dropped anywhere on the page. A folder is left to the app, which opens a conversation in one. */
+function useFileDrop(onFiles: (files: File[]) => void) {
+  const [isOver, setOver] = useState(false);
+  return {
+    isOver,
+    /** Takes files alone, and keeps them from the window, which would hand them to a message box (filedrop.ts). */
+    onDragOver: (e: DragEvent) => {
+      if (!carriesFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      setOver(true);
+    },
+    onDragLeave: () => setOver(false),
+    onDrop: (e: DragEvent) => {
+      if (!carriesFiles(e.dataTransfer)) return;
+      setOver(false);
+      if ([...e.dataTransfer.items].some((item) => item.kind === 'file' && isFolder(item))) return;
+      e.preventDefault();
+      onFiles([...e.dataTransfer.files]);
+    },
+  };
 }
 
 function MonthPicker({ month, last, onShow }: { month: string; last: string; onShow: (month: string) => void }) {
@@ -230,34 +302,27 @@ function MonthPicker({ month, last, onShow }: { month: string; last: string; onS
 }
 
 /** The page before there is an account: drop a statement, choose one, or add an account by hand. */
-function NoAccounts({ deeds, onImport }: { deeds: AccountDeeds; onImport: (file?: File) => void }): ReactNode {
+function NoAccounts({
+  deeds,
+  isOver,
+  onPick,
+}: {
+  deeds: AccountDeeds;
+  /** Files are being dragged over the page. */
+  isOver: boolean;
+  onPick: () => void;
+}): ReactNode {
   const [isAdding, setAdding] = useState(false);
-  const [isOver, setOver] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const invite = useRef<HTMLElement>(null);
   // The first account brings the widgets in this page's place.
   useFocusAfter(invite, addAccountButton);
-  /** Takes files alone, and keeps them from the window, which would hand them to a message box (filedrop.ts). */
-  const over = (e: DragEvent) => {
-    if (!carriesFiles(e.dataTransfer)) return;
-    e.preventDefault();
-    setOver(true);
-  };
-  const drop = (e: DragEvent) => {
-    if (!carriesFiles(e.dataTransfer)) return;
-    e.preventDefault();
-    setOver(false);
-    onImport(e.dataTransfer.files[0]);
-  };
   return (
     <section
       ref={invite}
       className="money-invite"
       aria-labelledby="money-invite-title"
       data-over={isOver ? '' : undefined}
-      onDragOver={over}
-      onDragLeave={() => setOver(false)}
-      onDrop={drop}
     >
       <h2 id="money-invite-title" className="money-invite-title">
         Drop a bank statement here
@@ -270,7 +335,7 @@ function NoAccounts({ deeds, onImport }: { deeds: AccountDeeds; onImport: (file?
         <NewAccountForm deeds={deeds} opener={button} onClose={() => setAdding(false)} />
       ) : (
         <div className="row-actions">
-          <Button variant="primary" label="Choose a file" onClick={() => onImport()} />
+          <Button variant="primary" label="Choose a file" data-import="" onClick={onPick} />
           <Button ref={button} data-add-account="" label="Add an account by hand" onClick={() => setAdding(true)} />
         </div>
       )}
@@ -344,7 +409,7 @@ function Board({
   data,
   isWaiting,
   controls,
-  request,
+  layout: { layout, change, error, dismiss },
   onGo,
   deeds,
 }: {
@@ -352,13 +417,13 @@ function Board({
   /** The month's figures are on their way; `data` may still be another month's. */
   isWaiting: boolean;
   controls: ReactNode;
-  request: Request;
+  /** Held by the page, so that it outlasts a look at another tab. */
+  layout: ReturnType<typeof useLayout>;
   onGo: (route: MoneyRoute) => void;
   deeds: AccountDeeds;
 }): ReactNode {
   const { root, focusOn } = useFocusOn();
   const columns = gridColumns(useWidth(root));
-  const { layout, change, error, dismiss } = useLayout(request, data?.layout);
   const [isEditing, setEditing] = useState(false);
   const [note, setNote] = useState({ text: '', nth: 0 });
   const [range, setRange] = useState<NetWorthRange>('1Y');
@@ -594,40 +659,5 @@ function Widget({
       {editing && <EditBar id={id} editing={editing} />}
       {showsTable ? <FigureTable name={WIDGET_NAMES[id]} {...table} /> : <WidgetBody id={id} {...about} />}
     </section>
-  );
-}
-
-/** A widget's figures in rows, which scroll in their own box when there are many. */
-function FigureTable({ name, head, rows }: { name: string } & ReturnType<typeof tableOf>): ReactNode {
-  return (
-    <div className="money-table-box">
-      <table className="money-table">
-        <caption className="sr-only">{name}</caption>
-        <thead>
-          <tr>
-            {head.map((word) => (
-              <th key={word} scope="col">
-                {word}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, i) => (
-            <tr key={i}>
-              {row.map((cell, column) =>
-                column === 0 ? (
-                  <th key={head[column]} scope="row">
-                    {cell}
-                  </th>
-                ) : (
-                  <td key={head[column]}>{cell}</td>
-                ),
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
   );
 }

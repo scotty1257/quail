@@ -44,7 +44,7 @@ function nameProblem(name: string): string | undefined {
 }
 
 /** Runs a form's save: once at a time, with the engine's sentence kept to show when it refuses. */
-function useSave(save: () => Promise<void>, done: () => void) {
+export function useSave(save: () => Promise<void>, done: () => void) {
   const [pending, run] = usePending();
   const [error, setError] = useState<{ text: string; nth: number }>();
   const fail = (text: string) => setError((last) => ({ text, nth: (last?.nth ?? 0) + 1 }));
@@ -77,7 +77,7 @@ function DayField({ value, onChange, today }: { value: string; onChange: (on: st
 }
 
 /** A form's last row: Save, Cancel, and what went wrong. */
-function FormEnd({
+export function FormEnd({
   save,
   label = 'Save',
   onCancel,
@@ -97,10 +97,10 @@ function FormEnd({
   );
 }
 
-/** Puts the caret in the form's first field as it opens: the owner asked for the form, and types next. */
-function useFirstField() {
+/** Puts the focus in the form's first field, or its first list, as it opens: the owner asked for the form. */
+export function useFirstField() {
   const fields = useRef<HTMLDivElement>(null);
-  useEffect(() => fields.current?.querySelector('input')?.focus(), []);
+  useEffect(() => fields.current?.querySelector<HTMLElement>('input, button')?.focus(), []);
   return fields;
 }
 
@@ -162,19 +162,25 @@ function currencies(): { value: string; label: string }[] {
  */
 export function NewAccountForm({
   currency,
+  firstKind = 'checking',
   deeds,
   opener,
   onClose,
+  onAdded,
 }: {
   currency?: string;
+  /** The kind that is chosen as the form opens. */
+  firstKind?: AccountKind;
   deeds: AccountDeeds;
   opener: React.RefObject<HTMLElement | null>;
   onClose: () => void;
+  /** Told of the account as it was saved, and of the currency, before the figures are asked for again. */
+  onAdded?: (account: Account, currency: string) => void;
 }): ReactNode {
   const { request, onChanged, now } = deeds;
   const today = localDay(now());
   const [name, setName] = useState('');
-  const [kind, setKind] = useState<AccountKind>('checking');
+  const [kind, setKind] = useState(firstKind);
   const [chosen, setChosen] = useState<string>();
   const [amount, setAmount] = useState('');
   const [on, setOn] = useState(today);
@@ -183,12 +189,13 @@ export function NewAccountForm({
   const cents = amount.trim() === '' || !counted ? undefined : parseAmount(amount, counted);
   const save = useSave(
     async () => {
-      await request('money.account.save', {
+      const { account } = await request('money.account.save', {
         name: name.trim(),
         kind,
         ...(currency === undefined && { currency: chosen }),
         ...(cents !== undefined && { balance: { cents: storedBalance(kind, cents), on } }),
       });
+      if (counted) onAdded?.(account, counted);
     },
     () => {
       onClose();

@@ -41,6 +41,7 @@ import {
   sparkOf,
   statText,
   summaryOf,
+  type tableOf,
   WIDGET_NAMES,
 } from '../money';
 import { type ChartInsets, LineChart, type Plot } from './LineChart';
@@ -137,13 +138,15 @@ function Readout({ title, lines }: { title: string; lines: readonly string[] }):
 
 const spoken = (title: string, lines: readonly string[]) => `${title}: ${lines.join(', ')}`;
 
-/** Net worth through `points`, one or more, thinned from `known`, which has every known day. */
+/** A value by day, such as net worth, through `points`, one or more, thinned from `known`, which has every known day. */
 export function NetWorthChart({
+  label = 'Net worth over time',
   points,
   known,
   range,
   currency,
 }: {
+  label?: string;
   points: DayValue[];
   known: DayValue[];
   range: NetWorthRange;
@@ -159,7 +162,7 @@ export function NetWorthChart({
   const line = (i: number): [string, string[]] => [dayText(points[i].on), [money(points[i].cents, currency)]];
   return (
     <LineChart
-      label="Net worth over time"
+      label={label}
       count={points.length}
       height={260}
       insets={axisInsets(axis)}
@@ -687,4 +690,39 @@ export function HoldingsBar({ investments, currency }: { investments: Portfolio;
 export function Summary({ id, o }: { id: Parameters<typeof summaryOf>[0]; o: Shown }): ReactNode {
   const text = summaryOf(id, o);
   return text ? <p className="sr-only">{text}</p> : null;
+}
+
+/** A chart's figures in rows, which scroll in their own box when there are many. */
+export function FigureTable({ name, head, rows }: { name: string } & ReturnType<typeof tableOf>): ReactNode {
+  return (
+    <div className="money-table-box">
+      <table className="money-table">
+        <caption className="sr-only">{name}</caption>
+        <thead>
+          <tr>
+            {head.map((word) => (
+              <th key={word} scope="col">
+                {word}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr key={i}>
+              {row.map((cell, column) =>
+                column === 0 ? (
+                  <th key={head[column]} scope="row">
+                    {cell}
+                  </th>
+                ) : (
+                  <td key={head[column]}>{cell}</td>
+                ),
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
