@@ -996,7 +996,8 @@ describe('a command and a check after mail was read', () => {
   it('after a shared calendar, a tool counts as a look-up only when quail knows what it sends, and where', () => {
     const { policy: p, host } = policy({ share: { ...DEFAULTS.share, calendar: true } }, { read: CALENDAR });
     expect(p.callEgress(webSearchTool, { query: 'dentist' })).toBeUndefined();
-    expect(p.callEgress(imageGenTool(host.config), { prompt: 'dentist' })).toEqual({ read: 'read your calendar' });
+    const hosted = { ...host.config, images: { ...host.config.images, local: false } };
+    expect(p.callEgress(imageGenTool(hosted), { prompt: 'dentist' })).toEqual({ read: 'read your calendar' });
     // Nobody keeps the addresses here, so none is known.
     expect(p.callEgress(fetchUrlTool, { url: FOUND })).toEqual({ read: 'read your calendar' });
   });

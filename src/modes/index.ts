@@ -301,7 +301,7 @@ export const MOCKUP_GUIDE = [
   '  5. When the user points at an element, change that element.',
 ].join('\n');
 
-/** The prompt's line for generate_image: it costs money, so the model is told to make a picture only when asked. */
+/** The prompt's line for generate_image: it takes minutes or costs money, so only when the user asked for a picture. */
 export const IMAGEGEN_GUIDE =
   '- generate_image: make a picture when the user asks for one, then tell them the saved path.';
 

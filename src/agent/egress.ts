@@ -230,7 +230,7 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
     const read = pathTaint(name, args, traits, c);
     if (read || !opaque) return read;
   }
-  if (c.tool?.readTaint) return c.tool.readTaint(args, cwd);
+  if (c.tool?.readTaint) return c.tool.readTaint(args, cwd, secretsOnly);
   // A skill file read in a saved conversation whose skill tool isn't here now: quail can't see what it was
   // (fails closed).
   if (name === SKILL_TOOL && !c.tool && typeof args.file === 'string' && args.file.trim())

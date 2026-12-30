@@ -68,6 +68,11 @@ const unknownTool = defineTool({
   run: async () => 'ok',
 });
 
+const picturesOn = (local: boolean) => ({ ...DEFAULTS, images: { ...DEFAULTS.images, local } });
+const generateImage = imageGenTool(picturesOn(false));
+/** The same tool where the pictures are drawn on this Mac: it sends nothing out, and costs nothing. */
+const drawnHere = imageGenTool(picturesOn(true), { platform: 'darwin' });
+
 /** Every tool quail defines itself, built once, in a fixed order. */
 function builtinTools(): ToolDef[] {
   const skill = { name: 'demo', description: 'A demo skill.', dir: '/tmp/demo', file: '/tmp/demo/SKILL.md', body: '' };
@@ -101,7 +106,8 @@ function builtinTools(): ToolDef[] {
     ...financeTools,
     view3dTool,
     mockupTool,
-    imageGenTool(DEFAULTS),
+    generateImage,
+    drawnHere,
     askExpertTool,
     screenTool({ session: 'fixed' }),
     browserTool(new Browser()),
@@ -112,8 +118,11 @@ function builtinTools(): ToolDef[] {
   ];
 }
 
-/** What the fixture calls a tool. Two are named `reminders`, and a session has one of them. */
-const keyOf = (t: ToolDef): string => (t === assistantRemindersTool ? 'reminders with the assistant on' : t.name);
+/** What the fixture calls a tool. Some share a name, and a session has one of them. */
+const keyOf = (t: ToolDef): string => {
+  if (t === assistantRemindersTool) return 'reminders with the assistant on';
+  return t === drawnHere ? 'generate_image drawn on this Mac' : t.name;
+};
 
 const staticRisk = (t: ToolDef): Risk => (typeof t.risk === 'string' ? t.risk : 'exec');
 

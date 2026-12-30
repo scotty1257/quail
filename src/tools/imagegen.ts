@@ -3,6 +3,8 @@ import { basename, relative } from 'node:path';
 import { z } from 'zod';
 import { advice, signInAddressAdvice } from '../advice';
 import type { Config } from '../config';
+import { type Pictures, picturesOf } from '../images/pictures';
+import { drawsHere } from '../images/server';
 import { mayHaveArrived } from '../llm/backend';
 import { type ReportedCost, requestCost } from '../llm/openrouter';
 import { missingKey, type RemoteModel, remoteModel } from '../llm/providers';
@@ -10,6 +12,7 @@ import { keptBack, whyKept } from '../llm/share';
 import { resolvePath } from '../pathutil';
 import type { RequestCost } from '../util/cost';
 import { holdsSignIn, withShownAddresses } from '../util/http';
+import { drawnHere } from './imagegenlocal';
 import { defineTool, type ToolDef, type ToolResult } from './registry';
 import { secretPathReason } from './sensitive';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, saveToolImage } from './toolimages';
@@ -18,9 +21,11 @@ import { traitsFor } from './traits';
 /** How long OpenRouter gets to make a picture: image models are slower than text ones. */
 const IMAGE_TIMEOUT_MS = 120_000;
 
-/** Options for tests: the `fetch` to use in place of the real one. */
+/** Options for tests: what to use in place of the real `fetch`, the one line of drawings and this computer. */
 export interface ImageGenOptions {
   fetchImpl?: typeof fetch;
+  pictures?: Pictures;
+  platform?: NodeJS.Platform;
 }
 
 const fail = (output: string, summary: string): ToolResult => ({ output, summary, isError: true });
@@ -85,16 +90,25 @@ function replyText(content: unknown): string {
 }
 
 /**
- * `generate_image`: makes a picture with an OpenRouter image model (config `imageModel`), saves it under the
- * session's `.quail/images/` and shows it to the user. The model sees only the saved path. A factory like webTools:
- * the model name is read when a call runs, never put in the tool's text, so the tool list stays byte-identical
- * whatever the config says. Risk is 'write' because every call costs money: it asks unless auto mode.
+ * `generate_image`: makes a picture, saves it under the session's `.quail/images/` and shows it to the user. The model
+ * sees only the saved path. A factory like webTools: where it is drawn is decided here, once for all calls, since what
+ * the tool is allowed to do goes by it. Nothing of that is in the tool's text, so the tool list stays byte-identical
+ * whatever the config says.
  */
 export function imageGenTool(config: Config, options: ImageGenOptions = {}): ToolDef {
+  // Made in both cases: it is the one that the registry has under this name, whose traits are the strict ones.
+  const hosted = hostedImageGenTool(config, options);
+  return drawsHere(config, options.platform) ? drawnHere(hosted, () => options.pictures ?? picturesOf(config)) : hosted;
+}
+
+/**
+ * The tool with an OpenRouter image model (config `imageModel`). Risk is 'write' because every call costs money: it asks
+ * unless auto mode.
+ */
+function hostedImageGenTool(config: Config, options: ImageGenOptions): ToolDef {
   return defineTool({
     name: 'generate_image',
-    description:
-      'Make a picture from a description and save it in the project. Costs money: only when the user asks for an image.',
+    description: 'Make a picture from a description and save it in the project. Only when the user asks for an image.',
     schema: z.object({
       prompt: z.string().describe('What to draw, in detail'),
       image: z.string().optional().describe('Optional path to an image to edit or build on'),
