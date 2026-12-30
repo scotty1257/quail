@@ -23,6 +23,8 @@ const OF_THREAD = 8;
 /** A search shows the start of each row it finds, the newest first. */
 const FOUND = 10;
 const START_OF_FOUND = 300;
+/** How many rows a search reads, of which those the model may have are shown: so hidden ones don't crowd them out. */
+const SEARCHED = 200;
 const MOST_WORDS = 200;
 
 /** That the owner read a mail elsewhere, or put it away, is a row of its thread too, from nobody and without a text. */
@@ -34,7 +36,7 @@ const SEARCH = (words: number) =>
   `SELECT * FROM inbox WHERE kind NOT IN ('mail.read', 'mail.gone') AND ${Array.from(
     { length: words },
     () => "(title LIKE ? ESCAPE '\\' OR coalesce(body, '') LIKE ? ESCAPE '\\')",
-  ).join(' AND ')} ORDER BY id DESC LIMIT ${FOUND}`;
+  ).join(' AND ')} ORDER BY id DESC LIMIT ${SEARCHED}`;
 
 const likeOf = (word: string): string => `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
@@ -82,11 +84,13 @@ function search(words: string | undefined, ctx: ToolContext): ToolResult {
   if (!each.length) return refused('words is required for action=search: what to look for.');
   if ((words ?? '').length > MOST_WORDS) return refused(`words is at most ${MOST_WORDS} characters.`);
   const values = each.flatMap((word) => [likeOf(word), likeOf(word)]);
-  const items = readable(
+  const rows = readable(
     getDb()
       .prepare(SEARCH(each.length))
       .all(...values),
   );
+  // Rows the model may not have are left out without a word: a count would say which words are in them.
+  const items = tellable(rows, ctx, 'row').told.slice(0, FOUND);
   return shown(items, ctx, START_OF_FOUND, 'Nothing in the inbox has those words.');
 }
 

@@ -1,8 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/agent/session';
+import { OWNER_SAID } from '../src/autonomy/label';
 import type { Config } from '../src/config';
 import { setProviders } from '../src/llm/providers';
 import { ASSISTANT_LINE, createSession } from '../src/modes';
+import { PURPOSES, type PurposeSpec } from '../src/modes/background';
+import * as store from '../src/store/assistant';
 import { closeDb } from '../src/store/db';
 import { FakeOpenAI } from './fake-openai';
 import { aHost, aRun, backgroundConfigFor, backgroundHome } from './fakes/background';
@@ -71,7 +74,54 @@ describe('the chat’s prefix and the assistant', () => {
   });
 });
 
+describe('a chat made with the assistant on', () => {
+  it('sends the same prefix after a row is held and the setting is turned off', async () => {
+    const config = configOn(true);
+    const session = chat(config);
+    await turn(session, 'Hello.');
+    store.proposeRow(
+      {
+        ...{ kind: 'mail.send', scope: 'to:ana@example.com', recipients: ['ana@example.com'] },
+        shown: { title: 'Send a mail to ana@example.com', rows: [], body: 'Yes.' },
+      },
+      {
+        ...{ tool: 'mail', args: { action: 'send', to: 'ana@example.com', text: 'Yes.' }, key: 'k-1', cause: 'job:1' },
+        ...{ control: OWNER_SAID, content: OWNER_SAID, model: 'near/ornith', origin: 'chat' as const },
+        ...{ state: 'held' as const, due: Date.now() + 600_000, by: 'owner' as const },
+      },
+    );
+    config.assistant = { ...config.assistant, on: false };
+    await turn(session, 'What goes out soon?');
+    const [first, second] = near.requests as { messages: { role: string; content: string }[]; tools: unknown[] }[];
+    expect(second.messages[0].content).toBe(first.messages[0].content);
+    expect(JSON.stringify(second.tools)).toBe(JSON.stringify(first.tools));
+    expect(toolNames(session)).toContain('assistant');
+  });
+});
+
 describe('a background session’s prefix', () => {
+  it('has the same schemas of the new tools in two runs of a purpose that names them', () => {
+    const named = ['inbox', 'free_time', 'draft_reply', 'mail', 'ask_later', 'later', 'finish'];
+    const draft = PURPOSES.draft as PurposeSpec;
+    const purposes = PURPOSES as Record<string, PurposeSpec>;
+    purposes.initiative = { ...draft, tools: named };
+    try {
+      const prefixOf = (id: string, ownWords: string) =>
+        createSession({
+          config: configOn(true),
+          mode: 'chat',
+          cwd: home,
+          background: aHost(aRun({ id, purpose: 'initiative', ownWords, cause: `job:${id}` })),
+        }).frozenPrefix;
+      const [one, two] = [prefixOf('run-1', 'Ana wrote about lunch.'), prefixOf('run-2', 'The boiler is broken.')];
+      expect(one.tools.map((t) => t.function.name)).toEqual(named);
+      expect(JSON.stringify(two.tools)).toBe(JSON.stringify(one.tools));
+      expect(two.system).toBe(one.system);
+    } finally {
+      delete purposes.initiative;
+    }
+  });
+
   it('is the same for two runs of one purpose, whatever each is about', () => {
     const background = (id: string, ownWords: string) =>
       createSession({

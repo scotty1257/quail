@@ -33,6 +33,11 @@ const ABOUT: readonly Sorted['about'][] = ['reply', 'date', 'money', 'travel', '
 
 /** As much of each text as sorting needs. */
 const LONGEST = 1500;
+/**
+ * The most items one request sorts: 20 of 1500 characters stay well inside a small model's window, and a burst of mail
+ * is several requests, each of which the day's money has to allow.
+ */
+export const PER_REQUEST = 20;
 
 const PROMPT = [
   'You sort what came in for one person, your owner, so that they are told at once only of what matters now.',
@@ -111,7 +116,7 @@ function parsed(reply: string, asked: ReadonlySet<number>, wants: ReadonlySet<nu
 const isHere = async (config: Config, model: string, signal: AbortSignal): Promise<boolean> =>
   !(await keptFrom(config.host, model, { holds: ['other'], background: true, shared: [] }, signal)).length;
 
-/** Asks the fast model about `items`, and gives what it said of each that code takes. Empty when it can't be asked. */
+/** Asks the fast model about `items`, PER_REQUEST at a time, and gives what code takes of what it said. */
 async function asked(
   config: Config,
   items: readonly InboxItem[],
@@ -123,8 +128,29 @@ async function asked(
   const shared = sharedKinds(config);
   const carried = (item: InboxItem): Carried => ({ holds: kindsIn(item.label), background: true, shared });
   const sent = items.filter((item) => !keptBack(here, carried(item)).length);
-  if (!sent.length) return new Map();
-  if (isHosted(model) && !mayStart('sort', dayNow(config.assistant.spendPerDay))) return new Map();
+  const found = new Map<number, Sorted>();
+  for (let at = 0; at < sent.length; at += PER_REQUEST) {
+    if (isHosted(model) && !mayStart('sort', dayNow(config.assistant.spendPerDay))) break;
+    const batch = sent.slice(at, at + PER_REQUEST);
+    try {
+      for (const [id, sorted] of await askedOnce(config, batch, wants, here, signal)) found.set(id, sorted);
+    } catch (e) {
+      // What one request couldn't sort is digest; a stop ends them all.
+      if (signal.aborted) throw e;
+    }
+  }
+  return found;
+}
+
+/** One request of the fast model, about items that may go to it. */
+async function askedOnce(
+  config: Config,
+  sent: readonly InboxItem[],
+  wants: readonly { id: number; words: string }[],
+  here: boolean,
+  signal: AbortSignal,
+): Promise<Map<number, Sorted>> {
+  const shared = sharedKinds(config);
   const { text, label } = packetFor([...sent.map(pieceOf), ...wants.map(wishOf)], here, shared);
   const reply = await completeFast(
     config,
@@ -162,6 +188,7 @@ export async function triage(
   try {
     said = await asked(config, items, wants, fastModel(config), signal);
   } catch (e) {
+    // Only finding out where the model runs is left to fail here: each request catches its own.
     if (signal.aborted) throw e;
   }
   return items.map((item) => {

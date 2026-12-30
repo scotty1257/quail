@@ -1,17 +1,19 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sendsOut } from '../src/agent/egress';
 import type { ApprovalRequest } from '../src/agent/events';
 import type { AgentEvent, Session } from '../src/agent/session';
 import type { BackgroundHost, BackgroundRun } from '../src/autonomy/background';
 import type { EffectDraft, EffectRow } from '../src/autonomy/effect';
-import { type Label, OWNER_SAID, QUAIL_SAID } from '../src/autonomy/label';
+import { kindsIn, type Label, OWNER_SAID, QUAIL_SAID } from '../src/autonomy/label';
 import type { Config } from '../src/config';
 import type { Meeting } from '../src/keeper/agenda';
 import type { NewItem } from '../src/keeper/types';
 import { setProviders } from '../src/llm/providers';
 import { createSession, toolsFor } from '../src/modes';
 import { configPath } from '../src/paths';
+import { decide, denyRuleFor } from '../src/settings';
 import * as store from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
 import { ASKED, askLaterTool, NOT_IN_A_MISSION } from '../src/tools/assistant/ask-later';
@@ -448,13 +450,79 @@ describe('the chat tool assistant', () => {
   });
 });
 
+describe('what the assistant tells a model that may not have mail', () => {
+  const noMail = () => ctxOf(undefined, { mayRead: (kind) => kind !== 'mail', model: 'openrouter/lab/magpie' });
+
+  it('only counts a mail the chat wrote, since writing it looked up whom the owner writes to', async () => {
+    const row = effectRow({ control: OWNER_SAID });
+    const all = await call(assistantTool, { action: 'status' }, noMail());
+    expect(all.output).toMatch(/^Left out: 1 action holds your mail/);
+    expect(all.output).not.toContain('Send a mail');
+    expect(kindsIn(all.brings ?? QUAIL_SAID)).toEqual([]);
+    const one = await call(assistantTool, { action: 'status', id: row.id }, noMail());
+    expect(one.output).toMatch(/^Left out: 1 action holds your mail/);
+    expect(one.output).not.toContain('Thursday');
+  });
+
+  it('still says that it stopped one, without its title or its label', async () => {
+    const held = effectRow({ state: 'held' });
+    const result = await call(assistantTool, { action: 'stop', id: held.id }, noMail());
+    expect(result.output).toBe(`Stopped #${held.id}. It won't go out.`);
+    expect(result.brings).toEqual(QUAIL_SAID);
+    expect(store.readEffect(held.id)?.state).toBe('stopped');
+  });
+
+  it('searches only the rows it may have, and says nothing of the others', async () => {
+    inboxRow({ body: 'The harbour at noon.' });
+    inboxRow({
+      source: 'calendar',
+      kind: 'event.new',
+      external: 'ev-9',
+      title: 'Harbour walk',
+      label: QUAIL_SAID,
+    } as never);
+    const ctx = ctxOf(aHost(aRun()), { mayRead: (kind) => kind !== 'mail', model: 'openrouter/lab/magpie' });
+    const found = await call(inboxTool, { action: 'search', words: 'harbour' }, ctx);
+    expect(found.output).toContain('Harbour walk');
+    expect(found.output).not.toMatch(/Left out|mail/);
+    const none = await call(inboxTool, { action: 'search', words: 'noon' }, ctx);
+    expect(none.output).toBe('Nothing in the inbox has those words.');
+  });
+});
+
+describe('a mail the chat writes, to the guards', () => {
+  const MAIL = { action: 'mail', to: ANA, subject: 'Lunch', text: 'Yes.' };
+  const rules = (o: { deny?: string[]; ask?: string[]; allow?: string[] }) => ({
+    ...{ deny: [], ask: [], allow: [] },
+    ...o,
+  });
+
+  it('sends something off this machine, and status does not', () => {
+    expect(sendsOut(assistantTool, MAIL, 'write')).toBe(true);
+    expect(sendsOut(assistantTool, { action: 'status' }, 'safe')).toBe(false);
+  });
+
+  it('goes by the rules on mail, which never let it through on their own', () => {
+    expect(decide(rules({ deny: ['mail'] }), 'assistant', MAIL, home)).toBe('deny');
+    expect(denyRuleFor(rules({ deny: ['mail'] }), 'assistant', MAIL, home)).toBe('mail');
+    expect(decide(rules({ ask: ['mail'] }), 'assistant', MAIL, home)).toBe('ask');
+    expect(decide(rules({ deny: ['mail'], allow: ['assistant'] }), 'assistant', MAIL, home)).toBe('deny');
+    expect(decide(rules({ allow: ['mail'] }), 'assistant', MAIL, home)).toBeUndefined();
+    expect(decide(rules({ deny: ['mail'] }), 'assistant', { action: 'status' }, home)).toBeUndefined();
+    expect(decide(rules({ allow: ['assistant'] }), 'assistant', MAIL, home)).toBe('allow');
+  });
+});
+
 describe('a chat with the assistant on', () => {
   beforeEach(() => {
     getDb().prepare("INSERT INTO correspondents (address, name, written, last) VALUES (?, 'Ana Lima', 3, 1)").run(ANA);
   });
 
-  const chat = (): Session =>
-    createSession({ config: configWithMail(), mode: 'chat', cwd: home, skills: false, browser: false, screen: false });
+  const chat = (rules?: { deny: string[] }): Session =>
+    createSession({
+      ...{ config: configWithMail(), mode: 'chat', cwd: home, skills: false, browser: false, screen: false },
+      ...(rules && { rules }),
+    });
 
   async function turn(session: Session, text: string, approve: (r: ApprovalRequest) => 'yes' | 'no' = () => 'yes') {
     const events: AgentEvent[] = [];
@@ -490,6 +558,19 @@ describe('a chat with the assistant on', () => {
       args: { action: 'send', to: ANA, subject: 'Thursday', text: 'Hi Ana,\n\nThursday at one works.\n\nSam' },
     });
     expect(result.effect).toBe(sent.did[0].id);
+  });
+
+  it('writes no mail where a rule denies mail, and asks nothing', async () => {
+    const sent = standIn('mail.send');
+    const args = { action: 'mail', to: 'Ana', subject: 'Thursday', text: 'Thursday at one works.' };
+    near.script = [{ tool_calls: [{ function: { name: 'assistant', arguments: args } }] }, { content: 'Not allowed.' }];
+    const asked: ApprovalRequest[] = [];
+    const [result] = await turn(chat({ deny: ['mail'] }), 'answer Ana', (r) => {
+      asked.push(r);
+      return 'yes';
+    });
+    expect(result.output).toMatch(/^Blocked: assistant mail to Ana is not allowed by /);
+    expect([asked, sent.did, getDb().prepare('SELECT id FROM effects').all()]).toEqual([[], [], []]);
   });
 
   it('sends nothing when the owner says no', async () => {

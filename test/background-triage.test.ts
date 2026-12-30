@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Label } from '../src/autonomy/label';
 import { NUMBERS } from '../src/autonomy/numbers';
-import { triage } from '../src/background/triage';
+import { PER_REQUEST, triage } from '../src/background/triage';
 import type { Config } from '../src/config';
 import type { InboxItem } from '../src/keeper/types';
 import { setProviders } from '../src/llm/providers';
@@ -144,5 +144,45 @@ describe('triage', () => {
     const stop = new AbortController();
     stop.abort();
     await expect(triage(backgroundConfigFor(near), [mailOf(1)], [], stop.signal)).rejects.toThrow();
+  });
+  it('sorts a burst a few items at a time, each in a request of its own', async () => {
+    const burst = Array.from({ length: 2 * PER_REQUEST + 5 }, (_, i) => mailOf(i + 1));
+    near.script = [0, 1, 2].map(() => sorted([]));
+    const all = await sort(backgroundConfigFor(near), burst);
+    expect(all.map(({ id }) => id)).toEqual(burst.map(({ id }) => id));
+    const asked = (near.requests as { response_format: { json_schema: { schema: never } } }[]).map(
+      (r) =>
+        (
+          r.response_format.json_schema.schema as {
+            properties: { sorted: { items: { properties: { id: { enum: number[] } } } } };
+          }
+        ).properties.sorted.items.properties.id.enum,
+    );
+    expect(asked.map((ids) => ids.length)).toEqual([PER_REQUEST, PER_REQUEST, 5]);
+    expect(asked.flat()).toEqual(burst.map(({ id }) => id));
+  });
+
+  it('asks the day’s money before each request of a burst, and leaves the rest digest', async () => {
+    toFake(hosted);
+    const config = backgroundConfigFor(near);
+    config.models.fast = HOSTED;
+    config.share = { ...config.share, mail: true };
+    config.assistant = { ...config.assistant, spendPerDay: 1 };
+    const burst = Array.from({ length: PER_REQUEST + 1 }, (_, i) => mailOf(i + 1));
+    hosted.script = [{ ...sorted([{ id: 1, worth: 'now', about: 'reply' }]), usage: { cost: 2 } }, sorted([])];
+    const all = await sort(config, burst);
+    expect(hosted.requests).toHaveLength(1);
+    expect(all[0]).toEqual({ id: 1, worth: 'now', about: 'reply' });
+    expect(all.at(-1)).toEqual({ id: PER_REQUEST + 1, worth: 'digest', about: 'other' });
+  });
+
+  it('keeps what one request sorted when the next one fails', async () => {
+    const burst = Array.from({ length: PER_REQUEST + 1 }, (_, i) => mailOf(i + 1));
+    near.script = [sorted([{ id: 1, worth: 'now', about: 'reply' }]), { error: { status: 500, message: 'Broke.' } }];
+    const all = await sort(backgroundConfigFor(near), burst);
+    expect([all[0], all.at(-1)]).toEqual([
+      { id: 1, worth: 'now', about: 'reply' },
+      { id: PER_REQUEST + 1, worth: 'digest', about: 'other' },
+    ]);
   });
 });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { throughItsRow } from '../../apple';
 import type { EffectDraft, EffectRow } from '../../autonomy/effect';
-import { join, type Label, labelInChat, others, QUAIL_SAID } from '../../autonomy/label';
+import { join, type Label, labelInChat, others, QUAIL_SAID, UNLABELLED } from '../../autonomy/label';
 import { clockSaid } from '../../autonomy/said';
 import { parseEffect, parseQuestion, type QuestionRow, stopHeld } from '../../store/assistant';
 import { getDb } from '../../store/db';
@@ -9,6 +9,7 @@ import { countOf } from '../../util/count';
 import { plainLine } from '../../util/text';
 import { tellable } from '../leftout';
 import { defineTool, type Risk, type ToolContext, type ToolResult, traitsFor } from '../registry';
+import { effectTool } from './effecttools';
 import { MAIL_LOOKED_UP, mailDraft } from './mail';
 import { inItem } from './records';
 
@@ -41,11 +42,18 @@ interface Told<T> {
   label: Label;
 }
 
+/**
+ * A row with what it may tell: whose words led to it, whose are in it, and what its own tool's call brings. A mail the
+ * chat wrote is the owner's words, but writing it looked up whom the owner writes to (MAIL_LOOKED_UP). A tool quail
+ * doesn't know any more brings what can't be told.
+ */
 function effectOf(raw: unknown): Told<EffectRow> | undefined {
   const row = parseEffect(raw);
   if (!row) return undefined;
   const { control, content } = raw as { control?: string; content?: string };
-  return { row, label: join(labelInChat(control), labelInChat(content)) };
+  const tool = effectTool(row.tool);
+  const ownTool = tool ? (tool.brings?.(row.args as never) ?? QUAIL_SAID) : UNLABELLED;
+  return { row, label: join(labelInChat(control), labelInChat(content), ownTool) };
 }
 
 function questionOf(raw: unknown): Told<QuestionRow> | undefined {
@@ -155,9 +163,10 @@ function stop(id: number | undefined, ctx: ToolContext, now: number): ToolResult
   if (id === undefined) return { output: 'id is required: the number status shows.', isError: true };
   if (stopHeld(id, now)) {
     const told = effectOf(getDb().prepare('SELECT * FROM effects WHERE id = ?').get(id));
-    const title =
-      told && !tellable([told], ctx, 'action').leftOut.length ? `: ${said(told.row.shown.title, told.label)}` : '';
-    return resultOf([`Stopped #${id}${title}. It won't go out.`], told ? [told.label] : [], 'stopped');
+    // Its title and its label come only together: a label the model may not have would hide that it was stopped.
+    const shown = told && !tellable([told], ctx, 'action').leftOut.length ? told : undefined;
+    const title = shown ? `: ${said(shown.row.shown.title, shown.label)}` : '';
+    return resultOf([`Stopped #${id}${title}. It won't go out.`], shown ? [shown.label] : [], 'stopped');
   }
   const row = parseEffect(getDb().prepare('SELECT * FROM effects WHERE id = ?').get(id));
   if (!row) return { output: `There is no #${id} that quail can read.`, isError: true };
@@ -205,6 +214,8 @@ export const assistantTool = defineTool({
   schema: SCHEMA,
   risk: riskOf,
   traits: traitsFor({ planMode: 'hidden', readsOnly: (a) => a.action === 'status' }),
+  // A mail leaves this machine once the owner says yes, as the mail tool's does (its trait sendsOut).
+  sendsTo: (a) => (a.action === 'mail' ? true : undefined),
   brings: (a) => (a.action === 'mail' ? MAIL_LOOKED_UP : QUAIL_SAID),
   label: (a) =>
     `${a.action}${a.id === undefined ? '' : ` #${a.id}`}${a.to ? ` to ${plainLine(a.to).slice(0, 60)}` : ''}`,
