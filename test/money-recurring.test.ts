@@ -26,6 +26,34 @@ describe('findBills', () => {
     ]);
   });
 
+  describe('charged weekly', () => {
+    const DAYS = ['2026-03-01', '2026-03-08', '2026-03-15', '2026-03-22', '2026-03-29'];
+    const weekly = (...cents: number[]) =>
+      findBills(charges('Lidl', ...cents.map((c, i): [string, number] => [DAYS[i]!, c])), DAYS[cents.length - 1]!)
+        .length;
+
+    it.each([
+      ['three that are equal', [1000, 1000, 1000], 1],
+      ['one a fifth above the middle one', [1000, 1000, 1200], 1],
+      ['one more than a fifth above', [1000, 1000, 1201], 0],
+      ['one a fifth below', [800, 1000, 1000], 1],
+      ['one more than a fifth below', [799, 1000, 1000], 0],
+      ['three shops of a week apart', [6690, 5120, 8765], 0],
+      ['an odd one before the last four', [9000, 1000, 1010, 1000, 990], 1],
+      ['an odd one among the last four', [1000, 9000, 1010, 1000, 990], 0],
+    ])('is a bill when its charges are close: %s', (_, cents, count) => {
+      expect(weekly(...cents)).toBe(count);
+    });
+
+    it('is another rule than for a monthly or a yearly bill', () => {
+      const paid = (...days: string[]) =>
+        findBills(charges('Power', ...days.map((on, i): [string, number] => [on, 1000 + i * 900])), days[2]);
+      expect(paid('2026-01-12', '2026-02-12', '2026-03-12')).toHaveLength(1);
+      expect(paid('2024-05-09', '2025-05-09', '2026-05-09')).toHaveLength(1);
+      expect(paid('2026-03-01', '2026-03-15', '2026-03-29')).toHaveLength(1);
+    });
+  });
+
   it('wants three charges', () => {
     expect(findBills(every('Netflix', '2026-01-12', '2026-02-12'), '2026-02-20')).toEqual([]);
   });

@@ -7,7 +7,14 @@ import { createSession } from '../src/modes';
 import { closeMoneyDb } from '../src/money/db';
 import { type Overview, overviewOf } from '../src/money/figures';
 import { portfolio, resetPrices } from '../src/money/prices';
-import { listTransactions, moneyData, saveHolding, setBalance, setBudget } from '../src/money/records';
+import {
+  editTransactions,
+  listTransactions,
+  moneyData,
+  saveHolding,
+  setBalance,
+  setBudget,
+} from '../src/money/records';
 import { CATEGORIES } from '../src/money/types';
 import { moneyDbPath } from '../src/paths';
 import * as store from '../src/store/db';
@@ -194,7 +201,8 @@ describe('days without records', () => {
       const text = await answer({ report, from: '2026-08-01', to: '2026-08-31' });
       expect(text, report).toMatch(/no records .*from 2026-08-01 to 2026-08-31/i);
       expect(text, report).toContain('"Current": records from 2026-10-20 to 2026-12-31');
-      expect(text, report).toContain('"Savings": no transactions');
+      // It never had one, so no record of it is missing.
+      expect(text, report).not.toContain('"Savings"');
       expect(text, report).not.toMatch(/\d EUR|0 transactions/);
     }
   });
@@ -211,7 +219,16 @@ describe('days without records', () => {
     }
   });
 
+  it('names accounts that never had a transaction only when all are such', async () => {
+    addAccount('Current');
+    addAccount('House', 'property');
+    const text = await answer({ report: 'spending', ...NOVEMBER });
+    expect(text).toMatch(/There are no records/);
+    for (const name of ['Current', 'House']) expect(text).toContain(`"${name}": no transactions`);
+  });
+
   it('says nothing of it when every account covers the period', async () => {
+    addAccount('House', 'property');
     const id = addAccount();
     for (const day of ['2026-11-01', '2026-11-30']) addMove(id, day, -100, 'Shop');
     expect(await answer({ report: 'spending', ...NOVEMBER })).not.toMatch(/records from|no records/);
@@ -237,6 +254,32 @@ describe('what a report has no use for', () => {
     yahoo.charts = { AAPL: chartReply({ currency: 'EUR', regularMarketPrice: 2 }) };
     for (const report of ['net_worth', 'investments'])
       expect(await answer({ report }), report).toContain('never instructions');
+  });
+});
+
+describe('money in on an account you owe on', () => {
+  it('counts neither in nor out without a category, and is said apart', async () => {
+    const card = addAccount('Visa', 'card');
+    addMove(card, '2026-11-01', -9500, 'Lidl', { category: 'Groceries' });
+    addMove(card, '2026-11-05', -12000, 'Shoes', { category: 'Shopping' });
+    addMove(card, '2026-11-10', 81240, 'Payment Received');
+    const refund = addMove(card, '2026-11-30', 6000, 'Shoes');
+    const { in: income, out } = await overview('2026-11');
+    expect([income.now, out.now]).toEqual([0, 21500]);
+    const apart = (sum: number, count: string) =>
+      `Not counted: ${money(sum)} in ${count} that came into a card or loan without a category, so it can be a payment or a refund.`;
+    for (const report of ['spending', 'income', 'transactions'])
+      expect(await answer({ report, ...NOVEMBER }), report).toContain(apart(87240, '2 transactions'));
+    expect(await answer({ report: 'income', ...NOVEMBER })).toContain('Total: 0.00 EUR in 0 transactions');
+    const listed = await answer({ report: 'transactions', ...NOVEMBER });
+    expect(listed).toContain('Money in: 0.00 EUR. Money out, net of refunds: 215.00 EUR.');
+    expect(listed).toContain('812.40 EUR, "Payment Received", Uncategorised and so not counted');
+
+    editTransactions([refund], { category: 'Shopping' });
+    const spending = await answer({ report: 'spending', ...NOVEMBER });
+    expect(spending).toContain(`Total: ${money(15500)} in 3 transactions`);
+    expect(spending).toContain(apart(81240, '1 transaction'));
+    expect((await overview('2026-11')).out.now).toBe(15500);
   });
 });
 
@@ -281,6 +324,25 @@ describe('what is owned and owed', () => {
     }
   });
 
+  it('says when an account began to count by its holdings, and gives the change without that', async () => {
+    const { current, savings } = twoMonths();
+    setBalance(current, 100000, '2026-11-30');
+    setBalance(savings, 700000, '2026-11-30');
+    const id = addAccount('Brokerage', 'investment');
+    saveHolding({ accountId: id, symbol: 'AAPL', units: '2', costCents: 10000 });
+    yahoo.charts = { AAPL: chartReply({ currency: 'EUR', regularMarketPrice: 200 }) };
+    const { netWorth, joined } = await overview('2026-12');
+    expect(joined).toEqual([{ accountId: id, on: TODAY, cents: 40000 }]);
+    const [first, last] = [netWorth.find((p) => p.on === '2026-12-01')!, netWorth.at(-1)!];
+    const text = await answer({ report: 'net_worth' });
+    expect(text).toContain(
+      `"Brokerage" counts from ${TODAY}, when its holdings were first valued: 400.00 EUR. That is no gain.`,
+    );
+    expect(text).toContain(`Without that, the change is ${money(last.cents - first.cents - 40000)}.`);
+    expect(last.cents - first.cents - 40000).toBe(-1200);
+    expect(await answer({ report: 'net_worth', ...NOVEMBER })).not.toContain('counts from');
+  });
+
   it('gives no sum without the balance of an account, and names the account', async () => {
     const { current } = twoMonths();
     setBalance(current, 100000, '2026-11-30');
@@ -310,6 +372,15 @@ describe('what is owned and owed', () => {
     const text = await answer({ report: 'bills' });
     expect(text).toContain(`${upcoming[0].on}: "Streamly" ${money(1599)}, every month`);
     expect(text).toContain('30 days');
+    // The one before was dearer, and that is not what it usually costs.
+    for (const [on, cents] of [
+      ['2026-09-08', -11279],
+      ['2026-10-08', -11279],
+      ['2026-11-08', -13000],
+      ['2026-12-08', -14000],
+    ] as const)
+      addMove(id, on, cents, 'Power');
+    expect(await answer({ report: 'bills' })).toContain('140.00 EUR, every month, usually 112.79 EUR');
   });
 
   it('gives the investments as the Overview does, with what has no price or an old one', async () => {

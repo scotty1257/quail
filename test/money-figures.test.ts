@@ -3,6 +3,7 @@ import {
   balanceOn,
   investedByDay,
   type MoneyData,
+  movedBy,
   type Overview,
   overviewOf,
   usualSpending,
@@ -152,6 +153,65 @@ describe('money in and out', () => {
     expect(merchants).toHaveLength(10);
     expect(merchants[0]).toEqual({ merchant: 'M11', cents: 1200 });
     expect(merchants[9]).toEqual({ merchant: 'M2', cents: 300 });
+  });
+});
+
+describe('money in on an account you owe on', () => {
+  const MARCH = ['2026-03', '2026-03-31'] as const;
+  const onCard = { accounts: [account(1, 'card')] };
+  const payment = tx('2026-03-10', 81240, undefined, { merchant: 'Payment Received' });
+  const refund = tx('2026-03-12', 6000);
+  const spent = [tx('2026-03-02', -9500), tx('2026-03-05', -12000)];
+
+  it('counts neither in nor out without a category, and as having none', () => {
+    const o = overview([payment, refund, ...spent], ...MARCH, onCard);
+    expect([o.in.now, o.out.now, o.left.now, o.uncategorised]).toEqual([0, 21500, -21500, 4]);
+    expect(o).not.toHaveProperty('rate');
+    expect(o.categories).toEqual([{ category: 'Uncategorised', cents: 21500 }]);
+    expect(o.merchants).toEqual([{ merchant: 'Shop', cents: 21500 }]);
+    expectAgreement(o);
+    expect(overview([payment], ...MARCH, { accounts: [account(1, 'loan')] }).in.now).toBe(0);
+  });
+
+  it('lowers spending once it has the category of its shop', () => {
+    const sorted = [
+      payment,
+      { ...refund, category: 'Shopping' },
+      ...spent.map((t) => ({ ...t, category: 'Shopping' })),
+    ];
+    const o = overview(sorted, ...MARCH, onCard);
+    expect([o.in.now, o.out.now, o.uncategorised]).toEqual([0, 15500, 1]);
+    expect(o.categories).toEqual([{ category: 'Shopping', cents: 15500 }]);
+    expectAgreement(o);
+  });
+
+  it('is income once you say so, and always is on an account you own', () => {
+    expect(overview([{ ...payment, category: 'Income' }], ...MARCH, onCard).in.now).toBe(81240);
+    for (const kind of ['checking', 'savings', 'cash', 'property', 'investment'] as const)
+      expect(overview([payment], ...MARCH, { accounts: [account(1, kind)] }).in.now, kind).toBe(81240);
+  });
+
+  it('counts the same in the months before, in the pace, and in what is usual', () => {
+    const earlier = ['2025-12', '2026-01', '2026-02'].flatMap((month) => [
+      tx(`${month}-02`, -3000),
+      tx(`${month}-20`, 50000),
+    ]);
+    const data = money({ transactions: [...earlier, payment, ...spent], ...onCard });
+    const o = overviewOf(data, ...MARCH);
+    expect(o.in).toEqual({ now: 0, before: 0 });
+    expect(o.out.before).toBe(3000);
+    expect(o.months.map((m) => m.in)).toEqual(Array(12).fill(0));
+    expect(o.pace.before.at(-1)).toBe(3000);
+    expect(o.unusual).toEqual([{ category: 'Uncategorised', cents: 21500, usual: 3000 }]);
+    expect(usualSpending(data, ...MARCH)).toEqual([{ category: 'Uncategorised', cents: 3000 }]);
+  });
+
+  it('is told apart by movedBy, which the chat reads', () => {
+    expect(movedBy([payment, refund, ...spent], onCard.accounts)).toMatchObject({
+      in: { cents: 0, count: 0 },
+      out: { cents: 21500, count: 2 },
+      unsorted: { cents: 87240, count: 2 },
+    });
   });
 });
 
@@ -308,7 +368,7 @@ describe('the day that anything is known from', () => {
 
 describe('usualSpending', () => {
   const usual = (transactions: Transaction[], month = '2026-04', today = '2026-04-10') =>
-    usualSpending({ transactions }, month, today);
+    usualSpending({ transactions, accounts: [account(1)] }, month, today);
   const three = [
     tx('2026-01-31', -3000, 'Groceries'),
     tx('2026-02-28', -6000, 'Groceries'),
@@ -629,14 +689,57 @@ describe('net worth', () => {
       expect(sumOf(o)).toBe(1630);
     });
 
-    it('starts at the first stored value when no balance was typed', () => {
+    it('keeps the days before the first holding, without its account', () => {
       const typed = balances.slice(0, 1);
       const o = of({ balances: typed, investmentValues, investments: portfolio([2, 600], [3, 0]) });
-      expect(o.netWorth[0]).toEqual({ on: '2026-03-03', cents: 1440 }); // 1000 + 400 + 40
-      // Nothing stored yet: today is the first day they are known.
-      expect(of({ balances: typed, investments: portfolio([2, 600], [3, 0]) }).netWorth).toEqual([
-        { on: '2026-03-06', cents: 1600 },
+      // 1000, then 400 more on the 2nd, 40 on the 3rd, and 500 for the 400 on the 4th.
+      expect(points(o)).toEqual({ 1: 1000, 2: 1400, 3: 1440, 4: 1540, 5: 1540, 6: 1600 });
+      expect(o.joined).toEqual([
+        { accountId: 2, on: '2026-03-02', cents: 400 },
+        { accountId: 3, on: '2026-03-03', cents: 40 },
       ]);
+      // Nothing stored yet: today is the first day they are known.
+      const today = of({ balances: typed, investments: portfolio([2, 600], [3, 0]) });
+      expect(points(today)).toEqual({ 1: 1000, 2: 1000, 3: 1000, 4: 1000, 5: 1000, 6: 1600 });
+      expect(today.joined).toEqual([
+        { accountId: 2, on: '2026-03-06', cents: 600 },
+        { accountId: 3, on: '2026-03-06', cents: 0 },
+      ]);
+    });
+
+    it('still has no point before an account without holdings is known', () => {
+      const o = of({ balances: [known(1, '2026-03-04', 1000)], accounts: accounts.slice(0, 2), investmentValues });
+      expect(o.netWorth[0]?.on).toBe('2026-03-04');
+      // One of the two is without holdings and without a balance.
+      expect(of({ balances: balances.slice(0, 1), investments: portfolio([2, 600]) }).netWorth).toEqual([]);
+    });
+
+    it('counts an account by its balance before its holdings, and leaves the step between the two out too', () => {
+      const o = of({ accounts: accounts.slice(0, 2), investmentValues, investments: portfolio([2, 600]) });
+      expect(points(o)).toEqual({ 1: 1200, 2: 1400, 3: 1400, 4: 1500, 5: 1500, 6: 1600 });
+      expect(o.joined).toEqual([{ accountId: 2, on: '2026-03-02', cents: 200, hadBalance: true }]);
+      // A holding bought with what was there changes nothing, so there is nothing to say.
+      const same = of({
+        accounts: accounts.slice(0, 2),
+        investmentValues: [known(2, '2026-03-02', 200)],
+        investments: portfolio([2, 600]),
+      });
+      expect(same.joined).toEqual([]);
+      // Nor does it bring back days from before that balance, with a price or without.
+      for (const held of [portfolio([2, 200]), portfolio([2])]) {
+        const typedLater = of({
+          accounts: accounts.slice(0, 2),
+          balances: [known(1, '2026-03-01', 1000), known(2, '2026-03-03', 200)],
+          investments: held,
+        });
+        expect(typedLater.netWorth[0]?.on).toBe('2026-03-03');
+      }
+    });
+
+    it('has no point on a day a new holding has no price, and keeps those before', () => {
+      const o = of({ balances: balances.slice(0, 1), accounts: accounts.slice(0, 2), investments: portfolio([2]) });
+      expect(points(o)).toEqual({ 1: 1000, 2: 1000, 3: 1000, 4: 1000, 5: 1000 });
+      expect(o.joined).toEqual([]);
     });
 
     it('ends on the last stored day of an account with a holding that has no price', () => {

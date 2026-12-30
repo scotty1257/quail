@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import { addDays, dayIn, isDay, isMonth, localDay, monthOf } from '../money/dates';
-import { movedBy, overviewOf, UNCATEGORISED, UPCOMING_DAYS } from '../money/figures';
+import {
+  countingIn,
+  type Moved,
+  movedBy,
+  type Overview,
+  overviewOf,
+  UNCATEGORISED,
+  UPCOMING_DAYS,
+} from '../money/figures';
 import { portfolio } from '../money/prices';
 import {
   getCurrency,
@@ -10,7 +18,7 @@ import {
   type RecordedDays,
   recordedDays,
 } from '../money/records';
-import { CATEGORIES, type Portfolio, type Transaction } from '../money/types';
+import { type Account, CATEGORIES, type Portfolio, type Transaction } from '../money/types';
 import { countOf } from '../util/count';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
 
@@ -67,10 +75,13 @@ const recordsLine = ({ name, days }: RecordedDays): string =>
 
 /**
  * A report on the transactions of a period, with the accounts that lack records of some of its days, which would
- * otherwise read as days without spending. When no account has any of its days, there are no figures at all.
+ * otherwise read as days without spending. When no account has any of its days, there are no figures at all. One that
+ * never had a transaction, like a house or a savings account you only type the balance of, lacks none.
  */
 function onRecordedDays(period: Period, report: () => string[]): string[] {
-  const accounts = recordedDays();
+  const all = recordedDays();
+  const used = all.filter(({ days }) => days);
+  const accounts = used.length ? used : all;
   if (accounts.every((a) => hasNone(a, period)))
     return [
       `There are no records of the days ${covered(period)}, so nothing is known about them. That is not zero.`,
@@ -123,10 +134,19 @@ function transactionsFor({ from, to, search, category }: Omit<Asked, 'signal' | 
 
 const searched = ({ search }: Asked): string[] => (search ? [`Only transactions with ${quoted(search)} in them.`] : []);
 
+/** What came into a card or loan and could be a payment or a refund, so that nobody takes it for forgotten. */
+const notCounted = ({ unsorted }: Moved, currency: string): string[] =>
+  unsorted.count
+    ? [
+        `Not counted: ${amount(unsorted.cents, currency)} in ${countOf(unsorted.count, 'transaction')} that came into a card or loan without a category, so it can be a payment or a refund.`,
+      ]
+    : [];
+
 function spending(asked: Asked): string[] {
   const { category, currency } = asked;
-  const all = movedBy(transactionsFor({ ...asked, category: undefined }));
-  const chosen = category ? movedBy(transactionsFor(asked)) : all;
+  const accounts = listAccounts();
+  const all = movedBy(transactionsFor({ ...asked, category: undefined }), accounts);
+  const chosen = category ? movedBy(transactionsFor(asked), accounts) : all;
   const inAll = `${amount(all.out.cents, currency)} in ${countOf(all.out.count, 'transaction')}`;
   const merchants = chosen.merchants.slice(0, MERCHANTS_LISTED);
   return [
@@ -139,27 +159,33 @@ function spending(asked: Asked): string[] {
     ...all.categories.map((c) => `- ${c.category}: ${amount(c.cents, currency)}`),
     ...(merchants.length ? [`Most went to${category ? ` (${category})` : ''}:`] : []),
     ...merchants.map((m) => `- ${quoted(m.merchant)}: ${amount(m.cents, currency)}`),
+    ...notCounted(all, currency),
   ];
 }
 
 function income(asked: Asked): string[] {
-  const { in: moneyIn } = movedBy(transactionsFor(asked));
+  const moved = movedBy(transactionsFor(asked), listAccounts());
   return [
     `Income ${covered(asked)}. Moves between your own accounts are left out.`,
     ...searched(asked),
     ...(asked.category ? [`Only the category ${asked.category}.`] : []),
-    `Total: ${amount(moneyIn.cents, asked.currency)} in ${countOf(moneyIn.count, 'transaction')}.`,
+    `Total: ${amount(moved.in.cents, asked.currency)} in ${countOf(moved.in.count, 'transaction')}.`,
+    ...notCounted(moved, asked.currency),
   ];
 }
 
-function transactionLine(t: Transaction, currency: string, accounts: Map<number, string>): string {
+/** One transaction, with its category or why it has none that counts. */
+function transactionLine(t: Transaction, currency: string, accounts: Account[]): string {
+  const counts = countingIn(accounts)(t) !== 'neither';
   const isRepeated = t.description.toLowerCase() === t.merchant.toLowerCase();
   const parts = [
     `${t.on}: ${amount(t.cents, currency)}`,
     quoted(t.merchant),
     ...(isRepeated ? [] : [quoted(t.description)]),
-    t.transferId === undefined ? (t.category ?? UNCATEGORISED) : 'a move between your own accounts',
-    ...(accounts.size > 1 ? [`account ${quoted(accounts.get(t.accountId) ?? '')}`] : []),
+    t.transferId === undefined
+      ? (t.category ?? `${UNCATEGORISED}${counts ? '' : ' and so not counted'}`)
+      : 'a move between your own accounts',
+    ...(accounts.length > 1 ? [`account ${quoted(accounts.find(({ id }) => id === t.accountId)?.name ?? '')}`] : []),
     ...(t.note ? [`note ${quoted(t.note)}`] : []),
   ];
   return `- ${parts.join(', ')}`;
@@ -168,17 +194,20 @@ function transactionLine(t: Transaction, currency: string, accounts: Map<number,
 function transactions(asked: Asked): string[] {
   const { currency, category } = asked;
   const found = transactionsFor(asked);
-  const moved = movedBy(found);
-  const accounts = new Map(listAccounts().map(({ id, name }) => [id, name]));
+  const accounts = listAccounts();
+  const moved = movedBy(found, accounts);
   const more = found.length - LISTED;
   return [
     `${countOf(found.length, 'transaction')} ${covered(asked)}${category ? ` in ${category}` : ''}, newest first.`,
     ...searched(asked),
     `Money in: ${amount(moved.in.cents, currency)}. Money out, net of refunds: ${amount(moved.out.cents, currency)}. Moves between your own accounts are in neither.`,
+    ...notCounted(moved, currency),
     ...found.slice(0, LISTED).map((t) => transactionLine(t, currency, accounts)),
     ...(more > 0 ? [`${more} more are not listed: narrow the days, the category or the search to see them.`] : []),
   ];
 }
+
+type Point = Overview['netWorth'][number];
 
 /** What to know about the prices behind a value: those that are missing, and those that are old. */
 function priceNotes(investments: Portfolio | undefined): string[] {
@@ -192,10 +221,27 @@ function priceNotes(investments: Portfolio | undefined): string[] {
   ];
 }
 
+/** The accounts that began to count by their holdings between two points, and what the change is without them. */
+function joinNotes({ joined, accounts }: Overview, first: Point, last: Point, currency: string): string[] {
+  const between = joined.filter(({ on }) => on > first.on && on <= last.on);
+  if (!between.length) return [];
+  const rest = last.cents - first.cents - between.reduce((sum, { cents }) => sum + cents, 0);
+  return [
+    ...between.map(({ accountId, on, cents, hadBalance }) => {
+      const name = quoted(accounts.find(({ id }) => id === accountId)?.name ?? '');
+      return hadBalance
+        ? `${name} counts by its holdings from ${on}, and by its balance before: a step of ${amount(cents, currency)}. That is no gain or loss.`
+        : `${name} counts from ${on}, when its holdings were first valued: ${amount(cents, currency)}. That is no gain.`;
+    }),
+    `Without that, the change is ${amount(rest, currency)}.`,
+  ];
+}
+
 async function netWorth({ from, to, currency, today, signal }: Asked): Promise<string[]> {
   const data = moneyData(await portfolio(signal, PRICES_WAIT_MS));
   if (!data) return [NO_ACCOUNT];
-  const { netWorth: points, accounts } = overviewOf(data, monthOf(today), today);
+  const overview = overviewOf(data, monthOf(today), today);
+  const { netWorth: points, accounts } = overview;
   const last = points.findLast(({ on }) => on <= to);
   const first = points.findLast(({ on }) => on <= from);
   const unknown = accounts.filter((a) => !a.balance).map((a) => quoted(a.name));
@@ -203,7 +249,9 @@ async function netWorth({ from, to, currency, today, signal }: Asked): Promise<s
     last
       ? `Net worth on ${last.on}: ${amount(last.cents, currency)}.`
       : `Net worth can't be worked out ${covered({ from, to })}: that needs a balance of every account.`,
-    ...(first && last && first.on !== last.on ? [`On ${first.on} it was ${amount(first.cents, currency)}.`] : []),
+    ...(first && last && first.on !== last.on
+      ? [`On ${first.on} it was ${amount(first.cents, currency)}.`, ...joinNotes(overview, first, last, currency)]
+      : []),
     ...(unknown.length ? [`Accounts with no known balance: ${unknown.join(', ')}.`] : []),
     `Accounts today (${today}):`,
     ...accounts.flatMap(({ name, kind, balance }) =>
@@ -243,7 +291,7 @@ function bills({ currency, today }: Asked): string[] {
     `Bills expected in the next ${UPCOMING_DAYS} days, up to ${addDays(today, UPCOMING_DAYS)}, worked out from charges that came at least three times. Any other bill is missing here.`,
     ...upcoming.map(({ on, merchant, cents, every, roseFrom }) => {
       const late = on < today ? ', not seen yet' : '';
-      const rose = roseFrom === undefined ? '' : `, up from ${amount(roseFrom, currency)}`;
+      const rose = roseFrom === undefined ? '' : `, usually ${amount(roseFrom, currency)}`;
       return `- ${on}: ${quoted(merchant)} ${amount(cents, currency)}, every ${every}${rose}${late}`;
     }),
     ...(upcoming.length ? [] : ['None were found.']),

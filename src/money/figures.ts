@@ -2,7 +2,7 @@ import { addDays, addMonths, byDay, dayIn, dayNumber, dayOf, dayOfMonth, daysIn,
 import { largest, smallest } from './extremes';
 import { groupBy } from './group';
 import { type Bill, findBills } from './recurring';
-import type { Account, Budget, Portfolio, Transaction } from './types';
+import { type Account, type Budget, isOwed, type Portfolio, type Transaction } from './types';
 
 /** `before` is the month before, up to the same day; absent when nothing was known by then. */
 export interface Compared {
@@ -21,9 +21,11 @@ export interface Overview {
   knownFrom?: string;
   /**
    * A point for each day up to today on which every account is known; the days between two points may be missing. What
-   * is older than ten years has one a month.
+   * is older than ten years has one a month. An account that began with holdings isn't in the points before `joined`.
    */
   netWorth: { on: string; cents: number }[];
+  /** When accounts began to count by their holdings, oldest first. */
+  joined: Joined[];
   in: Compared;
   /** Net of refunds, so a large one can take it below zero. */
   out: Compared;
@@ -42,10 +44,23 @@ export interface Overview {
   /** The ten paid most. */
   merchants: { merchant: string; cents: number }[];
   unusual: { category: string; cents: number; usual: number }[];
-  /** `balance` is today's, worked out; `on` is still the day it was last known. */
-  accounts: Account[];
+  /**
+   * `balance` is today's, worked out; `on` is still the day it was last known. `moves` is how many moves to or from it
+   * would count as money in or out of your other accounts if it were removed; absent when none would.
+   */
+  accounts: (Account & { moves?: number })[];
   uncategorised: number;
   investments?: Portfolio;
+}
+
+/** The first day an account's holdings have a value, which is no gain: they were there, or were paid for elsewhere. */
+export interface Joined {
+  accountId: number;
+  on: string;
+  /** By how much that alone changed net worth. */
+  cents: number;
+  /** The account counted by its balance until then, and `cents` is the step from that to its holdings. */
+  hadBalance?: true;
 }
 
 /** Everything the figures are worked out from. */
@@ -80,14 +95,45 @@ export const sumOf = (values: number[]): number => values.reduce((sum, value) =>
 
 // --- Money in and out ---
 
-const isMoneyIn = (t: Transaction): boolean => t.category === 'Income' || (t.category === undefined && t.cents > 0);
+/** What a transaction counts as: money in, money out (a refund lowers that), or neither. */
+export type CountsAs = 'in' | 'out' | 'neither';
 
-const totalIn = (moves: Transaction[]): number => sumOf(moves.filter(isMoneyIn).map((t) => t.cents));
+/**
+ * Says what any transaction counts as. All that adds transactions up asks here. A move between your own accounts is
+ * neither. Money in without a category is income on an account you own. On one you owe on it is neither, since it can
+ * be a payment from an account quail doesn't know, or a refund, which lowers spending once it has its shop's category.
+ */
+export function countingIn(
+  accounts: readonly Pick<Account, 'id' | 'kind'>[],
+): (t: Omit<Transaction, 'transferId'> & { transferId?: number }) => CountsAs {
+  const owedIds = new Set(accounts.filter(({ kind }) => isOwed(kind)).map(({ id }) => id));
+  return ({ transferId, category, cents, accountId }) => {
+    if (transferId !== undefined) return 'neither';
+    if (category !== undefined) return category === 'Income' ? 'in' : 'out';
+    if (cents <= 0) return 'out';
+    return owedIds.has(accountId) ? 'neither' : 'in';
+  };
+}
+
+/** A transaction that counts. */
+type Move = Transaction & { countsAs: 'in' | 'out' };
+
+function movesOf(transactions: Transaction[], accounts: readonly Account[]): Move[] {
+  const countsAs = countingIn(accounts);
+  return transactions.flatMap((t) => {
+    const way = countsAs(t);
+    return way === 'neither' ? [] : [{ ...t, countsAs: way }];
+  });
+}
+
+const isMoneyIn = (t: Move): boolean => t.countsAs === 'in';
+
+const totalIn = (moves: Move[]): number => sumOf(moves.filter(isMoneyIn).map((t) => t.cents));
 /** Refunds lower it. Subtracted from 0 rather than negated: that never gives -0. */
-const totalOut = (moves: Transaction[]): number => 0 - sumOf(moves.filter((t) => !isMoneyIn(t)).map((t) => t.cents));
+const totalOut = (moves: Move[]): number => 0 - sumOf(moves.filter((t) => !isMoneyIn(t)).map((t) => t.cents));
 
 /** What went out for each category, merchant or day, net of refunds and so below zero after a large one. */
-function outBy(moves: Transaction[], keyOf: (t: Transaction) => string): Map<string, number> {
+function outBy(moves: Move[], keyOf: (t: Transaction) => string): Map<string, number> {
   const out = new Map<string, number>();
   for (const t of moves) if (!isMoneyIn(t)) out.set(keyOf(t), (out.get(keyOf(t)) ?? 0) - t.cents);
   return out;
@@ -125,7 +171,7 @@ function sameDays({ days, isOver }: Period, earlier: string): Period {
 }
 
 /** The month's running total of `out`, day by day. */
-function runningOut(moves: Transaction[], { month, days }: Period): number[] {
+function runningOut(moves: Move[], { month, days }: Period): number[] {
   const out = outBy(moves, (t) => t.on);
   let total = 0;
   return Array.from({ length: days }, (_, i) => {
@@ -138,7 +184,7 @@ function runningOut(moves: Transaction[], { month, days }: Period): number[] {
 const averageOn = (usual: Map<string, number>[], category: string): number =>
   Math.round(sumOf(usual.map((out) => spentOn(out, category))) / usual.length);
 
-function unusualOf(now: Transaction[], usual: Transaction[][]): Overview['unusual'] {
+function unusualOf(now: Move[], usual: Move[][]): Overview['unusual'] {
   const outNow = outBy(now, categoryOf);
   const outUsual = usual.map((moves) => outBy(moves, categoryOf));
   const categories = new Set([outNow, ...outUsual].flatMap((out) => [...out.keys()]));
@@ -327,34 +373,86 @@ function thinned<T extends { on: string }>(points: T[], today: string): T[] {
   });
 }
 
+/** How many moves of each account would count on the other side without it: removing it leaves that side alone. */
+function movesLeftBy(accounts: Account[], transactions: Transaction[]): Map<number, number> {
+  const countsAs = countingIn(accounts);
+  const accountOf = new Map(transactions.map((t) => [t.id, t.accountId]));
+  const left = new Map<number, number>();
+  for (const { transferId, ...t } of transactions) {
+    const other = transferId === undefined ? undefined : accountOf.get(transferId);
+    if (other !== undefined && countsAs(t) !== 'neither') left.set(other, (left.get(other) ?? 0) + 1);
+  }
+  return left;
+}
+
+/**
+ * From which day an account counts in net worth, and what its first holdings changed there. One without holdings has to
+ * be known on every day, and so has one that counted by its balance before it had them. Any other begins with them.
+ */
+function startOf(
+  accountId: number,
+  { stored, held }: Pick<AccountFacts, 'stored' | 'held'>,
+  daily: Daily | undefined,
+  today: number,
+): { countsFrom?: number; joined?: Joined } {
+  const first = stored.find((v) => v.cents !== null);
+  if (!first && !held) return {};
+  const day = first ? dayNumber(first.on) : today;
+  const [before, cents] = [valueOn(daily, day - 1), valueOn(daily, day)];
+  const on = dayOf(day);
+  if (before === undefined)
+    return { countsFrom: day, ...(cents !== undefined && { joined: { accountId, on, cents } }) };
+  if (cents === undefined || cents === before) return {};
+  return { joined: { accountId, on, cents: cents - before, hadBalance: true } };
+}
+
 /** Net worth by day, and each account with its balance today. `transactions` are those up to today. */
-function worthOf(data: MoneyData, transactions: Transaction[], today: string): Pick<Overview, 'netWorth' | 'accounts'> {
+function worthOf(
+  data: MoneyData,
+  transactions: Transaction[],
+  today: string,
+): Pick<Overview, 'netWorth' | 'joined' | 'accounts'> {
   const todayNumber = dayNumber(today);
   const heldBy = holdingsByAccount(data.investments);
   const balancesOf = groupBy(data.balances.filter((b) => b.on <= today).sort(byDay), (b) => b.accountId);
   const storedOf = groupBy((data.investmentValues ?? []).filter((v) => v.on <= today).sort(byDay), (v) => v.accountId);
-  const movesOf = groupBy(transactions, (t) => t.accountId);
+  const byAccount = groupBy(transactions, (t) => t.accountId);
+  const movesLeft = movesLeftBy(data.accounts, data.transactions);
 
   const worked = data.accounts.map(({ balance: _, ...account }) => {
     const held = heldBy.get(account.id);
     const balances = balancesOf.get(account.id) ?? [];
     const stored = storedOf.get(account.id) ?? [];
-    const daily = dailyValues({ balances, moves: movesOf.get(account.id) ?? [], stored, held }, todayNumber);
+    const daily = dailyValues({ balances, moves: byAccount.get(account.id) ?? [], stored, held }, todayNumber);
     // A value stored earlier today doesn't stand in for a price that is missing now.
     const cents = held ? held.cents : valueOn(daily, todayNumber);
     const isFromHoldings = held !== undefined || stored.some((v) => v.on === today && v.cents !== null);
     const on = isFromHoldings ? today : balances.at(-1)?.on;
-    return { daily, account: { ...account, ...(cents !== undefined && on && { balance: { cents, on } }) } };
+    const moves = movesLeft.get(account.id);
+    return {
+      daily,
+      ...startOf(account.id, { stored, held }, daily, todayNumber),
+      account: { ...account, ...(cents !== undefined && on && { balance: { cents, on } }), ...(moves && { moves }) },
+    };
   });
 
   const netWorth: Overview['netWorth'] = [];
-  const start = largest(worked.map(({ daily }) => daily?.start ?? Number.POSITIVE_INFINITY));
+  const always = worked.filter(({ countsFrom }) => countsFrom === undefined);
+  const start = always.length
+    ? largest(always.map(({ daily }) => daily?.start ?? Number.POSITIVE_INFINITY))
+    : smallest(worked.map(({ countsFrom }) => countsFrom ?? todayNumber));
   for (let day = start; worked.length > 0 && day <= todayNumber; day++) {
-    const values = worked.map(({ daily }) => valueOn(daily, day));
+    const values = worked
+      .filter(({ countsFrom }) => countsFrom === undefined || day >= countsFrom)
+      .map(({ daily }) => valueOn(daily, day));
     // A sum without one of the accounts would be wrong, so that day has none.
     if (values.every((cents) => cents !== undefined)) netWorth.push({ on: dayOf(day), cents: sumOf(values) });
   }
-  return { netWorth: thinned(netWorth, today), accounts: worked.map(({ account }) => account) };
+  return {
+    netWorth: thinned(netWorth, today),
+    joined: worked.flatMap(({ joined }) => joined ?? []).sort(byDay),
+    accounts: worked.map(({ account }) => account),
+  };
 }
 
 // --- Beside the overview ---
@@ -364,6 +462,8 @@ export interface Moved {
   in: { cents: number; count: number };
   /** Net of refunds, which count as transactions too. */
   out: { cents: number; count: number };
+  /** Money in on an account you owe on that has no category, and so is in neither. */
+  unsorted: { cents: number; count: number };
   /** All of `out` by category, largest first. One with more refunds than spending is below zero. */
   categories: { category: string; cents: number }[];
   /** Largest first, net of refunds; none that comes to zero or less. */
@@ -373,12 +473,15 @@ export interface Moved {
 /**
  * What these transactions come to, counted as the overview counts a month. Moves between own accounts are in neither.
  */
-export function movedBy(transactions: Transaction[]): Moved {
-  const moves = transactions.filter((t) => t.transferId === undefined);
+export function movedBy(transactions: Transaction[], accounts: readonly Account[]): Moved {
+  const moves = movesOf(transactions, accounts);
+  const countsAs = countingIn(accounts);
+  const unsorted = transactions.filter((t) => t.transferId === undefined && countsAs(t) === 'neither');
   const count = moves.filter(isMoneyIn).length;
   return {
     in: { cents: totalIn(moves), count },
     out: { cents: totalOut(moves), count: moves.length - count },
+    unsorted: { cents: sumOf(unsorted.map((t) => t.cents)), count: unsorted.length },
     categories: [...outBy(moves, categoryOf)]
       .map(([category, cents]) => ({ category, cents }))
       .sort((a, b) => b.cents - a.cents || (a.category < b.category ? -1 : 1)),
@@ -395,16 +498,17 @@ const monthsBefore = (month: string): string[] =>
  * Empty when one of them isn't over by `today`, or came before anything was known.
  */
 export function usualSpending(
-  { transactions }: Pick<MoneyData, 'transactions'>,
+  { transactions, accounts }: Pick<MoneyData, 'transactions' | 'accounts'>,
   month: string,
   today: string,
 ): { category: string; cents: number }[] {
   const months = monthsBefore(month);
   const isOver = months.every((earlier) => earlier < monthOf(today));
   if (!isOver || !transactions.some((t) => t.on <= dayIn(months[0]!, 31))) return [];
+  const moves = movesOf(transactions, accounts);
   const spent = months.map((earlier) =>
     outBy(
-      transactions.filter((t) => t.transferId === undefined && monthOf(t.on) === earlier),
+      moves.filter((t) => monthOf(t.on) === earlier),
       categoryOf,
     ),
   );
@@ -461,11 +565,8 @@ const firstDay = (transactions: Transaction[]): string | undefined =>
 /** Every figure of the Overview tab for `month`. Nothing dated after `today` counts. */
 export function overviewOf(data: MoneyData, month: string, today: string): Overview {
   const past = data.transactions.filter((t) => t.on <= today);
-  const byMonth = groupBy(
-    past.filter((t) => t.transferId === undefined),
-    (t) => monthOf(t.on),
-  );
-  const movesIn = ({ month, days }: Period): Transaction[] =>
+  const byMonth = groupBy(movesOf(past, data.accounts), (t) => monthOf(t.on));
+  const movesIn = ({ month, days }: Period): Move[] =>
     (byMonth.get(month) ?? []).filter((t) => dayOfMonth(t.on) <= days);
   const knownFrom = firstDay(past);
   const isKnownBy = (on: string) => knownFrom !== undefined && knownFrom <= on;
@@ -475,12 +576,12 @@ export function overviewOf(data: MoneyData, month: string, today: string): Overv
   const comparedTo = sameDays(period, previous);
   const now = movesIn(period);
   const before = period.days > 0 && isKnownBy(dayIn(previous, comparedTo.days)) ? movesIn(comparedTo) : undefined;
-  const compare = (figure: (moves: Transaction[]) => number): Compared => ({
+  const compare = (figure: (moves: Move[]) => number): Compared => ({
     now: figure(now),
     ...(before && { before: figure(before) }),
   });
-  const leftOver = (moves: Transaction[]) => totalIn(moves) - totalOut(moves);
-  const rateOf = (moves: Transaction[]) => (totalIn(moves) > 0 ? leftOver(moves) / totalIn(moves) : undefined);
+  const leftOver = (moves: Move[]) => totalIn(moves) - totalOut(moves);
+  const rateOf = (moves: Move[]) => (totalIn(moves) > 0 ? leftOver(moves) / totalIn(moves) : undefined);
   const rate = rateOf(now);
   const rateBefore = before && rateOf(before);
 
@@ -529,7 +630,8 @@ export function overviewOf(data: MoneyData, month: string, today: string): Overv
         )
       : [],
     ...worthOf(data, past, today),
-    uncategorised: now.filter((t) => t.category === undefined).length,
+    uncategorised: past.filter((t) => t.category === undefined && t.transferId === undefined && monthOf(t.on) === month)
+      .length,
     ...(data.investments && { investments: data.investments }),
   };
 }
