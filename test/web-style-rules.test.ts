@@ -699,7 +699,7 @@ describe('colours come from the theme', () => {
    * the container: centring, filling) is a share, not a size, and so are 0 and a 1px hairline.
    */
   const literalLengths = (css: string) => {
-    const SHARES = ['0', '0%', '1px', '50%', '100%', '100dvh', '50cqi', '100cqi'];
+    const SHARES = ['0', '0%', '1px', '50%', '100%', '100dvh', '50cqi', '100cqi', '100cqb'];
     const unit =
       /(?<![\w-])\d*\.?\d+(?:px|rem|em|ex|ch|ms|s|[dsl]?v(?:h|w|min|max|i|b)|cq(?:w|h|i|b|min|max))(?![\w-])/g;
     const percent = /(?<![\w-])\d*\.?\d+%/g;

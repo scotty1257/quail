@@ -6,6 +6,7 @@ import { Troubles } from '../keeper/troubles';
 import type { Keeper, SourceName } from '../keeper/types';
 import { type MailHost, mailHost } from '../mail/account';
 import { configPath } from '../paths';
+import { atMostEvery } from '../util/atmostevery';
 import { within } from '../util/within';
 import type { ErrorCode } from './protocol/errors';
 import type { AssistantFrame, AssistantRequest } from './protocol/frames';
@@ -95,8 +96,7 @@ export class AssistantService {
   private readonly acts = new Set<Promise<void>>();
   private readonly closing = new AbortController();
   private closed?: Promise<void>;
-  private frameTimer?: NodeJS.Timeout;
-  private lastFrame = 0;
+  private readonly frames = atMostEvery(FRAME_EVERY_MS, () => this.sendFrame());
   private toldRev?: number;
 
   constructor(private readonly parts: AssistantParts) {
@@ -266,15 +266,7 @@ export class AssistantService {
    * transaction, and a hundred changes are one to a page.
    */
   changed(): void {
-    if (this.frameTimer || this.closing.signal.aborted) return;
-    // Never longer than that, also when the clock was set back.
-    const wait = Math.min(FRAME_EVERY_MS, Math.max(0, this.lastFrame + FRAME_EVERY_MS - Date.now()));
-    this.frameTimer = setTimeout(() => {
-      this.frameTimer = undefined;
-      this.lastFrame = Date.now();
-      this.sendFrame();
-    }, wait);
-    this.frameTimer.unref();
+    this.frames.ask();
   }
 
   /** The numbers alone: a page asks for the rest, and the frame goes to each one there is. */
@@ -299,7 +291,7 @@ export class AssistantService {
    */
   close(): Promise<void> {
     this.closing.abort();
-    clearTimeout(this.frameTimer);
+    this.frames.end();
     this.closed ??= within(LAST_ACTS_MS, Promise.all(this.acts)).then(() => undefined);
     return this.closed;
   }

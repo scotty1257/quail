@@ -16,6 +16,15 @@ enum Methods {
     /// The name of an image sent with a message: the hash of its data, so it can't name a file.
     static let sentImageId: Rule = .matches("[0-9a-f]{64}")
 
+    /// The id of a picture in the library, which can't name another file.
+    static let pictureId: Rule = .matches("[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9a-f]{8}")
+    static let pictureShape: Rule = .oneOf(["square", "portrait", "landscape"])
+    static let pictureQuality: Rule = .oneOf(["quick", "best"])
+    /// Base64 of at most this many characters.
+    private static func base64(max: Int) -> Rule {
+        .refined(.text(min: 1, max: max)) { satisfies($0, .matches("[A-Za-z0-9+/]+={0,2}")) }
+    }
+
     private static let sessionId = req("sessionId", .nonEmptyString)
     private static let uid = req("uid", .nonEmptyString)
     /// An absolute path no longer than the engine takes from a page.
@@ -91,7 +100,7 @@ enum Methods {
         "decision.answer": [sessionId, req("decisionId", .nonEmptyString), req("answer", answer)],
         // 1.16: with a conversation, its project's own commands and skills too.
         "command.list": [opt("sessionId", .nonEmptyString)],
-        // 1.25: the images of the message it starts.
+        // 1.25: the images of the message it starts. 1.35: the first is the picture that /image edits.
         "command.invoke": [sessionId, req("line", .string), opt("images", .array(.string))],
         // 1.25: the clipboard took the text of a copy effect.
         "copy.done": [sessionId, req("copyId", .text(min: 1, max: 64))],
@@ -206,10 +215,7 @@ enum Methods {
         ],
         // 1.5, hub only: speech in and out. A clip goes as base64 pieces under one id.
         "voice.transcribe.start": [],
-        "voice.transcribe.append": [
-            clipId,
-            req("data", .refined(.text(min: 1, max: 524_288)) { satisfies($0, .matches("[A-Za-z0-9+/]+={0,2}")) }),
-        ],
+        "voice.transcribe.append": [clipId, req("data", base64(max: 524_288))],
         "voice.transcribe.finish": [clipId],
         "voice.transcribe.cancel": [clipId],
         // The zod schema trims the text before it measures it, which this flat field list can't say.
@@ -273,6 +279,16 @@ enum Methods {
             opt("smtp", .text(min: 0, max: 300)),
         ],
         "assistant.phone": [opt("believe", .text(min: 1, max: 400)), opt("forget", .text(min: 1, max: 400))],
+        // 1.35, hub only: the pictures drawn on this Mac, for the operator (the desktop app) alone.
+        "pictures.list": [],
+        "pictures.draw": [
+            req("prompt", .text(min: 1, max: 8000)), req("shape", pictureShape), req("quality", pictureQuality),
+            opt("from", .anyOf([.strict([req("picture", pictureId)]), .strict([req("image", base64(max: 983_040))])])),
+        ],
+        "pictures.again": [req("id", pictureId)],
+        "pictures.stop": [req("jobId", .text(min: 1, max: 64))],
+        "pictures.remove": [req("id", pictureId)],
+        "pictures.read": [req("id", pictureId), req("which", .oneOf(["full", "thumb"]))],
     ]
 }
 

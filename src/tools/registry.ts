@@ -395,11 +395,12 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   preview?: (args: z.infer<S>, ctx: ToolContext) => Promise<string | undefined>;
   /**
    * What this call reads that must not leave the machine, for the egress guard (a phrase after "this conversation",
-   * as callTaint returns): it counts as a secret (Reads). For a tool that reads files by its own rules rather than by a
-   * `path` (skill). The arguments are raw: the egress guard also scans calls in a saved conversation that never passed
-   * validation.
+   * as callTaint returns). For a tool that reads files by its own rules rather than by a `path` (skill). It counts as a
+   * secret (Reads), but for a tool that leaves out an ordinary file outside the project when it is asked for
+   * `secretsOnly` (readsOf). The arguments are raw: the egress guard also scans calls in a saved conversation that never
+   * passed validation.
    */
-  readTaint?: (args: Record<string, unknown>, cwd: string) => string | undefined;
+  readTaint?: (args: Record<string, unknown>, cwd: string, secretsOnly?: boolean) => string | undefined;
   /**
    * What a call brings into the conversation: whose words, and which of the owner's private data (LabelGuard). By it
    * quail decides what may leave the conversation afterwards. Never sent to a model. A tool that says nothing here, nor

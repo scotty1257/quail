@@ -13,6 +13,7 @@ const PAGE_NAMES: Partial<Record<Route['page'], string>> = {
   sessions: 'Conversations',
   projects: 'Projects',
   assistant: 'Assistant',
+  pictures: 'Pictures',
   extensions: 'Extensions',
   memory: 'Memory',
   settings: 'Settings',

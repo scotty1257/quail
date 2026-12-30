@@ -6,7 +6,16 @@ import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from '../src/agent/s
 import { approvalFor } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { createSession } from '../src/modes';
-import { dataDir, demosDir, epochPath, keptDir, mailPasswordPath, ownPrivatePaths, recallDir } from '../src/paths';
+import {
+  dataDir,
+  demosDir,
+  epochPath,
+  keptDir,
+  mailPasswordPath,
+  ownPrivatePaths,
+  picturesDir,
+  recallDir,
+} from '../src/paths';
 import { PRIVATE_LIBRARY } from '../src/privatepaths';
 import { canSandbox } from '../src/sandbox';
 import { classifyCommand, commandReadTaint } from '../src/tools/classify';
@@ -40,7 +49,7 @@ beforeEach(() => {
   for (const file of [
     epochPath(),
     mailPasswordPath(),
-    ...[recallDir(), demosDir(), keptDir()].map((d) => join(d, 'x')),
+    ...[recallDir(), demosDir(), keptDir(), picturesDir()].map((d) => join(d, 'x')),
   ])
     write(relative(home, file));
 });
@@ -447,6 +456,9 @@ describe("quail's own records", () => {
       'recall',
       'demos',
       'kept',
+      'pictures',
+      'history.jsonl',
+      '.history.jsonl.',
     ]);
     for (const { path, holds } of ownPrivatePaths()) {
       const short = path.replace(home, '~');
@@ -485,6 +497,9 @@ describe("quail's own records", () => {
       'recall',
       'demos',
       'kept',
+      'pictures',
+      'history.jsonl',
+      '.history.jsonl.',
     ]);
   });
 

@@ -3,7 +3,7 @@ import { CONFIG_FILE, RESTART, SERVER_CONFIG_FILE, TERMINAL_PANE } from '../advi
 import type { Config } from '../config';
 import { surface } from '../util/surface';
 import { resolveTranscription, resolveVoice } from '../voice/dictate';
-import { resolveSpeech } from '../voice/tts';
+import { DEFAULT_SPEED, resolveSpeech, voiceName } from '../voice/tts';
 import type { Check } from './check';
 
 /**
@@ -16,7 +16,7 @@ const WHERE = {
 };
 
 /** The speech engine a page needs, by its name and as Settings ▸ Voice lists it. */
-export const PAGE_ENGINE = { name: 'Caramel-2', choice: 'caramel' };
+export const PAGE_ENGINE = { name: 'Qwen3-TTS', choice: 'qwen' };
 
 /** Why macOS say is no voice for a page: without that engine it is offered none (src/engine/voice.ts). */
 const PAGE_NEEDS_ENGINE = `the mic button, Talk and Read answers aloud need the ${PAGE_ENGINE.name} voice`;
@@ -64,9 +64,9 @@ function pageVoiceCheck(voice: Config['voice'], at: 'app' | 'web'): Check {
 }
 
 /**
- * Voice output (/say): the Caramel-2 model and voice. Informational when the model isn't set up, since `say` reads
- * answers instead in a terminal on a Mac, and the line gives the setup. A wrong voice name or a ttsModel folder
- * that isn't a Caramel-2 repo is a warning: someone set it up and it never works.
+ * Voice output (/say): the Qwen3-TTS voice. Informational when the model isn't set up, since `say` reads answers
+ * instead in a terminal on a Mac, and the line gives the setup. A voice clip, speed or ttsModel folder that can't be
+ * used is a warning: someone set it up and it never works.
  */
 export function voiceOutputCheck(config: Pick<Config, 'voice'>, at = surface()): Check {
   const v = config.voice;
@@ -81,10 +81,10 @@ export function voiceOutputCheck(config: Pick<Config, 'voice'>, at = surface()):
     };
   const r = resolveSpeech(v);
   if (r.ok) {
-    const tone = r.plan.tone === 'normal' ? '' : ` · ${r.plan.tone}`;
-    return { name: 'Voice output', status: 'ok', detail: `caramel · ${r.plan.voice}${tone}` };
+    const speed = r.plan.speed === DEFAULT_SPEED ? '' : ` · speed ${r.plan.speed}`;
+    return { name: 'Voice output', status: 'ok', detail: `qwen · ${voiceName(r.plan)}${speed}` };
   }
-  const configured = Boolean(v.ttsModel) || r.message.startsWith('[voice] name');
+  const configured = Boolean(v.ttsModel) || /^\[voice\] (name|speed)/.test(r.message);
   if (at !== 'terminal')
     return {
       name: 'Voice output',

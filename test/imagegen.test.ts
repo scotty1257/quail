@@ -4,13 +4,16 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approvalFor } from '../src/agent/approval';
 import type { DataKind } from '../src/autonomy/label';
-import { DEFAULTS } from '../src/config';
+import { DEFAULTS as DEFAULT_CONFIG } from '../src/config';
 import { toolsFor } from '../src/modes';
 import { imageGenTool } from '../src/tools/imagegen';
 import type { ToolContext, ToolDef } from '../src/tools/registry';
 import { traitsOf } from '../src/tools/traits';
 import type { RequestCost } from '../src/util/cost';
 import { HOLDS_NOTHING } from './helpers';
+
+/** With OpenRouter. test/imagegen-local.test.ts has the pictures that are drawn on this Mac. */
+const DEFAULTS = { ...DEFAULT_CONFIG, images: { ...DEFAULT_CONFIG.images, local: false } };
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 const dataUrl = (b: Buffer, mime = 'image/png') => `data:${mime};base64,${b.toString('base64')}`;
@@ -254,7 +257,7 @@ describe('the generate_image definition', () => {
     const b = imageGenTool({ ...DEFAULTS, imageModel: 'x/y' });
     expect(a.name).toBe('generate_image');
     expect(a.description).toBe(
-      'Make a picture from a description and save it in the project. Costs money: only when the user asks for an image.',
+      'Make a picture from a description and save it in the project. Only when the user asks for an image.',
     );
     expect(JSON.stringify(a.schema.toJSONSchema())).toBe(JSON.stringify(b.schema.toJSONSchema()));
     expect(Object.keys(a.schema.shape)).toEqual(['prompt', 'image']);

@@ -161,6 +161,9 @@ const PRESSES: Partial<Record<Method, string>> = {
   'assistant.setUp': late('set this up', 'Answer again'),
   'assistant.mailSetup': late('set up mail', 'Press Connect again'),
   'assistant.phone': late('set up your phone', 'Press it again'),
+  'pictures.draw': late('draw the picture', 'Press Draw again'),
+  'pictures.again': late('draw the picture again', 'Press Draw again'),
+  'pictures.remove': late('delete the picture', 'Press Delete again'),
 };
 /** The changes that go however late it is: they do no harm then, or say themselves what they are for. */
 const ANY_TIME: Method[] = [
@@ -176,6 +179,7 @@ const ANY_TIME: Method[] = [
   'mockup.picture',
   ...(['assistant.answer', 'assistant.reply', 'assistant.takeBack', 'assistant.settle'] as const),
   ...(['assistant.wrong', 'assistant.notNow', 'assistant.end'] as const),
+  'pictures.stop',
 ];
 const changes = [...(Object.keys(PRESSES) as Method[]), ...ANY_TIME];
 const HOUR = 3_600_000;

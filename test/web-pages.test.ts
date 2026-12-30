@@ -7,7 +7,7 @@ import type { RequestCost } from '../src/util/cost';
 import { takeDraft } from '../web/src/draft';
 import { GREETINGS, greeting } from '../web/src/greeting';
 import { folderProject } from '../web/src/projects';
-import { parseRoute, routePath, scrollKey } from '../web/src/router';
+import { desktopRoute, parseRoute, routePath, scrollKey, webRoute } from '../web/src/router';
 import { savedStore } from '../web/src/saved';
 import { dayGroups, NO_FILTER, pageState, type SessionRow, timeOfDay } from '../web/src/sessions';
 import { unsentStore } from '../web/src/unsent';
@@ -84,6 +84,7 @@ describe('the router', () => {
       ['/c/abc-123', { page: 'conversation', id: 'abc-123' }],
       ['/sessions', { page: 'sessions' }],
       ['/projects', { page: 'projects' }],
+      ['/pictures', { page: 'pictures' }],
       ['/memory', { page: 'memory' }],
       ['/settings', { page: 'settings' }],
       ['/extensions', { page: 'extensions' }],
@@ -100,6 +101,12 @@ describe('the router', () => {
     expect(parseRoute('/memory/')).toEqual({ page: 'memory' });
     expect(parseRoute('/c/../etc')).toEqual({ page: 'notFound' });
     expect(parseRoute('/nowhere')).toEqual({ page: 'notFound' });
+  });
+
+  it('has Pictures in the app alone, and keeps the picture a conversation names out of the address', () => {
+    expect(desktopRoute({ page: 'pictures' })).toEqual({ page: 'pictures' });
+    expect(webRoute({ page: 'pictures' })).toEqual({ page: 'notFound' });
+    expect(routePath({ page: 'pictures', show: 'a', edit: 'b' })).toBe('/pictures');
   });
 
   it('keeps the search on Conversations and Memory in the address, so it survives a refresh and back', () => {

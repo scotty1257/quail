@@ -115,6 +115,11 @@ export interface CommandHost {
   showAssistant?(): void;
   /** Open the front end's own view of what changed (/diff); without it, or given a scope, /diff prints the patch. */
   showChanges?(): void;
+  /**
+   * Show the drawing with this job id (src/images/pictures.ts) in the transcript as it is made. For a front end that
+   * follows the jobs itself: the conversation stays free meanwhile. Without it /image waits, and says where the file is.
+   */
+  showDrawing?(jobId: string): void;
   /** The models this engine offers, for checking a typed `/model <name>`. Defaults to the real list; the engine's tests replace it. */
   offeredModels?(wanted: string[]): Promise<OfferedModels>;
   /** Make another session the current one (/resume, /code, /chat). */
@@ -169,15 +174,16 @@ export interface CommandHost {
   /** Show a diff (git patch text) in the transcript. */
   diff(patch: string): void;
   /**
-   * Mark the front end busy while `run` works (/compact, /rewind and /retry putting files back), and pick up the
+   * Mark the front end busy while `run` works (/compact, /image, /rewind and /retry putting files back), and pick up the
    * messages queued meanwhile after it; one a stopped turn left waiting on a page still waits for the owner. `next`
    * gets what `run` resolved with once the conversation is free again: a turn it starts goes ahead of what was queued.
    * The signal is aborted when the owner stops it (Esc in the terminal, Stop on a page) or the conversation closes, as
-   * a turn's is; files that have begun to go back all go back.
+   * a turn's is; files that have begun to go back all go back. `run` says how far it is with `tell`, where the front
+   * end shows that.
    */
   working<T>(
-    phase: 'compacting' | 'rewinding',
-    run: (signal: AbortSignal) => Promise<T>,
+    phase: 'compacting' | 'rewinding' | 'drawing',
+    run: (signal: AbortSignal, tell?: (words: string) => void) => Promise<T>,
     next?: (result: T) => void,
   ): Promise<T>;
   /** Quit (/exit). */
@@ -187,6 +193,13 @@ export interface CommandHost {
    * for a browser, which may be anywhere and anyone's, so what would change that computer itself is refused.
    */
   atThisMachine?: boolean;
+  /**
+   * The pictures attached to the line, in base64: only /image takes one, and any other command leaves them. They came
+   * over the wire, so what each one is shows in its bytes.
+   */
+  images?: readonly string[];
+  /** A path to a picture without an `@` is one the owner dropped in or pasted, as it is in a message (Sender). */
+  barePaths?: boolean;
   /** The terminal, for checks that ask it something (/doctor); absent in a browser. */
   tty?: NodeJS.WriteStream;
   /**
@@ -228,6 +241,12 @@ export function overtaken({ host, cmd }: CommandContext): string | undefined {
   if (!host.busy()) return undefined;
   if (host.closing?.()) return `The conversation was closed before ${cmd} could finish, so nothing was changed.`;
   return `quail started working before ${cmd} could finish, so nothing was changed. Run ${cmd} again when quail is done.`;
+}
+
+/** Says why a command did nothing: to who typed it alone where others read the transcript too, or as a notice. */
+export function refuse(host: CommandHost, why: string, tone: Tone = 'warn'): void {
+  if (host.refuse) host.refuse(why);
+  else host.notice(why, tone);
 }
 
 /**

@@ -77,7 +77,7 @@ import {
 } from './input';
 import { MockupBridge, type MockupRequest } from './mockuplink';
 import type { ErrorCode } from './protocol/errors';
-import { type Frame, isAssistantRequest, isVoiceRequest } from './protocol/frames';
+import { type Frame, isAssistantRequest, isPicturesRequest, isVoiceRequest } from './protocol/frames';
 import type { Method } from './protocol/intents';
 import type { ContextFigures, MethodResult, SessionSnapshot } from './protocol/results';
 import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES } from './protocol/version';
@@ -454,7 +454,8 @@ export class SessionHost {
       frame.method === 'image.read' ||
       isDataRequest(frame) ||
       isVoiceRequest(frame) ||
-      isAssistantRequest(frame)
+      isAssistantRequest(frame) ||
+      isPicturesRequest(frame)
     ) {
       return failure('unavailable', 'Only the session hub (quail web) serves that.');
     }
@@ -1205,7 +1206,9 @@ export class SessionHost {
       return !refusal;
     };
     const outcome = findBuiltin(cmd)
-      ? await this.withCommandHost(live, sender, requestId, (host) => runCommand({ ...host, refuse, maySave }, line))
+      ? await this.withCommandHost(live, sender, requestId, (host) =>
+          runCommand({ ...host, refuse, maySave, images }, line),
+        )
       : 'unknown';
     if (refused !== undefined) return refused;
     if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
@@ -1339,7 +1342,8 @@ export class SessionHost {
     });
     live.working.set(stop, { phase, ended, end, ...(input ? { input } : {}) });
     // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
-    if (phase === 'compacting' || phase === 'rewinding') this.statusChanged(live, { busy: true });
+    if (phase === 'compacting' || phase === 'rewinding' || phase === 'drawing')
+      this.statusChanged(live, { busy: true });
   }
 
   /**
@@ -1468,6 +1472,8 @@ export class SessionHost {
       this.sendEvent(live, { controller: { kind: 'client.effect', ...e } }, live.turn?.turnId, undefined, requestId);
     const say = (markdown: string) =>
       this.emitController(live, live.turn?.turnId, { kind: 'command.output', markdown });
+    const showDrawing = (drawing: string) =>
+      this.emitController(live, live.turn?.turnId, { kind: 'command.output', markdown: DRAWING, drawing });
     // The command's own tone, as the terminal draws it; the protocol's warning is a notice without one.
     const notice = (text: string, tone: Tone = 'info') =>
       this.emitEvent(live, live.turn?.turnId, { type: 'notice', text, ...(tone === 'warn' ? {} : { tone }) });
@@ -1503,6 +1509,9 @@ export class SessionHost {
       // The Assistant page, where a yes is given. A page that has none says to use the terminal (web/src/surface.ts). The
       // stdio helper's app is never asked to open it, so there /assistant itself says where to go.
       ...(this.hubServed ? { showAssistant: () => effect({ effect: 'open', surface: 'assistant' }) } : {}),
+      // A page draws the picture as it comes, and every picture is on the app's Pictures page. The stdio helper serves
+      // neither, so there /image waits and says where the file is.
+      ...(this.hubServed ? { showDrawing } : {}),
       // The Changes pane, which the pages have for a conversation in a project (Code and Work); a chat has none.
       ...(this.hubServed && (live.session.mode === 'code' || live.session.mode === 'work')
         ? { showChanges: () => effect({ effect: 'open', surface: 'changes' }) }
@@ -2454,10 +2463,14 @@ const notWritten = (cmd: string, written: Written | undefined): Served =>
     ? failure('invalid', written.error)
     : failure('cancelled', `You stopped ${cmd} before its message was ready, so it was not sent.`);
 
+/** Said of a picture /image has started, by a client that can't show the drawing itself. */
+const DRAWING = 'The picture is on the Pictures page once it is drawn.';
+
 /** Each phase in words: the command that starts it, and what quail is doing and will have done. */
 const PHASES: Record<WorkingPhase, { command: string; doing: string; done: string }> = {
   compacting: { command: '/compact', doing: 'summarizing this conversation', done: 'summarized this conversation' },
   rewinding: { command: '/rewind', doing: 'putting the files back', done: 'put the files back' },
+  drawing: { command: '/image', doing: 'drawing a picture', done: 'drawn the picture' },
   preparing: { command: '', doing: 'preparing a command', done: 'prepared a command' },
   resending: { command: '', doing: 'getting a message ready', done: 'got a message ready' },
 };

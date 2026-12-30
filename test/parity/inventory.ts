@@ -130,6 +130,10 @@ const NATIVE: Record<string, { destination: string; test: string }> = {
     destination: 'Unload beside the loaded model in the model list, or /unload',
     test: 'test/web-unload.test.ts',
   },
+  'slash:/image': {
+    destination: '/image draws your words in the conversation, which stays free meanwhile',
+    test: 'test/slash-image.test.ts',
+  },
   'slash:/diff': {
     destination: 'View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch',
     test: 'test/desktop-hub.test.ts',
@@ -161,6 +165,7 @@ const ENGINE: WebMapping = { status: 'engine-only' };
 const LOCAL_SERVER = 'Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model.';
 const BENCH = 'Measures local models from the command line; nothing to measure from a browser.';
 const MAC_TOOL = 'A macOS tool; the cloud engine runs on Linux.';
+const DRAWN_HERE = 'Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter.';
 const TERMINAL_LOOK = 'How the terminal draws quail; the browser has its own look.';
 const SCRIPTING = 'For scripts and pipes: stdout and exit codes reach a shell, not a page.';
 const SCHEDULES = 'launchd starts them on the Mac; the cloud engine runs in a container that has none.';
@@ -221,6 +226,7 @@ const WEB: Record<string, WebMapping> = {
     'test/web-assistant.test.ts',
   ),
   'slash:/unload': notInBrowser(LOCAL_SERVER),
+  'slash:/image': notInBrowser(DRAWN_HERE),
   'slash:/edit': native(
     'Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one',
     T.revise,
@@ -322,6 +328,9 @@ const WEB: Record<string, WebMapping> = {
   'config:local.models': notInBrowser(LOCAL_SERVER),
   'config:local.port': notInBrowser(LOCAL_SERVER),
   'config:local.start': notInBrowser(LOCAL_SERVER),
+  'config:images.local': notInBrowser(DRAWN_HERE),
+  'config:images.model': notInBrowser(DRAWN_HERE),
+  'config:images.server': notInBrowser(DRAWN_HERE),
   'config:warmup': notInBrowser(LOCAL_SERVER),
   'config:startOllama': notInBrowser(LOCAL_SERVER),
   'config:sandbox': notInBrowser('The macOS sandbox (sandbox-exec); the cloud engine is its own container.'),

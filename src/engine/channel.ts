@@ -1,6 +1,6 @@
 import pkg from '../../package.json';
 import type { SessionHub } from './hub';
-import { CAPABILITIES, decodeFrame, type Frame, MAX_FRAME_BYTES, PROTOCOL } from './protocol';
+import { CAPABILITIES, type Capability, decodeFrame, type Frame, MAX_FRAME_BYTES, PROTOCOL } from './protocol';
 
 /** Invalid frames a channel may send before it is closed: a client with a bug gets told, a fuzzer gets cut off. */
 export const MAX_INVALID_FRAMES = 5;
@@ -9,10 +9,13 @@ export const MAX_INVALID_FRAMES = 5;
 const SIGN_IN_CHECK_MS = 30_000;
 
 /**
- * What the hub tells every attached client: what runs, what is saved, and that the assistant's rows changed. One that
- * has not said hello yet is told nothing.
+ * What the hub tells attached clients by itself: what runs, what is saved, that the assistant's rows changed, and how
+ * far a picture is (the app's own windows). One that has not said hello yet is told nothing.
  */
-const TOLD_TO_ALL: ReadonlySet<Frame['kind']> = new Set(['live', 'saved', 'assistant']);
+const TOLD_UNASKED: ReadonlySet<Frame['kind']> = new Set(['live', 'saved', 'assistant', 'pictures']);
+
+/** What a hub has to say itself that it offers. */
+const HUB_SAYS: ReadonlySet<Capability> = new Set(['voice', 'assistant', 'pictures']);
 
 /**
  * What the frame loop needs from a transport: text in, text out, and a way to hang up. A browser WebSocket and an
@@ -58,7 +61,7 @@ export function serveChannel(
   recheck?.unref?.();
   let invalidCount = 0;
   const send = (frame: Frame) => {
-    if (!helloSeen && TOLD_TO_ALL.has(frame.kind)) return;
+    if (!helloSeen && TOLD_UNASKED.has(frame.kind)) return;
     port.post(JSON.stringify(frame));
   };
   const binary =
@@ -93,8 +96,9 @@ export function serveChannel(
         kind: 'ready',
         protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
         engine: { version: pkg.version, ...(hub.instance === undefined ? {} : { instance: hub.instance }) },
-        // The session hub says what it offers (`voice` only where speech works); anything else has neither of these.
-        capabilities: hub.capabilities?.() ?? CAPABILITIES.filter((c) => c !== 'voice' && c !== 'assistant'),
+        // The session hub says what it offers this client (`voice` only where speech works); anything else has none of
+        // these.
+        capabilities: hub.capabilities?.({ operator: o.operator }) ?? CAPABILITIES.filter((c) => !HUB_SAYS.has(c)),
         limits: { maxFrameBytes: MAX_FRAME_BYTES },
       });
     }

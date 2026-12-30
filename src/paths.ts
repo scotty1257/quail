@@ -97,6 +97,9 @@ export const demosDir = () => join(dataDir(), 'demos');
 /** The copies of files quail needs to undo what it did to them. */
 export const keptDir = () => join(dataDir(), 'kept');
 
+/** Every picture drawn on this Mac, and the words it was made from (src/images/library.ts). */
+export const picturesDir = () => join(dataDir(), 'pictures');
+
 /** A file or folder that is private, and what it holds. */
 export interface PrivatePath {
   path: string;
@@ -132,6 +135,11 @@ export function ownPrivatePaths(): PrivatePath[] {
     { path: recallDir(), holds: 'what you saw and wrote on this Mac' },
     { path: demosDir(), holds: 'what you showed quail' },
     { path: keptDir(), holds: 'the files quail kept so that it can undo what it did' },
+    { path: picturesDir(), holds: 'the pictures you had drawn and what you asked for' },
+    // Also what a chat model is not to hear: the words of /image, and those of any conversation.
+    { path: historyPath(), holds: 'what you typed to quail' },
+    // What a crash leaves when the file is made shorter.
+    { path: join(dataDir(), '.history.jsonl.'), holds: 'what you typed to quail', isStart: true },
   ];
 }
 
@@ -151,7 +159,7 @@ export const slotsDir = () => join(cacheDir(), 'slots');
 export const historyPath = () => join(dataDir(), 'history.jsonl');
 
 /**
- * The voice models (whisper.cpp's ggml file, the Caramel-2 folder): QUAIL_VOICE_DIR, else voice in the data directory.
+ * The voice models (whisper.cpp's ggml file, the Qwen3-TTS model and its venv): QUAIL_VOICE_DIR, else voice in the data directory.
  * The Fly image bakes them into /app/voice, off the volume, so a deploy updates them and they cost no volume space.
  */
 export const voiceDir = () => process.env.QUAIL_VOICE_DIR || join(dataDir(), 'voice');

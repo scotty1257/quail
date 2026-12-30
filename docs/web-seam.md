@@ -37,7 +37,9 @@ acts only on conversations it opened or attached to, and an approval is answered
 Settings that widen what runs without a person (auto-approval, the sandbox, permissions, `local.*`) can't be changed
 from a browser, and neither can the mail account (`mail.*`), nor what `/tune` has a local model load with. The
 scheduled questions (`schedules.*`), which make macOS run quail later by itself, are neither shown to a browser nor
-changed from one.
+changed from one. Nor are the pictures drawn on this Mac (`pictures.*`): the hub refuses each of those methods, and sends
+the `pictures` frame and offers the capability, by the connection, to the desktop app's own windows alone
+(`SessionHub.servePictures`). A picture that a conversation in the browser drew is in that conversation all the same.
 
 What the assistant does, looks at and shares, and its model (`assistant.*`, `sources.*`, `share.*`,
 `models.assistant`), take a passkey check from a browser that is no older than five minutes: the hub answers

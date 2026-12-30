@@ -60,6 +60,7 @@ const NAV: [NavPage, string][] = [
   ['sessions', 'Conversations'],
   ['projects', 'Projects'],
   ['assistant', 'Assistant'],
+  ['pictures', 'Pictures'],
   ['extensions', 'Extensions'],
 ];
 
@@ -730,6 +731,8 @@ export interface ShellNavProps {
   current: Route['page'];
   /** Where the page runs: the desktop app's account is This Mac, with no Sign out. A browser when left out. */
   client?: Client;
+  /** Pictures are drawn on this Mac, so the sidebar has their page. */
+  pictures?: boolean;
   /** Signs the owner out; the account's menu calls it. */
   onSignOut?: () => void;
   /** The conversations listed under the pages, and the id of the open one among them. */
@@ -752,6 +755,7 @@ export interface ShellNavProps {
 export function ShellNav({
   current,
   client = 'browser',
+  pictures = false,
   onSignOut,
   recent,
   currentId,
@@ -767,7 +771,7 @@ export function ShellNav({
       collapsible={sidebarFor(client)}
     >
       <SideNavSection title="Pages" isHeaderHidden>
-        {NAV.map(([page, label]) => (
+        {NAV.filter(([page]) => page !== 'pictures' || pictures).map(([page, label]) => (
           <PageItem key={page} page={page} label={label} current={current} panel={panel} />
         ))}
       </SideNavSection>

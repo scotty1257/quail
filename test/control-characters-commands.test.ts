@@ -136,6 +136,12 @@ describe('quail serve and quail web', () => {
     expect(acts()).toEqual([]);
   });
 
+  it('which voice quail web has, when it has one', async () => {
+    mocks.voiceOff = '';
+    await webCommand(config(), args([], { origin: 'http://localhost:4318' }));
+    expect(printed).toContain('Voice is on: whisper.cpp hears and Qwen3-TTS speaks.');
+  });
+
   it('an error either server reports once it is up', async () => {
     mocks.faked = false;
     const { startServer } = await import('../src/serve');

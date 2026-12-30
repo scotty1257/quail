@@ -1052,6 +1052,10 @@ button.shell-account:focus-visible {
   --quail-page: var(--quail-page-assistant);
 }
 
+[data-page="pictures"] {
+  --quail-page: var(--quail-page-pictures);
+}
+
 [data-page="extensions"] {
   --quail-page: var(--quail-page-extensions);
 }
@@ -12242,6 +12246,631 @@ button.talk-speaking:focus-visible {
   .chat-messages > .quote-button {
     animation: none;
   }
+}
+
+/* == Pictures == */
+
+/*
+ * A picture in a box of its own proportions (PictureFrame). Its preview is a few points across: it is blurred by less
+ * the more of the picture is drawn (--quail-drawn, from 0 to 1), so it comes into focus, and stands a little over the
+ * box's edges, which a blur would fade. The picture fades in over what stood there.
+ */
+.picture-frame {
+  --quail-drawn: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  overflow: hidden;
+  background-color: var(--color-background-muted);
+}
+
+.picture-preview,
+.picture-under,
+.picture-full {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.picture-preview {
+  filter: blur(calc(var(--spacing-1) + var(--spacing-3) * (1 - var(--quail-drawn))));
+  scale: 1.08;
+  transition: filter var(--quail-glide) var(--quail-ease-soft);
+}
+
+.picture-full {
+  opacity: 0;
+  transition: opacity var(--quail-glide) var(--quail-ease-soft);
+}
+
+.picture-full[data-shown] {
+  opacity: 1;
+}
+
+.picture-blank {
+  inline-size: var(--spacing-6);
+  block-size: var(--spacing-6);
+  color: var(--quail-page);
+}
+
+.picture-gone {
+  display: grid;
+  justify-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+  text-align: center;
+}
+
+/* Its Try again: a button's own fill is the frame's. */
+.picture-gone .astryx-button {
+  background-color: var(--color-background-surface);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picture-preview,
+  .picture-full {
+    transition: none;
+  }
+}
+
+/* How far a drawing is, in the page's colour. */
+.picture-bar {
+  inline-size: 100%;
+}
+
+.picture-bar .astryx-progress-bar-track {
+  block-size: calc(var(--spacing-1) + 1px);
+}
+
+.picture-bar .astryx-progress-bar-fill {
+  background-color: var(--quail-page);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picture-bar .astryx-progress-bar-fill {
+    animation: none;
+    transition: none;
+  }
+
+  /* A still bar of no known part would look full: it is empty, and the words beside it say what goes on. */
+  .picture-bar [role="progressbar"]:not([aria-valuenow]) > .astryx-progress-bar-fill {
+    visibility: hidden;
+  }
+}
+
+/*
+ * The box to ask for a picture, as the message box is drawn: the surface and a hairline, no shadow, and the hairline in
+ * the page's colour while the words have the keyboard or a file is dragged over the window. The words are typed on the
+ * box itself, which grows with them.
+ */
+.picture-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  box-sizing: border-box;
+  padding: var(--spacing-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-chat);
+  background-color: var(--color-background-surface);
+}
+
+.picture-ask:focus-within,
+.picture-ask[data-dropping] {
+  border-color: var(--quail-page);
+}
+
+.picture-words {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: calc(2lh + var(--spacing-1) * 2);
+  max-block-size: calc(var(--spacing-8) * 7);
+  padding: var(--spacing-1);
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--quail-reading-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  field-sizing: content;
+}
+
+.picture-words::placeholder {
+  color: var(--color-text-secondary);
+}
+
+.picture-over {
+  padding-inline: var(--spacing-1);
+}
+
+.picture-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.picture-draw {
+  margin-inline-start: auto;
+}
+
+/* The picture to edit, in the place of the button that adds one and as tall as the choices beside it. */
+.picture-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  box-sizing: border-box;
+  padding: var(--spacing-0-5);
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-muted);
+}
+
+.picture-source-image {
+  inline-size: var(--spacing-6);
+  block-size: var(--spacing-6);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-background-body);
+  object-fit: cover;
+}
+
+.picture-source-words {
+  color: var(--color-text-primary);
+  white-space: nowrap;
+}
+
+/* What is being drawn, waits or failed: one card, a hairline between its rows. */
+.picture-line {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-chat);
+  background-color: var(--color-background-surface);
+  list-style: none;
+}
+
+.picture-job {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-4);
+  padding: var(--spacing-3);
+}
+
+.picture-job + .picture-job {
+  border-block-start: 1px solid var(--color-border);
+}
+
+/* The preview's place is a square whatever the shape, so the card is the same height for each. */
+.picture-job-image {
+  flex: none;
+  display: grid;
+  inline-size: calc(var(--spacing-8) * 3.5);
+  block-size: calc(var(--spacing-8) * 3.5);
+  border-radius: var(--radius-element);
+  overflow: hidden;
+}
+
+.picture-job-image > .picture-frame {
+  block-size: 100%;
+}
+
+.picture-job-about {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-inline-size: 0;
+}
+
+.picture-job:not([data-state="drawing"]) .picture-job-about {
+  gap: var(--spacing-0-5);
+  padding-inline-start: var(--spacing-1);
+}
+
+.picture-job-words {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.picture-job-status {
+  font-variant-numeric: tabular-nums;
+}
+
+.picture-job-error {
+  color: var(--color-error);
+  overflow-wrap: anywhere;
+}
+
+.picture-job-deeds {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.pictures-missing-files {
+  margin: 0;
+  padding: var(--spacing-3) 0;
+  list-style: none;
+  font-size: var(--quail-code-size);
+  overflow-wrap: anywhere;
+}
+
+/*
+ * The wall. Each tile is placed by the script (wallOf), which puts the next picture where the wall is shortest, so the
+ * order of the page and of the Tab key is the order it is read in.
+ */
+.picture-wall {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picture-tile {
+  position: absolute;
+  border-radius: var(--radius-element);
+}
+
+.picture-open {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0;
+  border: none;
+  border-radius: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+.picture-open > .picture-frame {
+  block-size: 100%;
+  border-radius: inherit;
+}
+
+.picture-open:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/*
+ * A picture's words and what can be done with it, over its lower edge while it is pointed at, has the keyboard, or its
+ * menu is open. The words stand on one dense fill, so they read over any picture; the strip above it fades that out.
+ * Nothing in it takes a press while it can't be seen, and on the fill the press goes to the picture under it.
+ */
+.picture-caption {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-3) var(--spacing-3);
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+  background-color: var(--quail-picture-scrim);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--quail-snap) var(--quail-ease-soft);
+}
+
+.picture-caption::before {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 100%;
+  block-size: var(--spacing-10);
+  background-image: linear-gradient(transparent, var(--quail-picture-scrim));
+  content: "";
+}
+
+.picture-tile:hover > .picture-caption,
+.picture-tile:focus-within > .picture-caption,
+.picture-tile:has([aria-expanded="true"]) > .picture-caption {
+  opacity: 1;
+}
+
+.picture-tile:hover .picture-deed,
+.picture-tile:focus-within .picture-deed,
+.picture-tile:has([aria-expanded="true"]) .picture-deed {
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picture-caption {
+    transition: none;
+  }
+}
+
+.picture-caption > .picture-caption-words {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--quail-picture-ink);
+  font-size: var(--quail-secondary-size);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .picture-caption {
+    background-color: var(--color-background-surface);
+  }
+
+  .picture-caption > .picture-caption-words {
+    color: var(--color-text-primary);
+  }
+
+  .picture-caption::before {
+    background-image: none;
+  }
+}
+
+.picture-caption-deeds {
+  display: flex;
+  gap: var(--spacing-1);
+}
+
+/* Laid on the caption's fill as a layer, so a button is a lighter step of whatever that is. */
+.picture-caption .picture-deed.astryx-button {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--quail-picture-ink) 14%, transparent),
+    color-mix(in srgb, var(--quail-picture-ink) 14%, transparent)
+  );
+  color: var(--quail-picture-ink);
+}
+
+.picture-caption .picture-deed.astryx-button:hover {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--quail-picture-ink) 24%, transparent),
+    color-mix(in srgb, var(--quail-picture-ink) 24%, transparent)
+  );
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .picture-caption .picture-deed.astryx-button,
+  .picture-caption .picture-deed.astryx-button:hover {
+    background-image: none;
+    background-color: var(--color-background-body);
+    color: var(--color-text-primary);
+  }
+}
+
+.pictures-more {
+  text-align: center;
+}
+
+/*
+ * One picture, opened: the picture on a well, which takes what the panel of its words and buttons leaves, and on a
+ * narrow window all of the width, over the panel. The dialog has one height, so the arrow keys move nothing but the
+ * picture.
+ */
+.open-picture {
+  inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+}
+
+.open-picture-parts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(var(--spacing-10) * 7.5);
+  block-size: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--spacing-8));
+  max-block-size: calc(var(--spacing-12) * 17);
+}
+
+/* The picture is as large as the well has room for in its own proportions: the well measures itself for it. */
+.open-picture-well {
+  display: grid;
+  place-items: center;
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: var(--spacing-6);
+  background-color: var(--quail-code-fill);
+  container-type: size;
+}
+
+.open-picture-well > .picture-frame {
+  inline-size: min(100cqi, 100cqb * var(--quail-proportion));
+  border-radius: var(--radius-inner);
+}
+
+.open-picture-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  min-block-size: 0;
+  padding: var(--spacing-3) var(--spacing-5) var(--spacing-5);
+  overflow-y: auto;
+  border-inline-start: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+}
+
+.open-picture-head {
+  display: flex;
+  margin-inline: calc(var(--spacing-2) * -1);
+}
+
+.open-picture-close {
+  margin-inline-start: auto;
+}
+
+.open-picture-head [aria-disabled="true"] {
+  opacity: 0.4;
+}
+
+.open-picture-words {
+  flex: none;
+  max-block-size: calc(var(--spacing-8) * 7);
+  margin: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+  font-size: var(--quail-reading-size);
+  white-space: pre-wrap;
+}
+
+.open-picture-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--spacing-2) var(--spacing-4);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.open-picture-facts > dt {
+  color: var(--color-text-secondary);
+}
+
+.open-picture-facts > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.open-picture-from {
+  max-inline-size: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-emphasized);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.open-picture-deeds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+/* A drawing in a conversation: the picture as wide as the mockup's, whatever its shape, and quiet words under it. */
+.drawing {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  max-inline-size: 100%;
+}
+
+.row-output > .drawing + .drawing {
+  margin-block-start: var(--spacing-4);
+}
+
+.drawing-picture {
+  display: block;
+  box-sizing: border-box;
+  inline-size: calc(var(--spacing-10) * 7.5);
+  max-inline-size: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: var(--radius-container);
+  background: none;
+}
+
+button.drawing-picture {
+  cursor: pointer;
+}
+
+.drawing > .picture-bar,
+.drawing-status {
+  inline-size: calc(var(--spacing-10) * 7.5);
+  max-inline-size: 100%;
+}
+
+.drawing-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.drawing-about {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+}
+
+.drawing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--spacing-4);
+}
+
+/* Together, so that a narrow window puts them all under the words, each label in line with those. */
+.drawing-deeds {
+  display: flex;
+  flex-wrap: wrap;
+  margin-inline: calc(var(--spacing-2) * -1);
+}
+
+/* As quiet as the words they follow, until they are pointed at. */
+.drawing-deeds > .drawing-action.astryx-button {
+  padding-inline: var(--spacing-2);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+}
+
+.drawing-deeds > .drawing-action.astryx-button:hover {
+  color: var(--color-text-primary);
+}
+
+.drawing-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+/*
+ * On a narrow window (data-narrow, where the sidebar is a drawer) the choices are rows as wide as the box, and an
+ * opened picture stands over its panel.
+ */
+.picture-ask[data-narrow] .picture-choice {
+  inline-size: 100%;
+}
+
+.picture-ask[data-narrow] .picture-choice > .astryx-segmented-control-item {
+  padding-inline: var(--spacing-1);
+  font-size: var(--quail-activity-size);
+}
+
+.picture-line[data-narrow] > .picture-job {
+  flex-wrap: wrap;
+}
+
+.picture-line[data-narrow] .picture-job-image {
+  inline-size: calc(var(--spacing-8) * 2);
+  block-size: calc(var(--spacing-8) * 2);
+}
+
+.open-picture-parts[data-narrow] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+.open-picture-parts[data-narrow] > .open-picture-well {
+  padding: var(--spacing-3);
+}
+
+.open-picture-parts[data-narrow] > .open-picture-side {
+  border-block-start: 1px solid var(--color-border);
+  border-inline-start: none;
 }
 
 /* == Find == */

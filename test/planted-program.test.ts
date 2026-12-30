@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { localChecks } from '../src/doctor/local';
@@ -28,7 +28,7 @@ import type { ToolResult } from '../src/tools/registry';
 import { editInEditor, editorCommand } from '../src/ui/editor';
 import { findExecutable, resolveTranscription, resolveVoice } from '../src/voice/dictate';
 import { closeSpeech, resolveSpeech, synthesize } from '../src/voice/tts';
-import { closedFolder, realTempDir, tempDir, toolCtx } from './helpers';
+import { closedFolder, fakeQwenModel, QWEN_MODEL_FILES, qwenVoice, realTempDir, tempDir, toolCtx } from './helpers';
 import { canStartSandbox } from './own-sandbox';
 import { git, ranIn, repository, stubGitConfig } from './planted-git';
 
@@ -136,20 +136,18 @@ describe('trustedProgram', () => {
 // Its `bin` is closed to the commands of this quail when it is on PATH, but not to those of one with another PATH.
 describe('a program in the folder that quail runs in, where a quail with another PATH may have left it', () => {
   it('is not taken by any part of quail that needs a program and has no project to name', () => {
+    qwenVoice();
     const closed = closedFolder();
     const [planted, own] = [join(closed, 'project', 'bin'), join(closed, 'own')];
-    const names = ['llama-server', 'ollama', 'vi', 'rec', 'whisper-cli', 'python3'];
+    const names = ['llama-server', 'ollama', 'vi', 'rec', 'whisper-cli', 'sox'];
     for (const name of names) for (const folder of [planted, own]) program(folder, name);
     vi.spyOn(process, 'cwd').mockReturnValue(join(closed, 'project'));
     vi.stubEnv('PATH', `${planted}:${own}`);
     vi.stubEnv('QUAIL_OLLAMA_BIN', '');
-    const model = tempDir('caramel');
-    mkdirSync(join(model, 'weights'));
-    for (const file of ['caramel.py', 'weights/model.safetensors']) writeFileSync(join(model, file), 'x');
-    const speech = resolveSpeech({ ...DEFAULTS.voice, ttsModel: model });
+    const speech = resolveSpeech(DEFAULTS.voice);
     expect([
       ...[findLlamaServer([]), findOllama(), JSON.parse(editorCommand({}))],
-      ...[findExecutable('rec'), findExecutable('whisper-cli'), speech.ok && speech.plan.python],
+      ...[findExecutable('rec'), findExecutable('whisper-cli'), speech.ok && speech.plan.sox],
     ]).toEqual(names.map((name) => join(own, name)));
   });
 
@@ -326,17 +324,15 @@ describe('any other program that is planted first on PATH, in the project', () =
   });
 
   it('is not the server of the models, nor one that hears or speaks', () => {
-    const names = ['llama-server', 'ollama', 'rec', 'ffmpeg', 'whisper-cli', 'play', 'afplay', 'say'];
+    const names = ['llama-server', 'ollama', 'rec', 'ffmpeg', 'whisper-cli', 'play', 'afplay', 'say', 'sox'];
+    const own = qwenVoice().sox;
     plant(...names, 'python3');
     vi.stubEnv('QUAIL_OLLAMA_BIN', '');
-    vi.stubEnv('PATH', `${planted}:/usr/bin:/bin`);
-    const model = tempDir('caramel');
-    mkdirSync(join(model, 'weights'));
-    for (const file of ['caramel.py', 'weights/model.safetensors']) writeFileSync(join(model, file), 'x');
-    const speech = resolveSpeech({ ...DEFAULTS.voice, ttsModel: model });
+    vi.stubEnv('PATH', `${planted}:${dirname(own)}:/usr/bin:/bin`);
+    const speech = resolveSpeech(DEFAULTS.voice);
     const found = [findLlamaServer([]), findOllama(), ...names.map(findExecutable)];
     expect(found.filter((path) => path?.startsWith(dir))).toEqual([]);
-    expect(speech).toMatchObject({ ok: true, plan: { python: '/usr/bin/python3' } });
+    expect(speech).toMatchObject({ ok: true, plan: { sox: own } });
   });
 
   it('is not the one that checks what a model wrote in an eval', () => {
@@ -391,7 +387,9 @@ it.runIf(canStartSandbox)(
     const { port } = server.address() as { port: number };
     vi.stubEnv('HOME', realTempDir('planted-voice-home'));
     const kept = join(process.env.HOME!, '.local', 'share', 'uv', 'python');
-    const [model, closed] = [closedFolder(), closedFolder()];
+    const [voice, closed] = [closedFolder(), closedFolder()];
+    const model = join(voice, 'qwen3-tts', 'model');
+    vi.stubEnv('QUAIL_VOICE_DIR', voice);
     const code = [
       `echo ran > '${join(kept, 'ran')}'`,
       `echo ran > '${join(closed, 'ran')}'`,
@@ -400,12 +398,14 @@ it.runIf(canStartSandbox)(
       'exit 1',
     ];
     const planted = program(join(kept, 'bin'), 'python3.12', code.join('\n'));
-    for (const folder of ['weights', '.venv/bin']) mkdirSync(join(model, folder), { recursive: true });
-    for (const file of ['caramel.py', 'weights/model.safetensors']) writeFileSync(join(model, file), 'x');
-    symlinkSync(planted, join(model, '.venv', 'bin', 'python'));
-    const speech = resolveSpeech({ ...DEFAULTS.voice, ttsModel: model });
+    fakeQwenModel(QWEN_MODEL_FILES, model);
+    mkdirSync(join(voice, 'qwen3-tts', '.venv', 'bin'), { recursive: true });
+    symlinkSync(planted, join(voice, 'qwen3-tts', '.venv', 'bin', 'python'));
+    program(closed, 'sox', 'exit 0');
+    vi.stubEnv('PATH', `${closed}:${process.env.PATH}`);
+    const speech = resolveSpeech(DEFAULTS.voice);
     if (!speech.ok) throw new Error(speech.message);
-    await expect(synthesize(speech.plan, 'Hello.')).rejects.toThrow(/the Caramel-2 helper stopped \(1\)/);
+    await expect(synthesize(speech.plan, 'Hello.')).rejects.toThrow(/the voice helper stopped \(1\)/);
     // Else the test would show nothing.
     expect(existsSync(join(kept, 'ran'))).toBe(true);
     expect([join(closed, 'ran'), join(model, 'ran'), join(kept, 'online')].filter(existsSync)).toEqual([]);

@@ -247,7 +247,8 @@ describe('the messages take them where they are read', () => {
 
   it('a picture asked for without a key', async () => {
     on('app');
-    const result = await imageGenTool(structuredClone(DEFAULTS)).run({ prompt: 'an egg' }, toolCtx(tempDir('advice')));
+    const hosted = { ...structuredClone(DEFAULTS), images: { ...DEFAULTS.images, local: false } };
+    const result = await imageGenTool(hosted).run({ prompt: 'an egg' }, toolCtx(tempDir('advice')));
     expect(result).toMatchObject({
       output: expect.stringContaining('No OpenRouter key. Set OPENROUTER_API_KEY in Settings ▸ Keys, then ask again.'),
     });

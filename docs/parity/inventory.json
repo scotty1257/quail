@@ -758,6 +758,45 @@
     }
   },
   {
+    "id": "config:images.local",
+    "kind": "config",
+    "label": "images.local",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter."
+    }
+  },
+  {
+    "id": "config:images.model",
+    "kind": "config",
+    "label": "images.model",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter."
+    }
+  },
+  {
+    "id": "config:images.server",
+    "kind": "config",
+    "label": "images.server",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter."
+    }
+  },
+  {
     "id": "config:local.models",
     "kind": "config",
     "label": "local.models",
@@ -1391,20 +1430,6 @@
     }
   },
   {
-    "id": "config:voice.bestOf",
-    "kind": "config",
-    "label": "voice.bestOf",
-    "classification": "not-yet-mapped",
-    "destination": "",
-    "scenario": "",
-    "test": "",
-    "web": {
-      "status": "native",
-      "destination": "Settings page, generated from config.fields",
-      "test": "test/web-pages.test.ts"
-    }
-  },
-  {
     "id": "config:voice.engine",
     "kind": "config",
     "label": "voice.engine",
@@ -1471,9 +1496,9 @@
     }
   },
   {
-    "id": "config:voice.tone",
+    "id": "config:voice.speed",
     "kind": "config",
-    "label": "voice.tone",
+    "label": "voice.speed",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
@@ -2729,6 +2754,19 @@
       "status": "native",
       "destination": "Type it in the composer; the hub runs it and shows its output",
       "test": "test/web-contract.test.ts"
+    }
+  },
+  {
+    "id": "slash:/image",
+    "kind": "slash",
+    "label": "draw a picture on this Mac: /image [--best] [--portrait | --landscape] <what to draw>; @photo.png to edit one",
+    "classification": "native",
+    "destination": "/image draws your words in the conversation, which stays free meanwhile",
+    "scenario": "",
+    "test": "test/slash-image.test.ts",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter."
     }
   },
   {

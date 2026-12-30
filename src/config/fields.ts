@@ -181,7 +181,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'imageModel',
     section: 'Agent',
     label: 'Image model',
-    help: 'The OpenRouter model generate_image uses.',
+    help: 'The OpenRouter model generate_image uses when pictures are not drawn on this Mac.',
     kind: 'text',
     applies: 'now',
   },
@@ -272,6 +272,31 @@ export const CONFIG_FIELDS: ConfigField[] = [
     kind: 'choice',
     choices: ['auto', 'checklist', 'prose'],
     applies: 'restart',
+  },
+  {
+    key: 'images.local',
+    section: 'Pictures',
+    label: 'Draw pictures on this Mac',
+    help: 'Pictures are drawn here and nothing is sent anywhere. Off, quail makes them through OpenRouter with the image model.',
+    kind: 'bool',
+    // The conversations that are open were told what a picture costs and whether it leaves the Mac.
+    applies: 'restart',
+  },
+  {
+    key: 'images.model',
+    section: 'Pictures',
+    label: 'Picture model folder',
+    help: 'The folder with the files of the model that draws. ~ is your home folder.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
+    key: 'images.server',
+    section: 'Pictures',
+    label: 'Picture server file',
+    help: 'The sd-server program of stable-diffusion.cpp, which runs the model. ~ is your home folder.',
+    kind: 'text',
+    applies: 'now',
   },
   {
     key: 'web.provider',
@@ -533,7 +558,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'voice.speak',
     section: 'Voice',
     label: 'Read answers aloud',
-    help: 'In the terminal, speak each answer with the Caramel-2 voice or macOS say (see Speech engine). The app and quail web read answers aloud on your device instead.',
+    help: 'In the terminal, speak each answer with the Qwen3-TTS voice or macOS say (see Speech engine). The app and quail web read answers aloud on your device instead.',
     kind: 'bool',
     applies: 'now',
   },
@@ -541,9 +566,9 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'voice.engine',
     section: 'Voice',
     label: 'Speech engine',
-    help: 'caramel makes a natural voice on this machine from the Caramel-2 model (macOS say stands in until it is set up). say always uses macOS say.',
+    help: 'qwen makes a natural voice on this machine with Qwen3-TTS (macOS say stands in until it is set up). say always uses macOS say.',
     kind: 'choice',
-    choices: ['caramel', 'say'],
+    choices: ['qwen', 'say'],
     applies: 'restart',
   },
   {
@@ -558,28 +583,18 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'voice.name',
     section: 'Voice',
     label: 'Voice name',
-    help: 'With caramel, a Caramel-2 voice: caramel-2-female or caramel-2-male. With say, a macOS voice such as Samantha; empty or a Caramel-2 name uses the system voice.',
+    help: "With qwen, a voice clip (a WAV with its transcript in a .txt beside it); empty uses quail's own voice. With say, a macOS voice such as Samantha.",
     kind: 'text',
     applies: 'restart',
   },
   {
-    key: 'voice.tone',
+    key: 'voice.speed',
     section: 'Voice',
-    label: 'Delivery tone',
-    help: 'With caramel, how the voice delivers: normal, thinking, happy, excited, serious or shout.',
-    kind: 'choice',
-    choices: ['normal', 'thinking', 'happy', 'excited', 'serious', 'shout'],
-    applies: 'restart',
-  },
-  {
-    key: 'voice.bestOf',
-    section: 'Voice',
-    label: 'Takes to pick from',
-    help: 'With caramel, how many takes to make and keep the cleanest of, from 1 to 4. 1 is one take, about twice as fast.',
+    label: 'Voice speed',
+    help: "With qwen, how fast the voice talks, from 0.8 to 1.3. 1.06 is a little quicker than the model's own pace.",
     kind: 'number',
-    min: 1,
-    max: 4,
-    integer: true,
+    min: 0.8,
+    max: 1.3,
     applies: 'restart',
   },
   {
@@ -595,8 +610,8 @@ export const CONFIG_FIELDS: ConfigField[] = [
   {
     key: 'voice.ttsModel',
     section: 'Voice',
-    label: 'Caramel-2 repo folder',
-    help: 'The caramel-2 folder (the repo with caramel.py and weights/). Empty looks for it in the voice folder of the data directory.',
+    label: 'Qwen3-TTS model folder',
+    help: 'The folder holding the downloaded model. Empty uses qwen3-tts/model in the voice folder of the data directory.',
     kind: 'text',
     applies: 'restart',
   },
@@ -797,5 +812,9 @@ function textError(field: ConfigField, value: TomlScalar): string | undefined {
   if (field.key.startsWith('models.') && /\s/.test(value.trim()))
     return 'A model name has no spaces. Use one from /model, such as local/ornith-35b-gguf.';
   if (field.key === 'local.models' && value.trim() === '') return 'Name the folder of GGUF models, such as ~/models.';
+  if (field.key === 'images.model' && value.trim() === '')
+    return 'Name the folder of the picture model, such as ~/models-image/qwen-image-2.1-omni.';
+  if (field.key === 'images.server' && value.trim() === '')
+    return 'Name the sd-server program, such as ~/models-image/stable-diffusion.cpp/app/sd-server.';
   return undefined;
 }

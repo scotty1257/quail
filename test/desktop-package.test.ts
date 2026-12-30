@@ -187,6 +187,8 @@ describe('packagerOptions', () => {
       '/dist/office-worker.js',
       '/dist/screen-helper.swift',
       '/dist/quail_tts.py',
+      '/dist/voice/refined.wav',
+      '/dist/voice/refined.txt',
       '/dist/quail-disclaim',
       '/dist/web',
       '/dist/web/index.html',

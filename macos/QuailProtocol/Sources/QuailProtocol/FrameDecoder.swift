@@ -24,6 +24,7 @@ public enum FrameDecoder {
         case "live": return live(object)
         case "saved": return saved(object)
         case "assistant": return assistant(object)
+        case "pictures": return pictures(object)
         case "log": return log(object)
         default: return refuse(.invalid, "Unknown frame kind \"\(kind)\".")
         }
@@ -101,6 +102,29 @@ public enum FrameDecoder {
     private static let savedFields: [Field] = [
         kindIs("saved"),
         req("deleted", .array(.nonEmptyString)),
+        extensions,
+    ]
+
+    // 1.35, hub: the pictures being drawn. `promptCut` when the words were longer than a frame has room for.
+    private static let pictureFields: [Field] = [
+        req("id", Methods.pictureId), req("prompt", .string), opt("promptCut", .trueValue),
+        req("shape", Methods.pictureShape), req("quality", Methods.pictureQuality),
+        req("width", .count), req("height", .count), req("seed", .count), req("at", .count), req("ms", .count),
+        opt("from", Methods.pictureId), opt("hasSource", .trueValue),
+    ]
+    private static let pictureProgressFields: [Field] = [
+        req("stage", .oneOf(["starting", "reading", "drawing", "finishing"])),
+        opt("step", .count), opt("steps", .count), opt("secondsLeft", .count), opt("preview", .string),
+    ]
+    private static let pictureJobFields: [Field] = [
+        req("id", .nonEmptyString), req("prompt", .string), opt("promptCut", .trueValue),
+        req("shape", Methods.pictureShape), req("quality", Methods.pictureQuality), opt("isEdit", .trueValue),
+        req("state", .oneOf(["waiting", "drawing", "done", "failed", "stopped"])),
+        opt("progress", .strict(pictureProgressFields)), opt("error", .string), opt("picture", .strict(pictureFields)),
+    ]
+    private static let picturesFields: [Field] = [
+        kindIs("pictures"),
+        req("jobs", .array(.strict(pictureJobFields))),
         extensions,
     ]
 
@@ -252,6 +276,11 @@ public enum FrameDecoder {
     private static func saved(_ object: [String: JSONValue]) -> Result<Frame, DecodeError> {
         guard matchesObject(object, savedFields, strict: true) else { return mismatch }
         return .success(.saved(deleted: object.texts("deleted")))
+    }
+
+    private static func pictures(_ object: [String: JSONValue]) -> Result<Frame, DecodeError> {
+        guard matchesObject(object, picturesFields, strict: true) else { return mismatch }
+        return .success(.pictures(jobs: object["jobs"]?.arrayValue ?? []))
     }
 
     private static func log(_ object: [String: JSONValue]) -> Result<Frame, DecodeError> {

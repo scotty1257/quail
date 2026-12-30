@@ -50,7 +50,11 @@ export function ensurePrivateDir(dir: string): void {
  * its target is replaced and the link stays. `flush` has the data on the disk itself before the rename, for a file that
  * must not be empty after a power cut; it costs some milliseconds.
  */
-export function writePrivateFile(path: string, data: string, { flush = false }: { flush?: boolean } = {}): void {
+export function writePrivateFile(
+  path: string,
+  data: string | Buffer,
+  { flush = false }: { flush?: boolean } = {},
+): void {
   const target = existsSync(path) ? realpathSync(path) : path;
   ensurePrivateDir(dirname(target));
   // The owner's bits of an existing file are kept (a hook script stays executable); group and other never are, so a

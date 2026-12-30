@@ -9,6 +9,8 @@ export type Route =
   | { page: 'projects' }
   /** What quail waits for, sends and did for the owner. */
   | { page: 'assistant' }
+  /** `show` is the picture to go to and `edit` the one to edit, by id; neither is in the address, as for settings. */
+  | { page: 'pictures'; show?: string; edit?: string }
   | { page: 'memory'; q?: string }
   /** `section` is the section to open it at, by its title; it is not in the address, so a reload starts at the top. */
   | { page: 'settings'; section?: string }
@@ -25,6 +27,7 @@ const PAGES = [
   'sessions',
   'projects',
   'assistant',
+  'pictures',
   'memory',
   'settings',
   'extensions',
@@ -104,8 +107,8 @@ export function scrollKey(route: Route): string {
   return route.page === 'document' ? `document:${route.path}` : route.page;
 }
 
-/** The pages only the desktop app has: quail web can't open a file on the server's disk. */
-const DESKTOP_ONLY = new Set<Route['page']>(['document']);
+/** The pages only the desktop app has: quail web can't open a file on the server's disk, and draws no pictures. */
+const DESKTOP_ONLY = new Set<Route['page']>(['document', 'pictures']);
 
 /** The pages only quail web has: the desktop app has no sign-in, enrolment or device approval, and signs no app in. */
 const WEB_ONLY = new Set<Route['page']>(['signin', 'enroll', 'approve', 'app-signin']);
@@ -115,7 +118,7 @@ export function desktopRoute(route: Route): Route {
   return WEB_ONLY.has(route.page) ? { page: 'notFound' } : route;
 }
 
-/** The route in quail web, where the app's document pages are not pages. */
+/** The route in quail web, where the app's own pages are not pages. */
 export function webRoute(route: Route): Route {
   return DESKTOP_ONLY.has(route.page) ? { page: 'notFound' } : route;
 }

@@ -72,6 +72,7 @@ describe('module layering', () => {
       'general.ts',
       'history.ts',
       'host.ts',
+      'image.ts',
       'index.ts',
       'mockup.ts',
       'model.ts',

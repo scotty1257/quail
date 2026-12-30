@@ -272,6 +272,7 @@ describe('a turn', () => {
       checkpoints: false,
       escalateAfter: 0,
       local: { ...DEFAULTS.local, start: false },
+      images: { ...DEFAULTS.images, local: false }, // a picture drawn on this Mac costs nothing
       models: { ...DEFAULTS.models, chat: model, code: model, heavy: '', fast: model, embed: '' },
       ...patch,
     };

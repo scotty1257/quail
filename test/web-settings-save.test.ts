@@ -283,18 +283,18 @@ describe('a save that changes what another setting does', () => {
     key: 'voice.engine',
     label: 'Speech engine',
     kind: 'choice',
-    choices: ['caramel', 'say'],
+    choices: ['qwen', 'say'],
     applies: 'restart',
-    value: 'say',
+    value: 'qwen',
   });
-  const NOTE = 'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".';
+  const NOTE = 'The saved voice name, "/voices/me.wav", can\'t be used with say: quail will use the system voice.';
 
   it('says so under the setting, for as long as it says "Saved."', async () => {
     const s = await show(ENGINE);
-    await act(async () => seen.dropdown?.onChange('caramel'));
+    await act(async () => seen.dropdown?.onChange('say'));
     await s.answerWithNote(NOTE);
     expect(s.status().textContent).toBe(`Saved. It applies when Quail restarts. ${NOTE}`);
-    await act(async () => seen.dropdown?.onChange('say'));
+    await act(async () => seen.dropdown?.onChange('qwen'));
     expect(s.status().textContent).toBe('');
     await s.answer();
     expect(s.status().textContent).toBe('Saved. It applies when Quail restarts.');
@@ -302,15 +302,15 @@ describe('a save that changes what another setting does', () => {
 
   it('says so too when the answer was lost with the connection', async () => {
     const s = await show(ENGINE);
-    await act(async () => seen.dropdown?.onChange('caramel'));
+    await act(async () => seen.dropdown?.onChange('say'));
     await s.answer('The connection dropped.');
-    await s.readAgain('caramel', NOTE);
+    await s.readAgain('say', NOTE);
     expect(s.status().textContent).toBe(`Saved. It applies when Quail restarts. ${NOTE}`);
   });
 
   it('is not said of a setting that is only read', async () => {
-    const s = await show({ ...ENGINE, value: 'caramel', note: NOTE });
-    await s.readAgain('caramel', NOTE);
+    const s = await show({ ...ENGINE, value: 'say', note: NOTE });
+    await s.readAgain('say', NOTE);
     expect(s.status().textContent).toBe('');
   });
 });

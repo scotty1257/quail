@@ -14,6 +14,7 @@ export type LiveFrame = Extract<Frame, { kind: 'live' }>;
 export type SavedFrame = Extract<Frame, { kind: 'saved' }>;
 /** Something about the assistant changed: numbers alone, for the page to ask for the rest. Every client gets it. */
 export type AssistantFrame = Extract<Frame, { kind: 'assistant' }>;
+export type PicturesFrame = Extract<Frame, { kind: 'pictures' }>;
 export type MethodParams<M extends Method> = z.input<(typeof methodSchemas)[M]>;
 export type { MethodResult };
 export type ConnectionState = 'connecting' | 'ready' | 'offline' | 'signedOut';
@@ -78,6 +79,8 @@ const CANNOT_TELL_LISTED =
   'Quail can’t tell whether that went through. Look for it in the list before you do it again.';
 const CANNOT_TELL_ASSISTANT =
   'Quail can’t tell whether that went through. Look at the Assistant page before you do it again.';
+const CANNOT_TELL_PICTURES =
+  'Quail can’t tell whether that went through. Look at the Pictures page before you do it again.';
 const CANNOT_TELL_UNDO = 'Quail can’t tell whether that went through. Look at your facts before you do it again.';
 
 /** The requests whose effect the list they were made from shows. */
@@ -87,6 +90,7 @@ function cannotTell(method: Method): string {
   if (method === 'turn.submit') return CANNOT_TELL_MESSAGE;
   if (method === 'memory.undo') return CANNOT_TELL_UNDO;
   if (method.startsWith('assistant.')) return CANNOT_TELL_ASSISTANT;
+  if (method.startsWith('pictures.')) return CANNOT_TELL_PICTURES;
   return IN_A_LIST.has(method) ? CANNOT_TELL_LISTED : CANNOT_TELL;
 }
 
@@ -279,6 +283,7 @@ export class Connection {
   private readonly liveListeners = new Set<(frame: LiveFrame) => void>();
   private readonly savedListeners = new Set<(frame: SavedFrame) => void>();
   private readonly assistantListeners = new Set<(frame: AssistantFrame) => void>();
+  private readonly picturesListeners = new Set<(frame: PicturesFrame) => void>();
   /** The passkey check that is on the screen now: what needs one meanwhile waits for the same. */
   private confirming?: Promise<void>;
   private readonly stateListeners = new Set<(state: ConnectionState) => void>();
@@ -565,6 +570,12 @@ export class Connection {
     return () => this.assistantListeners.delete(fn);
   }
 
+  /** Calls `fn` with every drawing there is each time one of them changed. Only the app's own windows hear it. */
+  onPictures(fn: (frame: PicturesFrame) => void): () => void {
+    this.picturesListeners.add(fn);
+    return () => this.picturesListeners.delete(fn);
+  }
+
   onState(fn: (state: ConnectionState) => void): () => void {
     this.stateListeners.add(fn);
     fn(this.state);
@@ -661,6 +672,7 @@ export class Connection {
     if (frame.kind === 'live') for (const fn of this.liveListeners) fn(frame);
     if (frame.kind === 'saved') for (const fn of this.savedListeners) fn(frame);
     if (frame.kind === 'assistant') for (const fn of this.assistantListeners) fn(frame);
+    if (frame.kind === 'pictures') for (const fn of this.picturesListeners) fn(frame);
     if (frame.kind === 'reject') {
       this.stopped = true;
       this.setState('offline');

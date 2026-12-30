@@ -8,6 +8,7 @@ import type { ModelChoice } from '../../interaction/models';
 import type { MockupSummary, WidthName } from '../../mockup/limits';
 import type { Scene } from '../../model3d/scene';
 import type { ErrorCode } from './errors';
+import type { PictureJobView, PictureView } from './frames';
 import type { Method, modeSchema } from './intents';
 
 /*
@@ -606,6 +607,27 @@ export type MethodResults = {
   'assistant.setUp': AssistantTold;
   'assistant.mailSetup': AssistantTold;
   'assistant.phone': AssistantTold;
+  /**
+   * The newest first. `more`: there are older ones, for which one frame has no room. `jobs` are those of the `pictures`
+   * frame, and `missing` the whole paths of the files that drawing needs and that aren't there. `folder` is where the
+   * pictures are kept, with `~` for the home folder.
+   */
+  'pictures.list': {
+    pictures: PictureView[];
+    jobs: PictureJobView[];
+    missing: string[];
+    folder: string;
+    more?: true;
+  };
+  /** It is in the line. The `pictures` frame and pictures.list say what became of it. */
+  'pictures.draw': { jobId: string };
+  'pictures.again': { jobId: string };
+  /** False when it had ended. One that is drawn ends a moment later. */
+  'pictures.stop': { stopped: boolean };
+  /** False when there was none. */
+  'pictures.remove': { removed: boolean };
+  /** The picture's fingerprint, size and kind (sniffed from its bytes); its bytes follow as one binary message. */
+  'pictures.read': { imageId: string; bytes: number; mime: (typeof SHOWN_IMAGE_MIMES)[number] };
 };
 
 /** What an ok reply to `M` carries. */

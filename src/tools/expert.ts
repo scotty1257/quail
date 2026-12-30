@@ -381,9 +381,9 @@ function asAdvice(model: string, { text, cut, leftOut }: ExpertAnswer): ToolResu
  * `ask_expert`: the local model asks the heavy one a question of its own, before a stuck turn makes quail do it
  * (Session.consult). The expert sees the question and the files named and nothing else, and has no tools.
  *
- * Its risk is 'write' although it writes nothing, as for generate_image: it costs money and sends files out, so it asks
- * unless auto mode. Every file is judged as read_file judges its path, and a secret or one outside the project asks in
- * auto mode as well. The model's name is never in the tool's text, so the tool list doesn't depend on it.
+ * Its risk is 'write' although it writes nothing: it costs money and sends files out, so it asks unless auto mode. Every
+ * file is judged as read_file judges its path, and a secret or one outside the project asks in auto mode as well. The
+ * model's name is never in the tool's text, so the tool list doesn't depend on it.
  */
 export const askExpertTool = defineTool({
   name: ASK_EXPERT,

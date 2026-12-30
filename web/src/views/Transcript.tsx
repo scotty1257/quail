@@ -74,6 +74,7 @@ import { ApprovalCard, type SendAnswer } from './ApprovalCard';
 import type { FileOpener } from './CardFrame';
 import { CardView } from './CardView';
 import { CompanyView } from './CompanyView';
+import { DrawingsHeard, DrawingView, type PicturesHere } from './Drawing';
 import { LiveDots } from './LiveDots';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
@@ -121,6 +122,8 @@ interface Drawing {
   onTick?: TickTodo;
   /** Fetches an image sent with a replayed message, by its id. */
   readSent?: ReadToolImage;
+  /** The pictures drawn on this Mac, in the app. */
+  pictures?: PicturesHere;
   /** The conversation shown, whose Changes pane a change chip opens. */
   session: string;
   /** What came of the acts the calls did for the owner, and their Undo (useReceipts); without it they have no line. */
@@ -156,6 +159,7 @@ export function Transcript({
   readImage,
   onTick,
   readSent,
+  pictures,
   editing,
   session = '',
   caughtUp = false,
@@ -204,6 +208,8 @@ export function Transcript({
   onTick?: TickTodo;
   /** Fetches an image sent with a replayed message, by its id (image.read); likewise. */
   readSent?: ReadToolImage;
+  /** The pictures drawn on this Mac, for a drawing /image asked for; without it the command's words stand there. */
+  pictures?: PicturesHere;
   /** The owner's message being edited in the composer. */
   editing?: string;
   /** Something over the transcript is waiting for Escape (a question card, Compare): the Copy mark leaves it the key. */
@@ -243,6 +249,7 @@ export function Transcript({
   const rows = withoutDocked(all, docked);
   const parts = useKept(transcriptParts(rows, { tail: Boolean(tail) }));
   const atRest = itemsAtRest(parts);
+  const drawn = useKept(drawingsIn(blocks));
   useDrawnOnce(list);
   const drawing: Drawing = {
     onAnswer,
@@ -252,6 +259,7 @@ export function Transcript({
     readImage,
     onTick,
     readSent,
+    pictures,
     session,
     receipts,
     arrived: arrivedHere(arrivals.arrived, fromDock),
@@ -261,11 +269,18 @@ export function Transcript({
     day: `${new Date(now ?? Date.now()).toDateString()} ${timeZone()}`,
   };
   return (
-    <ol className="transcript" ref={list}>
-      <Parts parts={parts} atRest={atRest} drawing={drawing} tail={tail} />
-    </ol>
+    <>
+      <ol className="transcript" ref={list}>
+        <Parts parts={parts} atRest={atRest} drawing={drawing} tail={tail} />
+      </ol>
+      {pictures && <DrawingsHeard key={session} store={pictures.store} ids={drawn} />}
+    </>
   );
 }
+
+/** The drawings that /image asked for in a conversation, by their ids. */
+const drawingsIn = (blocks: readonly Block[]): string[] =>
+  blocks.flatMap((block) => (block.kind === 'output' && block.drawing !== undefined ? [block.drawing] : []));
 
 /** Has each item at rest drawn once while the page is idle (drawOnce). */
 function useDrawnOnce(list: RefObject<HTMLElement | null>): void {
@@ -545,12 +560,16 @@ function RowBody({
     case 'compaction':
     case 'escalation':
       return <SystemLine row={row} />;
-    case 'output':
-      return (
+    case 'output': {
+      const words = (
         <Card className="command-output">
           <Markdown text={row.markdown} />
         </Card>
       );
+      const { pictures } = drawing;
+      if (row.drawing === undefined || !pictures) return words;
+      return <DrawingView job={row.drawing} pictures={pictures} fallback={words} onError={drawing.row.onError} />;
+    }
     case 'approval':
       if (row.block.answer !== undefined) return <AnsweredCard block={row.block} folder={drawing.folder} />;
       return (

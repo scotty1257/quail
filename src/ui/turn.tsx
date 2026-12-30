@@ -34,7 +34,15 @@ import type { Transcript } from './transcript';
 import { rowsNear } from './viewport';
 
 /** What the running turn is doing, for the spinner's label. */
-export type Phase = 'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'rewinding' | 'remembering';
+export type Phase =
+  | 'waiting'
+  | 'thinking'
+  | 'streaming'
+  | 'tool'
+  | 'compacting'
+  | 'rewinding'
+  | 'drawing'
+  | 'remembering';
 
 /** The tool call in progress, shown as a live line with its latest output. */
 export interface RunningTool {
@@ -92,13 +100,17 @@ export function toolRisk(tools: Session['tools'], name: string, finished: boolea
   return finished && !traitsOf(tool ?? builtin).runsCommand ? 'safe' : 'exec';
 }
 
-/** The spinner's label: what the phase is, or the turn's verb while the server reads the prompt. */
-export function spinnerLabel(phase: Phase, verb: string): string {
+/**
+ * The spinner's label: what the phase is, or the turn's verb while the server reads the prompt. `words` is how far a
+ * drawing is.
+ */
+export function spinnerLabel(phase: Phase, verb: string, words?: string): string {
   if (phase === 'thinking') return 'Thinking';
   if (phase === 'tool') return 'Working';
   if (phase === 'streaming') return 'Writing';
   if (phase === 'compacting') return 'Summarizing earlier conversation';
   if (phase === 'rewinding') return 'Putting the files back';
+  if (phase === 'drawing') return words ?? 'Drawing';
   if (phase === 'remembering') return 'Looking for things worth remembering';
   return verb;
 }
@@ -219,6 +231,12 @@ export function useTurn({
       setTurnOut({ tokens: 0, tools: 0 });
     }
     setBusy(on);
+  }
+
+  /** What a command that is working does (CommandHost.working), and how far it is. */
+  function showPhase(next: Phase, words?: string) {
+    setPhase(next);
+    setVerbNote(words);
   }
 
   /** Before anything is added to the conversation: takes in and draws what another window added to it. */
@@ -548,7 +566,7 @@ export function useTurn({
     isBusy,
     setBusy: setWorking,
     phase,
-    setPhase,
+    setPhase: showPhase,
     approval,
     setApproval,
     abortRef,
@@ -697,7 +715,10 @@ export interface TurnStatusState {
   phase: Phase;
   /** Where the turn's bird words start along VERBS: picked at random when the turn starts (see verbAt). */
   verbSeed: number;
-  /** A fixed word that stands in for the bird words for the rest of the turn (the big model being called in). */
+  /**
+   * Fixed words that stand in for the bird words for the rest of the turn (the big model being called in), or how far a
+   * drawing is.
+   */
   verbNote?: string;
   /** How far the model has read a long prompt: the line says that in place of the bird word. */
   reading?: Reading;
@@ -742,7 +763,7 @@ export function TurnStatus({
       {busy && !waiting ? (
         <BusyLine
           frame={frame}
-          label={progress ? READING_LABEL : spinnerLabel(status.phase, verb)}
+          label={progress ? READING_LABEL : spinnerLabel(status.phase, verb, status.verbNote)}
           detail={progress?.detail ?? detail}
           progress={progress}
         />

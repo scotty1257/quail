@@ -35,6 +35,7 @@ import { AppWindow, Cube, GitCompare, Terminal as TerminalIcon } from '../icons'
 import { CallLabel } from '../inorder';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown, stopWorks } from '../phase';
 import { shownMode, showsProject } from '../pickers';
+import type { PicturesStore } from '../pictures';
 import { bringBack, isPutAway, newestMockup, partOpened, putAway, subscribePutAway } from '../putaway';
 import { noteAnswer, useFocusAfterQuestion, useJustReplaced } from '../questionfocus';
 import { effectIdsIn, useReceipts } from '../receipts';
@@ -111,6 +112,8 @@ interface ConversationProps {
   unsure?: readonly Unsure[];
   /** A command asked for another page: /settings, or /exit for home. */
   onGo?: (route: Route) => void;
+  /** The pictures drawn on this Mac, which only the app has. */
+  pictures?: PicturesStore;
 }
 
 /** What a message or a command for a conversation that could not be opened gets; the line above says why it could not. */
@@ -126,6 +129,7 @@ function ConversationView({
   stopped,
   unsure = [],
   onGo,
+  pictures,
 }: ConversationProps): ReactNode {
   // Steady while an answer streams: only LiveTranscript draws its words.
   const steady = useRef<ConversationState>(undefined);
@@ -375,6 +379,7 @@ function ConversationView({
   );
   const onTick = useMemo(() => tickTodo(connection), [connection]);
   const readSent = useCallback((id: string) => readSentImage(connection, sessionId, id), [connection, sessionId]);
+  const drawings = useMemo(() => pictures && onGo && { store: pictures, go: onGo }, [pictures, onGo]);
   // An answer is shared under the conversation's title and model, as /copy html writes them.
   const title = state?.status.title;
   const model = state?.status.model || undefined;
@@ -714,6 +719,7 @@ function ConversationView({
                 readImage={readImage}
                 onTick={onTick}
                 readSent={readSent}
+                pictures={drawings}
                 // Nothing a replay or a rebuild brings moves into place: only what arrives once the page has caught up.
                 session={sessionId}
                 caughtUp={state.caughtUp}

@@ -69,6 +69,13 @@ describe('the pages it lists', () => {
     for (const { page, label } of GEAR_MENU) expect(named(actions, label).does).toEqual({ go: { page } });
   });
 
+  it('have Pictures among them where pictures are drawn, which is the app alone', () => {
+    const has = (v: Partial<ActionView>) => names(paletteActions(settings(v))).includes('Pictures');
+    expect(has({ app: true, pictures: true })).toBe(true);
+    expect(has({ app: true })).toBe(false);
+    expect(has({ app: false, pictures: true })).toBe(false);
+  });
+
   it('are searched on every page but the ones that sign in or approve one', () => {
     for (const page of ['home', 'conversation', 'settings', 'memory', 'notFound'] as const)
       expect(offersActions(page), page).toBe(true);
@@ -150,8 +157,8 @@ describe('the commands it lists', () => {
 
   it('take every built-in the engine has, by a name and a heading of its own', () => {
     const offered = paletteActions(view()).filter((a) => 'line' in a.does);
-    // Settings is the page, the web runs no /resume and no /sessions, and only the app's engine lists /unload.
-    expect(offered).toHaveLength(COMMAND_DESCRIPTORS.length - 4);
+    // Settings is the page, the web runs no /resume and no /sessions, and only the app's engine lists /unload and /image.
+    expect(offered).toHaveLength(COMMAND_DESCRIPTORS.length - 5);
     expect(offered.filter((a) => a.heading === 'More')).toEqual([]);
   });
 });

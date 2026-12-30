@@ -13,12 +13,12 @@ import { MAX_FRAME_BYTES, VOICE_LIMITS } from './protocol/version';
 
 /**
  * The session hub's speech in and out (protocol 1.5, capability `voice`): the owner's device records and plays, and
- * the engine transcribes with whisper.cpp and speaks with Caramel-2, both on the engine's machine. A clip arrives as base64
+ * the engine transcribes with whisper.cpp and speaks with Qwen3-TTS, both on the engine's machine. A clip arrives as base64
  * pieces into a private temp folder, belongs to the client that started it, and is removed when it is finished,
  * cancelled, left idle, or its client goes away.
  */
 
-/** What the hub needs to hear and speak. The real one wraps whisper.cpp and Caramel-2; the tests pass fakes. */
+/** What the hub needs to hear and speak. The real one wraps whisper.cpp and Qwen3-TTS; the tests pass fakes. */
 export interface VoiceEngine {
   /** The words in a 16 kHz mono 16-bit WAV at `wav`. `signal` stops whisper. */
   transcribe(wav: string, signal: AbortSignal): Promise<string>;
@@ -30,7 +30,7 @@ export interface VoiceEngine {
 
 /**
  * The engine's voice, when both halves work with its config: whisper.cpp and a whisper model (no recorder: the
- * audio comes from the device), and the Caramel-2 model. Otherwise why not, in the words the terminal uses.
+ * audio comes from the device), and the Qwen3-TTS voice. Otherwise why not, in the words the terminal uses.
  */
 export function resolveVoiceEngine(config: Config): { ok: true; engine: VoiceEngine } | { ok: false; why: string } {
   const heard = resolveTranscription(config.voice);

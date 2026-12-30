@@ -33,6 +33,7 @@ Classifications:
 | slash:/config | slash | show config file locations | Quail ▸ Settings… (⌘,) shows config.toml and opens it |
 | slash:/context | slash | where the context goes: prompt, tools, messages, results | The ring by Send opens where the context goes; /context opens it too |
 | slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) | View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch |
+| slash:/image | slash | draw a picture on this Mac: /image [--best] [--portrait \| --landscape] <what to draw>; @photo.png to edit one | /image draws your words in the conversation, which stays free meanwhile |
 | slash:/mcp | slash | MCP servers and their tools | Gear ▸ Extensions: MCP servers with how each runs, on/off, add, edit, remove and Restart servers |
 | slash:/tune | slash | set this model’s temperature, context window and more | /tune opens a dialog with the model's values, a field for each, and Reload model |
 | slash:/unload | slash | take the model out of memory until your next message | Unload beside the loaded model in the model list, or /unload |
@@ -118,6 +119,9 @@ Classifications:
 | config:escalation | config | escalation |  |
 | config:grounding | config | grounding |  |
 | config:imageModel | config | imageModel |  |
+| config:images.local | config | images.local |  |
+| config:images.model | config | images.model |  |
+| config:images.server | config | images.server |  |
 | config:local.models | config | local.models |  |
 | config:local.port | config | local.port |  |
 | config:local.slotCache | config | local.slotCache |  |
@@ -164,13 +168,12 @@ Classifications:
 | config:ui.notifyStyle | config | ui.notifyStyle |  |
 | config:ui.preserveScrollback | config | ui.preserveScrollback |  |
 | config:userName | config | userName |  |
-| config:voice.bestOf | config | voice.bestOf |  |
 | config:voice.engine | config | voice.engine |  |
 | config:voice.input | config | voice.input |  |
 | config:voice.name | config | voice.name |  |
 | config:voice.rate | config | voice.rate |  |
 | config:voice.speak | config | voice.speak |  |
-| config:voice.tone | config | voice.tone |  |
+| config:voice.speed | config | voice.speed |  |
 | config:voice.ttsModel | config | voice.ttsModel |  |
 | config:warmup | config | warmup |  |
 | config:web.provider | config | web.provider |  |
@@ -412,9 +415,8 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:ui.notify | config | Settings page, generated from config.fields |
 | config:ui.notifyAfter | config | Settings page, generated from config.fields |
 | config:userName | config | Settings page, generated from config.fields |
-| config:voice.bestOf | config | Settings page, generated from config.fields |
 | config:voice.engine | config | Settings page, generated from config.fields |
-| config:voice.tone | config | Settings page, generated from config.fields |
+| config:voice.speed | config | Settings page, generated from config.fields |
 | config:voice.ttsModel | config | Settings page, generated from config.fields |
 | config:web.provider | config | Settings page, generated from config.fields |
 | config:web.searxngUrl | config | Settings page, generated from config.fields |
@@ -584,6 +586,9 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | cli:serve | cli | A local HTTP API for scripts on the Mac; quail web is the browser's server. |
 | cli:setup | cli | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
 | cli:shell-init | cli | Installs a widget in your shell prompt, which a page does not own. |
+| config:images.local | config | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
+| config:images.model | config | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
+| config:images.server | config | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
 | config:local.models | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | config:local.port | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | config:local.start | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
@@ -630,6 +635,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--vision | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--worktree | flag | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. |
 | slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
+| slash:/image | slash | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
 | slash:/schedule | slash | launchd starts them on the Mac; the cloud engine runs in a container that has none. |
 | slash:/unload | slash | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | tool:chat:reminders | tool | A macOS tool; the cloud engine runs on Linux. |

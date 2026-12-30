@@ -19,7 +19,7 @@ import { ownWords } from '../custom/owncommands';
 import { loadSkills } from '../custom/skills';
 import { TITLES_SHOWN } from '../interaction/actionsearch';
 import type { ContextBreakdown } from '../interaction/contextview';
-import { routeInput } from '../interaction/input';
+import { routeInput, runsImage } from '../interaction/input';
 import { savedAs } from '../interaction/lifecycle';
 import { createPathCache } from '../interaction/mentionpaths';
 import type { ViewerShown } from '../interaction/slash';
@@ -587,9 +587,11 @@ export function App({
 
   /**
    * The command line's message, readied as a typed one is: only the owner's typed words are read, never piped input
-   * or quail's briefing. A one-shot run that can't send it says why and exits with an error.
+   * or quail's briefing. A one-shot run that can't send it says why and exits with an error. /image runs as the command
+   * it is: as a message, its words would go to the chat model.
    */
   async function sendFirst(draft: Draft) {
+    if (draft.own && runsImage(draft.text)) return guarded(() => runSlash(draft.text, slashHost()), failed);
     if ((await send(draft)) || !oneShot) return;
     process.exitCode = 1;
     exit();

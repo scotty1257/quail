@@ -690,6 +690,15 @@ describe('session host', () => {
     }
   });
 
+  it('has no pictures: only the session hub serves those', async () => {
+    expect(HELPER_CAPABILITIES).not.toContain('pictures');
+    const draw = request('pictures.draw', { prompt: 'an owl', shape: 'square', quality: 'quick' });
+    for (const asked of [request('pictures.list', {}), draw]) {
+      await host.handle(asked);
+      expect(replyFor(asked.requestId)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    }
+  });
+
   it('queues a message sent with queue while a turn runs, runs it next, and recall takes the newest back', async () => {
     const cwd = projectDir();
     const { sessionId } = await openSession(cwd, { mode: 'chat' });

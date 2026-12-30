@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { CARAMEL_VOICES } from '../voice/tts';
+import { isVoiceClip } from '../voice/tts';
 import { type ConfigIssue, validateConfig } from './check';
 import type { TomlScalar } from './edit';
 import { DEFAULTS, parseConfigText } from './index';
@@ -11,7 +11,7 @@ const INSTEAD = /; using ([^;]*)$/;
  * Why the next start would drop `value` for a setting and use another in its place, or undefined when it would use it.
  * It is the start's own check on the file at `path` with the value in it, so it goes by the rest of the file: which
  * names and rates suit the voice depends on the speech engine that is saved. The sentence is the check's too, without
- * its end ("; using "caramel-2-female""), which is about a value already in the file. The check never repeats a value,
+ * its end ("; using the system rate"), which is about a value already in the file. The check never repeats a value,
  * as any in the file may be a key; this one was given just now, so it is put in front.
  */
 export function droppedAtStart(
@@ -36,7 +36,7 @@ export interface Unused {
 
 /**
  * The other settings in the file at `path` that saving `value` puts out of use, such as a macOS voice when the speech
- * engine becomes caramel. The next start says so too, but by then nobody is thinking of the setting that did it. One the
+ * engine becomes say. The next start says so too, but by then nobody is thinking of the setting that did it. One the
  * start can't use already is left out: this save is not what is wrong with it.
  */
 export function putOutOfUse(path: string, table: string | undefined, name: string, value: TomlScalar): Unused[] {
@@ -73,15 +73,15 @@ function unusedAtStart(raw: Record<string, unknown>): Unused[] {
 }
 
 /**
- * The start's check takes these without a word, as they are what a Caramel-2 voice is set to: macOS say has no such voice
- * and no such speed, and goes by the system's (sayArgs).
+ * The start's check takes these without a word, as they are what Qwen3-TTS is set to: macOS say has no voice for a clip
+ * and no speed of 1.5, and goes by the system's (sayArgs).
  */
 function unusedBySay(raw: Record<string, unknown>): Unused[] {
   if (valueAt(raw, 'voice.engine') !== 'say') return [];
   const name = valueAt(raw, 'voice.name');
   const rate = valueAt(raw, 'voice.rate');
   const unused: Unused[] = [];
-  if (CARAMEL_VOICES.includes(name as string)) {
+  if (typeof name === 'string' && isVoiceClip(name)) {
     unused.push({ key: 'voice.name', value: name, instead: 'the system voice' });
   }
   // 0 and 1 are the usual speed, which is what the system's rate is.

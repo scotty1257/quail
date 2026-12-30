@@ -22,7 +22,7 @@ import { type Changes, readChanges } from '../changes';
 import { conflictEffects, conflictPatch } from '../conflictpatch';
 import { forkSession } from '../lifecycle';
 import { caughtUp, cutConversation, reviseConversation } from '../revise';
-import { type CommandContext, type CommandHost, overtaken, stillIdle, type Tone } from './host';
+import { type CommandContext, overtaken, refuse, stillIdle } from './host';
 
 export async function cmdCompact(ctx: CommandContext) {
   const { host } = ctx;
@@ -230,12 +230,6 @@ const copyOf = (title: string | null) => `This is a copy of ${title ? `“${titl
 /** What a fork says when another window deleted the original meanwhile: there is nothing to go back to. */
 const copyOfDeleted = (title: string | null) =>
   `${copyOf(title)}, which was deleted in another window. The copy is what is left of it.`;
-
-/** Says why a command did nothing: to who typed it alone where others read the transcript too, or as a notice. */
-function refuse(host: CommandHost, why: string, tone: Tone = 'warn'): void {
-  if (host.refuse) host.refuse(why);
-  else host.notice(why, tone);
-}
 
 /** How many messages `/fork [n]` copies; undefined, once the owner is told why, when it can't. */
 function forkedMessages(ctx: CommandContext): number | undefined {

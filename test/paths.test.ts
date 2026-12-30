@@ -80,6 +80,7 @@ describe('paths', () => {
     expect(paths.recallDir()).toBe('/d/recall');
     expect(paths.demosDir()).toBe('/d/demos');
     expect(paths.keptDir()).toBe('/d/kept');
+    expect(paths.picturesDir()).toBe('/d/pictures');
     vi.stubEnv('QUAIL_CONFIG_DIR', '/c2');
     vi.stubEnv('QUAIL_DATA_DIR', '/d2');
     expect(paths.mailPasswordPath()).toBe('/c2/mail-password');

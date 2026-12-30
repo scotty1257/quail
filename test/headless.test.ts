@@ -277,6 +277,25 @@ describe('quail -p in a project whose settings file has a mistake', () => {
   }, 60_000);
 });
 
+it('draws no picture and sends the model nothing for /image where nobody can type it', async () => {
+  const { home, cwd } = dirs();
+  const before = fake.requests.length;
+  const words = '/image a snowy owl';
+  // Without a terminal, plain `quail` with a prompt runs as -p does.
+  for (const args of [['-p', words], [words], ['ask', words], ['ask', '/image', 'a', 'snowy', 'owl']]) {
+    const why = await quail(home, cwd, ['-m', 'small', ...args]).catch((e) => e);
+    expect(why, args.join(' ')).toMatchObject({ code: 1, stdout: '' });
+    expect(why.stderr).toBe(
+      "✗ A picture can't be drawn from this command. Start quail, then type /image and what to draw.\n",
+    );
+  }
+  expect(fake.requests).toHaveLength(before);
+  // Only that command, and only as the owner's own words.
+  fake.script = [{ content: 'a file' }, { content: 'a command' }];
+  expect((await quail(home, cwd, ['-m', 'small', '-p', '/image/owl.txt what is it?'])).stdout).toContain('a file');
+  expect((await quail(home, cwd, ['-m', 'small', '-p', 'what does it do?'], words)).stdout).toContain('a command');
+}, 90_000);
+
 describe('quail -p with a permission rule quail can’t use', () => {
   it('does not start when it is for --deny, and says what to write', async () => {
     const { home, cwd } = dirs();

@@ -202,6 +202,7 @@ function config(model: string, models: Partial<Config['models']> = {}, over: Par
     escalateAfter: 0,
     checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
     local: { ...DEFAULTS.local, start: false, port: 9 },
+    images: { ...DEFAULTS.images, local: false }, // so that OpenRouter would make them
     memory: { capture: 'auto', remote: '' },
     autoApprove: true,
     share: { calendar: false, mail: false, toolPictures: false },

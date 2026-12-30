@@ -12,6 +12,7 @@ import {
   type AssistantFrame,
   Connection,
   type ConnectionState,
+  type PicturesFrame,
   readSignedIn,
   type WebSocketLike,
 } from '../web/src/connection';
@@ -659,6 +660,38 @@ describe('signing out', () => {
     engine: { version: 'test' },
     capabilities: [...CAPABILITIES],
     limits: { maxFrameBytes: MAX_FRAME_BYTES },
+  });
+
+  it('hears of the drawings until it listens no more, and says where to look when one was lost on the way', async () => {
+    const socket = manual();
+    const sent: { requestId?: string; method?: string }[] = [];
+    socket.send = (data) => void sent.push(JSON.parse(data as string));
+    const later: (() => void)[] = [];
+    const connection = new Connection({ url: 'x', socket: () => socket, schedule: (_ms, fn) => later.push(fn) });
+    connection.connect();
+    socket.onopen?.();
+    socket.onmessage?.({ data: READY });
+    const heard: PicturesFrame[] = [];
+    const stop = connection.onPictures((frame) => heard.push(frame));
+    const frame = { kind: 'pictures', jobs: [] };
+    socket.onmessage?.({ data: JSON.stringify(frame) });
+    stop();
+    socket.onmessage?.({ data: JSON.stringify(frame) });
+    expect(heard).toEqual([frame]);
+
+    const asking = connection
+      .request('pictures.draw', { prompt: 'an owl', shape: 'square', quality: 'quick' })
+      .catch((e: Error) => e.message);
+    await waitFor(() => sent.find((f) => f.method === 'pictures.draw'), 'the request');
+    socket.onclose?.({ code: 1006 });
+    for (const open of later) open();
+    socket.onopen?.();
+    socket.onmessage?.({ data: READY });
+    const { requestId } = await waitFor(() => sent.find((f) => f.method === 'request.outcome'), 'what became of it');
+    socket.onmessage?.({ data: JSON.stringify({ kind: 'reply', requestId, ok: true, result: { reply: null } }) });
+    expect(await asking).toBe(
+      'Quail can’t tell whether that went through. Look at the Pictures page before you do it again.',
+    );
   });
 
   it('lets go of the socket, so a frame or a close that arrives late cannot bring the page back', () => {

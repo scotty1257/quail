@@ -74,7 +74,7 @@ async function asVoice(folder: string, code: string): Promise<void> {
   onTestFinished(closeSpeech);
   const python = join(folder, 'python');
   writeFileSync(python, `#!/bin/sh\n${code}\nexit 1\n`, { mode: 0o755 });
-  const plan = { model: folder, python, voice: '', tone: '', bestOf: 1 };
+  const plan = { model: folder, python, sox: 'sox', refAudio: '', refText: '', speed: 1 };
   await expect(synthesize(plan as never, 'Hello.')).rejects.toThrow(/helper stopped \(1\)/);
 }
 /** Each kind of sandbox that quail has, with what makes its profile. */

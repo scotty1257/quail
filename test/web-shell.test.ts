@@ -129,8 +129,8 @@ describe('the app shell', () => {
   });
 
   it('names its page on each row, for the page colour, in the rail and in the drawer', () => {
-    const pages = ['home', 'sessions', 'projects', 'assistant', 'extensions'];
-    for (const html of [render({ current: 'home' }), drawer({ current: 'home' })]) {
+    const pages = ['home', 'sessions', 'projects', 'assistant', 'pictures', 'extensions'];
+    for (const html of [render({ current: 'home', pictures: true }), drawer({ current: 'home', pictures: true })]) {
       const named = [...html.matchAll(/<(?:a|button)\b[^>]*\bastryx-side-nav-item\b[^>]*>/g)]
         .map((m) => m[0].match(/data-page="([^"]*)"/)?.[1])
         .filter(Boolean);
@@ -139,6 +139,18 @@ describe('the app shell', () => {
       expect(html).toMatch(/<a [^>]*data-page="home"[^>]*><svg[^>]*class="[^"]*\bastryx-icon\b/);
     }
     expect(panel({ recent: [], current: 'home' })).toMatch(/<a [^>]*data-page="sessions"/);
+  });
+
+  it('lists Pictures after Projects, and only where pictures are drawn', () => {
+    const rows = (html: string) =>
+      links(html)
+        .map((l) => l.href)
+        .filter((href) => ['/projects', '/pictures', '/extensions'].includes(href));
+    for (const draw of [render, drawer]) {
+      expect(rows(draw({ current: 'home', pictures: true }))).toEqual(['/projects', '/pictures', '/extensions']);
+      expect(rows(draw({ current: 'home', pictures: false }))).toEqual(['/projects', '/extensions']);
+      expect(rows(draw({ current: 'home' }))).toEqual(['/projects', '/extensions']);
+    }
   });
 
   it("marks a running and a waiting conversation in Recent with different shapes, named after the row's title", () => {
@@ -384,7 +396,7 @@ describe('the app shell', () => {
 
   describe('the page marked current', () => {
     it('is the page itself, and in the rail Conversations for an open conversation too', () => {
-      const pages: NavPage[] = ['home', 'sessions', 'projects', 'assistant', 'extensions'];
+      const pages: NavPage[] = ['home', 'sessions', 'projects', 'assistant', 'pictures', 'extensions'];
       for (const isRail of [true, false]) {
         for (const page of pages) {
           expect(marksPage(page, page, isRail), `${page} ${isRail}`).toBe(true);

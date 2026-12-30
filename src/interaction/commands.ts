@@ -145,6 +145,15 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'none',
     destination: 'Tool row disclosure',
   }),
+  command('/image', {
+    title: 'Draw a picture',
+    help: 'draw a picture on this Mac: /image [--best] [--portrait | --landscape] <what to draw>; @photo.png to edit one',
+    needsWords: 'What to draw',
+    category: 'output',
+    args: 'text',
+    destination: 'Composer: /image, drawn in the conversation',
+    atThisMachine: true,
+  }),
   command('/auto', {
     title: 'Turn auto mode on or off',
     help: 'toggle auto mode (approve edits & commands)',

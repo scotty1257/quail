@@ -28,6 +28,7 @@ import {
   Laptop as LaptopGlyph,
   LogOut as LogOutGlyph,
   MapPin as MapPinGlyph,
+  MediaImage as MediaImageGlyph,
   Microphone as MicrophoneGlyph,
   Minus as MinusGlyph,
   MoreHoriz as MoreHorizGlyph,
@@ -128,6 +129,7 @@ export const HalfMoon = iconoir(HalfMoonGlyph, 'half-moon');
 export const Journal = iconoir(JournalGlyph, 'journal');
 export const Laptop = iconoir(LaptopGlyph, 'laptop');
 export const LogOut = iconoir(LogOutGlyph, 'log-out');
+export const MediaImage = iconoir(MediaImageGlyph, 'media-image');
 export const Microphone = iconoir(MicrophoneGlyph, 'microphone');
 export const Minus = iconoir(MinusGlyph, 'minus');
 export const MoreHoriz = iconoir(MoreHorizGlyph, 'more-horiz');

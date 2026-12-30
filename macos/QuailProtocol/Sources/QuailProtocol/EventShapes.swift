@@ -219,7 +219,11 @@ let controllerFields: [String: [Field]] = [
     ],
     "prompt.closed": [req("kind", .literal("prompt.closed")), req("promptId", .string)],
     "transcript.reset": [req("kind", .literal("transcript.reset"))],
-    "command.output": [req("kind", .literal("command.output")), req("markdown", .string)],
+    "command.output": [
+        req("kind", .literal("command.output")), req("markdown", .string),
+        // 1.35: the job id of the picture /image has started.
+        opt("drawing", .string),
+    ],
     "client.effect": [
         req("kind", .literal("client.effect")), req("effect", .oneOf(["copy", "save", "open"])), opt("text", .string),
         opt("name", .string), opt("mime", .string), opt("surface", .string), opt("arg", .string),

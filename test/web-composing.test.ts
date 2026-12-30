@@ -150,6 +150,27 @@ describe('sending a line', () => {
     expect(p.snap().images).toEqual(['aGk=']);
   });
 
+  it('sends the attached picture with /image, which edits it, and clears the box', async () => {
+    const p = composer({ ctx: { sessionId: 'c-image' }, answer: () => ({ ran: true }) });
+    p.c.fill({ text: '/image make it night', images: ['aGk='] });
+    const sending = p.c.submit();
+    // It is a command, not a message on its way to the conversation.
+    expect(p.snap()).toMatchObject({ text: '', images: [], sending: false });
+    await sending;
+    expect(p.sent('command.invoke')).toEqual([
+      { sessionId: 'c-image', line: '/image make it night', images: ['aGk='] },
+    ]);
+    expect(p.snap()).toMatchObject({ text: '', images: [] });
+  });
+
+  it('gives /image back with its picture when it is refused', async () => {
+    const p = composer({ answer: () => Promise.reject(new Error('Say what to change in the picture.')) });
+    p.c.fill({ text: '/image', images: ['aGk='] });
+    await p.c.submit();
+    expect(p.snap()).toMatchObject({ text: '/image', images: ['aGk='] });
+    expect(p.errors).toEqual(['Say what to change in the picture.']);
+  });
+
   it('gives a command of your own back with its images when it is refused', async () => {
     const p = composer({ answer: () => Promise.reject(new Error('Unknown command /descibe.')) });
     p.c.fill({ text: '/descibe', images: ['aGk='] });
@@ -807,6 +828,10 @@ describe("a message's images on their way to the transcript", () => {
     p.c.fill({ text: '/model', images: ['AAA'] });
     await p.c.submit();
     expect(sentImages('c-cmd', [user('t1:1', '/model', 't1')]).size).toBe(0);
+    p.c.fill({ text: '/image at night', images: ['AAA'] }, { replace: true });
+    await p.c.submit();
+    expect(p.sent('command.invoke')).toHaveLength(2);
+    expect(sentImages('c-cmd', [user('t1:1', '/image at night', 't1')]).size).toBe(0);
     const home = composer({ ctx: { sessionId: 'c-home', onSend: async () => {} } });
     home.c.fill({ text: 'hi', images: ['AAA'] });
     await home.c.submit();
@@ -862,6 +887,14 @@ describe('a draft waiting for the composer', () => {
     await tick();
     expect(p.sent('command.invoke')).toEqual([{ sessionId: 's1', line: '/model' }]);
     expect(p.snap()).toMatchObject({ text: '', images: ['aGk='] });
+  });
+
+  it('sends its picture with /image as the first line', async () => {
+    setDraft('/image make it night', 's1', { send: true, images: ['aGk='] });
+    const p = composer();
+    await tick();
+    expect(p.sent('command.invoke')).toEqual([{ sessionId: 's1', line: '/image make it night', images: ['aGk='] }]);
+    expect(p.snap()).toMatchObject({ text: '', images: [] });
   });
 
   it("is left for its own conversation's composer, and a suggestion fills whichever box takes it", async () => {

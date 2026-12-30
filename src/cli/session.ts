@@ -3,6 +3,7 @@ import type { Session } from '../agent/session';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { flagProblem } from '../config/rules';
 import { createWorktree, finishWorktree, type Worktree } from '../git/worktree';
+import { runsImage } from '../interaction/input';
 import { savedConversation } from '../interaction/lifecycle';
 import { onLevel, thinkOf } from '../llm/thinklevels';
 import { killAllLsp } from '../lsp';
@@ -55,6 +56,8 @@ export function sessionToContinue(mode: Mode | undefined, cwd: string): store.Lo
   }
 }
 
+const NO_PICTURE_HERE = "A picture can't be drawn from this command. Start quail, then type /image and what to draw.";
+
 /** Someone who denies a thing counts on it, so quail doesn't run without the rule. A lost --allow only asks more. */
 function refuseUselessDeny(config: Config, rules: string[] | undefined): void {
   const problem = flagProblem('--deny', rules, config);
@@ -105,6 +108,8 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   });
   if (frontEnd.kind === 'error') fail(frontEnd.message);
   const headlessRun = frontEnd.kind === 'headless';
+  // Its words must not reach the chat model as a message. The terminal's own window runs it (sendFirst in the App).
+  if ((headlessRun || mode === 'ask') && !today && runsImage(typed)) fail(NO_PICTURE_HERE);
   if (values['output-format'] && !headlessRun)
     fail(`--output-format is for headless runs: ${today ? 'send the output to a file or a pipe' : 'add -p "…"'}`);
   // Kept apart from what the owner typed: only the typed words are read for @mentions. `quail today` takes neither.

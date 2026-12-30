@@ -93,6 +93,7 @@ export function commandHostFor(
   let session = h.s;
   const host: CommandHost = {
     atThisMachine: true,
+    barePaths: true,
     session: () => session,
     busy: () => (giveUp ? h.isWorking() : h.busy()),
     commands: () => h.commands,
@@ -210,7 +211,7 @@ export function commandHostFor(
       h.setPhase(phase);
       let after = () => {};
       try {
-        const result = await run(stop.signal);
+        const result = await run(stop.signal, (words) => h.setPhase(phase, words));
         after = () => next?.(result);
         return result;
       } finally {

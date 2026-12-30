@@ -56,7 +56,7 @@ import { chosenFolderStart } from './Projects';
 /** What the search needs from the page it opens over. */
 export interface ActionSearchProps {
   route: Route;
-  connection: Pick<Connection, 'request' | 'isReady' | 'onState'>;
+  connection: Pick<Connection, 'request' | 'isReady' | 'onState' | 'offers'>;
   conversations: Pick<Conversations, 'get' | 'stopped' | 'subscribe'>;
   /** Where the saved conversations are found by title. */
   saved: Pick<SavedStore, 'titles'>;
@@ -266,6 +266,7 @@ function useActionView({ route, connection, conversations, desktop, selected }: 
     conversation,
     hasBox: route.page === 'home' || conversation !== undefined,
     app: desktop !== undefined,
+    pictures: connection.offers('pictures'),
     canQuote: selected !== undefined,
     commands,
   };

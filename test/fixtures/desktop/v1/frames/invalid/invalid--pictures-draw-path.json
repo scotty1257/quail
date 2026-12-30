@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r1","method":"pictures.draw","params":{"prompt":"--best \"an owl\"\n🦉 @no","shape":"landscape","quality":"quick","from":{"path":"/Users/me/photo.png"}}}

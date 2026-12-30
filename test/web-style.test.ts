@@ -1620,6 +1620,18 @@ describe('the surfaces and the one column', () => {
     return paint(glass, theme, `#${level.toString(16).padStart(2, '0').repeat(3)}`);
   };
 
+  it('reads the words and buttons over a picture at 4.5:1, on a white one, at rest and pointed at', () => {
+    const ink = paint('var(--quail-picture-ink)', 'light', '#ffffff');
+    const caption = paint(declaredAtTop('.picture-caption', 'background-color') ?? '', 'light', '#ffffff');
+    expect(contrast(ink, caption)).toBeGreaterThanOrEqual(4.5);
+    for (const state of ['', ':hover']) {
+      const fill = declaredAtTop(`.picture-caption .picture-deed.astryx-button${state}`, 'background-image') ?? '';
+      const [from, to] = args(fill).slice(-2);
+      expect(from).toBe(to);
+      expect(contrast(ink, paint(from, 'light', caption)), state || 'at rest').toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('frosts the sidebar in the Quail app once, as an image', () => {
     // Painted once, as an image: Astryx's nav and its sticky header and foot inherit the background colour, so a
     // translucent colour there was laid down again under each of them, and the header and foot came out darker.
@@ -1644,7 +1656,7 @@ describe('the surfaces and the one column', () => {
   });
 
   describe("the pages' colours in the sidebar", () => {
-    const PAGES = ['home', 'sessions', 'projects', 'assistant', 'extensions'];
+    const PAGES = ['home', 'sessions', 'projects', 'assistant', 'pictures', 'extensions'];
     const ROW = '.astryx-side-nav-item[data-page]';
     /** Everything a sidebar row sits on: a browser's fill, the drawer's and the panel's, and the app's glass. */
     const grounds = (theme: Theme): [string, string][] => [
@@ -1927,6 +1939,9 @@ describe('the surfaces and the one column', () => {
       'button.talk-speaking',
       // The weather card's range bars: the track the warm fill runs along, as a chip sits on the surface.
       '.weather-bar',
+      // A picture's box while there is none in it, and the picture to edit, a control among the box's choices.
+      '.picture-frame',
+      '.picture-source',
     ];
 
     it('paints code and output in the code colour and chips in the muted fill, which differ', () => {
