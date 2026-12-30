@@ -199,6 +199,8 @@ export async function drawPicture(
 /** Whether the model can take a picture as it is: a PNG or JPEG that is all there and stands upright. */
 const isReady = (bytes: Buffer) => pictureSize(bytes) !== undefined && photoTurn(bytes) === 1 && isWholePicture(bytes);
 
+export const NOT_A_PICTURE = 'That file is not a picture quail can read.';
+
 /**
  * A picture to edit as the model has to get it: an upright PNG or JPEG. A phone's photo is often a HEIC, or a JPEG whose
  * points lie on their side, and the image server reads neither as it is meant. Throws a sentence when it can't be made.
@@ -207,6 +209,6 @@ export async function readySource(bytes: Buffer, signal: AbortSignal): Promise<B
   if (isReady(bytes)) return bytes;
   // macOS makes a whole picture of half a file, and fills in the rest.
   const made = isWholePicture(bytes) ? await convertPictureAsync(bytes, signal) : undefined;
-  if (!made || !isReady(made)) throw new Error('That file is not a picture quail can read.');
+  if (!made || !isReady(made)) throw new Error(NOT_A_PICTURE);
   return made;
 }

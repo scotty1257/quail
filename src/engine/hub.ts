@@ -26,8 +26,15 @@ import { AssistantService, type OwnKeeper } from './assistant';
 import { changesSaved, type DataContext, type DataRequest, isDataRequest, serveData } from './data';
 import { commandList, type HostInfo, type HostOptions, SessionHost } from './host';
 import { type Asked, madeUnder, RequestMemory, whenLost } from './outcomes';
+import { type PictureLine, PicturesService } from './pictures';
 import type { ErrorCode } from './protocol/errors';
-import { type Frame, isAssistantRequest, isVoiceRequest } from './protocol/frames';
+import {
+  type Frame,
+  isAssistantRequest,
+  isPicturesRequest,
+  isVoiceRequest,
+  type PicturesRequest,
+} from './protocol/frames';
 import type { MethodResult, RequestOutcome } from './protocol/results';
 import { CAPABILITIES, type Capability, DELETED_KEPT_MS, ONCE_METHODS } from './protocol/version';
 import { MARKS_EVERY_MS, SEEN_WAIT_MS, UnseenReplies } from './unseen';
@@ -103,6 +110,8 @@ export interface HubOptions {
    * that is saved, so it starts when it is switched on that way. Absent: the assistant works elsewhere (quail web).
    */
   keeper?: OwnKeeper;
+  /** Replaces the line of pictures of this process (see PicturesParts; the tests). */
+  pictures?: PictureLine;
 }
 
 /** Anything the hub can send frames to: a WebSocket, a test's array. */
@@ -225,7 +234,8 @@ interface Client {
  * configured roots after symlinks are resolved, and a client can act only on a conversation it opened or attached to.
  * An approval is still answered once (the host's broker), whichever client answers it. Only a client its transport
  * attached as the operator (the desktop app, never the WebSocket) may change the machine settings, and what the
- * assistant's methods let a client do goes by where its transport says the owner is (surfaceOf). An observer sees
+ * assistant's methods let a client do goes by where its transport says the owner is (surfaceOf). The pictures drawn on
+ * this Mac are the operator's alone: no other client is served any of their methods or told of one. An observer sees
  * every conversation's event frames but is handed only copies of them, never a way to act on a conversation. A voice
  * clip answers only to the client that started it (voice.ts), and voice.* is refused unless the hub offers `voice`.
  */
@@ -282,6 +292,7 @@ export class SessionHub {
   private readonly mcp?: McpHost;
   private readonly mac?: Parts;
   private readonly assistant: AssistantService;
+  private readonly pictures: PicturesService;
 
   constructor(o: HubOptions) {
     this.config = o.config;
@@ -293,6 +304,14 @@ export class SessionHub {
       isHeard: () => this.attached.size > 0,
       tell: (frame) => {
         for (const client of this.attached) send(client, frame);
+      },
+    });
+    this.pictures = new PicturesService({
+      config: o.config,
+      pictures: o.pictures,
+      isHeard: () => this.operators().length > 0,
+      tell: (frame) => {
+        for (const client of this.operators()) send(client, frame);
       },
     });
     this.voiceOption = o.voice;
@@ -387,12 +406,23 @@ export class SessionHub {
     this.assistant.changed();
   }
 
+  /** The attached clients that are the desktop app's own windows. */
+  private operators(): Client[] {
+    return [...this.attached].filter((client) => client.operator);
+  }
+
   /**
-   * What this hub offers in a ready frame: everything, except `voice` when transcription or speech does not work
-   * with its config (see voiceOff), so a client shows no voice control that cannot work.
+   * What this hub offers a client in its ready frame, so that it shows no control that cannot work: everything, except
+   * `voice` when transcription or speech does not work with its config (see voiceOff), and `pictures` for anyone but an
+   * operator, or where none are drawn.
    */
-  capabilities(): Capability[] {
-    return CAPABILITIES.filter((c) => c !== 'voice' || this.voice() !== undefined);
+  capabilities(client: Pick<HubClientOptions, 'operator'> = {}): Capability[] {
+    const isOffered = (capability: Capability): boolean => {
+      if (capability === 'voice') return this.voice() !== undefined;
+      if (capability === 'pictures') return client.operator === true && this.pictures.isOffered();
+      return true;
+    };
+    return CAPABILITIES.filter(isOffered);
   }
 
   /** Why the hub does not offer voice, or undefined when it does. */
@@ -419,11 +449,13 @@ export class SessionHub {
 
   /**
    * Interrupt every turn, save every conversation and close them all, then remember what was just said in them (the
-   * process is stopping). What the owner had the assistant begin gets a while to end beside that.
+   * process is stopping). What the owner had the assistant begin gets a while to end beside that. Pictures are stopped:
+   * one can take minutes.
    */
   async closeAll(): Promise<void> {
     this.stopping = true;
     const actsEnded = this.assistant.close();
+    this.pictures.close();
     if (this.voiceState && 'service' in this.voiceState) this.voiceState.service.closeAll();
     const all = [...this.conversations.values(), ...[...this.opening].map((host) => ({ host }) as Conversation)];
     this.conversations.clear();
@@ -528,12 +560,16 @@ export class SessionHub {
       if (ONCE_METHODS.has(frame.method)) return this.replyOnce(client, frame.requestId, work);
       return send(client, { kind: 'reply', requestId: frame.requestId, ...(await work()) });
     }
+    if (isPicturesRequest(frame)) return this.servePictures(client, frame);
     const sessionId = frame.params.sessionId;
     const conversation = this.conversations.get(sessionId);
     if (!conversation || !client.following.has(sessionId))
       return reply(client, frame.requestId, 'notFound', NOT_FOLLOWED);
     if (frame.method === 'viewer.mesh') return this.sendMesh(client, conversation.host, frame.requestId);
-    if (frame.method === 'image.read') return this.sendImage(client, conversation.host, frame);
+    if (frame.method === 'image.read') {
+      const { params } = frame;
+      return this.sendImage(client, frame.requestId, () => conversationImage(conversation.host, params));
+    }
     if (frame.method === 'turn.interrupt') {
       // Every engine counts its turns from t1, so a Stop for a turn of an earlier one is for none of this one's.
       const { generation } = frame.params;
@@ -552,6 +588,21 @@ export class SessionHub {
       await this.asked.serve(asked, served);
     } else await conversation.host.handle(this.renamed(client, frame), sender, client.id);
     if (frame.method === 'session.close') this.dropClosed(sessionId);
+  }
+
+  /**
+   * Serves a request about the pictures drawn on this Mac. Every one there is or will be comes through here, where any
+   * client but the desktop app's own windows is refused first: a page that quail web serves on the owner's Mac may be
+   * anyone's who has the cookie.
+   */
+  private async servePictures(client: Client, frame: PicturesRequest): Promise<void> {
+    const { requestId } = frame;
+    if (client.operator !== true) return reply(client, requestId, 'untrusted', PICTURES_AT_THE_MAC);
+    if (frame.method === 'pictures.read')
+      return this.sendImage(client, requestId, () => imageOf(this.pictures.read(frame.params)));
+    if (ONCE_METHODS.has(frame.method))
+      return this.replyOnce(client, requestId, async () => this.pictures.serve(frame));
+    send(client, { kind: 'reply', requestId, ...this.pictures.serve(frame) });
   }
 
   /** Serves a data method, and tells every page when it changed the saved conversations. */
@@ -576,9 +627,9 @@ export class SessionHub {
   }
 
   /**
-   * Serves a request of ONCE_METHODS that is for no conversation (a data method, or the assistant's), and keeps its
-   * reply for the page that asked, by its sign-in and the id of its request: only the reply says what was undone or
-   * added, or has the messages that waited in a deleted conversation, and the page may have lost it with its
+   * Serves a request of ONCE_METHODS that is for no conversation (a data method, the assistant's or the pictures'), and
+   * keeps its reply for the page that asked, by its sign-in and the id of its request: only the reply says what was
+   * undone or added, or has the messages that waited in a deleted conversation, and the page may have lost it with its
    * connection. Another delete of the same conversation is another request, and is never answered with these. The
    * messages are let go after a minute, and the reply then says that they are. One that comes again under its id gets
    * the first one's reply, and nothing is done for it.
@@ -648,19 +699,16 @@ export class SessionHub {
   }
 
   /**
-   * Answers image.read for a client that follows the conversation, as sendMesh does: the reply, then the picture as
-   * one binary message to that client alone. Only a picture below the conversation's own `.quail/images` is served
-   * (readToolImage), so a page can't use this to read any other file the engine can. An image named by `sent` comes
-   * from the conversation's own messages, never from a file.
+   * Answers image.read and pictures.read with the picture that `find` gives, as sendMesh does: the reply, then the
+   * picture as one binary message to that client alone.
    */
-  private sendImage(client: Client, host: SessionHost, frame: Extract<RequestFrame, { method: 'image.read' }>): void {
-    const { requestId } = frame;
-    const image = this.imageFor(client, host, frame.params);
+  private sendImage(client: Client, requestId: string, find: () => ImageRead): void {
+    const image = imageFor(client, find);
     if (!image.ok) {
       reply(client, requestId, image.error.code, image.error.message);
       return;
     }
-    const result: MethodResult<'image.read'> = {
+    const result: MethodResult<'image.read' | 'pictures.read'> = {
       imageId: createHash('sha256').update(image.bytes).digest('hex').slice(0, 32),
       bytes: image.bytes.byteLength,
       mime: image.mime,
@@ -671,22 +719,6 @@ export class SessionHub {
     } catch {
       // As with send: a client that can't take it has gone, and its socket's close detaches it.
     }
-  }
-
-  /** The picture asked for, for this client, or why it can't have it: it takes no binary, or the picture is too big. */
-  private imageFor(client: Client, host: SessionHost, wanted: ImageWanted): ImageRead {
-    const maxBytes = client.out.sendBinary ? client.out.maxBinaryBytes : undefined;
-    if (maxBytes === undefined)
-      return refuseImage(
-        'unavailable',
-        "This client can't take pictures. Open the conversation in the Quail app or quail web.",
-      );
-    const cwd = host.info()?.cwd;
-    if (cwd === undefined) return refuseImage('notFound', 'No conversation is open.');
-    const image = 'sent' in wanted ? sentImage(host, wanted.sent) : readToolImage(cwd, wanted.path);
-    if (image.ok && image.bytes.byteLength > maxBytes)
-      return refuseImage('tooLarge', 'That picture is too big to send over this connection.');
-    return image;
   }
 
   /** What a data method may see: only the conversations this client follows, and whether any one is running. */
@@ -1246,6 +1278,7 @@ const STOPPING = 'Quail is stopping. Try again once it is running again.';
 /** Said to a page that opens or attaches a conversation while a delete is closing it. */
 const DELETING = 'That conversation is being deleted. Try again in a moment.';
 const NOT_FOLLOWED = 'This conversation is not open in quail now. Open it again, then try again.';
+const PICTURES_AT_THE_MAC = 'Pictures are drawn in the Quail app or the terminal, on the Mac.';
 const GAVE_BACK = 'That request came after its client was told it had not.';
 
 /** Why a request was refused, as a reply carries it. */
@@ -1275,9 +1308,33 @@ type ImageRead = { ok: true; bytes: Buffer; mime: ShownImage['mime'] } | { ok: f
 
 const refuseImage = (code: ErrorCode, message: string): ImageRead => ({ ok: false, error: { code, message } });
 
-/** An image sent with one of the conversation's messages; its kind is read from its bytes, as for a tool's picture. */
-function sentImage(host: SessionHost, id: string): ImageRead {
-  const bytes = host.sentImage(id);
+/** The picture that `find` gives, or why this client can't have it: it takes no binary, or the picture is too big. */
+function imageFor(client: Client, find: () => ImageRead): ImageRead {
+  const maxBytes = client.out.sendBinary ? client.out.maxBinaryBytes : undefined;
+  if (maxBytes === undefined)
+    return refuseImage(
+      'unavailable',
+      "This client can't take pictures. Open the conversation in the Quail app or quail web.",
+    );
+  const image = find();
+  if (image.ok && image.bytes.byteLength > maxBytes)
+    return refuseImage('tooLarge', 'That picture is too big to send over this connection.');
+  return image;
+}
+
+/**
+ * The picture that image.read asks a conversation for. Only one below its own `.quail/images` is served
+ * (readToolImage), so a page can't use this to read any other file the engine can. An image named by `sent` comes from
+ * the conversation's own messages, never from a file.
+ */
+function conversationImage(host: SessionHost, wanted: ImageWanted): ImageRead {
+  const cwd = host.info()?.cwd;
+  if (cwd === undefined) return refuseImage('notFound', 'No conversation is open.');
+  return 'sent' in wanted ? imageOf(host.sentImage(wanted.sent)) : readToolImage(cwd, wanted.path);
+}
+
+/** Bytes that quail keeps as a picture; its kind is read from them, as for a tool's picture. */
+function imageOf(bytes: Buffer | undefined): ImageRead {
   if (!bytes) return refuseImage('notFound', IMAGE_NOT_FOUND);
   const mime = imageMime(bytes);
   return mime ? { ok: true, bytes, mime } : refuseImage('invalid', NOT_AN_IMAGE);

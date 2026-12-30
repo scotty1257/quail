@@ -971,3 +971,59 @@ the first one's answer. A check counts for five minutes (docs/web-seam.md). The 
   has an unknown key is refused.
 - A `tool_end` event's `result` may carry `effect`, the id of what the call did for the owner. Its row, under
   `assistant.receipts`, says what came of it and whether it can be undone.
+
+## Protocol 1.34
+
+1.34 changes no earlier shape. It adds the pictures that a model on this Mac draws: the capability `pictures`, one frame
+and six methods.
+
+They are for a window of Quail.app alone, by its connection and never by what a frame says. Any other client gets
+`untrusted` for each of them and is never sent the frame, also on `quail web` that runs on the owner's Mac, and one that
+confirmed with a passkey. The hub offers the capability only to those windows, and only where pictures are drawn: on a
+Mac, with `images.local` on. The stdio helper offers none of it and answers these methods with `unavailable`.
+
+The `pictures` frame is `{ kind: "pictures", jobs }`. The hub sends it at most twice a second when a job changed, and
+always once one ended. A job is `{ id, prompt, promptCut?, shape, quality, state, progress?, error?, picture? }`:
+
+- `state` is `waiting`, `drawing`, `done`, `failed` or `stopped`. One job is drawn at a time. The frame has that one
+  first, then those that wait, in their order, then those that ended in the last hour, the latest first. A picture that
+  a conversation asked for (`generate_image`, `/image`) is a job too.
+- `progress` is there only for the one that is drawn: `{ stage, step?, steps?, secondsLeft?, preview? }`. `stage` is
+  `starting`, `reading`, `drawing` or `finishing`, `step` counts the steps that are done, `secondsLeft` is an estimate
+  from the second step on, and `preview` is the picture as far as it is, a small PNG in base64.
+- `error` is the sentence of one that failed, and `picture` what one that is done has drawn, as `pictures.list` has it.
+- `promptCut` is `true` when the words were longer than 8000 characters, which a tool or the terminal can draw from:
+  `prompt` is then their start.
+- The jobs take at most half a frame. When there are more, the last ones are left out, so those that ended longest ago
+  go first.
+
+| Method | Params | Reply |
+|---|---|---|
+| `pictures.list` | | `{ pictures, jobs, missing, more? }` |
+| `pictures.draw` | `prompt` (1 to 8000 characters), `shape`, `quality`, `from?` | `{ jobId }` |
+| `pictures.again` | `id` | `{ jobId }` |
+| `pictures.stop` | `jobId` | `{ stopped }` |
+| `pictures.remove` | `id` | `{ removed }` |
+| `pictures.read` | `id`, `which` (`full` or `thumb`) | `{ imageId, bytes, mime }`, then the bytes |
+
+- `pictures.list` has every picture drawn on this Mac, the newest first: `{ id, prompt, promptCut?, shape, quality,
+  width, height, seed, at, ms, from?, hasSource? }`. `at` is when it was done and `ms` how long it took. `from` is the id
+  of the picture in the library that it was edited from, which may be gone, and `hasSource` says that a picture it was
+  edited from is kept with it. `more` is `true` when there are older ones, for which the frame has no room. `jobs` are
+  those of the frame. `missing` has the whole paths of the files that drawing needs and that aren't there.
+- `shape` is `square`, `portrait` or `landscape`, and `quality` is `quick` or `best`. The words are drawn from exactly as
+  they came. `from` is the picture to edit: `{ picture }`, an id of the library, or `{ image }`, its bytes in base64, at
+  most 983,040 characters so that they fit a frame. Bytes that are no PNG, JPEG, WebP or GIF are `invalid`. An edit has
+  the proportions of its picture, whatever `shape` says.
+- `pictures.draw` and `pictures.again` reply once the job is in the line. Where no pictures are drawn they are
+  `unavailable`. The other methods work there too, for what is still drawn and what was drawn before.
+- `pictures.again` draws the same words and source with a new seed. An `id` that isn't in the library is `notFound`, as
+  it is for `from` and `pictures.read`.
+- `stopped` and `removed` are `false` when there was nothing to stop or remove. A picture that is removed is gone for
+  good.
+- `pictures.read` is answered as `image.read` is (1.11): the reply, and then one binary message to that client alone.
+  `thumb` is a copy with sides of at most 512 points, or the whole picture where there is none.
+- `pictures.draw`, `pictures.again` and `pictures.remove` are done once for one request id: sent again under it, they get
+  the first reply. `request.outcome` (1.25) has that too.
+
+A window that goes away stops no drawing. When the engine stops, every drawing stops with it.

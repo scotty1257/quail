@@ -75,7 +75,7 @@ import {
 } from './input';
 import { MockupBridge, type MockupRequest } from './mockuplink';
 import type { ErrorCode } from './protocol/errors';
-import { type Frame, isAssistantRequest, isVoiceRequest } from './protocol/frames';
+import { type Frame, isAssistantRequest, isPicturesRequest, isVoiceRequest } from './protocol/frames';
 import type { Method } from './protocol/intents';
 import type { ContextFigures, MethodResult, SessionSnapshot } from './protocol/results';
 import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES } from './protocol/version';
@@ -452,7 +452,8 @@ export class SessionHost {
       frame.method === 'image.read' ||
       isDataRequest(frame) ||
       isVoiceRequest(frame) ||
-      isAssistantRequest(frame)
+      isAssistantRequest(frame) ||
+      isPicturesRequest(frame)
     ) {
       return failure('unavailable', 'Only the session hub (quail web) serves that.');
     }

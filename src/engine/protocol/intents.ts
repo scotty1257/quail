@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MARKS, PATTERNS, SEEDS, SHELLS } from '../../art/egglook';
 import type { Outcome } from '../../autonomy/outcomes';
+import type { Quality, Shape } from '../../images/request';
 import { isTickedList } from '../../interaction/question';
 import { isLongTitle, LONG_TITLE, tooLong } from '../../interaction/text';
 import type { SourceName } from '../../keeper/types';
@@ -17,7 +18,7 @@ import {
 } from '../../mockup/limits';
 import { cameraSchema, clipSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
 import type { PermissionName } from '../../sense/envelope';
-import { RECEIPTS_AT_ONCE, SCHEDULE_LIMITS, VOICE_LIMITS } from './version';
+import { PICTURE_LIMITS, RECEIPTS_AT_ONCE, SCHEDULE_LIMITS, VOICE_LIMITS } from './version';
 
 const idsOf = <T extends string>(set: readonly { id: T }[]) => z.enum(set.map((one) => one.id) as [T, ...T[]]);
 
@@ -102,6 +103,11 @@ const absolutePath = z.string().refine((path) => path.startsWith('/'), 'must be 
 
 /** The name of an image sent with a message: the hash of its data (src/store/images.ts), so it can't name a file. */
 export const sentImageId = z.string().regex(/^[0-9a-f]{64}$/, 'must be an image id');
+
+/** The id of a picture in the library (src/images/library.ts): a date and a number, so it can't name another file. */
+export const pictureId = z.string().regex(/^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/, 'must be the id of a picture');
+export const pictureShape = oneOf<Shape>({ square: true, portrait: true, landscape: true });
+export const pictureQuality = oneOf<Quality>({ quick: true, best: true });
 
 /**
  * The queued message a client names: its place and words as the client saw them and, from 1.25, its id (queue.updated).
@@ -252,6 +258,7 @@ export const methodSchemas = {
   ...voiceMethodSchemas(),
   ...mockupMethodSchemas(),
   ...assistantMethodSchemas(),
+  ...picturesMethodSchemas(),
 } as const;
 
 /**
@@ -647,6 +654,46 @@ function assistantMethodSchemas() {
     'assistant.phone': z.union([z.strictObject({ believe: passkey }), z.strictObject({ forget: passkey })], {
       error: 'must have one passkey to believe or to forget',
     }),
+  };
+}
+
+/**
+ * Pictures drawn on this Mac (1.34, hub only): the Pictures page. All of them are for the desktop app's own windows and
+ * are refused for anyone else, by the connection.
+ */
+function picturesMethodSchemas() {
+  const id = pictureId;
+  const { promptChars, imageChars } = PICTURE_LIMITS;
+  return {
+    /** The library, the jobs and what is missing for drawing. */
+    'pictures.list': z.strictObject({}),
+    /** Puts a picture in the line. `from` is the one to edit: one of the library, or its bytes in base64. */
+    'pictures.draw': z.strictObject({
+      prompt: typed('What to draw', promptChars).min(1, 'Say what to draw.'),
+      shape: pictureShape,
+      quality: pictureQuality,
+      from: z
+        .union(
+          [
+            z.strictObject({ picture: id }),
+            z.strictObject({
+              image: z
+                .string()
+                .max(imageChars)
+                .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+            }),
+          ],
+          { error: 'must name one picture of the library, or have one small enough for a frame in base64' },
+        )
+        .optional(),
+    }),
+    /** The same words and source with a new seed. */
+    'pictures.again': z.strictObject({ id }),
+    'pictures.stop': z.strictObject({ jobId: z.string().min(1).max(64) }),
+    /** Deletes it for good. */
+    'pictures.remove': z.strictObject({ id }),
+    /** Answered as image.read is: a reply, and then one binary message to that client alone. */
+    'pictures.read': z.strictObject({ id, which: z.enum(['full', 'thumb']) }),
   };
 }
 

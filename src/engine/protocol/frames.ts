@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { errorSchema } from './errors';
 import { agentEventSchema, controllerSchema } from './events';
-import { type Method, methodSchemas } from './intents';
+import { type Method, methodSchemas, pictureId, pictureQuality, pictureShape } from './intents';
 import { CAPABILITIES, MAX_FRAME_BYTES, PROTOCOL } from './version';
 
 const count = z.number().int().nonnegative();
@@ -134,6 +134,12 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('assistant.setUp'),
   requestFor('assistant.mailSetup'),
   requestFor('assistant.phone'),
+  requestFor('pictures.list'),
+  requestFor('pictures.draw'),
+  requestFor('pictures.again'),
+  requestFor('pictures.stop'),
+  requestFor('pictures.remove'),
+  requestFor('pictures.read'),
 ]);
 
 const readyFrame = z.strictObject({
@@ -233,6 +239,61 @@ export const assistantFrame = z.strictObject({
   extensions: extensionsSchema.optional(),
 });
 
+/** What a picture and a job say of the words. `promptCut`: they were longer (PICTURE_LIMITS), and this is the start. */
+const words = { prompt: z.string(), promptCut: z.literal(true).optional() };
+
+/** A picture of the library (1.34), as src/images/library.ts keeps it. Its bytes come with pictures.read. */
+const pictureView = z.strictObject({
+  id: pictureId,
+  ...words,
+  shape: pictureShape,
+  quality: pictureQuality,
+  width: count,
+  height: count,
+  seed: count,
+  /** When it was done, and how many milliseconds it took. */
+  at: count,
+  ms: count,
+  /** The id of the picture in the library that it was edited from, which may be gone. */
+  from: pictureId.optional(),
+  /** Whether the picture it was edited from is kept with it. */
+  hasSource: z.literal(true).optional(),
+});
+
+/** A picture that is drawn, waits for that, or ended in the last hour (1.34). */
+const pictureJobView = z.strictObject({
+  id: z.string().min(1),
+  ...words,
+  shape: pictureShape,
+  quality: pictureQuality,
+  state: z.enum(['waiting', 'drawing', 'done', 'failed', 'stopped']),
+  /** Only while it is drawn. `preview` is the picture as far as it is, a small PNG in base64. */
+  progress: z
+    .strictObject({
+      stage: z.enum(['starting', 'reading', 'drawing', 'finishing']),
+      step: count.optional(),
+      steps: count.optional(),
+      secondsLeft: count.optional(),
+      preview: z.string().optional(),
+    })
+    .optional(),
+  /** Why it failed, and what to do. */
+  error: z.string().optional(),
+  /** Once it is done. */
+  picture: pictureView.optional(),
+});
+
+/**
+ * The pictures being drawn on this Mac (1.34). The hub sends it to the desktop app's own windows alone, at most twice a
+ * second, when one of the jobs changed. First the one that is drawn, then those that wait, then those that ended, the
+ * latest first; the last ones are left out when there are too many for the frame.
+ */
+const picturesFrame = z.strictObject({
+  kind: z.literal('pictures'),
+  jobs: z.array(pictureJobView),
+  extensions: extensionsSchema.optional(),
+});
+
 const logFrame = z.strictObject({
   kind: z.literal('log'),
   level: z.enum(['debug', 'info', 'warn', 'error']),
@@ -251,6 +312,7 @@ const framesByKind = {
   live: liveFrame,
   saved: savedFrame,
   assistant: assistantFrame,
+  pictures: picturesFrame,
   log: logFrame,
 };
 
@@ -265,6 +327,7 @@ export const frameSchema = z.union([
   framesByKind.live,
   framesByKind.saved,
   framesByKind.assistant,
+  framesByKind.pictures,
   framesByKind.log,
 ]);
 
@@ -288,6 +351,18 @@ export function isAssistantRequest(frame: Extract<Frame, { kind: 'request' }>): 
 
 /** What the assistant's frame says (1.33). */
 export type AssistantFrame = z.infer<typeof assistantFrame>;
+
+/** A request about the pictures drawn on this Mac (1.34), which needs no conversation. */
+export type PicturesRequest = Extract<Frame, { kind: 'request'; method: `pictures.${string}` }>;
+
+/** Whether a request is one of the pictures' methods, which the hub serves for the desktop app's own windows. */
+export function isPicturesRequest(frame: Extract<Frame, { kind: 'request' }>): frame is PicturesRequest {
+  return frame.method.startsWith('pictures.');
+}
+
+export type PictureView = z.infer<typeof pictureView>;
+export type PictureJobView = z.infer<typeof pictureJobView>;
+export type PicturesFrame = z.infer<typeof picturesFrame>;
 
 /** The result of decoding one line: the frame, or why it was refused. */
 export type DecodeResult =

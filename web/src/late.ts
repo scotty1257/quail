@@ -177,6 +177,15 @@ export const LATE = {
   'assistant.permission': press('ask macOS', 'Press Allow again'),
   'assistant.refresh': 'reads',
 
+  // Pictures drawn on the Mac. A drawing takes it a minute or more, which nobody may want by then.
+  'pictures.list': 'reads',
+  'pictures.read': 'reads',
+  'pictures.draw': press('draw the picture', 'Press Draw again'),
+  'pictures.again': press('draw the picture again', 'Press Draw again'),
+  // It names its drawing.
+  'pictures.stop': 'own',
+  'pictures.remove': press('delete the picture', 'Press Delete again'),
+
   // Speech to words and back: nothing of it is kept.
   'voice.transcribe.start': 'reads',
   'voice.transcribe.append': 'reads',

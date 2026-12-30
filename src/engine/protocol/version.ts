@@ -2,7 +2,7 @@
  * The protocol version this build speaks. A hello with another major is refused, because the frame shapes differ
  * between majors; the minor only grows by adding optional fields.
  */
-export const PROTOCOL = { major: 1, minor: 33 } as const;
+export const PROTOCOL = { major: 1, minor: 34 } as const;
 
 /**
  * The largest frame, in UTF-8 bytes, newline excluded. Both ends refuse bigger lines (the app and the helper must
@@ -23,8 +23,9 @@ export const REPLY_OVERHEAD_BYTES = 1024;
  * methods); the hub offers it only when transcription and speech both work on its machine, so a client hides every
  * voice control when a ready frame leaves it out. `mockups` (1.9) is the Mockups pane's frames (mockups.changed and
  * the mockup.* methods), which only the hub serves. `assistant` (1.33) is the assistant that works by itself: its frame
- * and the assistant.* methods, which only the hub serves, on quail web too, where it says that it works on the Mac. The
- * stdio helper offers none of these five.
+ * and the assistant.* methods, which only the hub serves, on quail web too, where it says that it works on the Mac.
+ * `pictures` (1.34) is pictures drawn on this Mac: their frame and the pictures.* methods. The hub offers it only to
+ * the desktop app's own windows, where pictures are drawn. The stdio helper offers none of these six.
  */
 export const CAPABILITIES = [
   'session',
@@ -36,12 +37,13 @@ export const CAPABILITIES = [
   'voice',
   'mockups',
   'assistant',
+  'pictures',
 ] as const;
 
 /** One thing an engine can offer. */
 export type Capability = (typeof CAPABILITIES)[number];
 
-const HUB_ONLY: readonly Capability[] = ['hub', 'viewer3d', 'voice', 'mockups', 'assistant'];
+const HUB_ONLY: readonly Capability[] = ['hub', 'viewer3d', 'voice', 'mockups', 'assistant', 'pictures'];
 
 /** What the one-conversation stdio helper offers in its ready frame. */
 export const HELPER_CAPABILITIES = CAPABILITIES.filter((c) => !HUB_ONLY.includes(c));
@@ -51,7 +53,8 @@ export const HELPER_CAPABILITIES = CAPABILITIES.filter((c) => !HUB_ONLY.includes
  * came late: a Stop that arrives after its turn stops the next one, a delete made again deletes a conversation that
  * was continued on another device meanwhile, an undo made again takes back the change before, and a scheduled question
  * added or run again (1.30) asks everything twice. So does what the owner says to the assistant (1.33): a yes made
- * again reads "already answered", as if something else had answered it. The hub remembers its reply to each, so a
+ * again reads "already answered", as if something else had answered it. And a picture asked for again (1.34) takes the
+ * Mac another minute, or six. The hub remembers its reply to each, so a
  * client whose connection dropped before that reply asks for it (request.outcome) and never has to guess whether to ask
  * again. Shared by the hub and the browser client.
  */
@@ -78,6 +81,9 @@ export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'assistant.setUp',
   'assistant.mailSetup',
   'assistant.phone',
+  'pictures.draw',
+  'pictures.again',
+  'pictures.remove',
 ]);
 
 /**
@@ -105,6 +111,13 @@ export const VOICE_LIMITS = {
  * which says so beside the field.
  */
 export const SCHEDULE_LIMITS = { whenChars: 100, questionChars: 4000 } as const;
+
+/**
+ * What a client may send to have a picture drawn (1.34), shared by the engine's schemas and the page, which makes the
+ * picture to edit small enough: its base64 fits one frame beside the longest words, six bytes for each character. The
+ * engine cuts longer words, which a tool or the terminal may have drawn from, in what it lists.
+ */
+export const PICTURE_LIMITS = { promptChars: 8000, imageChars: 960 * 1024 } as const;
 
 /** How many receipts a client may name in one assistant.receipts (1.33), and how many come at a time. */
 export const RECEIPTS_AT_ONCE = 50;

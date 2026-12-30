@@ -12,6 +12,7 @@ import {
   LineSplitter,
   MAX_FRAME_BYTES,
   methodSchemas,
+  PICTURE_LIMITS,
   PROTOCOL,
   VOICE_LIMITS,
 } from '../src/engine/protocol';
@@ -100,6 +101,7 @@ describe('valid and invalid frame fixtures', () => {
       'live-unseen.json',
       'live.json',
       'log.json',
+      'pictures.json',
       'ready-hub.json',
       'ready.json',
       'reject.json',
@@ -150,6 +152,14 @@ describe('valid and invalid frame fixtures', () => {
       'request-mockup-picture.json',
       'request-mockup-point.json',
       'request-models-unload.json',
+      'request-pictures-again.json',
+      'request-pictures-draw-image.json',
+      'request-pictures-draw-library.json',
+      'request-pictures-draw.json',
+      'request-pictures-list.json',
+      'request-pictures-read.json',
+      'request-pictures-remove.json',
+      'request-pictures-stop.json',
       'request-projects-clone.json',
       'request-projects-egg-automatic.json',
       'request-projects-egg.json',
@@ -276,7 +286,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(103);
+    expect(Object.keys(methodSchemas)).toHaveLength(109);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -341,6 +351,12 @@ describe('request params are checked against their method', () => {
         'assistant.setUp',
         'assistant.mailSetup',
         'assistant.phone',
+        'pictures.list',
+        'pictures.draw',
+        'pictures.again',
+        'pictures.stop',
+        'pictures.remove',
+        'pictures.read',
       ]),
     );
   });
@@ -508,12 +524,13 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.33 and offers viewer3d, voice, mockups and assistant from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 33 });
+  it('is 1.34, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 34 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');
     expect(CAPABILITIES).toContain('assistant');
+    expect(CAPABILITIES).toContain('pictures');
     expect(HELPER_CAPABILITIES).toEqual(['session', 'turn', 'decision', 'commands']);
   });
 });
@@ -979,5 +996,31 @@ describe('the assistant (1.33)', () => {
     expectTypeOf<Params<'assistant.refresh'>['source']>().toEqualTypeOf<SourceName>();
     expectTypeOf<Params<'assistant.permission'>['name']>().toEqualTypeOf<PermissionName>();
     expectTypeOf<Params<'assistant.setUp'>['outcome']>().toEqualTypeOf<Outcome['name']>();
+  });
+});
+
+describe('the pictures drawn on this Mac (1.34)', () => {
+  const draw = (over: object) => {
+    const params = { prompt: 'an owl', shape: 'square', quality: 'quick', ...over };
+    return decodeFrame(JSON.stringify({ kind: 'request', requestId: 'r'.repeat(64), method: 'pictures.draw', params }));
+  };
+
+  it('takes the longest words with the largest picture in one frame', () => {
+    const prompt = '\u0001'.repeat(PICTURE_LIMITS.promptChars);
+    const image = 'A'.repeat(PICTURE_LIMITS.imageChars);
+    expect(draw({ prompt, from: { image } }).ok).toBe(true);
+    expect(draw({ from: { image: `${image}A` } })).toMatchObject({ ok: false, code: 'invalid' });
+  });
+
+  it('says in a sentence what is wrong with the words', () => {
+    expect(draw({ prompt: '' })).toMatchObject({ message: 'Say what to draw.' });
+    expect(draw({ prompt: 'a'.repeat(PICTURE_LIMITS.promptChars + 1) })).toMatchObject({
+      message: 'What to draw can be at most 8,000 characters. Shorten it and try again.',
+    });
+  });
+
+  it('takes no picture that is not in base64', () => {
+    for (const image of ['', 'data:image/png;base64,iVBORw0KGgo=', '/Users/me/photo.png?'])
+      expect(draw({ from: { image } }).ok, image).toBe(false);
   });
 });
