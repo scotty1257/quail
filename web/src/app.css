@@ -1047,6 +1047,10 @@ button.shell-account:focus-visible {
   --quail-page: var(--quail-page-projects);
 }
 
+[data-page="money"] {
+  --quail-page: var(--quail-page-money);
+}
+
 [data-page="extensions"] {
   --quail-page: var(--quail-page-extensions);
 }
@@ -7417,6 +7421,796 @@ button.row-title:disabled {
 
 .finance-bar[data-loss="false"][data-kind="earnings"] {
   fill: var(--color-accent);
+}
+
+/*
+ * The Money page (views/Money.tsx): the month and the edit button, then widgets on a grid of four columns, two or one,
+ * which the page's own width decides (data-columns), so it also fits beside a wide sidebar. Its charts share the
+ * finance cards' crosshair and readout; their colours are the --quail-chart-* tokens.
+ */
+.money {
+  font-variant-numeric: tabular-nums;
+}
+
+.money :where(p, h2, ul) {
+  margin: 0;
+}
+
+.money :is(b, h2) {
+  font-weight: var(--quail-weight-title);
+}
+
+.money-board {
+  margin-block-start: var(--spacing-4);
+}
+
+.money-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  margin-block-end: var(--spacing-4);
+}
+
+.money-month {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+/* Wide enough for "September 2026", so the button after it stays under the pointer from month to month. */
+.money-month-name {
+  min-inline-size: calc(var(--spacing-12) * 3);
+  font-weight: var(--quail-weight-title);
+  text-align: center;
+}
+
+.money-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-4);
+}
+
+.money-board[data-columns="2"] > .money-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.money-board[data-columns="4"] > .money-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.money-widget {
+  position: relative;
+  min-width: 0;
+  padding: var(--spacing-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+}
+
+.money-board[data-editing] > .money-grid > .money-widget {
+  border-color: var(--color-accent);
+  cursor: grab;
+}
+
+.money-board:not([data-columns="1"]) > .money-grid > .money-widget:not([data-columns="1"]) {
+  grid-column: span 2;
+}
+
+.money-board[data-columns="4"] > .money-grid > .money-widget[data-columns="4"] {
+  grid-column: span 4;
+}
+
+.money-widget[data-dragged] {
+  opacity: 0.5;
+}
+
+.money-widget-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  min-block-size: var(--spacing-7);
+  margin-block-end: var(--spacing-2);
+}
+
+.money-widget-name {
+  font-size: var(--quail-message-size);
+  letter-spacing: 0;
+}
+
+/* Its words end where the widget's content does; the room around them is for the pointer. */
+.money-table-button {
+  min-block-size: var(--spacing-7);
+  margin-inline-end: calc(var(--spacing-2) * -1);
+  padding: 0 var(--spacing-2);
+  border: 0;
+  border-radius: var(--radius-element);
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--quail-activity-size);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.money-table-button:hover {
+  background-color: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+@media (pointer: coarse) {
+  .money-table-button {
+    min-block-size: var(--spacing-11);
+  }
+}
+
+.money-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1);
+  margin-block-end: var(--spacing-3);
+  padding-block-end: var(--spacing-2);
+  border-block-end: 1px solid var(--color-border);
+  font-size: var(--quail-activity-size);
+}
+
+.money-removed {
+  display: grid;
+  gap: var(--spacing-2);
+  margin-block-end: var(--spacing-4);
+}
+
+/* The words of a widget: its figure, what is beside it, and why there is nothing to draw. */
+.money-hero-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  margin-block-end: var(--spacing-2);
+}
+
+.money-hero,
+.money-stat {
+  font-weight: var(--quail-weight-title);
+  line-height: 1.2;
+  letter-spacing: var(--quail-tracking-display);
+  overflow-wrap: anywhere;
+}
+
+.money-hero {
+  font-size: var(--quail-money-hero);
+}
+
+.money-board[data-columns="1"] .money-hero {
+  font-size: var(--quail-money-hero-narrow);
+}
+
+.money-stat {
+  font-size: var(--quail-money-stat);
+}
+
+.money-note {
+  color: var(--color-text-secondary);
+  font-size: var(--quail-weather-size);
+}
+
+.money-strong {
+  color: var(--color-text-primary);
+  font-size: var(--quail-message-size);
+}
+
+.money-change[data-good="true"] {
+  color: var(--quail-up);
+}
+
+.money-change[data-good="false"] {
+  color: var(--quail-down);
+}
+
+.money-empty {
+  color: var(--color-text-secondary);
+  font-size: var(--quail-message-size);
+}
+
+.money > .money-empty {
+  margin-block-start: var(--spacing-4);
+}
+
+.money-empty + .money-empty,
+.money-empty + :is(.row-actions, .astryx-button),
+.money-marks + :is(.money-note, .money-empty),
+.money-scale + .money-empty,
+.money-shares + .money-empty,
+.finance-chart + .money-empty,
+.money-rows + :is(.money-note, .astryx-button, form) {
+  margin-block-start: var(--spacing-3);
+}
+
+/* The charts' lines and bars. */
+.money-rule {
+  stroke: var(--quail-chart-rule);
+}
+
+.money-line,
+.money-spark {
+  fill: none;
+  stroke: var(--quail-chart-line);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.money-spark {
+  stroke-width: 2;
+}
+
+.money-line[data-kind="before"] {
+  stroke: var(--quail-chart-before);
+}
+
+.money-fade-from {
+  stop-color: var(--quail-chart-line);
+  stop-opacity: 0.22;
+}
+
+.money-fade-to {
+  stop-color: var(--quail-chart-line);
+  stop-opacity: 0;
+}
+
+.money-dot {
+  fill: var(--quail-chart-line);
+  stroke: var(--color-background-surface);
+  stroke-width: 2;
+}
+
+.money-dot[data-kind="before"] {
+  fill: var(--quail-chart-before);
+}
+
+.money-column {
+  fill: var(--color-overlay-hover);
+}
+
+.money-bar[data-series="in"] {
+  fill: var(--quail-chart-1);
+}
+
+.money-bar[data-series="out"] {
+  fill: var(--quail-chart-2);
+}
+
+.money-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-4);
+  margin-block-end: var(--spacing-2);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-activity-size);
+}
+
+.money-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+}
+
+.money-legend-item::before {
+  inline-size: var(--spacing-2);
+  block-size: var(--spacing-2);
+  border-radius: var(--spacing-0-5);
+  background-color: var(--quail-chart-1);
+  content: "";
+}
+
+.money-legend-item:is([data-series="out"], [data-series="more"])::before {
+  background-color: var(--quail-chart-2);
+}
+
+.money-legend-item:is([data-series="now"], [data-series="before"])::before {
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-0-5);
+  background-color: var(--quail-chart-line);
+}
+
+.money-legend-item[data-series="before"]::before {
+  background-color: var(--quail-chart-before);
+}
+
+.money-tip-title,
+.money-tip-line {
+  display: block;
+}
+
+.money .finance-tip {
+  z-index: 1;
+  padding-block: var(--spacing-1);
+}
+
+/* Over a chart of boxes a merchant's long name wraps inside the chart's width. */
+.money-marks > .finance-tip {
+  inline-size: max-content;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+/* A chart of boxes. Its focus ring stands off it, clear of the marks. */
+.money-marks {
+  position: relative;
+}
+
+.money-marks:focus-visible {
+  border-radius: var(--radius-element);
+  outline: var(--spacing-0-5) solid var(--color-accent);
+  outline-offset: var(--spacing-1);
+}
+
+/* Ranked bars: the names, as wide as the longest up to 144px, the bars, and the amounts, each in one column. */
+.money-bars {
+  display: grid;
+  grid-template-columns: fit-content(calc(var(--spacing-12) * 3)) minmax(0, 1fr) max-content;
+  column-gap: var(--spacing-3);
+}
+
+.money-bar-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-block-size: var(--spacing-7);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--quail-weather-size);
+  text-align: start;
+}
+
+.money-bar-button {
+  cursor: pointer;
+}
+
+.money-bar-button:hover,
+.money-bar-row[data-picked] {
+  background-color: var(--color-overlay-hover);
+}
+
+.money-bar-button:focus-visible {
+  outline: var(--spacing-0-5) solid var(--color-accent);
+}
+
+@media (pointer: coarse) {
+  .money-bar-button {
+    min-block-size: var(--spacing-11);
+  }
+}
+
+.money-bar-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.money-bar-button:hover > .money-bar-name {
+  text-decoration: underline;
+}
+
+.money-bar-amount {
+  text-align: end;
+}
+
+.money-bar-track,
+.money-bar-fill {
+  display: block;
+  block-size: var(--spacing-3);
+}
+
+.money-bar-fill {
+  min-inline-size: var(--spacing-0-5);
+  border-start-end-radius: var(--spacing-1);
+  border-end-end-radius: var(--spacing-1);
+  background-color: var(--quail-chart-1);
+}
+
+/* Bars left and right of a line in the middle, where the usual is. */
+.money-bar-around {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+}
+
+.money-bar-half {
+  display: flex;
+  align-items: center;
+  block-size: var(--spacing-5);
+}
+
+.money-bar-half[data-side="less"] {
+  justify-content: flex-end;
+  border-inline-end: 1px solid var(--color-text-secondary);
+}
+
+.money-bar-fill[data-series="less"] {
+  border-radius: var(--spacing-1) 0 0 var(--spacing-1);
+}
+
+.money-bar-fill[data-series="more"] {
+  background-color: var(--quail-chart-2);
+}
+
+.money-meters {
+  display: grid;
+  gap: var(--spacing-3);
+  font-size: var(--quail-weather-size);
+}
+
+.money-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--spacing-1) var(--spacing-3);
+}
+
+.money-meter-rest {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  color: var(--color-text-secondary);
+}
+
+.money-meter-rest > svg {
+  inline-size: var(--spacing-4);
+  block-size: var(--spacing-4);
+}
+
+.money-meter[data-state="near"] > .money-meter-rest {
+  color: var(--color-text-warning);
+}
+
+.money-meter[data-state="over"] > .money-meter-rest {
+  color: var(--color-text-error);
+}
+
+.money-meter-track {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  block-size: var(--spacing-2);
+  border-radius: var(--spacing-1);
+  background-color: color-mix(in oklab, var(--quail-chart-1) 20%, var(--color-background-surface));
+}
+
+.money-meter-fill {
+  display: block;
+  block-size: 100%;
+  border-radius: var(--spacing-1);
+  background-color: var(--quail-chart-1);
+}
+
+.money-meter[data-state="over"] .money-meter-fill {
+  background-color: var(--color-text-error);
+}
+
+/*
+ * The month's days, deeper the more was spent. The steps are the first chart colour over the surface, and the last is
+ * that colour drawn towards the ink, so the number on each reads at 4.5:1 or more in both themes.
+ */
+.money-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--spacing-1);
+  font-size: var(--quail-secondary-size);
+}
+
+.money-weekday {
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+.money-day {
+  box-sizing: border-box;
+  min-block-size: var(--spacing-8);
+  padding: var(--spacing-1) var(--spacing-1-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-inner);
+  color: var(--color-text-primary);
+}
+
+.money-day[data-step="ahead"] {
+  border-color: var(--color-border);
+  color: var(--color-text-secondary);
+}
+
+.money-day[data-picked] {
+  border-color: var(--color-text-primary);
+}
+
+.money [data-step="0"] {
+  background-color: var(--color-background-muted);
+}
+
+.money [data-step="1"] {
+  background-color: color-mix(in oklab, var(--quail-chart-1) 14%, var(--color-background-surface));
+}
+
+.money [data-step="2"] {
+  background-color: color-mix(in oklab, var(--quail-chart-1) 28%, var(--color-background-surface));
+}
+
+.money [data-step="3"] {
+  background-color: color-mix(in oklab, var(--quail-chart-1) 44%, var(--color-background-surface));
+}
+
+.money [data-step="4"] {
+  background-color: color-mix(in oklab, var(--quail-chart-1) 60%, var(--color-background-surface));
+}
+
+.money [data-step="5"] {
+  background-color: color-mix(in oklab, var(--quail-chart-1) 85%, var(--color-text-primary));
+  color: var(--color-on-accent);
+}
+
+.money-scale {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+}
+
+.money-marks + .money-scale {
+  margin-block-start: var(--spacing-2);
+}
+
+.money-scale-step {
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-3);
+  border-radius: var(--spacing-0-5);
+}
+
+/* The holdings as one bar in parts, 2px apart, and their names and shares under it. */
+.money-segments {
+  display: flex;
+  gap: var(--spacing-0-5);
+  block-size: var(--spacing-7);
+}
+
+.money-change + .money-marks,
+.money-note + .money-marks {
+  margin-block: var(--spacing-3) var(--spacing-2);
+}
+
+.money-segment {
+  flex-basis: 0;
+  min-inline-size: var(--spacing-1);
+  border-radius: var(--spacing-1);
+}
+
+.money-shares {
+  display: grid;
+  gap: var(--spacing-1);
+  padding: 0;
+  font-size: var(--quail-weather-size);
+  list-style: none;
+}
+
+.money-share-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.money-share-row::before {
+  inline-size: var(--spacing-2);
+  block-size: var(--spacing-2);
+  border-radius: var(--spacing-0-5);
+  background-color: var(--money-colour);
+  content: "";
+}
+
+.money-segment {
+  background-color: var(--money-colour);
+}
+
+.money-share-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.money-share {
+  color: var(--color-text-secondary);
+}
+
+.money [data-colour="1"] {
+  --money-colour: var(--quail-chart-1);
+}
+
+.money [data-colour="2"] {
+  --money-colour: var(--quail-chart-2);
+}
+
+.money [data-colour="3"] {
+  --money-colour: var(--quail-chart-3);
+}
+
+.money [data-colour="4"] {
+  --money-colour: var(--quail-chart-4);
+}
+
+.money [data-colour="5"] {
+  --money-colour: var(--quail-chart-5);
+}
+
+.money [data-colour="6"] {
+  --money-colour: var(--quail-chart-6);
+}
+
+.money [data-colour="7"] {
+  --money-colour: var(--quail-chart-7);
+}
+
+.money [data-colour="8"] {
+  --money-colour: var(--quail-chart-8);
+}
+
+/* The lists: bills to come and the accounts. */
+.money-rows {
+  padding: 0;
+  list-style: none;
+}
+
+.money-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-3);
+  padding-block: var(--spacing-2);
+  border-block-start: 1px solid var(--color-border);
+}
+
+.money-row:first-child {
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+.money-row-words {
+  display: grid;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.money-row-end {
+  flex: none;
+  justify-items: end;
+}
+
+.money-row-name {
+  overflow-wrap: anywhere;
+}
+
+.money-row-note {
+  color: var(--color-text-secondary);
+  font-size: var(--quail-activity-size);
+}
+
+.money-row-amount {
+  white-space: nowrap;
+}
+
+.money-rose {
+  color: var(--color-text-warning);
+  font-size: var(--quail-activity-size);
+}
+
+/* On a phone's column the buttons go under the name, so the name keeps its room. */
+.money-board[data-columns="1"] .money-row-actions {
+  flex-basis: 100%;
+}
+
+.money-row-form {
+  flex-basis: 100%;
+  padding-block: var(--spacing-2);
+}
+
+.money-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--spacing-3);
+  margin-block-end: var(--spacing-3);
+}
+
+.money-form > :where(div, label) {
+  flex: 1 1 calc(var(--spacing-10) * 4);
+  min-width: 0;
+}
+
+.money-form + .money-note {
+  margin-block-end: var(--spacing-3);
+}
+
+.money-form-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+/* A widget as a table, which scrolls in its own box when it is long. */
+.money-table-box {
+  overflow: auto;
+  max-block-size: calc(var(--spacing-10) * 7);
+}
+
+.money-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--quail-weather-size);
+}
+
+.money-table :is(th, td) {
+  padding: var(--spacing-1-5) var(--spacing-2);
+  border-block-end: 1px solid var(--color-border);
+  font-weight: var(--font-weight-normal);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.money-table :is(th, td):first-child {
+  padding-inline-start: 0;
+  text-align: start;
+}
+
+.money-table :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.money-table th {
+  position: sticky;
+  inset-block-start: 0;
+  background-color: var(--color-background-surface);
+  color: var(--color-text-secondary);
+}
+
+/* The page before there is an account: one place to drop a statement on. */
+.money-invite {
+  display: grid;
+  justify-items: center;
+  gap: var(--spacing-3);
+  margin-block-start: var(--spacing-5);
+  padding: var(--spacing-12) var(--spacing-5);
+  border: var(--spacing-0-5) dashed var(--color-border);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-surface);
+  text-align: center;
+}
+
+.money-invite[data-over] {
+  border-color: var(--quail-page);
+  background-color: color-mix(in srgb, var(--quail-page) var(--quail-mode-tint), var(--color-background-surface));
+}
+
+.money-invite-title {
+  font-size: var(--quail-section-lg-size);
+}
+
+.money-invite-words {
+  max-inline-size: calc(var(--spacing-12) * 8);
+  color: var(--color-text-secondary);
+}
+
+.money-invite > form {
+  inline-size: 100%;
+  max-inline-size: calc(var(--spacing-12) * 11);
+  text-align: start;
 }
 
 /* A loss is hatched as well as red and under the line. */

@@ -62,6 +62,7 @@ import {
   Undo as UndoGlyph,
   User as UserGlyph,
   Voice as VoiceGlyph,
+  Wallet as WalletGlyph,
   WarningTriangle as WarningTriangleGlyph,
   Wind as WindGlyph,
   WrapText as WrapTextGlyph,
@@ -159,6 +160,7 @@ export const Trash = iconoir(TrashGlyph, 'trash');
 export const Undo = iconoir(UndoGlyph, 'undo');
 export const User = iconoir(UserGlyph, 'user');
 export const Voice = iconoir(VoiceGlyph, 'voice');
+export const Wallet = iconoir(WalletGlyph, 'wallet');
 export const WarningTriangle = iconoir(WarningTriangleGlyph, 'warning-triangle');
 export const Wind = iconoir(WindGlyph, 'wind');
 export const WrapText = iconoir(WrapTextGlyph, 'wrap-text');

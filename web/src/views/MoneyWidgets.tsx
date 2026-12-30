@@ -1,0 +1,436 @@
+import { Button } from '@astryxdesign/core/Button';
+import { type ReactNode, useRef, useState } from 'react';
+import { withGlyph } from '../../../src/interaction/financewords';
+import { addMonths, localDay } from '../../../src/money/dates';
+import type { Overview } from '../../../src/money/figures';
+import type { Account, WidgetId } from '../../../src/money/types';
+import { countOf } from '../../../src/util/count';
+import {
+  type Change,
+  changeOf,
+  type DayValue,
+  daysLeft,
+  dayText,
+  isUnderWay,
+  type MoneyReply,
+  money,
+  monthName,
+  monthTitle,
+  NET_WORTH_RANGES,
+  type NetWorthRange,
+  netWorthPoints,
+  paceWords,
+  percentText,
+  rankedRows,
+  roseText,
+  type StatId,
+  shownName,
+  sparkOf,
+  statText,
+  tableOf,
+  unusualRows,
+  weekdayText,
+  withoutBalance,
+} from '../money';
+import type { MoneyRoute } from '../router';
+import { FinanceTabs } from './FinanceParts';
+import { type AccountDeeds, AccountList, BalanceForm } from './MoneyAccounts';
+import {
+  BarButtons,
+  CashFlowChart,
+  HeatMap,
+  HoldingsBar,
+  Legend,
+  Meters,
+  NetWorthChart,
+  PaceChart,
+  RankedBars,
+  Spark,
+  Summary,
+} from './MoneyCharts';
+
+/* What each widget of the Money page holds under its name: a figure, a chart or a list, or why there is none. */
+
+/** What a widget is drawn from. */
+export interface WidgetProps {
+  o: Overview;
+  usual: MoneyReply['usual'];
+  range: NetWorthRange;
+  onRange: (range: NetWorthRange) => void;
+  onGo: (route: MoneyRoute) => void;
+  deeds: AccountDeeds;
+}
+
+/** Why a widget has nothing to draw. */
+function Empty({ children }: { children: ReactNode }): ReactNode {
+  return <p className="money-empty">{children}</p>;
+}
+
+/** A widget's figure, in the size of a tile. */
+function Stat({ children }: { children: ReactNode }): ReactNode {
+  return <p className="money-stat">{children}</p>;
+}
+
+/** A change with its arrow, in its colour, and what it is against. */
+function ChangeText({ change }: { change: Change }): ReactNode {
+  const { tone, text, when, isGood } = change;
+  return (
+    <p className="money-note">
+      {isGood === undefined ? (
+        text
+      ) : (
+        <b className="money-change" data-good={isGood}>
+          {withGlyph(tone, text)}
+        </b>
+      )}{' '}
+      {when}
+    </p>
+  );
+}
+
+/** How a value moved over a time, with its share of what it was where that says something. */
+function movedOver(from: number, to: number, currency: string, when: string): Change {
+  const moved = to - from;
+  if (Math.round(moved / 100) === 0) return { tone: 'flat', text: `No change ${when}`, when: '' };
+  const share = from > 0 ? ` (${percentText(Math.abs(moved) / from)})` : '';
+  return {
+    tone: moved > 0 ? 'up' : 'down',
+    text: `${money(Math.abs(moved), currency, { short: true })}${share}`,
+    when,
+    isGood: moved > 0,
+  };
+}
+
+/** Why net worth can't be worked out, with a way to type each balance that is missing. */
+function MissingBalances({ o, deeds }: { o: Overview; deeds: AccountDeeds }): ReactNode {
+  const { typed, unpriced } = withoutBalance(o);
+  const [open, setOpen] = useState<Account>();
+  const opener = useRef<HTMLButtonElement>(null);
+  if (typed.length === 0 && unpriced.length === 0)
+    return <Empty>There is no day on which every balance is known.</Empty>;
+  return (
+    <>
+      {unpriced.length > 0 && (
+        <Empty>
+          Net worth can’t be worked out while a holding in {unpriced.map((a) => shownName(a.name)).join(' and ')} has no
+          price.
+        </Empty>
+      )}
+      {typed.length > 0 && (
+        <Empty>
+          Net worth needs the balance of every account. {typed.length === 1 ? 'One is' : `${typed.length} are`} missing.
+        </Empty>
+      )}
+      <div className="row-actions">
+        {typed
+          .filter((a) => a.id !== open?.id)
+          .map((a) => (
+            <Button
+              key={a.id}
+              size="sm"
+              label={`Type the balance of ${shownName(a.name)}`}
+              onClick={(e) => {
+                opener.current = e.currentTarget as HTMLButtonElement;
+                setOpen(a);
+              }}
+            />
+          ))}
+      </div>
+      {open && (
+        <div className="money-row-form">
+          <p className="money-row-name">{shownName(open.name)}</p>
+          <BalanceForm
+            key={open.id}
+            account={open}
+            currency={o.currency}
+            deeds={deeds}
+            opener={opener}
+            onClose={() => setOpen(undefined)}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+function NetWorth({ o, range, onRange, deeds }: WidgetProps): ReactNode {
+  const points: DayValue[] = netWorthPoints(o.netWorth, range);
+  const [first, last] = [points[0], points.at(-1)];
+  if (!first || !last) return <MissingBalances o={o} deeds={deeds} />;
+  // The newest day every account is known may be some days back: the figure is that day's, so it says so.
+  const isToday = last.on === localDay(deeds.now());
+  return (
+    <>
+      <div className="money-hero-row">
+        <div>
+          <p className="money-hero">{money(last.cents, o.currency, { short: true })}</p>
+          {!isToday && <p className="money-note">On {dayText(last.on)}, the last day it is known for</p>}
+          {points.length > 1 && (
+            <ChangeText change={movedOver(first.cents, last.cents, o.currency, `since ${dayText(first.on)}`)} />
+          )}
+        </div>
+        <FinanceTabs label="Range" tabs={NET_WORTH_RANGES} chosen={range} onChoose={onRange} />
+      </div>
+      {points.length > 1 ? (
+        <NetWorthChart points={points} known={o.netWorth} range={range} currency={o.currency} />
+      ) : (
+        <Empty>The line starts once there is a second day to draw.</Empty>
+      )}
+      {!isToday && <MissingBalances o={o} deeds={deeds} />}
+    </>
+  );
+}
+
+/** What a tile says when it has no figure to compare. */
+function rateNote(o: Overview): string {
+  if (o.rate) return 'of what came in';
+  return isUnderWay(o) ? 'No income yet this month' : `No income in ${monthName(o.month)}`;
+}
+
+function Tile({ id, o }: WidgetProps & { id: StatId }): ReactNode {
+  const figure = o[id];
+  const change = changeOf(id, o);
+  const months = sparkOf(id, o);
+  return (
+    <>
+      <Stat>{figure ? statText(id, figure.now, o.currency, true) : <span aria-hidden="true">—</span>}</Stat>
+      {change ? <ChangeText change={change} /> : id === 'rate' && <p className="money-note">{rateNote(o)}</p>}
+      <Spark id={id} o={o} />
+      {months.length > 1 && <p className="money-note">Last {countOf(months.length, 'full month')}</p>}
+    </>
+  );
+}
+
+function CashFlow({ o }: WidgetProps): ReactNode {
+  if (o.months.every((m) => m.in === 0 && m.out === 0))
+    return <Empty>Nothing came in or went out in these 12 months.</Empty>;
+  return (
+    <>
+      <Legend
+        items={[
+          { series: 'in', label: 'In' },
+          { series: 'out', label: 'Out' },
+        ]}
+      />
+      <CashFlowChart o={o} />
+    </>
+  );
+}
+
+function Pace({ o }: WidgetProps): ReactNode {
+  const { now, before } = o.pace;
+  if ([...now, ...before].every((cents) => cents === 0))
+    return <Empty>Nothing was spent {isUnderWay(o) ? 'this month yet' : `in ${monthName(o.month)}`}.</Empty>;
+  const { amount, rest } = paceWords(o);
+  return (
+    <>
+      <p className="money-note">
+        {amount && <b className="money-strong">{amount}</b>} {rest}
+      </p>
+      {before.length > 0 && (
+        <Legend
+          items={[
+            { series: 'now', label: monthTitle(o.month) },
+            { series: 'before', label: monthTitle(addMonths(o.month, -1)) },
+          ]}
+        />
+      )}
+      <PaceChart o={o} />
+    </>
+  );
+}
+
+/** "Nothing was spent in December." */
+const NothingSpent = ({ o }: { o: Overview }) => <Empty>Nothing was spent in {monthName(o.month)}.</Empty>;
+
+/** Opens the transactions of a category in the month shown. */
+const openCategory =
+  ({ o, onGo }: WidgetProps) =>
+  (category: string) =>
+    onGo({ page: 'money', tab: 'transactions', category, month: o.month });
+
+function Categories(props: WidgetProps): ReactNode {
+  const { o } = props;
+  if (o.categories.length === 0) return <NothingSpent o={o} />;
+  return <BarButtons label="Spending by category" rows={rankedRows('categories', o)} onOpen={openCategory(props)} />;
+}
+
+function Merchants({ o }: WidgetProps): ReactNode {
+  if (o.merchants.length === 0) return <NothingSpent o={o} />;
+  return <RankedBars label="Spending by merchant" rows={rankedRows('merchants', o)} />;
+}
+
+function Budgets({ o, onGo }: WidgetProps): ReactNode {
+  if (o.budgets.length === 0)
+    return (
+      <>
+        <Empty>No budgets yet. A budget is the most you want to spend on a category in a month.</Empty>
+        <Button size="sm" label="Open Budgets" onClick={() => onGo({ page: 'money', tab: 'budgets' })} />
+      </>
+    );
+  const left = daysLeft(o);
+  return (
+    <>
+      <Meters o={o} />
+      {isUnderWay(o) && <p className="money-note">{countOf(left, 'day')} left in the month</p>}
+    </>
+  );
+}
+
+function Upcoming({ o, deeds }: WidgetProps): ReactNode {
+  if (o.upcoming.length === 0)
+    return (
+      <Empty>Nothing that repeats is expected in the next 30 days. A bill shows here once it was paid 3 times.</Empty>
+    );
+  const today = localDay(deeds.now());
+  return (
+    <>
+      <ul className="money-rows">
+        {o.upcoming.map((bill) => {
+          const rose = roseText(bill, o.currency);
+          return (
+            <li key={`${bill.merchant} ${bill.on}`} className="money-row">
+              <div className="money-row-words">
+                <span className="money-row-name">{shownName(bill.merchant)}</span>
+                <span className="money-row-note">
+                  {bill.on < today ? `Was expected ${weekdayText(bill.on)}` : weekdayText(bill.on)}
+                </span>
+              </div>
+              <div className="money-row-words money-row-end">
+                <span className="money-row-amount">{money(bill.cents, o.currency)}</span>
+                {rose && <span className="money-rose">{withGlyph('up', rose)}</span>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="money-note">Expected in the next 30 days, from what repeats</p>
+    </>
+  );
+}
+
+function Calendar({ o }: WidgetProps): ReactNode {
+  return (
+    <>
+      <HeatMap o={o} />
+      {o.days.every((d) => d.cents === 0) && <NothingSpent o={o} />}
+    </>
+  );
+}
+
+function Unusual(props: WidgetProps): ReactNode {
+  const { o, usual } = props;
+  if (o.unusual.length === 0)
+    return (
+      <Empty>
+        {usual.length === 0
+          ? 'This compares a month with the three whole months before it, and there are not three yet.'
+          : 'Every category is at its usual spending.'}
+      </Empty>
+    );
+  return (
+    <>
+      <Legend
+        items={[
+          { series: 'less', label: 'Less than usual' },
+          { series: 'more', label: 'More than usual' },
+        ]}
+      />
+      <BarButtons
+        label="Spending against the usual by category"
+        rows={unusualRows(o)}
+        isAround
+        onOpen={openCategory(props)}
+      />
+      <p className="money-note">
+        {isUnderWay(o)
+          ? 'Against the average by this day of the last 3 months'
+          : 'Against the average of the 3 months before'}
+      </p>
+    </>
+  );
+}
+
+const Accounts = ({ o, deeds }: WidgetProps): ReactNode => <AccountList o={o} deeds={deeds} />;
+
+/** The names of holdings in a sentence: "A", "A and B" or "A, B and 3 others". */
+function holdingNames(names: string[]): string {
+  const shown = names.slice(0, 3).map(shownName);
+  if (names.length > 3) shown.push(countOf(names.length - 3, 'other'));
+  return shown.length < 2 ? shown.join('') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
+}
+
+function Investments({ o, onGo }: WidgetProps): ReactNode {
+  const { investments, currency } = o;
+  if (!investments?.holdings.length)
+    return (
+      <>
+        <Empty>No holdings yet. Add what you own to see its value and gain here.</Empty>
+        <Button size="sm" label="Open Investments" onClick={() => onGo({ page: 'money', tab: 'investments' })} />
+      </>
+    );
+  const { holdings, cents, costCents } = investments;
+  const unpriced = holdings.filter((h) => h.cents === undefined).map((h) => h.name);
+  const stale = holdings.filter((h) => h.cents !== undefined && h.stale).map((h) => h.name);
+  const isPriced = unpriced.length < holdings.length;
+  return (
+    <>
+      {isPriced && (
+        <>
+          <Stat>{money(cents, currency, { short: true })}</Stat>
+          <ChangeText change={movedOver(costCents, cents, currency, 'over what you paid')} />
+          <HoldingsBar investments={investments} currency={currency} />
+        </>
+      )}
+      {unpriced.length > 0 && (
+        <Empty>
+          Quail has no price for {holdingNames(unpriced)}
+          {isPriced ? ', so the figures above leave it out' : ''}.
+        </Empty>
+      )}
+      {stale.length > 0 && <Empty>Quail could only use an old price for {holdingNames(stale)}.</Empty>}
+    </>
+  );
+}
+
+const BODIES: Record<WidgetId, (props: WidgetProps) => ReactNode> = {
+  networth: NetWorth,
+  in: (props) => <Tile id="in" {...props} />,
+  out: (props) => <Tile id="out" {...props} />,
+  left: (props) => <Tile id="left" {...props} />,
+  rate: (props) => <Tile id="rate" {...props} />,
+  cashflow: CashFlow,
+  pace: Pace,
+  categories: Categories,
+  budgets: Budgets,
+  upcoming: Upcoming,
+  calendar: Calendar,
+  merchants: Merchants,
+  unusual: Unusual,
+  accounts: Accounts,
+  investments: Investments,
+};
+
+/** The widgets that are lists already, so a table would say the same again. */
+const LISTS = new Set<WidgetId>(['upcoming', 'accounts']);
+
+/** A widget's figures as a table: for net worth the points its line is drawn through. */
+export function widgetTable(id: WidgetId, o: Overview, range: NetWorthRange): ReturnType<typeof tableOf> | undefined {
+  if (LISTS.has(id)) return undefined;
+  const table = tableOf(id, id === 'networth' ? { ...o, netWorth: netWorthPoints(o.netWorth, range) } : o);
+  return table.rows.length > 0 ? table : undefined;
+}
+
+/** What a widget shows under its name. */
+export function WidgetBody({ id, ...props }: WidgetProps & { id: WidgetId }): ReactNode {
+  const Body = BODIES[id];
+  return (
+    <>
+      <Summary
+        id={id}
+        o={id === 'networth' ? { ...props.o, netWorth: netWorthPoints(props.o.netWorth, props.range) } : props.o}
+      />
+      <Body {...props} />
+    </>
+  );
+}

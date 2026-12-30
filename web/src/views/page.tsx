@@ -226,11 +226,19 @@ export function ErrorLine({
 }
 
 /** The Retry of a load or a save that failed. It goes once that works, so it hands the focus on to `next`. */
-export function Retry({ onRetry, next }: { onRetry: () => void; next?: Next }): ReactNode {
+export function Retry({
+  onRetry,
+  next,
+  label = 'Retry',
+}: {
+  onRetry: () => void;
+  next?: Next;
+  label?: string;
+}): ReactNode {
   const button = useRef<HTMLButtonElement>(null);
   const firstLoaded = useFirstLoaded(button);
   useFocusAfter(button, next ?? firstLoaded);
-  return <Button ref={button} variant="ghost" size="sm" label="Retry" onClick={onRetry} />;
+  return <Button ref={button} variant="ghost" size="sm" label={label} onClick={onRetry} />;
 }
 
 /**
@@ -433,11 +441,12 @@ export const ownPress = {
 
 /**
  * A key handler for a form or question that Escape closes. The key goes no further, so nothing behind the form takes
- * it too, and one that only ends an input method's word is left to it.
+ * it too. One that only ends an input method's word is left to it, and one that closed a list open in the form (which
+ * prevents the default to say so) closes that alone.
  */
 export function onEscape(close: () => void): (e: ReactKeyboardEvent) => void {
   return (e) => {
-    if (e.key !== 'Escape' || isImeKeyEvent(e.nativeEvent)) return;
+    if (e.key !== 'Escape' || e.defaultPrevented || isImeKeyEvent(e.nativeEvent)) return;
     e.preventDefault();
     e.stopPropagation();
     close();

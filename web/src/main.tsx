@@ -63,6 +63,7 @@ import { FindBar } from './views/Find';
 import { HealthPage } from './views/Health';
 import { type Handover, HomePage, type StartOptions, startConversation } from './views/Home';
 import { MemoryPage } from './views/Memory';
+import { MoneyPage } from './views/Money';
 import { LocalProjectsPage, ProjectsPage } from './views/Projects';
 import { Page } from './views/page';
 import { useRecentMenu } from './views/RecentMenu';
@@ -638,6 +639,8 @@ function Body({
           onOpen={(cwd, mode) => open({ cwd, mode })}
         />
       );
+    case 'money':
+      return <MoneyPage request={request} connection={connection} route={route} onGo={go} onReplace={search} />;
     case 'memory':
       return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;
     case 'settings':

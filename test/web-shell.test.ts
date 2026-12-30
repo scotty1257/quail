@@ -118,6 +118,13 @@ describe('the app shell', () => {
     expect(panel({ recent: [], current: 'home' })).toMatch(/<a [^>]*data-page="sessions"/);
   });
 
+  it('has no Money entry in a browser, in the rail or in the drawer', () => {
+    for (const html of [render({ current: 'home' }), drawer({ current: 'home' })]) expect(html).not.toMatch(/money/i);
+    expect(render({ current: 'money', client: 'desktop' })).toMatch(
+      /<a [^>]*data-page="money"[^>]*aria-current="page"/,
+    );
+  });
+
   it("marks a running and a waiting conversation in Recent with different shapes, named after the row's title", () => {
     const recent = [
       { id: 'a', title: 'Alpha', updated: NOW, activity: 'running' as const },
@@ -264,8 +271,9 @@ describe('the app shell', () => {
       expect(out).not.toMatch(/astryx-side-nav-collapsed|aria-label="(Collapse|Expand)/i);
       expect(conversationsButton(out)).toBeUndefined();
       const items = navItems(out);
-      expect(items.map((i) => i.href).slice(0, 4)).toEqual(['/', '/sessions', '/projects', '/extensions']);
-      for (const label of ['New', 'Conversations', 'Projects', 'Extensions'])
+      expect(items.map((i) => i.href).slice(0, 4)).toEqual(['/', '/sessions', '/projects', '/money']);
+      expect(items[4].href).toBe('/extensions');
+      for (const label of ['New', 'Conversations', 'Projects', 'Money', 'Extensions'])
         expect(out, label).toContain(`>${label}<`);
     });
 
@@ -355,7 +363,7 @@ describe('the app shell', () => {
 
   describe('the page marked current', () => {
     it('is the page itself, and in the rail Conversations for an open conversation too', () => {
-      const pages: NavPage[] = ['home', 'sessions', 'projects', 'extensions'];
+      const pages: NavPage[] = ['home', 'sessions', 'projects', 'money', 'extensions'];
       for (const isRail of [true, false]) {
         for (const page of pages) {
           expect(marksPage(page, page, isRail), `${page} ${isRail}`).toBe(true);

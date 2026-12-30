@@ -12,6 +12,7 @@ const APP_NAME = 'Quail';
 const PAGE_NAMES: Partial<Record<Route['page'], string>> = {
   sessions: 'Conversations',
   projects: 'Projects',
+  money: 'Money',
   extensions: 'Extensions',
   memory: 'Memory',
   settings: 'Settings',
