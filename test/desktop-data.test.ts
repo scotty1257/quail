@@ -865,7 +865,7 @@ describe('settings', () => {
   });
 
   it('config.set refuses local.models and the other machine settings', async () => {
-    for (const key of ['local.models', 'images.server', 'images.model', 'sandbox', 'autoApprove']) {
+    for (const key of ['local.models', 'images.local', 'images.server', 'images.model', 'sandbox', 'autoApprove']) {
       const r = await call('config.set', { key, value: key.includes('.') ? '/tmp' : true });
       expect(r.ok === false && r.error.code, key).toBe('untrusted');
     }
