@@ -7,6 +7,7 @@ import {
   type Account,
   type AccountKind,
   DEFAULT_LAYOUT,
+  isOwed,
   type Portfolio,
   type WidgetId,
   type WidgetPlace,
@@ -100,9 +101,6 @@ export function parseAmount(text: string, currency: string): number | undefined 
 /** What a field that could not be read as an amount says. */
 export const amountHelp = (currency: string): string =>
   `Write the amount like ${decimalsOf(currency) === 0 ? '1234' : '1234.56'}.`;
-
-/** The kinds of account whose balance is money you owe. */
-export const isOwed = (kind: AccountKind): boolean => kind === 'card' || kind === 'loan';
 
 /** A typed balance as it is stored: what is owed counts against your net worth. The 0 is never -0. */
 export const storedBalance = (kind: AccountKind, cents: number): number => (isOwed(kind) && cents ? -cents : cents);
@@ -482,25 +480,11 @@ export const statText = (id: StatId, value: number | undefined, currency: string
 };
 
 /**
- * The first month something is known of, as far as the page can tell: the first with money in or out, or the month before
- * the one shown when the engine compares with it. Undefined when nothing is known of the month shown.
- */
-function firstKnownMonth(o: Overview): string | undefined {
-  const moved = o.months.find((m) => m.in !== 0 || m.out !== 0)?.month;
-  const compared = o.out.before === undefined ? undefined : addMonths(o.month, -1);
-  // What came back on another day can leave a month at zero that has records.
-  const own = o.days.some((d) => d.cents > 0) || o.uncategorised > 0 ? o.month : undefined;
-  return [moved, compared, own].filter((month) => month !== undefined).sort()[0];
-}
-
-/**
  * Whether anything is known of a month: a zero before the first record would only mean that nothing is. Every widget,
  * readout, table and summary asks here; a month after the first record is known, also with nothing in it.
  */
-export function isKnown(o: Overview, month: string): boolean {
-  const first = firstKnownMonth(o);
-  return first !== undefined && month >= first;
-}
+export const isKnown = ({ knownFrom }: Overview, month: string): boolean =>
+  knownFrom !== undefined && month >= monthOf(knownFrom);
 
 const knownMonths = (o: Overview): Overview['months'] => o.months.filter((m) => isKnown(o, m.month));
 

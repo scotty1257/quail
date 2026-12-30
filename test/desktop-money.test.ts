@@ -358,8 +358,8 @@ describe('accounts, balances, budgets, holdings and rules', () => {
     const id = await addAccount();
     const { account } = await answer('money.balance', { accountId: id, cents: -120, on: '2026-04-01' });
     expect(account.balance).toEqual({ cents: -120, on: '2026-04-01' });
-    expect(await answer('money.account.save', { id, name: 'Visa', kind: 'card' })).toEqual({
-      account: { id, name: 'Visa', kind: 'card', balance: { cents: -120, on: '2026-04-01' } },
+    expect(await answer('money.account.save', { id, name: 'Joint', kind: 'savings' })).toEqual({
+      account: { id, name: 'Joint', kind: 'savings', balance: { cents: -120, on: '2026-04-01' } },
     });
     expect(await answer('money.account.remove', { id })).toEqual({ removed: true });
     expect(await answer('money.account.remove', { id })).toEqual({ removed: false });
@@ -368,8 +368,33 @@ describe('accounts, balances, budgets, holdings and rules', () => {
     expect(await refused('money.account.save', { id, name: 'Visa', kind: 'card' })).toEqual(gone);
   });
 
-  it('takes whole cents within what quail keeps, and days of the calendar', () => {
-    const balance = (more: object) => refusal('money.balance', { accountId: 1, cents: 1, on: '2026-04-01', ...more });
+  it('saves a balance with the account, and all of it or nothing', async () => {
+    const balance = { cents: 5000, on: '2026-04-01' };
+    const { account } = await answer('money.account.save', {
+      name: 'Visa',
+      kind: 'checking',
+      currency: 'GBP',
+      balance,
+    });
+    expect(account).toEqual({ id: account.id, name: 'Visa', kind: 'checking', balance });
+    const asCard = { id: account.id, name: 'Visa card', kind: 'card' };
+    expect(await refused('money.account.save', asCard)).toEqual({
+      code: 'invalid',
+      message: 'Type what you owe, since it counts the other way now.',
+    });
+    expect(listAccounts()).toEqual([account]);
+    const owed = { cents: -700, on: '2026-04-03' };
+    expect((await answer('money.account.save', { ...asCard, balance: owed })).account).toEqual({
+      ...asCard,
+      balance: owed,
+    });
+  });
+
+  it.each([
+    ['money.balance', (balance: object) => ({ accountId: 1, ...balance })],
+    ['money.account.save', (balance: object) => ({ name: 'Visa', kind: 'card', balance })],
+  ])('takes whole cents within what quail keeps, and days of the calendar, in %s', (method, paramsFor) => {
+    const balance = (more: object) => refusal(method, paramsFor({ cents: 1, on: '2026-04-01', ...more }));
     expect(balance({ cents: -MAX_CENTS })).toBeUndefined();
     expect(balance({ cents: MAX_CENTS + 1 })).toBe('An amount can be at most 10 billion.');
     expect(balance({ cents: -MAX_CENTS - 1 })).toBe('An amount can be at most 10 billion.');
@@ -378,6 +403,9 @@ describe('accounts, balances, budgets, holdings and rules', () => {
       expect(balance({ on }), on).toMatch(/^A date has to be a day/);
     expect(balance({ on: '1970-01-01' })).toBeUndefined();
     expect(balance({ on: '1969-12-31' })).toBe('A balance can be from 1970-01-01 at the earliest.');
+  });
+
+  it('takes a budget of a category from zero up', () => {
     expect(refusal('money.budget', { category: 'Travel', cents: -1 })).toBe("That amount can't be below zero.");
     expect(refusal('money.budget', { category: 'Yachts', cents: 1 })).toMatch(/one of the categories/);
   });

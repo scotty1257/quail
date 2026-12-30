@@ -141,6 +141,7 @@ enum Methods {
         "money.account.save": [
             opt("id", .sequence), req("name", MoneyShapes.accountName), req("kind", MoneyShapes.accountKind),
             opt("currency", .matches("[A-Z]{3}")),
+            opt("balance", .strict([req("cents", MoneyShapes.cents), req("on", MoneyShapes.balanceDay)])),
         ],
         "money.account.remove": [req("id", .sequence)],
         "money.balance": [req("accountId", .sequence), req("cents", MoneyShapes.cents), req("on", MoneyShapes.balanceDay)],

@@ -14,6 +14,13 @@ export const STATEMENT_TEXT_CHARS = 500;
 
 export type AccountKind = 'checking' | 'savings' | 'card' | 'cash' | 'loan' | 'property' | 'investment';
 
+/** The kinds of account whose balance is money you owe, which counts below zero. */
+export const isOwed = (kind: AccountKind): boolean => kind === 'card' || kind === 'loan';
+
+/** Why an account whose kind changes between owned and owed can't be saved without its balance. */
+export const balanceNeeded = (kind: AccountKind): string =>
+  `Type ${isOwed(kind) ? 'what you owe' : 'the balance'}, since it counts the other way now.`;
+
 export interface Account {
   id: number;
   name: string;

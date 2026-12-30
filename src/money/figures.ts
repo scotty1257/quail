@@ -15,6 +15,10 @@ export interface Overview {
   month: string;
   currency: string;
   /**
+   * The day of the oldest transaction up to today: before it a zero only means that nothing is known. Absent without one.
+   */
+  knownFrom?: string;
+  /**
    * A point for each day up to today on which every account is known; the days between two points may be missing. What
    * is older than ten years has one a month.
    */
@@ -444,6 +448,13 @@ export function investedByDay(
 
 // --- The overview ---
 
+/** The day of the oldest of these transactions, moves between your own accounts included. */
+const firstDay = (transactions: Transaction[]): string | undefined =>
+  transactions.reduce<string | undefined>(
+    (first, { on }) => (first === undefined || on < first ? on : first),
+    undefined,
+  );
+
 /** Every figure of the Overview tab for `month`. Nothing dated after `today` counts. */
 export function overviewOf(data: MoneyData, month: string, today: string): Overview {
   const past = data.transactions.filter((t) => t.on <= today);
@@ -453,8 +464,8 @@ export function overviewOf(data: MoneyData, month: string, today: string): Overv
   );
   const movesIn = ({ month, days }: Period): Transaction[] =>
     (byMonth.get(month) ?? []).filter((t) => dayOfMonth(t.on) <= days);
-  /** Whether anything had happened by the end of a day: without that, a zero would only mean that nothing is known. */
-  const isKnownBy = (on: string) => past.some((t) => t.on <= on);
+  const knownFrom = firstDay(past);
+  const isKnownBy = (on: string) => knownFrom !== undefined && knownFrom <= on;
 
   const period = elapsed(month, today);
   const previous = addMonths(month, -1);
@@ -480,6 +491,7 @@ export function overviewOf(data: MoneyData, month: string, today: string): Overv
   return {
     month,
     currency: data.currency,
+    ...(knownFrom !== undefined && { knownFrom }),
     in: compare(totalIn),
     out: compare(totalOut),
     left: compare(leftOver),

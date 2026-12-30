@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backUpMoney, closeMoneyDb, getMoneyDb, hasMoney } from '../src/money/db';
+import { overviewOf } from '../src/money/figures';
 import {
   alwaysCategorise,
   countTransactions,
@@ -178,6 +179,68 @@ describe('accounts and balances', () => {
     expect(listHoldings()).toEqual([]);
     expect(ids(all())).toEqual([other]);
     expect(byId(other).transferId).toBeUndefined();
+  });
+});
+
+describe('an account that turns out to be on the other side, of what you own or of what you owe', () => {
+  const owed = { cents: -90000, on: '2026-03-20' };
+
+  it.each([
+    ['checking', 'card', 5000, -90000],
+    ['loan', 'savings', -5000, 90000],
+  ] as const)('loses what was typed for the old kind: %s to %s', (from, to, before, cents) => {
+    const { id } = saveAccount({ name: 'Visa', kind: from });
+    const other = account('Other').id;
+    // One of a later day than the new balance was typed for the old kind too.
+    for (const on of ['2026-01-05', '2026-03-20', '2026-03-25']) setBalance(id, before, on);
+    setBalance(other, 1, '2026-01-05');
+    saveAccount({ id, name: 'Visa', kind: to, balance: { cents, on: '2026-03-20' } });
+    expect(listBalances()).toEqual([
+      { accountId: other, cents: 1, on: '2026-01-05' },
+      { accountId: id, cents, on: '2026-03-20' },
+    ]);
+  });
+
+  it('has no wrong stretch in net worth before the new balance', () => {
+    setCurrency('EUR');
+    const { id } = account();
+    addRow(id, '2026-03-10', {});
+    addRow(id, '2026-03-15', {});
+    setBalance(id, 90000, '2026-03-12');
+    saveAccount({ id, name: 'Visa', kind: 'card', balance: owed });
+    const { netWorth } = overviewOf(moneyData(undefined)!, '2026-03', '2026-03-20');
+    expect(netWorth[0]).toEqual({ on: '2026-03-10', cents: -89500 });
+    expect(netWorth.every(({ cents }) => cents < 0)).toBe(true);
+  });
+
+  it('is refused without a balance, unless it has none', () => {
+    const { id } = account();
+    saveAccount({ id, name: 'Visa', kind: 'card' });
+    setBalance(id, -5, '2026-01-05');
+    saveAccount({ id, name: 'Visa', kind: 'loan' });
+    expect(() => saveAccount({ id, name: 'Mine', kind: 'cash' })).toThrow(
+      'Type the balance, since it counts the other way now.',
+    );
+    expect(listAccounts()).toEqual([{ id, name: 'Visa', kind: 'loan', balance: { cents: -5, on: '2026-01-05' } }]);
+  });
+
+  it('stays as it was when the balance can’t be saved', () => {
+    const { id } = account();
+    setBalance(id, 5000, '2026-01-05');
+    getMoneyDb().exec(
+      `CREATE TRIGGER full BEFORE INSERT ON balances BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`,
+    );
+    const before = [listAccounts(), listBalances()];
+    expect(() => saveAccount({ id, name: 'Visa', kind: 'card', balance: owed })).toThrow('the disk is full');
+    expect(() => saveAccount({ name: 'New', kind: 'card', balance: owed })).toThrow('the disk is full');
+    expect([listAccounts(), listBalances()]).toEqual(before);
+  });
+
+  it('keeps every balance when the kind stays on its side', () => {
+    const { id } = account();
+    setBalance(id, 5000, '2026-01-05');
+    saveAccount({ id, name: 'Rainy day', kind: 'savings', balance: { cents: 6000, on: '2026-02-05' } });
+    expect(listBalances().map((b) => b.cents)).toEqual([5000, 6000]);
   });
 });
 

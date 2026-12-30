@@ -147,29 +147,30 @@ describe('the empty page', () => {
     expect(page.focused()).toBe('Add an account by hand');
   });
 
-  it('keeps an account whose balance was refused, and doesn’t add it twice', async () => {
+  it('sends the balance with the account, and the same again after a refusal', async () => {
     let refuse = true;
-    const { request, asked } = engine({
+    const { request, calls } = engine({
       'money.overview': emptyReply,
-      'money.account.save': (p) => ({ account: { id: 7, ...p } }),
-      'money.balance': () => {
-        if (refuse) throw new Error('That day is too early.');
-        return { account: {} };
+      'money.account.save': (p) => {
+        if (refuse) throw new Error('Your money records are in use. Try again in a moment.');
+        return { account: { id: 7, ...p } };
       },
     });
     await open(request);
     await page.press('Add an account by hand');
-    await type('Name', 'Everyday');
-    await type('Balance (optional)', '12.50');
+    await type('Name', 'Visa');
+    await choose('Kind', 'Credit card');
+    await type('What you owe (optional)', '12.50');
     await choose('Currency', 'USD, US Dollar');
     await page.submit();
-    expect(said()).toContain('That day is too early.');
-    // It was sent with the account, and can't be changed after.
-    expect(page.controls('Currency')[0].getAttribute('aria-disabled')).toBe('true');
+    expect(said()).toContain('Your money records are in use.');
     refuse = false;
     await page.submit();
-    expect(asked('money.account.save').at(-1)).toEqual({ id: 7, name: 'Everyday', kind: 'checking' });
-    expect(asked('money.balance').at(-1)).toEqual({ accountId: 7, cents: 1250, on: TODAY });
+    const sent = { name: 'Visa', kind: 'card', currency: 'USD', balance: { cents: -1250, on: TODAY } };
+    expect(calls.filter(([m]) => m !== 'money.overview')).toEqual([
+      ['money.account.save', sent],
+      ['money.account.save', sent],
+    ]);
   });
 });
 
@@ -680,33 +681,34 @@ describe('the focus', () => {
 
 describe('an account corrected from what you own to what you owe', () => {
   const saved = (p: Params) => ({ account: { ...DATA.accounts[0], ...p } });
+  const REMOVED = 'Balances you typed earlier for this account are removed';
 
-  it('asks for the balance again, empty, and saves nothing until it is typed', async () => {
-    const { request, calls } = engine({ 'money.account.save': saved, 'money.balance': saved });
+  it('asks for the balance again, says what goes, and saves both in one request once it is typed', async () => {
+    const { request, calls } = engine({ 'money.account.save': saved });
     await open(request);
     await page.press('Edit: Everyday checking');
     expect(page.controls('What you owe')).toHaveLength(0);
     await choose('Kind', 'Savings');
     expect(fields('Balance')).toHaveLength(0);
+    expect(widget('accounts').textContent).not.toContain(REMOVED);
     await choose('Kind', 'Credit card');
+    expect(widget('accounts').textContent).toContain(REMOVED);
     const [owed] = page.controls('What you owe');
     expect(owed.getAttribute('value') ?? '').toBe('');
     owed.focus();
     await page.submit();
     expect(calls.filter(([m]) => m !== 'money.overview')).toEqual([]);
-    expect(widget('accounts').textContent).toContain('Type what you owe');
+    expect(widget('accounts').textContent).toContain('Type what you owe, since it counts the other way now.');
     await type('What you owe', '500');
     await page.submit();
     expect(calls.filter(([m]) => m !== 'money.overview')).toEqual([
-      ['money.account.save', { id: 1, name: 'Everyday checking', kind: 'card' }],
-      ['money.balance', { accountId: 1, cents: -50000, on: TODAY }],
+      ['money.account.save', { id: 1, name: 'Everyday checking', kind: 'card', balance: { cents: -50000, on: TODAY } }],
     ]);
   });
 
-  it('puts the kind back when the balance is refused', async () => {
+  it('keeps what was typed when the engine refuses it, and sends nothing after that', async () => {
     const { request, asked } = engine({
-      'money.account.save': saved,
-      'money.balance': () => {
+      'money.account.save': () => {
         throw new Error('The disk is full.');
       },
     });
@@ -716,19 +718,26 @@ describe('an account corrected from what you own to what you owe', () => {
     await type('Balance', '10');
     await page.submit();
     expect(widget('accounts').textContent).toContain('The disk is full.');
-    expect(asked('money.account.save').map((p) => p.kind)).toEqual(['savings', 'card']);
+    expect(asked('money.account.save')).toHaveLength(1);
+    expect(fields('Balance')).toHaveLength(1);
   });
 
-  it('doesn’t ask where there is no balance, or where the value is that of its holdings', async () => {
+  it('needs none where none is known, or where the value is that of its holdings, but takes one', async () => {
+    const { request, asked } = engine({ 'money.account.save': saved });
+    await open(request);
+    await page.press('Edit: Brokerage');
+    await choose('Kind', 'Loan');
+    // It can have one from before its holdings, which the page isn't told.
+    expect(widget('accounts').textContent).toContain(REMOVED);
+    expect(page.controls('What you owe (optional)')).toHaveLength(1);
+    await page.submit();
+    expect(asked('money.account.save')).toEqual([{ id: 4, name: 'Brokerage', kind: 'loan' }]);
+    await page.close();
     await open(engine({ 'money.overview': () => firstReply() }).request);
     await page.press('Edit: Everyday checking');
     await choose('Kind', 'Loan');
-    expect(page.controls('What you owe')).toHaveLength(0);
-    await page.close();
-    await open(engine().request);
-    await page.press('Edit: Brokerage');
-    await choose('Kind', 'Loan');
-    expect(page.controls('What you owe')).toHaveLength(0);
+    expect(page.controls('What you owe (optional)')).toHaveLength(1);
+    expect(widget('accounts').textContent).not.toContain(REMOVED);
   });
 });
 

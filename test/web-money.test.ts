@@ -395,9 +395,18 @@ describe('a month nothing is known of', () => {
     const quiet = shownFor({ ...DATA, transactions: DATA.transactions.filter((t) => t.on < '2026-10') });
     expect(isKnown(quiet, MONTH)).toBe(true);
     expect(tableOf('out', quiet).rows.at(-1)).toEqual(['December 2026', '£0.00']);
-    // More than a year without a record: the figures of the month before say that it is known.
-    const old = shownFor({ ...DATA, transactions: [{ ...DATA.transactions[0], on: '2024-03-01' }] });
-    expect(isKnown(old, MONTH)).toBe(true);
+  });
+
+  it('is not a quiet one, at the start of the months shown or after more than a year without a record', () => {
+    const old = shownFor({ ...DATA, transactions: [{ ...DATA.transactions[0], on: '2024-03-31' }] });
+    expect(isKnown(old, '2024-02')).toBe(false);
+    expect(isKnown(old, '2024-03')).toBe(true);
+    expect(tableOf('out', old).rows).toHaveLength(12);
+    expect(tableOf('out', old).rows[0]).toEqual(['January 2026', '£0.00']);
+    // A move between your own accounts is a record too.
+    const moved = shownFor({ ...FIRST, transactions: [{ ...FIRST.transactions[0], transferId: 9 }] });
+    expect(isKnown(moved, MONTH)).toBe(true);
+    expect(isKnown(shownFor({ ...FIRST, transactions: [] }), MONTH)).toBe(false);
   });
 
   it.each(ABOUT_A_MONTH)('has no figure in the table or the summary of %s', (id) => {

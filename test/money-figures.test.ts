@@ -292,6 +292,20 @@ describe('unusual', () => {
   });
 });
 
+describe('the day that anything is known from', () => {
+  it('is that of the oldest transaction, however long ago and also a transfer', () => {
+    const old = [tx('2026-02-03', -100), tx('2019-05-06', -100, undefined, { transferId: 9 }), tx('2024-01-01', -100)];
+    const o = overview(old, '2026-03', '2026-03-31');
+    expect(o.knownFrom).toBe('2019-05-06');
+    expect(o.out.before).toBe(100);
+  });
+
+  it('is absent without a transaction up to today', () => {
+    expect(overview([], '2026-03', '2026-03-31')).not.toHaveProperty('knownFrom');
+    expect(overview([tx('2026-04-01', -100)], '2026-03', '2026-03-31')).not.toHaveProperty('knownFrom');
+  });
+});
+
 describe('usualSpending', () => {
   const usual = (transactions: Transaction[], month = '2026-04', today = '2026-04-10') =>
     usualSpending({ transactions }, month, today);

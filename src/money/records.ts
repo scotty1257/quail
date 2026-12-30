@@ -6,8 +6,10 @@ import {
   type Account,
   type AccountKind,
   type Budget,
+  balanceNeeded,
   DEFAULT_LAYOUT,
   type Holding,
+  isOwed,
   type Portfolio,
   type Rule,
   type Transaction,
@@ -49,18 +51,62 @@ export function listAccounts(): Account[] {
   }));
 }
 
-/** Adds an account, or renames the one with `id`. Balances are set with setBalance. */
-export function saveAccount(account: { id?: number; name: string; kind: AccountKind }): Account {
-  const { id, name, kind } = account;
-  if (id === undefined)
-    return {
-      id: Number(run('INSERT INTO accounts(name, kind) VALUES (?, ?)', name, kind).lastInsertRowid),
-      name,
-      kind,
-    };
-  if (!changed('UPDATE accounts SET name = ?, kind = ? WHERE id = ?', name, kind, id))
-    throw new MoneyRefusal('That account is no longer there.');
-  return { id, name, kind };
+/** An account as it is typed, with its balance on a day when that was typed too. */
+interface TypedAccount {
+  /** Absent for a new one. */
+  id?: number;
+  name: string;
+  kind: AccountKind;
+  balance?: { cents: number; on: string };
+}
+
+/**
+ * Adds an account, or changes the one with `id`, with the balance if there is one: all of it or nothing. A kind on the
+ * other side, of what you own or of what you owe, makes the balances typed so far count the wrong way. So they go, and
+ * one that has a balance needs a new one.
+ */
+export function saveAccount({ id, name, kind, balance }: TypedAccount): Pick<Account, 'id' | 'name' | 'kind'> {
+  return inMoneyTransaction(() => {
+    const saved = id === undefined ? addAccount(name, kind) : changeAccount(id, name, kind, balance !== undefined);
+    if (balance) setBalance(saved, balance.cents, balance.on);
+    return { id: saved, name, kind };
+  });
+}
+
+const addAccount = (name: string, kind: AccountKind): number =>
+  Number(run('INSERT INTO accounts(name, kind) VALUES (?, ?)', name, kind).lastInsertRowid);
+
+function changeAccount(id: number, name: string, kind: AccountKind, hasNewBalance: boolean): number {
+  const old = get<{ kind: AccountKind }>('SELECT kind FROM accounts WHERE id = ?', id);
+  if (!old) throw new MoneyRefusal('That account is no longer there.');
+  if (isOwed(old.kind) !== isOwed(kind)) {
+    if (!hasNewBalance && get('SELECT 1 FROM balances WHERE account_id = ?', id))
+      throw new MoneyRefusal(balanceNeeded(kind));
+    removeTypedBalances(id);
+  }
+  run('UPDATE accounts SET name = ?, kind = ? WHERE id = ?', name, kind, id);
+  return id;
+}
+
+/**
+ * Removes the account's balances that no import gave, also those that undoing an import would bring back. What another
+ * statement gave for the same day can still come back.
+ */
+function removeTypedBalances(accountId: number): void {
+  const isGiven = (day: string, cents: string) =>
+    `EXISTS (SELECT 1 FROM imports AS given
+       WHERE given.account_id = ? AND given.balance_day = ${day} AND given.balance_cents = ${cents})`;
+  run(
+    `UPDATE imports SET replaced_cents = NULL
+     WHERE account_id = ? AND NOT ${isGiven('imports.balance_day', 'imports.replaced_cents')}`,
+    accountId,
+    accountId,
+  );
+  run(
+    `DELETE FROM balances WHERE account_id = ? AND NOT ${isGiven('balances.day', 'balances.cents')}`,
+    accountId,
+    accountId,
+  );
 }
 
 /** Removes the account with its balances, transactions and holdings. */

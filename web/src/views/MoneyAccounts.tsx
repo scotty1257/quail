@@ -5,19 +5,9 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { localDay } from '../../../src/money/dates';
 import type { Overview } from '../../../src/money/figures';
-import { type Account, type AccountKind, FIRST_BALANCE_DAY } from '../../../src/money/types';
+import { type Account, type AccountKind, balanceNeeded, FIRST_BALANCE_DAY, isOwed } from '../../../src/money/types';
 import { type Next, useFocusAfterRow } from '../focus';
-import {
-  amountHelp,
-  dayText,
-  isOwed,
-  KIND_NAMES,
-  money,
-  parseAmount,
-  shownName,
-  storedBalance,
-  typedBalance,
-} from '../money';
+import { amountHelp, dayText, KIND_NAMES, money, parseAmount, shownName, storedBalance, typedBalance } from '../money';
 import { rowAction, rowSubjects } from '../rowname';
 import { Confirm, useConfirmedDelete } from './Confirm';
 import { type Request, ResultLine, RowForm, usePending } from './page';
@@ -188,33 +178,23 @@ export function NewAccountForm({
   const [chosen, setChosen] = useState<string>();
   const [amount, setAmount] = useState('');
   const [on, setOn] = useState(today);
-  // Kept when the balance after it is refused, so that pressing Save again doesn't add a second account.
-  const [added, setAdded] = useState<number>();
   const fields = useFirstField();
   const counted = currency ?? chosen;
   const cents = amount.trim() === '' || !counted ? undefined : parseAmount(amount, counted);
   const save = useSave(
     async () => {
-      const { account } = await request('money.account.save', {
-        ...(added !== undefined && { id: added }),
+      await request('money.account.save', {
         name: name.trim(),
         kind,
-        ...(currency === undefined && added === undefined && { currency: chosen }),
+        ...(currency === undefined && { currency: chosen }),
+        ...(cents !== undefined && { balance: { cents: storedBalance(kind, cents), on } }),
       });
-      setAdded(account.id);
-      if (cents !== undefined)
-        await request('money.balance', { accountId: account.id, cents: storedBalance(kind, cents), on });
     },
     () => {
       onClose();
       onChanged();
     },
   );
-  /** Cancel after the account was added and its balance refused: it is there, so the page shows it. */
-  const cancel = () => {
-    onClose();
-    if (added !== undefined) onChanged();
-  };
   const submit = () => {
     const problem = nameProblem(name);
     if (problem) save.fail(problem);
@@ -223,7 +203,7 @@ export function NewAccountForm({
     else save.start();
   };
   return (
-    <RowForm opener={opener} onSave={submit} onCancel={cancel}>
+    <RowForm opener={opener} onSave={submit} onCancel={onClose}>
       <div ref={fields} className="money-form">
         <TextInput label="Name" value={name} onChange={setName} />
         <Selector label="Kind" options={KINDS} value={kind} onChange={(to) => to && setKind(to as AccountKind)} />
@@ -233,7 +213,6 @@ export function NewAccountForm({
             options={currencies()}
             hasSearch
             placeholder="Choose a currency"
-            isDisabled={added !== undefined}
             value={chosen}
             onChange={(to) => to && setChosen(to)}
           />
@@ -244,14 +223,15 @@ export function NewAccountForm({
       {currency === undefined && (
         <p className="money-note">All your accounts are in one currency, which can’t be changed later.</p>
       )}
-      <FormEnd save={save} label="Add account" onCancel={cancel} />
+      <FormEnd save={save} label="Add account" onCancel={onClose} />
     </RowForm>
   );
 }
 
 /**
  * Changes an account's name and kind, or removes it after a question that says what goes with it. A kind on the other
- * side, of what you own or of what you owe, makes the balance count the other way: then it is asked for again.
+ * side, of what you own or of what you owe, makes the balance count the other way: then it is asked for again, and the
+ * engine removes those typed before.
  */
 function AccountForm({
   account,
@@ -274,31 +254,28 @@ function AccountForm({
   const [kind, setKind] = useState(account.kind);
   const [amount, setAmount] = useState('');
   const [on, setOn] = useState(today);
-  const needsBalance = account.balance !== undefined && !isHeld && isOwed(kind) !== isOwed(account.kind);
-  const cents = parseAmount(amount, currency);
+  const isOtherSide = isOwed(kind) !== isOwed(account.kind);
+  // One with holdings shows their value, so whether it has a typed balance as well only the engine knows.
+  const needsBalance = isOtherSide && account.balance !== undefined && !isHeld;
+  const cents = isOtherSide && amount.trim() !== '' ? parseAmount(amount, currency) : undefined;
   const fields = useFirstField();
   const done = () => {
     onClose();
     onChanged();
   };
   const save = useSave(async () => {
-    const { id } = account;
-    await request('money.account.save', { id, name: name.trim(), kind });
-    if (!needsBalance || cents === undefined) return;
-    try {
-      await request('money.balance', { accountId: id, cents: storedBalance(kind, cents), on });
-    } catch (e) {
-      // The new kind with the old balance would count what is owed as owned.
-      await request('money.account.save', { id, name: account.name, kind: account.kind });
-      throw e;
-    }
+    await request('money.account.save', {
+      id: account.id,
+      name: name.trim(),
+      kind,
+      ...(cents !== undefined && { balance: { cents: storedBalance(kind, cents), on } }),
+    });
   }, done);
   const submit = () => {
     const problem = nameProblem(name);
     if (problem) save.fail(problem);
-    else if (needsBalance && amount.trim() === '')
-      save.fail(`Type ${isOwed(kind) ? 'what you owe' : 'the balance'}, since it counts the other way now.`);
-    else if (needsBalance && cents === undefined) save.fail(amountHelp(currency));
+    else if (needsBalance && amount.trim() === '') save.fail(balanceNeeded(kind));
+    else if (isOtherSide && amount.trim() !== '' && cents === undefined) save.fail(amountHelp(currency));
     else save.start();
   };
   const removal = useConfirmedDelete(
@@ -313,13 +290,23 @@ function AccountForm({
       <div ref={fields} className="money-form">
         <TextInput label="Name" value={name} onChange={setName} />
         <Selector label="Kind" options={KINDS} value={kind} onChange={(to) => to && setKind(to as AccountKind)} />
-        {needsBalance && (
+        {isOtherSide && (
           <>
-            <TextInput label={balanceLabel(kind)} value={amount} onChange={setAmount} />
+            <TextInput
+              label={needsBalance ? balanceLabel(kind) : `${balanceLabel(kind)} (optional)`}
+              value={amount}
+              onChange={setAmount}
+            />
             <DayField value={on} onChange={setOn} today={today} />
           </>
         )}
       </div>
+      {isOtherSide && (account.balance !== undefined || isHeld) && (
+        <p className="money-note">
+          Balances you typed earlier for this account are removed, since they counted the other way. Those from a
+          statement stay.
+        </p>
+      )}
       {removal.confirming ? (
         <Confirm
           question={`Remove ${shownName(account.name)}? Its transactions, balances and holdings go with it. This can’t be undone.`}

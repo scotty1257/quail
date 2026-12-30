@@ -345,6 +345,10 @@ function moneyMethodSchemas() {
   const cents = z.number().int().min(-MAX_CENTS, TOO_MUCH).max(MAX_CENTS, TOO_MUCH);
   const notNegative = cents.min(0, "That amount can't be below zero.");
   const day = z.string().refine(isDay, 'A date has to be a day of the calendar, written like 2026-03-14.');
+  const balanceDay = day.refine(
+    (on) => on >= FIRST_BALANCE_DAY,
+    `A balance can be from ${FIRST_BALANCE_DAY} at the earliest.`,
+  );
   const category = z.string().refine((name) => CATEGORIES.includes(name), 'must be one of the categories');
   const upload = z.string().min(1).max(64);
   /** A column of a CSV file, from 0. */
@@ -384,7 +388,11 @@ function moneyMethodSchemas() {
       .refine((p) => !p.always || typeof p.category === 'string', 'Choose a category to always use.'),
     /** Splits the transfer that the transaction is one side of. */
     'money.unpair': z.strictObject({ id }),
-    /** Adds an account, or changes the one with `id`. The first one needs the `currency`, which then stays. */
+    /**
+     * Adds an account, or changes the one with `id`, with its balance on a day: all of it or nothing. The first one
+     * needs the `currency`, which then stays. When a change of `kind` goes from what you own to what you owe, or back,
+     * an account that has a balance needs a new one, and those typed before go.
+     */
     'money.account.save': z.strictObject({
       id: id.optional(),
       name: z
@@ -397,13 +405,10 @@ function moneyMethodSchemas() {
         .string()
         .regex(/^[A-Z]{3}$/, 'A currency is three capital letters, like USD.')
         .optional(),
+      balance: z.strictObject({ cents, on: balanceDay }).optional(),
     }),
     'money.account.remove': z.strictObject({ id }),
-    'money.balance': z.strictObject({
-      accountId: id,
-      cents,
-      on: day.refine((on) => on >= FIRST_BALANCE_DAY, `A balance can be from ${FIRST_BALANCE_DAY} at the earliest.`),
-    }),
+    'money.balance': z.strictObject({ accountId: id, cents, on: balanceDay }),
     /** The limit for a month; null removes it. */
     'money.budget': z.strictObject({ category, cents: notNegative.nullable() }),
     /** Adds a holding, or changes the one with `id`. `symbol` can be a name. `units` is a decimal number as text. */

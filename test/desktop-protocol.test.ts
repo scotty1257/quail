@@ -121,6 +121,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-mockup-point.json',
       'request-models-unload.json',
       'request-money-account-remove.json',
+      'request-money-account-save-balance.json',
       'request-money-account-save.json',
       'request-money-balance.json',
       'request-money-budget.json',

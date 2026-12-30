@@ -357,6 +357,64 @@ describe('the balance of a statement', () => {
   });
 });
 
+describe('the balance of a statement of an account whose kind was wrong', () => {
+  const asCard = (cents: number, on: string) =>
+    saveAccount({ id: current, name: 'Visa', kind: 'card', balance: { cents, on } });
+  const balances = () => listBalances().map((b) => [b.on, b.cents]);
+
+  it('stays, while those you typed go, and undoing it brings no typed one back', () => {
+    setBalance(current, 900, '2026-04-10');
+    setBalance(current, 700, '2026-04-30');
+    const { importId } = applyImport(current, ofx('-5.00'));
+    asCard(-800, '2026-05-02');
+    expect(balances()).toEqual([
+      ['2026-04-30', -500],
+      ['2026-05-02', -800],
+    ]);
+    undoImport(importId!);
+    expect(balances()).toEqual([['2026-05-02', -800]]);
+  });
+
+  it('goes when you had typed over it, and the import can still be undone', () => {
+    const { importId } = applyImport(current, ofx('-5.00'));
+    setBalance(current, 700, '2026-04-30');
+    asCard(-800, '2026-05-02');
+    expect(balances()).toEqual([['2026-05-02', -800]]);
+    undoImport(importId!);
+    expect(balances()).toEqual([['2026-05-02', -800]]);
+  });
+
+  it('goes back to that of another statement for the day, but not to the typed one before both', () => {
+    for (const order of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      saveAccount({ id: current, name: 'Current', kind: 'checking', balance: { cents: 1, on: '2026-05-02' } });
+      setBalance(current, 700, '2026-04-30');
+      const ids = [
+        applyImport(current, ofx('-5.00')),
+        applyImport(current, ofx('-6.00', undefined, undefined, 'other')),
+      ].map((done) => done.importId!);
+      asCard(-800, '2026-05-02');
+      undoImport(ids[order[0]!]!);
+      expect(balances()[0]).toEqual(['2026-04-30', order[0] === 0 ? -600 : -500]);
+      undoImport(ids[order[1]!]!);
+      expect(balances()).toEqual([['2026-05-02', -800]]);
+    }
+  });
+
+  it('leaves the imports of other accounts what they replaced', () => {
+    setBalance(savings, 700, '2026-04-30');
+    const { importId } = applyImport(savings, ofx('5.00'));
+    asCard(-800, '2026-05-02');
+    undoImport(importId!);
+    expect(balances()).toEqual([
+      ['2026-04-30', 700],
+      ['2026-05-02', -800],
+    ]);
+  });
+});
+
 describe('undoing an import', () => {
   it('removes exactly the rows it added', () => {
     applyImport(current, csv(COFFEE, APRIL));
