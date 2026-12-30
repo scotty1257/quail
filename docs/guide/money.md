@@ -2,7 +2,7 @@
 
 The Money page in the Quail app shows your accounts, spending, budgets, bills and investments. You bring in statements
 from your bank as files; quail never signs in to a bank. Your records stay on this Mac, in a file of their own. Only the
-symbols you hold and the names you search for go to Yahoo Finance, for prices. The page is in the app only: a browser on
+symbols you hold or follow and the names you search for go to Yahoo Finance, for prices. The page is in the app only: a browser on
 `quail web` doesn't get it.
 
 ## Getting started
@@ -59,6 +59,13 @@ takes out balances you typed.
   a holding. Net worth counts it from that day, and the rise is
   part of the change shown: quail can't tell shares you had already from shares you just paid for. A note under the line
   names an account that joined.
+- **A fund without a ticker**, such as one in a workplace plan, is added there too: choose **Fund without a ticker**.
+  Give its name, its last balance and the day that is from, and the public fund it follows. Spartan 500 follows FXAIX,
+  for example. Then type the total you paid and both yearly fees (expense ratios). Its value is an estimate: the
+  balance, moved by what the public fund did since, dividends included, less the difference between the fees. The row
+  says so, and what the other fee costs you in a year. An index such as the S&P 500 itself can't be followed, since it
+  leaves out dividends. With a new statement, or after you pay in, press **Edit** and type the new balance and total
+  paid. The day moves to yesterday; choose another if the balance is older. Days already on the chart stay as they were.
 
 **Suggest categories** asks a model on this Mac, never a hosted one. It sees merchants' names and whether money came in
 or went out, never amounts. A suggestion counts in the figures and budgets from the start, and is marked until you
@@ -110,4 +117,5 @@ for a while. The time in a copy's name is in UTC. To go back to one, quit Quail 
 `money.db`, `money.db-wal` and `money.db-shm` (those that are there) to another folder, then copy the backup to
 `money.db`. What you did after that copy is not in it.
 
-Prices come from Yahoo Finance: it gets the symbols you hold and the names you search for, never amounts.
+Prices come from Yahoo Finance: it gets the symbols you hold or follow and the names you search for,
+never amounts, the day of a balance or what your plan calls a fund.
