@@ -457,6 +457,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | session-command:today | session-command | Home: Today's briefing |
 | session-command:work | session-command | Home: Work |
 | slash:/agents | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/assistant | slash | Assistant page: what waits, what goes out and what quail did, each with Undo; /assistant opens it |
 | slash:/auto | slash | Auto switch in the status line |
 | slash:/chat | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/clear | slash | Type it in the composer; the hub runs it and shows its output |
@@ -635,7 +636,6 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--url | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--vision | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--worktree | flag | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. |
-| slash:/assistant | slash | What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you. |
 | slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
 | slash:/image | slash | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
 | slash:/schedule | slash | launchd starts them on the Mac; the cloud engine runs in a container that has none. |

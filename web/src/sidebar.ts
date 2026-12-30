@@ -1,16 +1,20 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import { type AppIcon, ChatPlusIn, Folder, MediaImage, MultiBubble, Puzzle } from './icons';
+import { type AppIcon, ChatPlusIn, Folder, MediaImage, MultiBubble, Puzzle, TaskList } from './icons';
 import type { Route } from './router';
 import { browserStorage } from './theme';
 
 /** The pages the sidebar lists, in the rail and in the phone's drawer. */
-export type NavPage = Extract<Route['page'], 'home' | 'sessions' | 'projects' | 'pictures' | 'extensions'>;
+export type NavPage = Extract<
+  Route['page'],
+  'home' | 'sessions' | 'projects' | 'assistant' | 'pictures' | 'extensions'
+>;
 
 /** Each page's icon, in the sidebar and beside the page's own heading. */
 export const PAGE_ICON: Record<NavPage, AppIcon> = {
   home: ChatPlusIn,
   sessions: MultiBubble,
   projects: Folder,
+  assistant: TaskList,
   pictures: MediaImage,
   extensions: Puzzle,
 };
@@ -133,4 +137,46 @@ export function disclosure(
     'aria-controls': controls,
     onClick: () => part.onCollapsedChange(!part.isCollapsed),
   };
+}
+
+/**
+ * What waits for the owner on the Assistant page, for the number beside it in the sidebar: cards, questions and acts
+ * quail can't tell were done (core 16.4). An `assistant` frame counts the first two, at its `rev`; a view the page read
+ * counts all three, and the last such view says how many of the third there are, which a frame doesn't. A newer rev
+ * wins, so a frame that comes after an Undo elsewhere lowers the number without the page open.
+ */
+let assistantWaits = { rev: -1, count: 0, unknown: 0 };
+const countListeners = new Set<() => void>();
+
+/** Notes what a frame or a view says waits. `unknown`: the acts of the third kind, which only a view knows. */
+export function noteAssistant(rev: number, waiting: number, unknown?: number): void {
+  const was = assistantWaits;
+  const isView = unknown !== undefined;
+  if (rev < was.rev || (rev === was.rev && !isView)) return;
+  const kept = isView ? unknown : was.unknown;
+  assistantWaits = { rev, count: waiting + kept, unknown: kept };
+  if (assistantWaits.count !== was.count) for (const fn of [...countListeners]) fn();
+}
+
+/** The number beside Assistant in the sidebar, 0 while nothing waits or nothing was heard yet. */
+export function assistantCount(): number {
+  return assistantWaits.count;
+}
+
+/** Forgets what was heard: for a test, and for a page that signs out. */
+export function forgetAssistant(): void {
+  assistantWaits = { rev: -1, count: 0, unknown: 0 };
+  for (const fn of [...countListeners]) fn();
+}
+
+const subscribeCount = (fn: () => void) => {
+  countListeners.add(fn);
+  return () => {
+    countListeners.delete(fn);
+  };
+};
+
+/** The number beside Assistant, drawn again when it changes. */
+export function useAssistantCount(): number {
+  return useSyncExternalStore(subscribeCount, assistantCount, assistantCount);
 }

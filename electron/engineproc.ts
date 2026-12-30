@@ -142,12 +142,12 @@ export class EngineSupervisor<P> {
   }
 
   /**
-   * Tells a ready engine something that matters only now: the Mac woke, where the owner is, or what they pressed in the
-   * menu bar or a notification. It is dropped while the engine starts or restarts, or after shutdown began: a later
+   * Tells a ready engine something that matters only now: the Mac woke, where the owner is, what they pressed in the
+   * menu bar or a notification, or whether macOS showed one. It is dropped while the engine starts or restarts, or after shutdown began: a later
    * engine has nothing to do with it, and is told where the owner is when it is ready. Says whether it was told, so a
    * Stop nobody heard is never taken for one that was.
    */
-  tell(msg: Extract<MainToEngine, { type: 'resumed' | 'presence' | 'assistant' }>): boolean {
+  tell(msg: Extract<MainToEngine, { type: 'resumed' | 'presence' | 'assistant' | 'noticed' }>): boolean {
     if (!this.child || !this.ready || this.stopping) return false;
     this.child.postMessage(msg);
     return true;

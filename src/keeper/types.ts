@@ -124,6 +124,11 @@ export interface Runner {
    * throws to be tried again after 1, 5 and 30 minutes, then it has failed and the page says so.
    */
   run(job: Job, o: { signal: AbortSignal }): Promise<string>;
+  /**
+   * What it still does while the owner has paused quail: only telling them, never acting. No model, no network. That
+   * quail isn't sure something was sent is said in a pause too.
+   */
+  whilePaused?(now: number): void;
 }
 
 /** Kept in memory, never a row. `back`: when they last came back from away or locked. */
@@ -157,7 +162,13 @@ export interface KeeperParts {
   room(): number;
   /** The page has something new to read: raises `rev` and sends the frame. */
   changed(): void;
+  /** Asks to tell the owner something. It shows nothing by itself: the gate of the runner `nudges` says when and how. */
   notify(n: AssistantNotice): void;
+  /**
+   * Puts up a notification the gate let through, as `way` says: `sound` or `silent`. `row` is its row of `notices`, which
+   * is no interruption when it couldn't be shown (refuseNotice).
+   */
+  show(n: AssistantNotice, way: 'sound' | 'silent', row: number): void;
   log(line: string): void;
 }
 

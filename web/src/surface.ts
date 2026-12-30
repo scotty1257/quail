@@ -6,7 +6,7 @@ export type SurfaceAction = { go: Route } | { show: 'output' | 'context' | 'chan
 /**
  * The page's answer to a command's `open`: /settings goes to the Settings page, /exit (`home`) leaves for home,
  * /output shows the last tool output in place, /context opens the context's breakdown at the ring by Send, /diff the
- * Changes pane, and /tune the dialog of the model's values. /connect takes a provider key in the desktop app alone
+ * Changes pane, /tune the dialog of the model's values, and /assistant the Assistant page. /connect takes a provider key in the desktop app alone
  * (`inApp`): Settings' Keys, where one is stored in the Keychain. On quail web the engine answers it itself
  * (src/llm/keyadvice.ts). /fork goes to the copy it made (`conversation`, whose id is `arg`), as an address naming it
  * would.
@@ -22,6 +22,8 @@ export function surfaceAction(surface: string, inApp = false, arg = ''): Surface
       return { go: { page: 'settings' } };
     case 'home':
       return { go: { page: 'home' } };
+    case 'assistant':
+      return { go: { page: 'assistant' } };
     case 'output':
     case 'context':
     case 'changes':

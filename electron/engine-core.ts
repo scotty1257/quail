@@ -1,5 +1,5 @@
 import { createDesk, type Desk, type Told } from '../src/autonomy/desk';
-import { type Config, quietAt, readConfig } from '../src/config';
+import { type Config, readConfig } from '../src/config';
 import { settleOnceStarted } from '../src/engine/assistant';
 import { type FramePort, serveChannel } from '../src/engine/channel';
 import { type ConversationLists, SessionHub } from '../src/engine/hub';
@@ -8,6 +8,7 @@ import type { AssistantNotice, Keeper, Presence } from '../src/keeper/types';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
 import { configPath } from '../src/paths';
 import { closeDb as closeStore } from '../src/store/db';
+import { heldInBar, refuseNotice } from '../src/store/nudges';
 import { displayAlone } from '../src/util/text';
 import { within } from '../src/util/within';
 import { QUAIL_VERSION } from '../src/version';
@@ -17,6 +18,8 @@ import {
   type AssistantSaid,
   ENGINE_SHUTDOWN_GUARD_MS,
   type EngineToMain,
+  GOING_LISTED,
+  type Going,
   isAttentionKind,
   type MainToEngine,
   NO_ASSISTANT,
@@ -56,6 +59,10 @@ export interface EngineOptions {
   makeDesk?: typeof createDesk;
   /** The settings as config.toml has them now. Default: read from the file, or `config` when it can't be. */
   settings?: () => Config;
+  /** Notes that a notification wasn't shown, so it was no interruption. Default refuseNotice; the tests pass a fake. */
+  refuseNotice?: (row: number) => void;
+  /** The held acts whose notice went to the menu bar alone. Default heldInBar; the tests pass a fake. */
+  heldInBar?: () => readonly number[];
 }
 
 export interface Engine {
@@ -119,7 +126,7 @@ export function startEngine(o: EngineOptions): Engine {
   // starts again.
   let presence: Presence = nobodyHere();
   let madeKeeper: Keeper | undefined;
-  const notices = new NoticeGate(settings);
+  const shown = new ShownNotices(o.refuseNotice ?? refuseNotice, toLog);
   const parts = {
     ...mac,
     // Another quail's conversations are the owner's too. Those are asked for only when none of these works.
@@ -134,9 +141,16 @@ export function startEngine(o: EngineOptions): Engine {
       hub.assistantChanged();
       assistant.changed();
     },
+    // The gate's row is written now, and the keeper looks at once whether it may go out.
     notify: (n: AssistantNotice) => {
-      const said = notices.pass(n, Date.now());
-      if (said) o.parent.post({ type: 'notice', ...said });
+      mac.notify(n);
+      madeKeeper?.poke('row');
+    },
+    show: (n: AssistantNotice, way: 'sound' | 'silent', row: number) => {
+      const said = noticeSaid(n, { way, row }, settings(), presence);
+      if (!said) return shown.refuse(row);
+      shown.wait(row);
+      o.parent.post({ type: 'notice', ...said });
     },
     log: toLog,
   };
@@ -150,7 +164,8 @@ export function startEngine(o: EngineOptions): Engine {
     },
     () => keeper.state,
   );
-  const assistant = new AssistantLine(desk, settings, (said) => o.parent.post({ type: 'assistant', ...said }));
+  const post = (said: AssistantSaid) => o.parent.post({ type: 'assistant', ...said });
+  const assistant = new AssistantLine(desk, settings, o.heldInBar ?? heldInBar, post);
   keeper.start();
   const cancelSettling = settleOnceStarted({ changed: () => hub.assistantChanged(), log: toLog });
 
@@ -158,6 +173,7 @@ export function startEngine(o: EngineOptions): Engine {
   const shutdown = () => {
     cancelSettling();
     assistant.close();
+    shown.close();
     stopping ??= closeEverything({ keeper, hub, mcp, assistant }, o.closeDb ?? closeStore, () => {
       stopObserving();
       stopWatching();
@@ -193,6 +209,9 @@ export function startEngine(o: EngineOptions): Engine {
       }
       case 'assistant':
         void actFor(msg);
+        return;
+      case 'noticed':
+        shown.answered(msg.row, msg.ok);
         return;
     }
   });
@@ -242,32 +261,68 @@ function settingsNow(config: Config): Config {
 /** Whether the app is to open at login: assistant.openAtLogin, which does nothing while the assistant is off. */
 const opensAtLogin = (config: Config): boolean => config.assistant.on && config.assistant.openAtLogin;
 
-/** How long after one notification that something waits the next may come (01-core.md, 16.7). */
-export const WAITING_AGAIN_MS = 10 * 60_000;
+/**
+ * What of a notice the gate let through goes to the main process (01-core.md, 16.7). Nothing while the assistant is
+ * off. With assistant.noticeDetails off (the default), or while the screen is locked, no title leaves the engine: a
+ * notification shows on a locked screen. A notification only stops something: what it says is all it carries.
+ */
+export function noticeSaid(
+  n: AssistantNotice,
+  { way, row }: { way: 'sound' | 'silent'; row: number },
+  config: Config,
+  presence: Presence,
+): NoticeSaid | undefined {
+  if (!config.assistant.on) return undefined;
+  const details = config.assistant.noticeDetails && presence.state !== 'locked';
+  return { notice: details ? n : withoutDetails(n), details, way, row };
+}
 
 /**
- * What of the notices the keeper asks for goes to the main process, and with what (01-core.md, 16.7). Nothing while
- * the assistant is off. In the quiet hours only what is held shows, without sound, since it goes out after them and
- * can be stopped. That something waits is said once for all the cards, and not again within ten minutes. With
- * assistant.noticeDetails off (the default) no title leaves the engine: a notification shows on a locked screen.
+ * How long the main process has to say that macOS didn't show a notification. Without an answer by then it counts as
+ * shown (spec-initiative 11.5): macOS may report neither `show` nor `failed`, and a limit that never fills is worse.
  */
-export class NoticeGate {
-  private lastWaiting?: number;
+export const NOTICED_MS = 10_000;
 
-  constructor(private readonly settings: () => Config) {}
+/**
+ * The notifications the main process was asked to show and hasn't answered for. One it says macOS didn't show is
+ * refused: it used up none of the day's interruptions. The main process says so too when notifications aren't
+ * supported or ui.notify is off.
+ */
+class ShownNotices {
+  private readonly waiting = new Map<number, NodeJS.Timeout>();
 
-  pass(n: AssistantNotice, now: number): NoticeSaid | undefined {
-    const config = this.settings();
-    if (!config.assistant.on) return undefined;
-    const quiet = quietAt(config, now);
-    if (quiet && n.what !== 'held') return undefined;
-    if (n.what === 'waiting') {
-      // Either way, or a clock set back would keep them quiet for as long.
-      if (this.lastWaiting !== undefined && Math.abs(now - this.lastWaiting) < WAITING_AGAIN_MS) return undefined;
-      this.lastWaiting = now;
+  constructor(
+    private readonly refuseRow: (row: number) => void,
+    private readonly log: (line: string) => void,
+  ) {}
+
+  wait(row: number): void {
+    const timer = setTimeout(() => this.answered(row, true), NOTICED_MS);
+    timer.unref();
+    this.waiting.set(row, timer);
+  }
+
+  /** An answer for a row nobody waits for any more changes nothing: it was taken for shown, or never asked about. */
+  answered(row: number, ok: boolean): void {
+    const timer = this.waiting.get(row);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.waiting.delete(row);
+    if (!ok) this.refuse(row);
+  }
+
+  refuse(row: number): void {
+    try {
+      this.refuseRow(row);
+    } catch (e) {
+      this.log(`A notification that was not shown still counts: ${messageOf(e)}`);
     }
-    const details = config.assistant.noticeDetails;
-    return { notice: details ? n : withoutDetails(n), details, quiet };
+  }
+
+  /** Waits for nothing any more: the database closes. */
+  close(): void {
+    for (const timer of this.waiting.values()) clearTimeout(timer);
+    this.waiting.clear();
   }
 }
 
@@ -310,6 +365,7 @@ class AssistantLine {
   constructor(
     private readonly desk: Desk,
     private readonly settings: () => Config,
+    private readonly inBar: () => readonly number[],
     post: (said: AssistantSaid) => void,
   ) {
     this.tell = onlyChanges(post, NO_ASSISTANT);
@@ -357,7 +413,8 @@ class AssistantLine {
     try {
       const { state, waiting, questions, held, recording } = this.desk.view();
       const counts = { waiting: waiting.length + questions.length, held: held.length };
-      return (this.last = { state, ...counts, recording, openAtLogin });
+      const going = goingOf(held, new Set(this.inBar()));
+      return (this.last = { state, ...counts, going, recording, openAtLogin });
     } catch {
       this.tell({ ...this.last, openAtLogin });
       return undefined;
@@ -411,6 +468,18 @@ class AssistantLine {
   ended(): Promise<unknown> {
     return Promise.all(this.acts);
   }
+}
+
+/**
+ * The held acts that go out at a time, soonest first, as the menu bar lists them: every one whose notice went to the
+ * menu bar alone (`inBar`), since nothing else tells of it, and of the others, which had a notification, the first few.
+ */
+function goingOf(held: readonly { id: number; due?: number }[], inBar: ReadonlySet<number>): Going[] {
+  const timed = held
+    .flatMap(({ id, due }) => (due === undefined ? [] : [{ effect: id, due }]))
+    .sort((a, b) => a.due - b.due);
+  const others = timed.filter((g) => !inBar.has(g.effect)).slice(0, GOING_LISTED);
+  return timed.filter((g) => inBar.has(g.effect) || others.includes(g));
 }
 
 /**

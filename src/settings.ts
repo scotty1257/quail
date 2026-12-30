@@ -1026,7 +1026,27 @@ const escapeGlob = (s: string) => s.replace(/[\\*?]/g, '\\$&');
 
 export type Decision = 'allow' | 'deny' | 'ask' | undefined;
 
+/** What the permission rules say of a call: a deny wins over an ask, and an ask over an allow. */
 export function decide(rules: Rules, tool: string, args: Record<string, unknown>, cwd: string): Decision {
+  const own = decideOwn(rules, tool, args, cwd);
+  const also = ruledAlsoAs(tool, args);
+  if (!also) return own;
+  // The other tool's deny and ask hold here too; its allow lets nothing through that the call's own rules don't.
+  const as = decideOwn(rules, also, args, cwd);
+  if (own === 'deny' || as === 'deny') return 'deny';
+  if (own === 'ask' || as === 'ask') return 'ask';
+  return own;
+}
+
+/**
+ * The tool a call does the work of, when it is another one's: a chat's `assistant` writes a mail as the `mail` tool's
+ * call (EffectDraft.tool), so a rule on `mail` covers it as well. The arguments are raw, as decide's are.
+ */
+function ruledAlsoAs(tool: string, args: Record<string, unknown>): string | undefined {
+  return tool === 'assistant' && args.action === 'mail' ? 'mail' : undefined;
+}
+
+function decideOwn(rules: Rules, tool: string, args: Record<string, unknown>, cwd: string): Decision {
   if (tool === 'run_command') return decideCommand(rules, ruleSubject(tool, args, cwd) ?? '');
   const target = pathTarget(tool, args, cwd);
   const subject = target ? undefined : ruleSubject(tool, args, cwd);

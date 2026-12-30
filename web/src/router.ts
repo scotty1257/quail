@@ -7,6 +7,8 @@ export type Route =
   | { page: 'conversation'; id: string }
   | { page: 'sessions'; q?: string; folder?: string }
   | { page: 'projects' }
+  /** What quail waits for, sends and did for the owner. */
+  | { page: 'assistant' }
   /** `show` is the picture to go to and `edit` the one to edit, by id; neither is in the address, as for settings. */
   | { page: 'pictures'; show?: string; edit?: string }
   | { page: 'memory'; q?: string }
@@ -24,6 +26,7 @@ export type Route =
 const PAGES = [
   'sessions',
   'projects',
+  'assistant',
   'pictures',
   'memory',
   'settings',

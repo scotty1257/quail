@@ -574,6 +574,22 @@ export function endNotice(id: number, o: { way: Exclude<Way, 'wait'>; counts: bo
   );
 }
 
+/**
+ * The acts still held whose notice went to the menu bar alone, since a trusted yes holds them. The menu lists every
+ * one of them: nothing else tells the owner before it goes out.
+ */
+export const heldInBar = (): number[] =>
+  getDb()
+    .prepare(
+      `SELECT DISTINCT e.id FROM notices n JOIN effects e ON 'held:' || e.id = n.name
+       WHERE n.way = 'bar' AND e.state = 'held' ORDER BY e.id`,
+    )
+    .all()
+    .map(({ id }) => Number(id));
+
+/** macOS said it didn't show a notification that went out: it was no interruption. */
+export const refuseNotice = (id: number): boolean => getDb().prepare(REFUSED).run({ id }).changes > 0;
+
 /** Forgets a notification that still waits, when what it says is no longer so. */
 export const dropNotice = (id: number): boolean =>
   getDb().prepare('DELETE FROM notices WHERE id = ? AND way IS NULL').run(id).changes > 0;

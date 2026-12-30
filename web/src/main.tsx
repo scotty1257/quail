@@ -46,7 +46,7 @@ import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } 
 import { savedStore, useSaved } from './saved';
 import { watchSeen } from './seen';
 import { askShortcuts } from './shortcuts';
-import { getCollapsed, setCollapsed, useCollapsible } from './sidebar';
+import { getCollapsed, noteAssistant, setCollapsed, useCollapsible } from './sidebar';
 import { stopOf } from './stop';
 import { Conversations, isWorking } from './store';
 import { pageName, TabTitle } from './tabtitle';
@@ -59,6 +59,7 @@ import { ActionSearch, dialogHolds } from './views/ActionSearch';
 import { Announcements } from './views/Announcements';
 import { ApprovePage } from './views/Approve';
 import { AppSignInPage } from './views/AppSignIn';
+import { AssistantPage } from './views/Assistant';
 import { Conversation } from './views/Conversation';
 import { DocumentPage } from './views/Document';
 import { ExtensionsPage } from './views/Extensions';
@@ -669,6 +670,8 @@ function Body({
           section={route.section}
         />
       );
+    case 'assistant':
+      return <AssistantPage request={request} connection={connection} atTheMac={bridge !== undefined} />;
     case 'extensions':
       return <ExtensionsPage request={request} connection={connection} />;
     case 'health':
@@ -699,6 +702,8 @@ const startRoute = routeFor(location.pathname + location.search);
 const documentPath = bridge && startRoute.page === 'document' ? startRoute.path : undefined;
 
 if (documentPath === undefined) connection.connect();
+// The sidebar's number beside Assistant, on every page: what an assistant frame says waits.
+connection.onAssistant((frame) => noteAssistant(frame.rev, frame.waiting));
 trackViewport();
 keepHeldEnter(window);
 catchDroppedFiles(window, { app: bridge !== undefined, holds: dialogHolds });

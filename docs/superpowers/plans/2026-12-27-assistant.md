@@ -2810,6 +2810,10 @@ export function mailDraft(args, ctx: ToolContext): EffectDraft | { problem: stri
 
 ### Wave 9: The Assistant page
 
+**Landed** 2026-12-29: A6 and IF1, with C7b of wave 7, which had been left out. Still to try: the page in light and
+dark, the notification's `show` and `failed` events in the signed app (an unanswered one counts as shown), the menu
+bar's Going out and Stop, and the 40 sentences of `test/fixtures/assistant/sentences.json` on Ornith.
+
 Ends with: The owner sees on one page what waits, what goes out and what quail did, each with its Undo. Interruptions have one gate: six in 24 hours, none at night.
 
 #### A6. The Assistant page: what happens

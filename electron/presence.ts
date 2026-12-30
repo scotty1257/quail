@@ -10,7 +10,7 @@ import { nameInOneLine } from '../src/util/text';
 import type { DesktopCommand } from '../web/src/desktop';
 import { asLabel } from './contextmenu';
 import type { TrayGlyph } from './glyphs';
-import type { AssistantAsked, NoticeSaid } from './messages';
+import type { AssistantAsked, Going, NoticeSaid } from './messages';
 
 /**
  * The app's presence on the Mac beyond its windows: holding the Mac awake while a turn runs, the menu-bar icon and its
@@ -64,6 +64,8 @@ export type TrayCommand =
   | 'quit'
   | 'pauseAssistant'
   | 'resumeAssistant'
+  /** Stop in the menu for an act that is held: it takes back that one act, as Stop in a notification does. */
+  | { kind: 'stopHeld'; effect: number }
   | Extract<DesktopCommand, { kind: 'openConversation' }>;
 
 /** What the menu-bar icon's menu shows, and so all that a new menu is built for. */
@@ -73,6 +75,8 @@ export interface TrayMenuState {
   conversations: Readonly<ConversationLists>;
   /** Whether the menu offers to pause the assistant or to resume it (assistantItem); absent: neither. */
   assistant?: 'pause' | 'resume';
+  /** What a standing yes holds, with Stop for each: a trusted one makes no notification, so this is where it is told. */
+  going?: readonly Going[];
 }
 
 /** What the menu offers for the assistant as it stands: nothing while it is off, Resume while it is paused. */
@@ -97,13 +101,14 @@ export const menuStatus = (status: string, { waiting, running }: Readonly<Conver
   countWords({ running: running.length, waiting: waiting.length }) || status;
 
 /**
- * The menu-bar icon's menu: the status line, the conversations that wait for you, that run and that have a new reply,
- * then Show Quail, New Conversation, Pause or Resume the Assistant while it is on, and Quit Quail.
+ * The menu-bar icon's menu: the status line, what is held with Stop for each, the conversations that wait for you,
+ * that run and that have a new reply, then Show Quail, New Conversation, Pause or Resume the Assistant while it is on, and Quit Quail.
  */
 export function trayMenu(
-  { status, conversations, assistant }: TrayMenuState,
+  { status, conversations, assistant, going = [] }: TrayMenuState,
   home: string,
   send: (c: TrayCommand) => void,
+  now = Date.now(),
 ): MenuItemConstructorOptions[] {
   const { waiting, running, unseen } = conversations;
   const pauseOrResume: MenuItemConstructorOptions[] =
@@ -114,6 +119,7 @@ export function trayMenu(
         : [];
   return [
     { label: status, enabled: false },
+    ...goingItems(going, send, now),
     ...listItems('Waiting for you', waiting, home, send),
     ...listItems('Running', running, home, send),
     ...listItems('New reply', unseen, home, send),
@@ -133,22 +139,25 @@ export type NoticeButton = 'Stop' | 'Open';
 export interface AssistantNotification {
   title: string;
   body: string;
-  /** In the quiet hours: no sound. */
+  /** Without sound, as the gate said. */
   silent: boolean;
   buttons: NoticeButton[];
   stop?: number;
+  /** Its row of `notices`, which the engine is told was shown or not. */
+  row?: number;
 }
 
 /**
  * What a notice of the assistant's looks like (01-core.md, 16.7): its words come from noticeText, which names nothing
  * without `details`, and only what is held has Stop. Every one has Open, which is also what a click on it does.
  */
-export function assistantNotification({ notice, details, quiet }: NoticeSaid): AssistantNotification {
+export function assistantNotification({ notice, details, way, row }: NoticeSaid): AssistantNotification {
   const { title, body } = noticeText(notice, details);
   const stop = notice.what === 'held' ? notice.effect : undefined;
+  const silent = way !== 'sound';
   return stop === undefined
-    ? { title, body, silent: quiet, buttons: ['Open'] }
-    : { title, body, silent: quiet, buttons: ['Stop', 'Open'], stop };
+    ? { title, body, silent, buttons: ['Open'], row }
+    : { title, body, silent, buttons: ['Stop', 'Open'], stop, row };
 }
 
 /**
@@ -217,6 +226,35 @@ export function noticePressed(
   if (button === 'Open') return 'open';
   if (button !== 'Stop' || shown.stop === undefined) return undefined;
   return { tell: { type: 'assistant', do: 'takeBack', id: shown.stop } };
+}
+
+/**
+ * What goes out unless the owner stops it: `Going out at 14:32` and Stop under it, for each. It names nothing, as a
+ * notification doesn't: the page says what it is.
+ */
+function goingItems(
+  going: readonly Going[],
+  send: (c: TrayCommand) => void,
+  now: number,
+): MenuItemConstructorOptions[] {
+  if (going.length === 0) return [];
+  return [
+    { type: 'separator' },
+    ...going.flatMap(({ effect, due }): MenuItemConstructorOptions[] => [
+      { label: `Going out at ${clockAt(due, now)}`, enabled: false },
+      { label: 'Stop', click: () => send({ kind: 'stopHeld', effect }) },
+    ]),
+  ];
+}
+
+const two = (n: number) => String(n).padStart(2, '0');
+
+/** `14:32`, and the day too when it isn't today's. */
+function clockAt(at: number, now: number): string {
+  const then = new Date(at);
+  const time = `${two(then.getHours())}:${two(then.getMinutes())}`;
+  if (then.toDateString() === new Date(now).toDateString()) return time;
+  return `${time} on ${then.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`;
 }
 
 /** One list under its heading, each item opening its conversation; none is no heading either. */

@@ -1108,11 +1108,18 @@ const openAtLogin = onlyChanges((on: boolean) => {
 /**
  * Shows a notification of the assistant's, with its buttons (core 16.7). Stop takes back the one act it names, Open
  * and a click bring Quail forward: none of them allows anything. macOS shows the buttons because Info.plist asks for
- * alerts (scripts/desktop-package.mjs).
+ * alerts (scripts/desktop-package.mjs). The engine is told whether macOS showed one of the gate's (`show`, `failed`):
+ * one it didn't was no interruption. ui.notify = false turns these off as it does the others.
  */
 function presentNotice(said: NoticeSaid | AssistantNotification): void {
-  if (!Notification.isSupported()) return;
   const shown = 'notice' in said ? assistantNotification(said) : said;
+  const noticed = (ok: boolean) => {
+    if (shown.row !== undefined) engine.tell({ type: 'noticed', row: shown.row, ok });
+  };
+  if (!Notification.isSupported() || (shown.row !== undefined && !notifySettings.on)) {
+    noticed(false);
+    return;
+  }
   const notification = new Notification({
     title: shown.title,
     body: shown.body,
@@ -1127,6 +1134,8 @@ function presentNotice(said: NoticeSaid | AssistantNotification): void {
   notification.on('click', () => pressed('click'));
   notification.on('action', (_event, index) => pressed(index));
   notification.on('close', () => notifications.delete(notification));
+  notification.on('show', () => noticed(true));
+  notification.on('failed', () => noticed(false));
   notification.show();
 }
 
@@ -1214,7 +1223,12 @@ function updateTray(): void {
   tray.setTitle(state.title);
   tray.setToolTip(state.tooltip);
   const assistant = assistantItem(assistantSaid.state);
-  showTrayMenu({ status: menuStatus(state.status, conversations), conversations, ...(assistant && { assistant }) });
+  const { going } = assistantSaid;
+  showTrayMenu({
+    ...{ status: menuStatus(state.status, conversations), conversations },
+    ...(assistant && { assistant }),
+    ...(going.length && { going }),
+  });
 }
 
 /**
@@ -1258,6 +1272,11 @@ function runTrayCommand(command: TrayCommand): void {
   // The engine says when it has paused or resumed, and the menu changes then; nothing comes to the front for it.
   if (command === 'pauseAssistant' || command === 'resumeAssistant') {
     engine.tell({ type: 'assistant', do: command === 'pauseAssistant' ? 'pause' : 'resume' });
+    return;
+  }
+  // As Stop in a notification: a Stop no engine was there to hear stopped nothing, and the owner is told so.
+  if (typeof command === 'object' && command.kind === 'stopHeld') {
+    if (!engine.tell({ type: 'assistant', do: 'takeBack', id: command.effect })) presentNotice(STOP_FAILED);
     return;
   }
   app.focus({ steal: true });
