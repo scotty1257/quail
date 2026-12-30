@@ -19,10 +19,11 @@ import {
   type CardButton,
   type CardPress,
   cardButtons,
-  clockOf,
   countdown,
+  engineNow,
   foldedBody,
   goesOutAt,
+  momentSaid,
   SAYS_YES,
   settleAsks,
   ticks,
@@ -99,11 +100,16 @@ interface Told {
   /** What the owner has to read before the same press can do anything: it goes back with the next one. */
   said?: string;
   press: CardPress;
+  /** When it was drawn, by the page's steady clock: a press of the same button counts only once `said` was in sight. */
+  at: number;
+  /** The engine refused it: nothing was done. */
+  failed?: true;
 }
 
 /** Sends a press and keeps what came of it on the card and on the page. A second press while one is out does nothing. */
 function usePress(v: EffectView, ctx: CardContext) {
   const [told, setTold] = useState<Told>();
+  const inSight = useInSight();
   const [pending, setPending] = useState(false);
   const out = useRef(false);
   const run = useCallback(
@@ -115,10 +121,11 @@ function usePress(v: EffectView, ctx: CardContext) {
       const said = told?.press === press ? told.said : undefined;
       try {
         const answer = await pressed(ctx.request, v, press, { ...extra, ...(said !== undefined && { said }) });
-        setTold({ text: answer.text, press, ...(answer.said !== undefined && { said: answer.said }) });
+        const at = performance.now();
+        setTold({ text: answer.text, press, at, ...(answer.said !== undefined && { said: answer.said }) });
         ctx.say(answer.text);
       } catch (e) {
-        setTold({ text: refusalOf(e), press });
+        setTold({ text: refusalOf(e), press, at: performance.now(), failed: true });
         ctx.say(refusalOf(e));
       } finally {
         out.current = false;
@@ -127,7 +134,29 @@ function usePress(v: EffectView, ctx: CardContext) {
     },
     [ctx, v, told],
   );
-  return { told, pending, run };
+  /**
+   * Whether a press counts: the card was in sight, and where the engine asked for a sentence to be read first, that
+   * sentence was too. A new one starts the wait again.
+   */
+  const mayPress = (press: CardPress, e: ReactMouseEvent): boolean => {
+    if (!inSight(e)) return false;
+    return told?.said === undefined || told.press !== press || pressedInSight(e, told.at);
+  };
+  return { told, pending, run, mayPress };
+}
+
+/** A text of quail's that may have several lines, such as the sentences of a standing yes: a line per line. */
+export function SaidLines({ text, className = 'assistant-said' }: { text: string; className?: string }): ReactNode {
+  return (
+    <span className={className}>
+      {text.split('\n').map((line, i) => (
+        // By place: the lines are the text, in its order.
+        <span key={i} className="assistant-said-line">
+          <InOrder text={inOneLine(line)} />
+        </span>
+      ))}
+    </span>
+  );
 }
 
 /** The lines of what would be done: its rows, the files that go with it, its whole text and how each file begins. */
@@ -249,15 +278,10 @@ const Line = ({ text, className = 'assistant-line' }: { text?: string; className
 /** What the engine said of the last press on this card, read out as it comes. */
 function ToldLine({ told }: { told?: Told }): ReactNode {
   return (
-    <p className="assistant-told" role="status">
+    <div className="assistant-told" role="status" data-failed={told?.failed ? '' : undefined}>
       {told && <InOrder text={inOneLine(told.text)} />}
-      {told?.said && (
-        <span className="assistant-said">
-          {' '}
-          <InOrder text={inOneLine(told.said)} />
-        </span>
-      )}
-    </p>
+      {told?.said && <SaidLines text={told.said} />}
+    </div>
   );
 }
 
@@ -277,14 +301,13 @@ function CardTitle({ v }: { v: EffectView }): ReactNode {
 export function EffectCard({ v, ctx }: { v: EffectView; ctx: CardContext }): ReactNode {
   const [opened, setOpened] = useState(false);
   const [editing, setEditing] = useState(false);
-  const { told, pending, run } = usePress(v, ctx);
-  const inSight = useInSight();
+  const { told, pending, run, mayPress } = usePress(v, ctx);
   const title = inOneLine(v.shown.title);
   const buttons = cardButtons(v, ctx.atTheMac);
   const folded = isFolded(v, opened);
   const grants = buttons.some((b) => b.press === 'fromNowOn');
   const press = (button: CardButton, e: ReactMouseEvent) => {
-    if (!inSight(e)) return;
+    if (!mayPress(button.press, e)) return;
     if (button.press === 'change') setEditing(true);
     else void run(button.press);
   };
@@ -308,7 +331,11 @@ export function EffectCard({ v, ctx }: { v: EffectView; ctx: CardContext }): Rea
         <>
           {v.heed && <Line text={v.heed} className="assistant-heed" />}
           <CardButtons buttons={buttons} folded={folded} pending={pending} about={title} onPress={press} />
-          {grants && v.offer && <Line text={`From now on: ${v.offer}`} className="assistant-offer" />}
+          {grants && v.offer && (
+            <p className="assistant-offer">
+              From now on: <SaidLines text={v.offer} />
+            </p>
+          )}
           {grants && <Line text={v.stillAsks} className="assistant-offer" />}
           {ctx.atTheMac && <Line text={v.noOffer} className="assistant-offer" />}
         </>
@@ -346,8 +373,7 @@ export function HeldCard({
   cameAt: number;
 }): ReactNode {
   const [opened, setOpened] = useState(false);
-  const { told, pending, run } = usePress(v, ctx);
-  const inSight = useInSight();
+  const { told, pending, run, mayPress } = usePress(v, ctx);
   const ticking = ticks(v.due, viewNow + (performance.now() - cameAt));
   const at = useTicking(ticking);
   const left = countdown(v.due, viewNow, Math.max(at, cameAt) - cameAt);
@@ -374,7 +400,7 @@ export function HeldCard({
         pending={pending}
         about={title}
         onPress={(button, e) => {
-          if (inSight(e) && button.press !== 'change') void run(button.press);
+          if (mayPress(button.press, e) && button.press !== 'change') void run(button.press);
         }}
       />
       <ToldLine told={told} />
@@ -386,7 +412,18 @@ export function HeldCard({
  * A question a run asked. A model wrote it after reading other people's words, so it never starts a line of quail's
  * own: "Quail asks: …". A choice is sent as it is shown; the engine decides how far a tapped one counts.
  */
-export function QuestionCard({ q, ctx }: { q: QuestionView; ctx: CardContext }): ReactNode {
+export function QuestionCard({
+  q,
+  ctx,
+  viewNow,
+  cameAt,
+}: {
+  q: QuestionView;
+  ctx: CardContext;
+  /** AssistantView.now, and when that view came: the deadline is named by its day when it isn't today. */
+  viewNow: number;
+  cameAt: number;
+}): ReactNode {
   const [answer, setAnswer] = useState('');
   const [told, setTold] = useState<string>();
   const [pending, setPending] = useState(false);
@@ -411,7 +448,9 @@ export function QuestionCard({ q, ctx }: { q: QuestionView; ctx: CardContext }):
         <InOrder text={`Quail asks: ${inOneLine(q.text)}`} />
       </p>
       {q.because.length > 0 && <Line text={`Because of: ${q.because.join('; ')}`} />}
-      {q.otherwise && <Line text={`If you don't answer by ${clockOf(q.until)}: ${q.otherwise}`} />}
+      {q.otherwise && (
+        <Line text={`If you don't answer by ${momentSaid(q.until, engineNow(viewNow, cameAt))}: ${q.otherwise}`} />
+      )}
       {q.choices.length > 0 ? (
         <div className="assistant-buttons">
           {q.choices.map((choice, i) => (

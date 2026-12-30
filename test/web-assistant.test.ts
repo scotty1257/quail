@@ -8,10 +8,12 @@ import {
   cardButtons,
   countdown,
   editOf,
+  engineNow,
   FOLD_AT,
   foldedBody,
   goesOutAt,
   groupedByRun,
+  momentSaid,
   NOTHING_YET,
   pauseUntil,
   recordingSaid,
@@ -122,6 +124,13 @@ describe('the countdown', () => {
 
   it('says the time once for a screen reader, which hears no ticking', () => {
     expect(goesOutAt(AT + 10 * MINUTE, AT)).toBe('Goes out at 09:41');
+  });
+
+  it('says a moment by its clock today and by its day on another, and the engine’s now by the steady clock', () => {
+    expect(momentSaid(AT + 10 * MINUTE, AT)).toBe('09:41');
+    expect(momentSaid(AT + 3 * 24 * 60 * MINUTE, AT)).toBe('Friday 1 January 2027, 09:31');
+    expect(engineNow(AT, 1000, 1000 + 2 * 60 * MINUTE)).toBe(AT + 2 * 60 * MINUTE);
+    expect(engineNow(AT, 1000, 500)).toBe(AT);
   });
 });
 
@@ -511,5 +520,114 @@ describe('the page', () => {
     expect(p.node.textContent).toContain('Look in Sent, then say.');
     await p.click(p.button("It didn't"));
     expect(engine.called('assistant.settle')).toEqual([{ id: 41, happened: false }]);
+  });
+});
+
+describe('the page, as time passes and the engine asks again', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** Moves the page's steady clock on by `ms`, as a page left open does. */
+  const later = (ms: number) => {
+    const real = performance.now.bind(performance);
+    vi.spyOn(performance, 'now').mockImplementation(() => real() + ms);
+  };
+
+  it('pauses for an hour from now, not from when the view came, on a page open two hours', async () => {
+    const engine = fakeEngine([view()]);
+    const p = await render(engine);
+    later(2 * 60 * MINUTE);
+    await p.click(p.button('Pause for an hour'));
+    const [asked] = engine.called('assistant.pause') as { until: number }[];
+    expect(asked.until).toBeGreaterThanOrEqual(AT + 3 * 60 * MINUTE);
+    expect(asked.until).toBeLessThan(AT + 3 * 60 * MINUTE + MINUTE);
+  });
+
+  it('says by what day a question must be answered, when that is days away', async () => {
+    const q = question({ until: AT + 3 * 24 * 60 * MINUTE, otherwise: 'Quail lets it lapse.' });
+    const p = await render(fakeEngine([view({ questions: [q] })]));
+    expect(p.node.textContent).toContain("If you don't answer by Friday 1 January 2027, 09:31: Quail lets it lapse.");
+  });
+
+  it('shows the sentence to read first a line per line, waits before a press counts, and sends it back whole', async () => {
+    const said = 'Send mail to ana@example.com by itself.\nIt still asks for everyone else.';
+    let presses = 0;
+    const engine = fakeEngine([view({ waiting: [effect()] })], {
+      'assistant.answer': () => (presses++ ? { text: 'Done.' } : { text: 'Read it again, then press it.', said }),
+    });
+    const p = await render(engine, true);
+    await p.click(p.button('Do it, and from now on'));
+    const told = p.node.querySelector('.assistant-told');
+    expect(told?.querySelectorAll('.assistant-said-line').map((l) => l.textContent)).toEqual(said.split('\n'));
+    // Pressed as the sentence appears: no yes to what nobody had read yet.
+    await act(async () => {
+      p.button('Do it, and from now on').dispatchEvent(new FakeEvent('click', { timeStamp: performance.now() }));
+    });
+    expect(engine.called('assistant.answer')).toHaveLength(1);
+    await p.click(p.button('Do it, and from now on'));
+    expect(engine.called('assistant.answer').map((a) => a.said)).toEqual([effect().offer, said]);
+  });
+
+  it('gives a receipt’s standing yes only with the sentence in sight, and the new one when the engine has another', async () => {
+    const receipt = effect({ id: 30, state: 'done', can: ['fromNowOn'], offer: 'Old sentence.', receipt: 'Sent.' });
+    const fresh = 'New sentence.\nIt still asks for more than 5.';
+    let presses = 0;
+    const engine = fakeEngine([view()], {
+      'assistant.receipts': (params: Record<string, unknown>) => ({ receipts: params.ids ? [] : [receipt] }),
+      'assistant.allow': () =>
+        presses++ ? { text: 'Allowed.' } : { text: 'Read what you would allow now.', said: fresh },
+    });
+    const p = await render(engine, true);
+    await p.click(p.button('Let quail do this by itself'));
+    expect(p.node.textContent).toContain('Old sentence.');
+    const tooSoon = async () =>
+      act(async () => {
+        p.button('Allow').dispatchEvent(new FakeEvent('click', { timeStamp: performance.now() }));
+      });
+    await tooSoon();
+    expect(engine.called('assistant.allow')).toEqual([]);
+    await p.click(p.button('Allow'));
+    expect(p.node.querySelectorAll('.assistant-said-line').map((l) => l.textContent)).toEqual(fresh.split('\n'));
+    await tooSoon();
+    expect(engine.called('assistant.allow')).toHaveLength(1);
+    await p.click(p.button('Allow'));
+    expect(engine.called('assistant.allow')).toEqual([
+      { effect: 30, said: 'Old sentence.' },
+      { effect: 30, said: fresh },
+    ]);
+  });
+
+  it('starts a card over when it comes back with a new digest: folded, and no press as it appears', async () => {
+    const body = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n');
+    const card = (digest: string) => effect({ digest, shown: { ...effect().shown, body } });
+    const engine = fakeEngine([view({ rev: 1, waiting: [card('d1')] }), view({ rev: 2, waiting: [card('d2')] })]);
+    const p = await render(engine);
+    await p.click(p.button('Show all 30 lines'));
+    expect(p.button('Do it').getAttribute('aria-disabled')).not.toBe('true');
+    await p.connection.tell(2);
+    await settle();
+    expect(p.button('Do it').getAttribute('aria-disabled')).toBe('true');
+    await p.click(p.button('Show all 30 lines'));
+    await act(async () => {
+      p.button('Do it').dispatchEvent(new FakeEvent('click', { timeStamp: performance.now() - 1000 }));
+    });
+    expect(engine.called('assistant.answer')).toEqual([]);
+    await p.click(p.button('Do it'));
+    expect(engine.called('assistant.answer').map((a) => a.digest)).toEqual(['d2']);
+  });
+
+  it('says so as a failure when an Undo could not put it back', async () => {
+    const done = effect({ id: 12, state: 'done', can: ['takeBack'], receipt: 'Added Milk.' });
+    const engine = fakeEngine([view()], {
+      'assistant.receipts': (params: Record<string, unknown>) => ({ receipts: params.ids ? [] : [done] }),
+      'assistant.takeBack': () => {
+        throw new Error("Quail couldn't put it back: the list Groceries is gone.");
+      },
+    });
+    const p = await render(engine);
+    await p.click(p.button('Undo'));
+    const row = p.node.querySelector('.assistant-receipt');
+    const told = row?.querySelectorAll('.assistant-told').find((t) => t.textContent);
+    expect(told?.textContent).toBe("Quail couldn't put it back: the list Groceries is gone.");
+    expect(told?.hasAttribute('data-failed')).toBe(true);
   });
 });

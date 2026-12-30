@@ -10,7 +10,7 @@ import { assistantClient } from '../../assistantclient';
 import { InOrder } from '../../inorder';
 import { receiptLine } from '../../receipts';
 import { parseRoute, routePath } from '../../router';
-import { CardButtons, type CardContext, pressed, Shown } from './Cards';
+import { CardButtons, type CardContext, pressed, SaidLines, Shown } from './Cards';
 
 /**
  * What quail did, by day, the newest first: each receipt with who said yes, the time and what can still be done with it
@@ -82,8 +82,10 @@ function ReceiptRow({
   onDone: (id: number) => void;
 }): ReactNode {
   const [open, setOpen] = useState(false);
-  const [told, setTold] = useState<{ text: string; said?: string }>();
-  const [asking, setAsking] = useState<{ said: string }>();
+  const [told, setTold] = useState<{ text: string; failed?: true }>();
+  /** The sentence of a standing yes in sight, and since when: Allow counts only once it could be read. */
+  const [asking, setAsking] = useState<{ said: string; at: number }>();
+  const ask = (said: string) => setAsking({ said, at: performance.now() });
   const [pending, setPending] = useState(false);
   const drawnAt = useRef(performance.now());
   const line = receiptLine(v);
@@ -94,13 +96,14 @@ function ReceiptRow({
     setPending(true);
     try {
       const answer = await pressed(ctx.request, v, button.press, said === undefined ? {} : { said });
-      setTold(answer);
+      setTold({ text: answer.text });
       ctx.say(answer.text);
       // Nothing was given yet: the owner reads the sentence as it is now, and presses Allow again.
-      setAsking(answer.said !== undefined && button.press === 'allow' ? { said: answer.said } : undefined);
+      if (answer.said !== undefined && button.press === 'allow') ask(answer.said);
+      else setAsking(undefined);
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e);
-      setTold({ text });
+      setTold({ text, failed: true });
       ctx.say(text);
     } finally {
       setPending(false);
@@ -110,7 +113,7 @@ function ReceiptRow({
   const press = (button: CardButton, e: ReactMouseEvent) => {
     if (e.detail > 1 || !pressedInSight(e, drawnAt.current)) return;
     // A standing yes is given only once its whole sentence is in sight.
-    if (button.press === 'allow' && v.offer) setAsking({ said: v.offer });
+    if (button.press === 'allow' && v.offer) ask(v.offer);
     else void send(button);
   };
   const how = v.sessionUid ? parseRoute(`/c/${v.sessionUid}`) : undefined;
@@ -145,7 +148,7 @@ function ReceiptRow({
       {asking && (
         <div className="assistant-allow">
           <p className="assistant-offer">
-            <InOrder text={inOneLine(asking.said)} />
+            <SaidLines text={asking.said} />
           </p>
           {v.stillAsks && (
             <p className="assistant-offer">
@@ -160,7 +163,9 @@ function ReceiptRow({
               aria-label={`Allow: ${inOneLine(asking.said)}`}
               isDisabled={pending}
               onClick={(e) => {
-                if (!(e.detail > 1)) void send({ press: 'allow', label: 'Allow', rank: 'primary' }, asking.said);
+                // Pressed as the sentence appeared, or the rest of a double click: no yes to what nobody read yet.
+                if (e.detail > 1 || !pressedInSight(e, asking.at)) return;
+                void send({ press: 'allow', label: 'Allow', rank: 'primary' }, asking.said);
               }}
             />
             <Button variant="secondary" size="sm" label="Not now" onClick={() => setAsking(undefined)} />
@@ -188,7 +193,7 @@ function ReceiptRow({
           )}
         </div>
       )}
-      <p className="assistant-told" role="status">
+      <p className="assistant-told" role="status" data-failed={told?.failed ? '' : undefined}>
         {told && <InOrder text={inOneLine(told.text)} />}
       </p>
     </li>

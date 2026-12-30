@@ -12417,6 +12417,15 @@ button.talk-speaking:focus-visible {
   color: var(--color-text-primary);
 }
 
+/* A sentence of a standing yes a line per line, as the desk wrote it. */
+.assistant-said-line {
+  display: block;
+}
+
+.assistant-told[data-failed] {
+  color: var(--color-text-error);
+}
+
 .assistant-reply,
 .assistant-edit,
 .assistant-allow,

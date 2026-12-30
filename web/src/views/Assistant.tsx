@@ -5,7 +5,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AssistantView } from '../../../src/interaction/assistant';
 import { inOneLine } from '../../../src/util/text';
-import { groupedByRun, hasOpenRows, NOTHING_YET, pauseUntil, recordingSaid } from '../assistant';
+import { engineNow, groupedByRun, hasOpenRows, NOTHING_YET, pauseUntil, recordingSaid } from '../assistant';
 import { assistantClient } from '../assistantclient';
 import type { Connection } from '../connection';
 import { InOrder } from '../inorder';
@@ -93,7 +93,7 @@ export function useAssistant(request: Request, connection?: AssistantConnection)
 }
 
 /** The first part: the state in one sentence, what records, and Pause or Resume. */
-function StatusPart({ view, ctx }: { view: AssistantView; ctx: CardContext }): ReactNode {
+function StatusPart({ view, cameAt, ctx }: { view: AssistantView; cameAt: number; ctx: CardContext }): ReactNode {
   const [pending, setPending] = useState(false);
   const recording = recordingSaid(view.recording);
   const paused = view.state === 'paused' || view.recordsReplaced !== undefined;
@@ -109,7 +109,8 @@ function StatusPart({ view, ctx }: { view: AssistantView; ctx: CardContext }): R
     }
   };
   const pause = (choice: Parameters<typeof pauseUntil>[0]) => {
-    const until = pauseUntil(choice, view.now);
+    // By the engine's clock as it is now: the page may have been open for hours since the view came.
+    const until = pauseUntil(choice, engineNow(view.now, cameAt));
     void run(() => assistantClient.pause(ctx.request, until === undefined ? {} : { until }));
   };
   return (
@@ -190,10 +191,10 @@ export function AssistantParts({
   const isEmpty = !hasOpenRows(view) && receipts.loaded && receipts.count === 0;
   return (
     <>
-      <StatusPart view={view} ctx={ctx} />
+      <StatusPart view={view} cameAt={cameAt} ctx={ctx} />
       <Part title="Waiting for you" count={waiting}>
         {view.questions.map((q) => (
-          <QuestionCard key={`question-${q.id}`} q={q} ctx={ctx} />
+          <QuestionCard key={`question-${q.id}`} q={q} ctx={ctx} viewNow={view.now} cameAt={cameAt} />
         ))}
         {groupedByRun(view.waiting).map((group) => (
           <div key={group[0].id} className="assistant-run">

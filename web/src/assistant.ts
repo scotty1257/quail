@@ -26,15 +26,27 @@ const dayKey = (at: number): string => {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 };
 
+/** A moment as a card names it: "09:41" today, "Friday 1 January 2027, 09:31" on another day. */
+export function momentSaid(at: number, now: number): string {
+  if (dayKey(at) === dayKey(now)) return clockOf(at);
+  return whenSaid(`${dayKey(at)} ${clockOf(at)}`) ?? clockOf(at);
+}
+
 /**
  * When a held one goes out, said once: "Goes out at 09:41" today, "Goes out Tuesday 29 December 2026, 08:00" on another
  * day. It is the line's own text for a screen reader, which would hear nothing useful in a clock that ticks.
  */
 export function goesOutAt(due: number | undefined, now: number): string {
   if (due === undefined) return 'Waits until you are back';
-  if (dayKey(due) === dayKey(now)) return `Goes out at ${clockOf(due)}`;
-  return `Goes out ${whenSaid(`${dayKey(due)} ${clockOf(due)}`) ?? clockOf(due)}`;
+  return dayKey(due) === dayKey(now) ? `Goes out at ${clockOf(due)}` : `Goes out ${momentSaid(due, now)}`;
 }
+
+/**
+ * The engine's clock now: AssistantView.now, and what the page's steady clock (performance.now()) says has passed since
+ * that view came at `cameAt`. A page's own wall clock may be off, so nothing the page sends the engine is by it.
+ */
+export const engineNow = (viewNow: number, cameAt: number, at: number = performance.now()): number =>
+  viewNow + Math.max(0, at - cameAt);
 
 /**
  * The time left on a held one, by the engine's clock: `viewNow` is AssistantView.now, and `since` how long ago, by the
