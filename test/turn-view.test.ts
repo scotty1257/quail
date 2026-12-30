@@ -13,6 +13,8 @@ describe('spinnerLabel', () => {
     expect(spinnerLabel('streaming', 'Pecking')).toBe('Writing');
     expect(spinnerLabel('compacting', 'Pecking')).toBe('Summarizing earlier conversation');
     expect(spinnerLabel('rewinding', 'Pecking')).toBe('Putting the files back');
+    expect(spinnerLabel('drawing', 'Pecking')).toBe('Drawing');
+    expect(spinnerLabel('drawing', 'Pecking', 'Drawing, step 3 of 8')).toBe('Drawing, step 3 of 8');
     expect(spinnerLabel('remembering', 'Pecking')).toBe('Looking for things worth remembering');
   });
   it("shows the turn's verb while the prompt is read, never a token count", () => {

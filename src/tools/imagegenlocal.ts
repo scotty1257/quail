@@ -1,5 +1,5 @@
-import { readFile, stat } from 'node:fs/promises';
 import { basename, relative } from 'node:path';
+import { readSource } from '../images/draw';
 import { drawn } from '../images/follow';
 import { readPicture } from '../images/library';
 import type { Pictures } from '../images/pictures';
@@ -7,19 +7,10 @@ import { stopped } from '../images/server';
 import { resolvePath } from '../pathutil';
 import type { ToolContext, ToolDef, ToolResult } from './registry';
 import { readTaintReason } from './sensitive';
-import { MAX_TOOL_IMAGE_BYTES, saveToolImage } from './toolimages';
+import { saveToolImage } from './toolimages';
 import { traitsFor } from './traits';
 
 /** `generate_image` where the pictures are drawn on this Mac (src/images). Nothing here can send anything out. */
-
-/** A picture to edit. Throws a sentence when it can't be used; what kind it is shows when it is drawn from. */
-async function readSource(cwd: string, path: string): Promise<Buffer> {
-  const abs = resolvePath(cwd, path);
-  const info = await stat(abs).catch(() => undefined);
-  if (!info?.isFile()) throw new Error(`Image not found: ${path}.`);
-  if (info.size > MAX_TOOL_IMAGE_BYTES) throw new Error(`${path} is over 20 MB, more than quail can edit.`);
-  return readFile(abs);
-}
 
 /** Draws the picture, keeps it in the library and saves it in the project, where the model can use it. */
 async function draw(
@@ -27,7 +18,7 @@ async function draw(
   { cwd, signal, progress }: ToolContext,
   pictures: Pictures,
 ): Promise<ToolResult> {
-  const source = image ? await readSource(cwd, image) : undefined;
+  const source = image ? await readSource(resolvePath(cwd, image), image) : undefined;
   const { id } = await drawn(pictures, { prompt, shape: 'square', quality: 'quick', source }, { signal, progress });
   // The turn was stopped as the picture was kept: the project gets none of it.
   if (signal.aborted) throw stopped();

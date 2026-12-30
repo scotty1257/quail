@@ -53,6 +53,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-approval-requested.json',
       'event-client-effect-save-html.json',
       'event-client-effect.json',
+      'event-command-output-drawing.json',
       'event-command-output.json',
       'event-mockup-picture-requested.json',
       'event-mockups-changed-empty.json',

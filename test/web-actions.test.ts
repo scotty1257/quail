@@ -150,8 +150,8 @@ describe('the commands it lists', () => {
 
   it('take every built-in the engine has, by a name and a heading of its own', () => {
     const offered = paletteActions(view()).filter((a) => 'line' in a.does);
-    // Settings is the page, the web runs no /resume and no /sessions, and only the app's engine lists /unload.
-    expect(offered).toHaveLength(COMMAND_DESCRIPTORS.length - 4);
+    // Settings is the page, the web runs no /resume and no /sessions, and only the app's engine lists /unload and /image.
+    expect(offered).toHaveLength(COMMAND_DESCRIPTORS.length - 5);
     expect(offered.filter((a) => a.heading === 'More')).toEqual([]);
   });
 });

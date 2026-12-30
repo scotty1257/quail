@@ -121,6 +121,7 @@ function applyController(
         kind: 'output',
         turnId: turnOf(state),
         markdown: line.markdown,
+        ...(line.drawing ? { drawing: line.drawing } : {}),
       });
     case 'transcript.reset':
       return EMPTY_TRANSCRIPT;

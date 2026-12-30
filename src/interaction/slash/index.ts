@@ -23,6 +23,7 @@ import {
 } from './general';
 import { cmdCompact, cmdDelete, cmdDiff, cmdEdit, cmdFork, cmdRetry, cmdRewind, cmdUndo } from './history';
 import type { CommandHandler, CommandHost } from './host';
+import { cmdImage } from './image';
 import { cmdMockup } from './mockup';
 import { cmdConnect, cmdHeavy, cmdModel } from './model';
 import { cmdSchedule } from './schedule';
@@ -81,6 +82,7 @@ const HANDLERS: Record<string, CommandHandler> = {
   '/doctor': cmdDoctor,
   '/view3d': cmdView3d,
   '/mockup': cmdMockup,
+  '/image': cmdImage,
   '/exit': cmdExit,
 };
 

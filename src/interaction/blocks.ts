@@ -154,8 +154,11 @@ export type Block =
        */
       picks?: number[];
     }
-  /** Markdown a slash command printed (/diff, /help). Display only: it is not part of the conversation. */
-  | { id: string; kind: 'output'; turnId: string; markdown: string };
+  /**
+   * Markdown a slash command printed (/diff, /help). Display only: it is not part of the conversation. With `drawing`
+   * it stands for a picture that is being drawn, the job of that id (/image).
+   */
+  | { id: string; kind: 'output'; turnId: string; markdown: string; drawing?: string };
 
 /** A call's tool and arguments, `call_tool(name, arguments)` read as the call of `name` it stands for. */
 export function unwrappedCall(raw: NonNullable<Message['tool_calls']>[number]): {
@@ -219,8 +222,8 @@ export type ControllerLine =
   /** The answer as the engine settled it: a plain word, or an object for a note, an edited command, a pick or ticks. */
   | { kind: 'approval.answered'; decisionId: string; answer: ApprovalAnswer }
   | { kind: 'approval.expired'; decisionId: string }
-  /** A slash command printed this Markdown. */
-  | { kind: 'command.output'; markdown: string }
+  /** A slash command printed this Markdown, or started the drawing with this job id. */
+  | { kind: 'command.output'; markdown: string; drawing?: string }
   /** The conversation was rewritten (/retry, /rewind): start over from the frames that follow. */
   | { kind: 'transcript.reset' };
 

@@ -130,6 +130,10 @@ const NATIVE: Record<string, { destination: string; test: string }> = {
     destination: 'Unload beside the loaded model in the model list, or /unload',
     test: 'test/web-unload.test.ts',
   },
+  'slash:/image': {
+    destination: '/image draws your words in the conversation, which stays free meanwhile',
+    test: 'test/slash-image.test.ts',
+  },
   'slash:/diff': {
     destination: 'View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch',
     test: 'test/desktop-hub.test.ts',
@@ -219,6 +223,7 @@ const WEB: Record<string, WebMapping> = {
   'slash:/schedule': notInBrowser(SCHEDULES),
   'slash:/assistant': notInBrowser(ASSISTANT),
   'slash:/unload': notInBrowser(LOCAL_SERVER),
+  'slash:/image': notInBrowser(DRAWN_HERE),
   'slash:/edit': native(
     'Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one',
     T.revise,

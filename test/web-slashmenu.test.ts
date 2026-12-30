@@ -88,6 +88,7 @@ describe('the commands the menu offers', () => {
       '/think',
       '/tune',
       '/unload',
+      '/image',
       '/auto',
       '/plan',
       '/agents',

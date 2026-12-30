@@ -1,3 +1,4 @@
+import { readFile, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { imageMime, imageMimeOf, MAX_TOOL_IMAGE_BYTES } from '../tools/toolimages';
 import { convertPictureAsync } from '../util/convertpicture';
@@ -194,6 +195,17 @@ export async function drawPicture(
   const bytes = pictureIn(job);
   o.onProgress({ stage: 'finishing' });
   return { bytes, size: pictureSize(bytes) ?? size, ms: Math.round(performance.now() - start) };
+}
+
+/**
+ * The file at `path` as a picture to edit, `shown` in what is said of it. Throws a sentence when it can't be used; what
+ * kind of file it is shows when it is made ready (readySource).
+ */
+export async function readSource(path: string, shown: string): Promise<Buffer> {
+  const info = await stat(path).catch(() => undefined);
+  if (!info?.isFile()) throw new Error(`Image not found: ${shown}.`);
+  if (info.size > MAX_TOOL_IMAGE_BYTES) throw new Error(`${shown} is over 20 MB, more than quail can edit.`);
+  return readFile(path);
 }
 
 /** Whether the model can take a picture as it is: a PNG or JPEG that is all there and stands upright. */

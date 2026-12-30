@@ -116,7 +116,8 @@ export interface SlashContext {
   /** What quail was doing when the command was typed. */
   phase: Phase;
   setBusy: (busy: boolean) => void;
-  setPhase: (phase: Phase) => void;
+  /** `words` say how far it is, in place of the phase's own label. */
+  setPhase: (phase: Phase, words?: string) => void;
   /** What Esc and ctrl+c abort while busy: a turn's controller, or one a command that is working (/compact) sets. */
   abortRef: RefObject<AbortController | null>;
   drainQueue: () => void;

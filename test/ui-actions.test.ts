@@ -53,6 +53,7 @@ describe('terminalActions', () => {
 
   it('asks for words only where a command does nothing without them', () => {
     expect(actions.filter((a) => a.asks !== undefined).map((a) => [a.value, a.asks])).toEqual([
+      ['/image', 'What to draw'],
       ['/rename', 'New title'],
       ['/review', 'The words to put after /review'],
       ['/github:issue', 'Usage: /github:issue <number>'],
