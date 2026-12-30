@@ -1,5 +1,5 @@
 import { BackendError } from './backend';
-import { runsHere } from './providers';
+import { surelyHere } from './providers';
 
 /** What the owner reads when their message, in a conversation that holds their money records, would go to a hosted model. */
 export const MONEY_STAYS_HERE =
@@ -11,10 +11,11 @@ export const MONEY_NOT_SENT =
 
 /**
  * Whether a request has to be refused: it comes from a conversation with money records, and `model` isn't known to run on
- * this Mac. A model quail can't place counts as hosted.
+ * this Mac. A model quail can't place counts as hosted, and so does one at a local address until the server there has said
+ * that it passes it on to nobody (surelyHere): ask it first (runsOnThisMac in client.ts).
  */
 export const mustStayHere = (ollamaHost: string, model: string, holdsMoney: boolean): boolean =>
-  holdsMoney && !runsHere(ollamaHost, model);
+  holdsMoney && !surelyHere(ollamaHost, model);
 
 /** What `fetch` does with a redirect: it refuses one that would carry money records to an address nobody judged. */
 export const redirectFor = (holdsMoney: boolean | undefined): RequestRedirect => (holdsMoney ? 'error' : 'follow');

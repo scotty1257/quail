@@ -4,11 +4,10 @@ import type { StoredMessage } from '../agent/request';
 import { typedWords } from '../attachments';
 import { REMEMBERED } from '../autonomy/label';
 import type { Config } from '../config';
-import { embed, listModels } from '../llm/client';
+import { embed, listModels, runsOnThisMac } from '../llm/client';
 import { jsonObjectIn } from '../llm/nearjson';
 import { remoteModel } from '../llm/providers';
 import { type Carried, KeptBack } from '../llm/share';
-import { mustStayHere } from '../llm/stayshere';
 import * as store from '../store/db';
 import { folded } from '../store/match';
 import type { MemoryRecord, MemorySource } from '../store/memory';
@@ -68,7 +67,7 @@ async function embedOne(
 ): Promise<number[] | undefined> {
   if (!c.models.embed || embedPaused()) return; // no embedding model set: keyword recall only
   // Known before it is asked: a refusal says nothing of the model, which other conversations go on using.
-  if (mustStayHere(c.host, c.models.embed, holdsMoney)) return;
+  if (holdsMoney && !(await runsOnThisMac(c.host, c.models.embed))) return;
   let v: number[][] | undefined;
   try {
     v = await embed(c.host, c.models.embed, [text], carries, holdsMoney);

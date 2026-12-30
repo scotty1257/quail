@@ -1,6 +1,6 @@
 import type { Config } from '../config';
+import { runsOnThisMac } from '../llm/client';
 import { jsonObjectIn } from '../llm/nearjson';
-import { runsHere } from '../llm/providers';
 import { fastModel } from '../models/providerstart';
 import { completeFast } from '../util/llm';
 import { currencyIn } from './cells';
@@ -99,8 +99,8 @@ export async function suggestCategories(
   let suggested = 0;
   let hasAnswer = merchants.length === 0;
   for (let start = 0; start < merchants.length && !signal.aborted; start += BATCH) {
-    // completeFast picks the model the same way, in the same tick, so the one checked is the one asked.
-    if (!runsHere(c.host, fastModel(c, inUse))) return { refused: NOT_HERE };
+    // completeFast picks the model the same way, and refuses one that isn't here (ChatOptions.holdsMoney).
+    if (!(await runsOnThisMac(c.host, fastModel(c, inUse), signal))) return { refused: NOT_HERE };
     const batch = merchants.slice(start, start + BATCH);
     const answer = await answerFor(c, batch, signal, inUse);
     if (!answer || signal.aborted) continue;

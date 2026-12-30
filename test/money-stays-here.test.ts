@@ -414,6 +414,36 @@ describe('where requests leave', () => {
     expect(ollama.requests).toEqual([]);
   });
 
+  describe('to an address on this Mac', () => {
+    /** Ollama's own OpenAI-style address, given a name, and whether the model there is passed on to its cloud. */
+    const throughOllama = (name: string, isPassedOn: boolean) => {
+      setProviders({ ...DEFAULT_PROVIDERS, mine: { baseUrl: `${ollama.host}/v1`, apiKey: 'test-key' } });
+      const model = { name, size: 1, modified_at: '', ...(isPassedOn && { remote_host: 'x' }) };
+      const real = globalThis.fetch;
+      const posted: string[] = [];
+      vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url === `${ollama.host}/api/tags`) return Promise.resolve(Response.json({ models: [model] }));
+        if (init?.method === 'POST') posted.push(url);
+        return real(input, init);
+      });
+      return posted;
+    };
+
+    it('refuses one that the server there passes on to a cloud', async () => {
+      const posted = throughOllama('passed-on', true);
+      await expect(send('mine/passed-on')).rejects.toThrow(STAYS);
+      expect(await embed(ollama.host, 'mine/passed-on', ['x'], undefined, true)).toBeUndefined();
+      expect(posted).toEqual([]);
+    });
+
+    it('makes one whose model runs there, though nobody had asked where it does', async () => {
+      const posted = throughOllama('stays-there', false);
+      await send('mine/stays-there').catch(() => {}); // the fake has no such address
+      expect(posted).toHaveLength(1);
+    });
+  });
+
   it('lets any other through', async () => {
     hosted.script = [{ content: 'ok' }];
     await send('hosted/m', { ...request, holdsMoney: false });

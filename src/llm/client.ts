@@ -272,6 +272,8 @@ export const toolsSentTo = (model: string, tools: Tool[] | undefined): Tool[] | 
 /** One request to `o.model`, as its reply arrives. While /tune reloads a local model, a request to one waits for it. */
 export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
   await checkDoor(host, o);
+  // `streamed` refuses it for money records, by what the server says here of the model.
+  if (o.holdsMoney && !(await runsOnThisMac(host, o.model, o.signal))) o.signal?.throwIfAborted();
   yield* pastReload(o.model, o.signal, () => onceThereIsRoom(o.model, o.signal, () => noted(host, o)));
 }
 
@@ -747,7 +749,7 @@ export async function embed(
   carries: Carried | undefined,
   holdsMoney: boolean,
 ): Promise<number[][] | undefined> {
-  if (mustStayHere(host, model, holdsMoney)) return undefined;
+  if (holdsMoney && !(await runsOnThisMac(host, model))) return undefined;
   await checkDoor(host, { model, carries });
   const remote = remoteModel(model);
   noteModelUse(modelServer(host, remote), model);
