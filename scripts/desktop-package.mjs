@@ -45,6 +45,8 @@ const APP_FILES = [
   ...WORKERS.map(({ file }) => `dist/${file}`),
   'dist/screen-helper.swift',
   'dist/quail_tts.py',
+  'dist/voice/refined.wav',
+  'dist/voice/refined.txt',
   'dist/quail-disclaim',
   'dist/web',
 ];
