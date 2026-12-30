@@ -1,7 +1,9 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+import { onceDrawn } from '../approval';
 import { useFocusAfter } from '../focus';
+import { DOUBLE_PRESS_MS } from '../questionfocus';
 import { rowAction } from '../rowname';
 import { onEscape, usePending } from './page';
 
@@ -52,6 +54,10 @@ export function useConfirmedDelete(
  * back, which takes the focus so Enter or Esc-then-Tab never lands on the action by surprise, and the button that
  * does it, which says so while it runs. Escape answers Keep it. As the question closes, the focus it held goes back
  * to the button that asked, so the keyboard is where it was.
+ *
+ * Its buttons can stand where the one that asked stood, so the second press of a double click answers nothing: nobody
+ * has read the question by then. The click's own count tells most of them, but a phone may count each tap as a first.
+ * A key counts none: it answers at once, since the focus is on Keep it.
  */
 export function Confirm({
   question,
@@ -71,11 +77,27 @@ export function Confirm({
   const named = (label: string) => (subject === undefined ? undefined : rowAction(label, subject));
   const all = useRef<HTMLSpanElement>(null);
   const keepRef = useRef<HTMLButtonElement>(null);
+  const shownAt = useRef(Number.POSITIVE_INFINITY);
   useEffect(() => keepRef.current?.focus(), []);
+  useEffect(
+    () =>
+      onceDrawn((at) => {
+        shownAt.current = at;
+      }),
+    [],
+  );
   useFocusAfter(all, () => confirm.askRef.current);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Escape anywhere in the question answers it, as Keep it does.
-    <span ref={all} className="row-actions" onKeyDown={onEscape(confirm.keep)}>
+    <span
+      ref={all}
+      className="row-actions"
+      onKeyDown={onEscape(confirm.keep)}
+      onClickCapture={(e) => {
+        const isEarly = e.detail === 1 && e.timeStamp - shownAt.current < DOUBLE_PRESS_MS;
+        if (e.detail > 1 || isEarly) e.stopPropagation();
+      }}
+    >
       <span role="status">
         <Text type="supporting">{question}</Text>
       </span>

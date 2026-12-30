@@ -345,6 +345,40 @@ describe('importing a statement', () => {
     expect(page.controls('Import 2 transactions')).toHaveLength(1);
   });
 
+  it('keeps what was chosen in the form about its columns while an Undo asks for the preview again', async () => {
+    const BARE = '03/04/2026,LIDL,-12.50\n05/04/2026,PAY,2000.00\n';
+    const again = held<unknown>();
+    let isUndone = false;
+    const { request, asked } = importer({
+      'money.undo': () => {
+        isUndone = true;
+        return { removed: 2 };
+      },
+      'money.preview': () => (isUndone ? again.promise : preview()),
+    });
+    await open(request);
+    await drop(file('one.csv', BARE), file('two.csv', BARE));
+    await page.press('Import 2 transactions');
+    await page.press('Change how it’s read');
+    await choose('Description', 'Column 3');
+    await choose('Amount', 'Column 2');
+    await tick('As positive amounts');
+    const isKept = () => {
+      expect(page.controls('Description')[0]?.textContent).toBe('Column 3');
+      expect(page.controls('Amount')[0]?.textContent).toBe('Column 2');
+      expect(chosen('As positive amounts')).toBe(true);
+    };
+    await page.press('Undo: one.csv');
+    isKept();
+    await again.resolve(preview());
+    isKept();
+    await send('Continue');
+    expect(asked('money.preview').at(-1)?.mapping).toMatchObject({
+      description: [2],
+      amount: { column: 1, flip: true },
+    });
+  });
+
   it('keeps the account while a statement is on its way into it', async () => {
     const answer = held<unknown>();
     const { request } = importer({ 'money.overview': () => fullReply(), 'money.import': () => answer.promise });
@@ -958,9 +992,9 @@ describe('the transactions', () => {
     await page.press(savings);
     expect(asked('money.undo')).toEqual([]);
     const question = names('[data-row="import"]')[1];
-    expect(question).toContain('1 transaction goes from Savings');
-    expect(question).toContain('1 stays');
-    expect(question).toContain('18 Dec 2026');
+    expect(question).toContain('1 transaction goes from Savings, with its category and note.');
+    expect(question).toContain('1 stays, because another import has it too.');
+    expect(question).toContain('Its balance on 18 Dec 2026 goes back to what it was before.');
     await page.press(savings);
     expect(asked('money.undo')).toEqual([{ importId: 6 }]);
     expect(names('[data-row="import"]')).toHaveLength(2);
@@ -969,7 +1003,50 @@ describe('the transactions', () => {
     expect(asked('money.overview')).toHaveLength(2);
     expect(page.focused()).not.toBe('nothing');
     await page.press(undos()[1]);
-    expect(names('[data-row="import"]')[1]).toContain('its balance of 17 Dec 2026');
+    const balanceOnly = names('[data-row="import"]')[1];
+    expect(balanceOnly).toContain('The balance of Savings on 17 Dec 2026 goes back to what it was before.');
+    expect(balanceOnly).not.toMatch(/transaction|categor|stay/);
+  });
+
+  it.each([
+    [{ added: 3, removes: 3 }, '3 transactions go from Everyday checking, with their categories and notes.'],
+    [{ added: 5, removes: 2 }, '3 stay, because another import has them too.'],
+    [{ added: 2, removes: 0, balanceOn: '2026-12-18' }, '2 transactions stay, because another import has them too.'],
+  ])('ask before an Undo what goes and what stays: %j', async (what, sentence) => {
+    const imports = [{ id: 8, accountId: 1, at: 0, ...what }];
+    const { request } = book([row(1)], { 'money.imports': () => ({ imports }) });
+    await open(request, TRANSACTIONS);
+    await page.press('Imports');
+    await page.press(undos()[0]);
+    const question = names('[data-row="import"]')[0];
+    expect(question).toContain(sentence);
+    expect(question.includes('balance')).toBe('balanceOn' in what);
+    expect(question.includes(' stay')).toBe(what.added > what.removes);
+  });
+
+  it('take no answer to an Undo from the second press of a double click', async () => {
+    const at = new Date(2026, 11, 20, 14, 5).getTime();
+    const imports = [{ id: 8, accountId: 1, at, added: 3, removes: 3 }];
+    const { request, asked } = book([row(1)], {
+      'money.imports': () => ({ imports }),
+      'money.undo': () => ({ removed: 3 }),
+    });
+    await open(request, TRANSACTIONS);
+    await page.press('Imports');
+    const [undo] = undos();
+    await page.press(undo);
+    const press = async (init: object) => {
+      const click = new FakeEvent('click', { timeStamp: await page.win.read() });
+      page.controls(undo)[0].dispatchEvent(Object.assign(click, init));
+      await settle();
+    };
+    await press({ detail: 2 });
+    // A phone counts the second tap as a first one.
+    await press({ detail: 1, timeStamp: performance.now() });
+    expect(asked('money.undo')).toEqual([]);
+    expect(names('[data-row="import"]')[0]).toContain('Undo this import?');
+    await press({ detail: 1 });
+    expect(asked('money.undo')).toEqual([{ importId: 8 }]);
   });
 
   it('say so when there is no import to undo', async () => {

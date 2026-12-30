@@ -24,16 +24,20 @@ const whenText = (at: number): string => `${dayText(localDay(at))}, ${timeOfDay(
 const broughtText = ({ added, balanceOn }: ImportRecord): string =>
   added === 0 && balanceOn ? `Balance of ${dayText(balanceOn)}` : countOf(added, 'transaction');
 
-/** What undoing the import takes away, and what stays though it brought it, before it is done. */
+/** What undoing the import takes away, what goes back and what stays, before it is done. */
 function undoQuestion({ added, removes, balanceOn }: ImportRecord, account: string): string {
-  const balance = balanceOn && `its balance of ${dayText(balanceOn)}`;
-  if (removes === 0) return `Undo this import? ${account} goes back from ${balance} to what it was before.`;
-  const goes = `${countOf(removes, 'transaction')} ${removes === 1 ? 'goes' : 'go'} from ${account}`;
+  const isOne = removes === 1;
+  const goes = `${countOf(removes, 'transaction')} ${isOne ? 'goes' : 'go'} from ${account}`;
+  const theirs = isOne ? 'its category and note' : 'their categories and notes';
+  const balance = removes > 0 ? 'Its balance' : `The balance of ${account}`;
   const stays = added - removes;
+  const staying = removes > 0 ? String(stays) : countOf(stays, 'transaction');
   return [
-    `Undo this import? ${goes}${balance ? `, and ${balance}` : ''}.`,
+    'Undo this import?',
+    removes > 0 && `${goes}, with ${theirs}.`,
+    balanceOn && `${balance} on ${dayText(balanceOn)} goes back to what it was before.`,
     stays > 0 &&
-      `${stays} ${stays === 1 ? 'stays' : 'stay'}, because another import has ${stays === 1 ? 'it' : 'them'} too.`,
+      `${staying} ${stays === 1 ? 'stays' : 'stay'}, because another import has ${stays === 1 ? 'it' : 'them'} too.`,
   ]
     .filter(Boolean)
     .join(' ');

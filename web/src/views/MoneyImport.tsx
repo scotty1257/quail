@@ -37,8 +37,8 @@ import { ErrorLine, Loading, onEscape, type Request, ResultLine, usePending } fr
 
 /*
  * Importing statements on the Money page: one file after another, each with its account, a question where the file
- * leaves a doubt, a preview, and the result with Undo. Nothing is added before Import. The files are read here and go to
- * the engine alone. What is worked out about them is in ../moneyimport.ts.
+ * leaves a doubt, a preview, and the result with Undo. Nothing is added before Import. The files are read here and go
+ * to the engine alone. What is worked out about them is in ../moneyimport.ts.
  */
 
 interface ImportFile {
@@ -67,7 +67,9 @@ export interface Imports {
   next: (result?: Omit<ImportResult, 'id'>) => void;
   /** Puts the results away. */
   close: () => void;
-  /** Takes an import back, and says how many transactions went. Whatever came of it, the page asks for all of it again. */
+  /**
+   * Takes an import back, and says how many transactions went. Whatever came of it, the page asks for all of it again.
+   */
   undo: (importId: number) => Promise<number>;
   /** Counts what makes a preview out of date: an Undo, as it starts and again when it is over. */
   round: number;
@@ -310,15 +312,17 @@ interface Asked {
   mapping?: CsvMapping;
 }
 
-/** The engine's answer to `to`, for the upload it was given about; or why there is none. `round` is Imports.round then. */
+/**
+ * The engine's answer to `to`, for the upload it was given about; or why there is none. `round` is Imports.round then.
+ */
 type Answer = { to: Asked; round: number } & ({ upload: string; preview: PreviewReply } | { error: string });
 
 const hasRows = (answer: Answer): boolean => 'preview' in answer && answer.preview.read.kind === 'rows';
 
 /**
  * Sends the file once, and asks for a preview each time `asked` is another object or an Undo made another `round`. Only
- * the answer to the latest is given back, so a preview is never shown for an account or for columns that it isn't about,
- * nor one that counts transactions which have gone since. A question stays while it is asked again.
+ * the answer to the latest is given back, so a preview is never shown for an account or for columns that it isn't
+ * about, nor one that counts transactions which have gone since. A question stays while it is asked again.
  */
 function usePreview(file: File, request: Request, asked: Asked | undefined, round: number) {
   const [answer, setAnswer] = useState<Answer>();
@@ -345,7 +349,7 @@ function usePreview(file: File, request: Request, asked: Asked | undefined, roun
     return upload;
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` and `round` alone say when to ask; `send` is new each time.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` and `round` say when to ask; `send` is always new.
   useEffect(() => {
     if (!asked) return;
     let isWanted = true;
@@ -478,12 +482,13 @@ function FileImport({
 
   /**
    * What the columns can be chosen from: the engine's question, or the start of the file where it had none. A file of
-   * columns has a header, or was read by its columns.
+   * columns has a header, or was read by its columns. While their form is open it is known to be one, also as an Undo
+   * asks for the preview again: without this the form would go, with all that was chosen in it.
    */
   const mapping = read?.kind === 'rows' ? read.mapping : asked?.mapping;
   const { header, sample } = question ?? start;
   const columns: Question | undefined =
-    question || mapping || header.length > 0
+    question || mapping || header.length > 0 || isChanging
       ? {
           kind: 'ask',
           about: 'columns',
@@ -859,7 +864,9 @@ function ColumnsQuestion({
   const dates = sampleColumn(question, choice.date);
   // Asked wherever the engine left it open, and where the dates of the column say that it matters.
   const asksOrder = orderMatters(dates) || (choice.date === guess.date && guess.dateOrder === undefined);
-  /** Another column's dates and amounts may be written another way, so what was said of the one before is asked anew. */
+  /**
+   * Another column's dates and amounts may be written another way, so what was said of the one before is asked anew.
+   */
   const openedBy = (key: string): Partial<ColumnChoice> => {
     if (key === 'date') return { order: undefined };
     return key === 'amount' ? { flip: undefined } : {};
