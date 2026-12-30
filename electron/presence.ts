@@ -172,14 +172,16 @@ export interface IdleReading {
  * Where the owner is, as the engine was told (01-core.md, 12.1): each change is told once, and nothing while the
  * assistant is off. Whatever can't be told for sure is locked, since a hold runs out only while somebody could stop it:
  * a state macOS can't say, an idle time that is no number, and the moment the screen locks or the Mac goes to sleep,
- * which the next look would see only a second later or after the wake.
+ * which the next look would see only a second later or after the wake. It starts as an engine does, taking the owner
+ * for locked, so the first reading at the Mac is somebody who came back (`back`): a hold that came due before it starts
+ * again rather than going out the moment they arrive.
  */
 export class OwnerWhereabouts {
-  private told?: Presence;
+  private told: Presence = { state: 'locked', since: 0 };
 
   /** A reading of macOS's: what to tell the engine, or undefined when that is nothing new. */
   look(on: boolean, { state, seconds }: IdleReading, now: number): Presence | undefined {
-    if (!on) return this.forget();
+    if (!on) return this.forget(now);
     const locked = state === 'locked' || state === 'unknown' || !Number.isFinite(seconds);
     return this.step(presenceStep(this.told, locked ? 0 : seconds * 1000, locked, now));
   }
@@ -189,9 +191,9 @@ export class OwnerWhereabouts {
     return on ? this.step(presenceStep(this.told, 0, true, now)) : undefined;
   }
 
-  /** A new engine, or none: it knows nothing of what was told, so the next reading is told whole. */
-  forget(): undefined {
-    this.told = undefined;
+  /** A new engine, or none: it takes the owner for locked, as this does from now, and the next reading is told whole. */
+  forget(now: number): undefined {
+    this.told = { state: 'locked', since: now };
     return undefined;
   }
 

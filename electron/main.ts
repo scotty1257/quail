@@ -1080,7 +1080,7 @@ function engineSaid(msg: EngineToMain): void {
 function engineReady(msg: Extract<EngineToMain, { type: 'ready' }>): void {
   notifySettings = msg.notify;
   openAtLogin(msg.openAtLogin === true);
-  whereabouts.forget();
+  whereabouts.forget(Date.now());
 }
 
 /** The menu bar shows how the assistant stands; where the owner is matters to it only while it is on. */
@@ -1154,7 +1154,7 @@ function listConversations({ waiting, running, unseen }: TrayMenuState['conversa
 function engineStopped(stopped: EngineStopped): void {
   attention.reset();
   assistantSaid = NO_ASSISTANT;
-  whereabouts.forget();
+  whereabouts.forget(Date.now());
   listConversations(NO_CONVERSATIONS);
   tellWindowsPortsClosed();
   engineNotice?.close();
@@ -1367,7 +1367,7 @@ const isAssistantOn = (): boolean => assistantSaid.state !== 'off';
 /** Reads where the owner is, and tells it when that changed. While the assistant is off macOS isn't asked. */
 function lookWhereOwnerIs(): void {
   if (!isAssistantOn()) {
-    whereabouts.forget();
+    whereabouts.forget(Date.now());
     return;
   }
   const reading = { state: powerMonitor.getSystemIdleState(1), seconds: powerMonitor.getSystemIdleTime() };
@@ -1376,7 +1376,7 @@ function lookWhereOwnerIs(): void {
 
 /** Tells a ready engine where the owner is. One that isn't ready keeps them locked, and hears a fresh reading. */
 function tellPresence(presence: ReturnType<OwnerWhereabouts['look']>): void {
-  if (presence && !engine.tell({ type: 'presence', ...presence })) whereabouts.forget();
+  if (presence && !engine.tell({ type: 'presence', ...presence })) whereabouts.forget(Date.now());
 }
 
 /** Brings forward a window showing the conversation (the focused one first), or opens one on it. */

@@ -115,8 +115,10 @@ export function startEngine(o: EngineOptions): Engine {
   const mac = macParts();
   const toLog = (line: string) => log(`--- ${new Date().toISOString()} ${displayAlone(line)}\n`);
   // Until the main process says where the owner is (the app may have opened by itself at login), nobody is taken to be
-  // here to stop anything, and no hold runs out.
-  let presence: Presence = { state: 'locked', since: Date.now() };
+  // here to stop anything, and no hold runs out. The same once the keeper is off: what was told may be old when it
+  // starts again.
+  let presence: Presence = nobodyHere();
+  let madeKeeper: Keeper | undefined;
   const notices = new NoticeGate(settings);
   const parts = {
     ...mac,
@@ -128,6 +130,7 @@ export function startEngine(o: EngineOptions): Engine {
     presence: () => presence,
     // Before withFeatures, which hands these on to the parts it adds.
     changed: () => {
+      if (madeKeeper?.state === 'off') presence = nobodyHere();
       hub.assistantChanged();
       assistant.changed();
     },
@@ -138,6 +141,7 @@ export function startEngine(o: EngineOptions): Engine {
     log: toLog,
   };
   const keeper = (o.startKeeper ?? createKeeper)(o.config, withFeatures(o.config, parts));
+  madeKeeper = keeper;
   const desk = (o.makeDesk ?? createDesk)(
     o.config,
     () => {
@@ -183,7 +187,7 @@ export function startEngine(o: EngineOptions): Engine {
         return;
       case 'presence': {
         const { type: _, ...now } = msg;
-        presence = now;
+        presence = cameBack(presence, now);
         keeper.poke('row');
         return;
       }
@@ -211,6 +215,19 @@ export function startEngine(o: EngineOptions): Engine {
   });
   postLists(hub.lists());
   return { hub, shutdown };
+}
+
+/** Where the owner is while nobody has said: locked, so no hold runs out. */
+const nobodyHere = (): Presence => ({ state: 'locked', since: Date.now() });
+
+/**
+ * The next presence. One that is here after locked or away is somebody who came back, also when the message doesn't
+ * say so: a hold that came due meanwhile then starts again (holdNow) instead of going out the moment they arrive.
+ */
+export function cameBack(was: Presence, next: Presence): Presence {
+  const isHere = next.state === 'typing' || next.state === 'pause';
+  const wasGone = was.state === 'locked' || was.state === 'away';
+  return isHere && wasGone && next.back === undefined ? { ...next, back: next.since } : next;
 }
 
 /** The settings as config.toml has them now; `config` when the file can't be read, as at the start. */

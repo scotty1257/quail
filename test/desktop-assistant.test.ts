@@ -211,9 +211,16 @@ describe('where the owner is, as the main process tells the engine', () => {
   it('is told when it changed, and not at all while the assistant is off', () => {
     const where = new OwnerWhereabouts();
     expect(where.look(false, active(), 1)).toBeUndefined();
-    expect(where.look(true, active(), 1)).toEqual({ state: 'typing', since: 1 });
+    expect(where.look(true, active(), 1)).toEqual({ state: 'typing', since: 1, back: 1 });
     expect(where.look(true, active(2), 3)).toBeUndefined();
-    expect(where.look(true, active(20), 4)).toEqual({ state: 'pause', since: 4 });
+    expect(where.look(true, active(20), 4)).toEqual({ state: 'pause', since: 4, back: 1 });
+  });
+
+  it('takes the first reading at the Mac for the owner coming back, so a hold that came due meanwhile starts again', () => {
+    expect(new OwnerWhereabouts().look(true, active(), 7)).toEqual({ state: 'typing', since: 7, back: 7 });
+    expect(new OwnerWhereabouts().look(true, active(20), 7)).toEqual({ state: 'pause', since: 7, back: 7 });
+    // Not known to be here: nothing new to the engine, which takes them for locked already.
+    expect(new OwnerWhereabouts().look(true, { state: 'locked', seconds: 0 }, 7)).toBeUndefined();
   });
 
   it('is locked when macOS can say neither, or says what is no number', () => {
@@ -222,13 +229,22 @@ describe('where the owner is, as the main process tells the engine', () => {
       { state: 'locked', seconds: 0 },
       { state: 'active', seconds: Number.NaN },
     ] as const)
-      expect(new OwnerWhereabouts().look(true, reading, 1)?.state, JSON.stringify(reading)).toBe('locked');
+      expect(new OwnerWhereabouts().look(true, reading, 1), JSON.stringify(reading)).toBeUndefined();
+    const where = new OwnerWhereabouts();
+    where.look(true, active(), 1);
+    for (const reading of [
+      { state: 'unknown', seconds: 0 },
+      { state: 'active', seconds: Number.NaN },
+    ] as const) {
+      expect(where.look(true, reading, 2)?.state, JSON.stringify(reading)).toBe('locked');
+      where.look(true, active(), 3);
+    }
   });
 
   it('is locked at once when the screen locks or the Mac goes to sleep, before the next look', () => {
     const where = new OwnerWhereabouts();
     where.look(true, active(), 1);
-    expect(where.locked(true, 2)).toEqual({ state: 'locked', since: 2 });
+    expect(where.locked(true, 2)).toEqual({ state: 'locked', since: 2, back: 1 });
     expect(where.locked(true, 3)).toBeUndefined();
     // Back at the Mac: they came back, so a hold that ran out meanwhile starts again.
     expect(where.look(true, active(), 4)).toEqual({ state: 'typing', since: 4, back: 4 });
@@ -238,16 +254,16 @@ describe('where the owner is, as the main process tells the engine', () => {
   it('tells a new engine a fresh reading, never what an earlier one was told', () => {
     const where = new OwnerWhereabouts();
     where.look(true, active(), 1);
-    where.forget();
-    // The same reading is told again, to the engine that knows nothing yet.
-    expect(where.look(true, active(), 2)).toEqual({ state: 'typing', since: 2 });
+    where.forget(2);
+    // The same reading is told again, to the engine that knows nothing yet, as somebody who came back.
+    expect(where.look(true, active(), 2)).toEqual({ state: 'typing', since: 2, back: 2 });
   });
 
   it('forgets what it told while the assistant is off, so a reading after it is told whole', () => {
     const where = new OwnerWhereabouts();
     where.look(true, active(), 1);
     where.look(false, active(), 2);
-    expect(where.look(true, active(), 3)).toEqual({ state: 'typing', since: 3 });
+    expect(where.look(true, active(), 3)).toEqual({ state: 'typing', since: 3, back: 3 });
   });
 });
 
@@ -487,6 +503,8 @@ describe('the engine of the app', () => {
     let handler: (msg: MainToEngine) => void = () => {};
     const pokes: string[] = [];
     const given: { parts?: KeeperParts } = {};
+    /** What the fake keeper says of itself, which a test may change. */
+    const keeper: { state: Keeper['state'] } = { state: 'working' };
     const view = o.view ?? {};
     const { desk, asked } = fakeDesk(view, o.faults ?? {});
     const config = o.config ?? settings();
@@ -501,7 +519,9 @@ describe('the engine of the app', () => {
       startKeeper: (_config, parts): Keeper => {
         given.parts = parts;
         return {
-          state: 'working',
+          get state() {
+            return keeper.state;
+          },
           start: () => {},
           poke: (why) => void pokes.push(why),
           lookAt: () => {},
@@ -514,7 +534,7 @@ describe('the engine of the app', () => {
       const read = asMainToEngine(structuredClone(msg));
       if (read) handler(read);
     };
-    return { posted, send, asked, pokes, view, parts: () => given.parts as KeeperParts };
+    return { posted, send, asked, pokes, view, keeper, parts: () => given.parts as KeeperParts };
   }
 
   const waitFor = async <T>(pick: () => T | undefined, what: string): Promise<T> => {
@@ -571,6 +591,34 @@ describe('the engine of the app', () => {
     expect(pokes).toEqual(['row']);
     send({ type: 'presence', state: 'nowhere', since: 6 });
     expect(parts().presence()).toEqual({ state: 'typing', since: 5, back: 5 });
+  });
+
+  it('takes the owner who is here again after locked or away for one who came back, when the message says not', () => {
+    const { send, parts } = start();
+    send({ type: 'presence', state: 'typing', since: 5 });
+    expect(parts().presence()).toEqual({ state: 'typing', since: 5, back: 5 });
+    send({ type: 'presence', state: 'pause', since: 6 });
+    expect(parts().presence()).toEqual({ state: 'pause', since: 6 });
+    send({ type: 'presence', state: 'away', since: 7 });
+    send({ type: 'presence', state: 'pause', since: 8 });
+    expect(parts().presence()).toEqual({ state: 'pause', since: 8, back: 8 });
+    // What the main process says it came back at stays.
+    send({ type: 'presence', state: 'locked', since: 9 });
+    send({ type: 'presence', state: 'typing', since: 10, back: 9 });
+    expect(parts().presence()).toEqual({ state: 'typing', since: 10, back: 9 });
+  });
+
+  it('takes the owner for locked again once the keeper is off, until it is told anew', () => {
+    const { send, parts, keeper } = start();
+    send({ type: 'presence', state: 'typing', since: 5, back: 5 });
+    parts().changed();
+    expect(parts().presence()?.state).toBe('typing');
+    keeper.state = 'off';
+    parts().changed();
+    expect(parts().presence()?.state).toBe('locked');
+    keeper.state = 'starting';
+    parts().changed();
+    expect(parts().presence()?.state).toBe('locked');
   });
 
   it('tells the main process how the assistant stands when that changed', async () => {
