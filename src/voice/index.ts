@@ -8,7 +8,7 @@ import { osascriptBin } from '../util/osascript';
 import { findExecutable } from './dictate';
 import { speakable } from './speakable';
 import {
-  CARAMEL_VOICES,
+  isVoiceClip,
   resolveSpeech,
   type Speech,
   type SpeechPlan,
@@ -34,17 +34,17 @@ export function playArgs(sampleRate: number): string[] {
   return ['-q', '-t', 'raw', '-r', String(sampleRate), '-e', 'signed-integer', '-b', '16', '-c', '1', '-'];
 }
 
-/** say's default rate in words per minute, which a Caramel-2 voice's natural pace roughly matches. */
+/** say's default rate in words per minute, which `rate` scales when say stands in for Qwen3-TTS. */
 const SAY_WPM = 175;
 
 /**
- * Arguments for macOS `say`. With engine = say, name is a say voice and rate words per minute (below 50 means the
- * system rate, since the default rate of 1 is a Caramel-2 speed). Falling back from Caramel-2, its voice names mean
- * nothing to say, and the speed becomes words per minute.
+ * Arguments for macOS `say`. With engine = say, name is a say voice (a voice clip left from qwen means nothing to it)
+ * and rate words per minute (below 50 means the system rate, as the default rate is 1). Falling back from Qwen3-TTS,
+ * the name is its clip, and a small rate is taken as a factor on say's pace.
  */
 export function sayArgs(v: VoiceConfig): string[] {
   if (v.engine === 'say') {
-    const voice = v.name && !CARAMEL_VOICES.includes(v.name) ? ['-v', v.name] : [];
+    const voice = v.name && !isVoiceClip(v.name) ? ['-v', v.name] : [];
     return [...voice, ...(v.rate >= 50 ? ['-r', String(Math.round(v.rate))] : [])];
   }
   const speed = v.rate > 0 ? v.rate : 1;

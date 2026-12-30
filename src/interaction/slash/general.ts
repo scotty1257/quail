@@ -15,7 +15,7 @@ import { tildify } from '../../util/format';
 import { codeSpan, fenceFor } from '../../util/mdtext';
 import { inOneLine } from '../../util/text';
 import { prepareSpeech, stopSpeaking } from '../../voice';
-import { resolveSpeech } from '../../voice/tts';
+import { resolveSpeech, voiceName } from '../../voice/tts';
 import { BLANK_TITLE, sessionTitle } from '../text';
 
 import { type CommandContext, wantedOn } from './host';
@@ -85,15 +85,15 @@ export function cmdSay(ctx: CommandContext) {
     stopSpeaking();
     return notice('Stopped reading answers aloud', 'ok');
   }
-  // Load Caramel-2 now (a few seconds), so the first answer read aloud doesn't wait for it.
+  // Load the voice now (a few seconds), so the first answer read aloud doesn't wait for it.
   prepareSpeech(s.config.voice);
   const controls = '/say stop silences one, /say turns it off';
-  if (speech.ok) return notice(`Reading answers aloud with Caramel-2 (${speech.plan.voice}) — ${controls}`, 'ok');
+  if (speech.ok) return notice(`Reading answers aloud with Qwen3-TTS (${voiceName(speech.plan)}) — ${controls}`, 'ok');
   if (s.config.voice.engine === 'say') {
     const voice = s.config.voice.name ? ` (${s.config.voice.name})` : '';
     return notice(`Reading answers aloud with macOS say${voice} — ${controls}`, 'ok');
   }
-  notice(`Reading answers aloud with macOS say — ${controls}. For the Caramel-2 voice: ${speech.message}`, 'ok');
+  notice(`Reading answers aloud with macOS say — ${controls}. For the Qwen3-TTS voice: ${speech.message}`, 'ok');
 }
 
 export function cmdOutput(ctx: CommandContext) {

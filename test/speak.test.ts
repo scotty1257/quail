@@ -1,12 +1,11 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { Shutdown } from '../src/shutdown';
 import { playArgs, type SpeakDeps, sayArgs, speak, speechSettled, stopSpeaking } from '../src/voice';
 import type { Speech, SpeechPlan } from '../src/voice/tts';
-import { closedFolder } from './helpers';
+import { closedFolder, fakeQwenModel, qwenVoice } from './helpers';
 
 const voice = (over: Partial<typeof DEFAULTS.voice> = {}) => ({ ...DEFAULTS.voice, ...over });
 
@@ -22,13 +21,10 @@ function fakeBin(scripts: Record<string, string>): string {
   return dir;
 }
 
-/** A folder that resolveSpeech accepts as the Caramel-2 repo; nothing here ever loads it. */
-function fakeCaramel(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'quail-caramel-'));
-  writeFileSync(join(dir, 'caramel.py'), 'x');
-  mkdirSync(join(dir, 'weights'), { recursive: true });
-  writeFileSync(join(dir, 'weights/model.safetensors'), 'x');
-  return dir;
+/** A model folder that resolveSpeech accepts, with the voice set up around it; nothing here ever loads it. */
+function readyModel(): string {
+  qwenVoice();
+  return fakeQwenModel();
 }
 
 /** Writes how many bytes it got on stdin to play.log, after "start", then "end" when done. */
@@ -55,7 +51,7 @@ function fakeSynth(bin: string) {
   const synthesize = async (_plan: SpeechPlan, text: string): Promise<Speech> => {
     const log = join(bin, 'play.log');
     calls.push({ text, logThen: existsSync(log) ? readFileSync(log, 'utf8') : '' });
-    return { pcm: new Int16Array(text.length), sampleRate: 48000 };
+    return { pcm: new Int16Array(text.length), sampleRate: 24000 };
   };
   return { calls, synthesize };
 }
@@ -86,12 +82,12 @@ afterEach(async () => {
 
 describe('playArgs', () => {
   it('plays raw 16-bit mono PCM from stdin with sox', () => {
-    expect(playArgs(48000)).toEqual([
+    expect(playArgs(24000)).toEqual([
       '-q',
       '-t',
       'raw',
       '-r',
-      '48000',
+      '24000',
       '-e',
       'signed-integer',
       '-b',
@@ -107,26 +103,27 @@ describe('sayArgs', () => {
   it('passes a say voice and words per minute with engine = say', () => {
     expect(sayArgs(voice({ engine: 'say', name: 'Samantha', rate: 180 }))).toEqual(['-v', 'Samantha', '-r', '180']);
   });
-  it('leaves out a Caramel-2 voice name and a speed-sized rate', () => {
+  it('leaves out a voice clip, which say has no voice for, and a speed-sized rate', () => {
     expect(sayArgs(voice({ engine: 'say' }))).toEqual([]);
+    expect(sayArgs(voice({ engine: 'say', name: '~/voices/me.wav' }))).toEqual([]);
   });
-  it('turns a Caramel-2 speed into words per minute when falling back', () => {
+  it('turns a small rate into words per minute when falling back', () => {
     expect(sayArgs(voice())).toEqual([]);
     expect(sayArgs(voice({ rate: 1.2 }))).toEqual(['-r', '210']);
   });
 });
 
-describe('speak with Caramel-2', () => {
+describe('speak with Qwen3-TTS', () => {
   it('plays each chunk through sox play, making the next while one plays', async () => {
     const bin = fakeBin({ play: FAKE_PLAY });
     const synth = fakeSynth(bin);
-    expect(speak('First sentence. Second one!', voice({ ttsModel: fakeCaramel() }), deps(synth))).toBe(true);
+    expect(speak('First sentence. Second one!', voice({ ttsModel: readyModel() }), deps(synth))).toBe(true);
     await speechSettled();
     expect(synth.calls.map((c) => c.text)).toEqual(['First sentence.', 'Second one!']);
     // The second chunk was made while the first was still playing: play.log had no end yet.
     expect(synth.calls[1].logThen).not.toContain('end');
     expect(readLog(bin)).toBe('start 30\nend 30\nstart 22\nend 22\n');
-    expect(readFileSync(join(bin, 'play.args'), 'utf8').trim()).toBe(playArgs(48000).join(' '));
+    expect(readFileSync(join(bin, 'play.args'), 'utf8').trim()).toBe(playArgs(24000).join(' '));
   });
 
   it('writes a temp WAV for afplay when sox is missing, and removes it', async () => {
@@ -136,7 +133,7 @@ describe('speak with Caramel-2', () => {
       ),
     });
     const synth = fakeSynth(bin);
-    speak('One. Two.', voice({ ttsModel: fakeCaramel() }), deps(synth));
+    speak('One. Two.', voice({ ttsModel: readyModel() }), deps(synth));
     await speechSettled();
     expect(readFileSync(join(bin, 'afplay.heads'), 'utf8')).toBe('RIFFRIFF');
     const paths = readFileSync(join(bin, 'afplay.paths'), 'utf8').trim().split('\n');
@@ -147,7 +144,7 @@ describe('speak with Caramel-2', () => {
   it('stops the player and the chunks still to come at once', async () => {
     const bin = fakeBin({ play: STUCK_PLAY });
     const synth = fakeSynth(bin);
-    speak('One. Two. Three.', voice({ ttsModel: fakeCaramel() }), deps(synth));
+    speak('One. Two. Three.', voice({ ttsModel: readyModel() }), deps(synth));
     await until(() => readLog(bin).includes('started'), 'the player to start');
     const t = Date.now();
     stopSpeaking();
@@ -161,10 +158,10 @@ describe('speak with Caramel-2', () => {
   it('lets a new answer interrupt the one being read', async () => {
     const bin = fakeBin({ play: STUCK_PLAY });
     const first = fakeSynth(bin);
-    speak('Old answer.', voice({ ttsModel: fakeCaramel() }), deps(first));
+    speak('Old answer.', voice({ ttsModel: readyModel() }), deps(first));
     await until(() => readLog(bin).includes('started'), 'the first answer to play');
     const second = fakeSynth(bin);
-    speak('New answer.', voice({ ttsModel: fakeCaramel() }), deps(second));
+    speak('New answer.', voice({ ttsModel: readyModel() }), deps(second));
     await until(() => readLog(bin) === 'started\nstarted\n', 'the second answer to play');
     expect(second.calls.map((c) => c.text)).toEqual(['New answer.']);
   });
@@ -174,14 +171,14 @@ describe('speak with Caramel-2', () => {
     const synthesize = async () => {
       throw new Error('model failed to load');
     };
-    speak('Hello there.', voice({ ttsModel: fakeCaramel() }), deps({ synthesize }));
+    speak('Hello there.', voice({ ttsModel: readyModel() }), deps({ synthesize }));
     await speechSettled();
     expect(readFileSync(join(bin, 'say.in'), 'utf8')).toBe('Hello there.');
     expect(readLog(bin)).toBe('');
   });
 });
 
-describe('speak without Caramel-2', () => {
+describe('speak without Qwen3-TTS', () => {
   it('uses macOS say when the model is missing', async () => {
     const bin = fakeBin({
       play: FAKE_PLAY,
@@ -198,13 +195,13 @@ describe('speak without Caramel-2', () => {
   it('uses say with its own voice when the engine is say', async () => {
     const bin = fakeBin({ say: ['echo "$@" > "$(dirname "$0")/say.args"', 'cat > /dev/null'].join('\n') });
     const synth = fakeSynth(bin);
-    speak('Hi.', voice({ engine: 'say', name: 'Samantha', ttsModel: fakeCaramel() }), deps(synth));
+    speak('Hi.', voice({ engine: 'say', name: 'Samantha', ttsModel: readyModel() }), deps(synth));
     await speechSettled();
     expect(synth.calls).toEqual([]);
     expect(readFileSync(join(bin, 'say.args'), 'utf8').trim()).toBe('-v Samantha');
   });
 
-  it('says nothing off macOS when Caramel-2 is not there', () => {
+  it('says nothing off macOS when Qwen3-TTS is not there', () => {
     fakeBin({});
     expect(speak('Hi.', voice(), deps({ platform: 'linux' }))).toBe(false);
   });
@@ -212,6 +209,6 @@ describe('speak without Caramel-2', () => {
   it('says nothing for an empty answer', () => {
     const bin = fakeBin({ play: FAKE_PLAY });
     mkdirSync(join(bin, 'x'));
-    expect(speak('   ', voice({ ttsModel: fakeCaramel() }), deps(fakeSynth(bin)))).toBe(false);
+    expect(speak('   ', voice({ ttsModel: readyModel() }), deps(fakeSynth(bin)))).toBe(false);
   });
 });

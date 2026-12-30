@@ -216,22 +216,19 @@ describe('saveField', () => {
     }
     // What was saved is what the next start uses.
     const { voice } = readConfig(p);
-    expect(key === 'voice.name' ? voice.name : voice.rate).toBe(value);
+    expect(voice[key.slice('voice.'.length) as 'name' | 'rate']).toBe(value);
     return 'saved';
   };
-  it('refuses a voice or a rate the speech engine would not use at the next start, and says what it takes', () => {
-    const name = saveVoice('', 'voice.name', 'Samantha');
-    expect(name).toMatch(
-      /^"Samantha" is not a Caramel-2 voice: use one of caramel-2-female, .*engine = "say" for a macOS voice\.$/,
-    );
+  it('refuses a rate the speech engine would not use at the next start, and takes any clip as a name', () => {
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 7)).toMatch(/^7 is too slow: .*words per minute/);
   });
   it('takes the ones it would use, going by the engine that is saved, not the one that runs', () => {
-    expect(saveVoice('', 'voice.name', 'caramel-2-male')).toBe('saved');
+    // With qwen the name is a voice clip, which resolveSpeech looks at when it is to speak.
+    expect(saveVoice('', 'voice.name', '~/voices/me.wav')).toBe('saved');
     expect(saveVoice('', 'voice.name', '')).toBe('saved');
-    // Caramel-2 has no rate, so one meant for say can wait in the file.
+    // Qwen3-TTS has no rate, so one meant for say can wait in the file.
     expect(saveVoice('', 'voice.rate', 180)).toBe('saved');
-    // The engine was changed in the settings a moment ago; this quail still speaks with caramel.
+    // The engine was changed in the settings a moment ago; this quail still speaks with qwen.
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.name', 'Samantha')).toBe('saved');
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 180)).toBe('saved');
   });
@@ -243,25 +240,22 @@ describe('saveField', () => {
   });
 
   /** What saving the speech engine says about the other settings of a file holding `text`. */
-  const saveEngine = (text: string, engine: 'caramel' | 'say') => {
+  const saveEngine = (text: string, engine: 'qwen' | 'say') => {
     const p = tempFile(text);
     const note = saveField(p, structuredClone(DEFAULTS), field('voice.engine'), engine);
     expect(readConfig(p).voice.engine).toBe(engine);
     return note;
   };
-  it('says which saved voice or rate a new speech engine cannot use, and what quail uses instead', () => {
-    expect(saveEngine('[voice]\nengine = "say"\nname = "Samantha"\nrate = 180\n', 'caramel')).toBe(
-      'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".',
-    );
+  it('says which saved voice or rate say cannot use, and what quail uses instead', () => {
     // The start says nothing of these: macOS say has no such voice or speed, and goes by the system's.
-    expect(saveEngine('[voice]\nname = "caramel-2-male"\nrate = 1.5\n', 'say')).toBe(
-      'The saved voice name, "caramel-2-male", can\'t be used with say: quail will use the system voice. ' +
+    expect(saveEngine('[voice]\nname = "/voices/me.wav"\nrate = 1.5\n', 'say')).toBe(
+      'The saved voice name, "/voices/me.wav", can\'t be used with say: quail will use the system voice. ' +
         "The saved speaking rate, 1.5, can't be used with say: quail will use the system rate.",
     );
   });
   it('says nothing about a voice and a rate that suit the engine, or that were wrong before', () => {
-    expect(saveEngine('[voice]\nengine = "say"\n', 'caramel')).toBeUndefined();
-    expect(saveEngine('[voice]\nengine = "say"\nname = "caramel-2-male"\nrate = 1\n', 'caramel')).toBeUndefined();
+    expect(saveEngine('[voice]\nengine = "say"\n', 'qwen')).toBeUndefined();
+    expect(saveEngine('[voice]\nengine = "say"\nname = "Samantha"\nrate = 180\n', 'qwen')).toBeUndefined();
     expect(saveEngine('[voice]\nname = ""\nrate = 1\n', 'say')).toBeUndefined();
     const p = tempFile('[voice]\nname = "Samantha"\n');
     expect(saveField(p, structuredClone(DEFAULTS), field('maxSteps'), 40)).toBeUndefined();

@@ -770,25 +770,27 @@ describe('settings', () => {
     expect(readFileSync(configPath(), 'utf8')).toContain('userName = "Ann Lee"');
   });
 
-  it("config.set refuses a voice the speech engine doesn't have, with the ones it has", async () => {
-    const r = await call('config.set', { key: 'voice.name', value: ' Samantha ' });
+  const NOTE = 'The saved voice name, "/voices/me.wav", can\'t be used with say: quail will use the system voice.';
+
+  it('config.set refuses a speaking rate the speech engine would not use, and says what it takes', async () => {
+    await result('config.set', { key: 'voice.engine', value: 'say' });
+    const r = await call('config.set', { key: 'voice.rate', value: 7 });
     expect(r.ok === false && r.error).toEqual({
       code: 'invalid',
-      message: expect.stringMatching(/^"Samantha" is not a Caramel-2 voice: use one of caramel-2-female, /),
+      message: expect.stringMatching(/^7 is too slow: .*words per minute/),
     });
-    await result('config.set', { key: 'voice.engine', value: 'say' });
-    await result('config.set', { key: 'voice.name', value: 'Samantha' });
-    expect(await shown('voice.name')).toBe('Samantha');
+    await result('config.set', { key: 'voice.rate', value: 180 });
+    expect(await shown('voice.rate')).toBe(180);
   });
 
   it('config.set says which saved voice a new speech engine cannot use, and nothing when it can', async () => {
-    writeFileSync(configPath(), '[voice]\nengine = "say"\nname = "Samantha"\n');
-    expect(await result('config.set', { key: 'voice.engine', value: 'caramel' })).toEqual({
+    writeFileSync(configPath(), '[voice]\nname = "/voices/me.wav"\n');
+    expect(await result('config.set', { key: 'voice.engine', value: 'say' })).toEqual({
       saved: true,
       applies: 'restart',
-      note: 'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".',
+      note: NOTE,
     });
-    expect(await result('config.set', { key: 'voice.engine', value: 'say' })).toEqual({
+    expect(await result('config.set', { key: 'voice.engine', value: 'qwen' })).toEqual({
       saved: true,
       applies: 'restart',
     });
@@ -799,17 +801,12 @@ describe('settings', () => {
       const { fields } = (await result('config.fields', {})) as { fields: { key: string; note?: string }[] };
       return fields.flatMap((f) => (f.note ? [[f.key, f.note]] : []));
     };
-    writeFileSync(configPath(), '[voice]\nengine = "caramel"\nname = "Samantha"\n');
-    expect(await notes()).toEqual([
-      [
-        'voice.engine',
-        'The saved voice name, "Samantha", can\'t be used with caramel: quail will use "caramel-2-female".',
-      ],
-    ]);
-    writeFileSync(configPath(), '[voice]\nengine = "say"\nname = "Samantha"\n');
+    writeFileSync(configPath(), '[voice]\nengine = "say"\nname = "/voices/me.wav"\n');
+    expect(await notes()).toEqual([['voice.engine', NOTE]]);
+    writeFileSync(configPath(), '[voice]\nengine = "qwen"\nname = "/voices/me.wav"\n');
     expect(await notes()).toEqual([]);
     // Wrong whatever the engine is, so the engine is not what puts it out of use.
-    writeFileSync(configPath(), 'maxSteps = "many"\n[voice]\nengine = "caramel"\n');
+    writeFileSync(configPath(), 'maxSteps = "many"\n[voice]\nengine = "say"\n');
     expect(await notes()).toEqual([]);
   });
 

@@ -157,23 +157,22 @@ export interface Config {
     preserveScrollback: boolean;
   };
   /**
-   * Read answers aloud (toggle with /say). engine: caramel (the Caramel-2 voice, made on this machine with MLX from
-   * the repo in ttsModel, empty = caramel-2 in the voice folder) or say (macOS `say`, also the fallback when Caramel-2
-   * isn't installed). With caramel, name is a Caramel-2 voice (caramel-2-female), tone a delivery tone (normal), and
-   * bestOf how many takes to make and keep the cleanest of (1–4); with say, name is a `say -v` voice and rate words
-   * per minute (below 50 = the system rate). Voice input (ctrl+t in the prompt) records with sox or ffmpeg and
+   * Read answers aloud (toggle with /say). engine: qwen (Qwen3-TTS, made on this machine with MLX from the model in
+   * ttsModel, empty = qwen3-tts/model in the voice folder) or say (macOS `say`, also the fallback while qwen isn't set
+   * up). With qwen, name is a voice clip (a WAV with its transcript in a .txt beside it, empty = quail's own) and speed
+   * the tempo (0.8–1.3); with say, name is a `say -v` voice and rate words per minute (below 50 = the system rate).
+   * Voice input (ctrl+t in the prompt) records with sox or ffmpeg and
    * transcribes locally with whisper.cpp: input turns it off, whisper names the binary (empty = whisper-cli or
    * whisper-cpp on PATH), model is a ggml file (empty = ggml-base.en.bin in the data folder), and recording stops
    * itself after maxSeconds.
    */
   voice: {
     speak: boolean;
-    engine: 'caramel' | 'say';
+    engine: 'qwen' | 'say';
     name: string;
     rate: number;
+    speed: number;
     ttsModel: string;
-    tone: string;
-    bestOf: number;
     input: boolean;
     recorder: 'auto' | 'sox' | 'ffmpeg';
     whisper: string;
@@ -435,12 +434,11 @@ export const DEFAULTS: Config = {
   },
   voice: {
     speak: false,
-    engine: 'caramel',
-    name: 'caramel-2-female',
+    engine: 'qwen',
+    name: '',
     rate: 1,
+    speed: 1.06,
     ttsModel: '',
-    tone: 'normal',
-    bestOf: 1,
     input: true,
     recorder: 'auto',
     whisper: '',
@@ -941,12 +939,10 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [voice]                        # read answers aloud (/say toggles it)
 # speak = false
-# engine = "caramel"  # caramel (the Caramel-2 voice, made on this machine with MLX) | say (macOS say; also the fallback)
-# name = "caramel-2-female" # caramel: caramel-2-female | caramel-2-male | say: say -v '?'
-# tone = "normal"     # caramel: normal | thinking | happy | excited | serious | shout
-# bestOf = 1          # caramel: takes to make and keep the cleanest of, 1–4 (1 is one take, about twice as fast)
+# engine = "qwen"     # qwen (Qwen3-TTS, made on this machine with MLX) | say (macOS say; also the fallback)
+# name = ""           # qwen: a voice clip, with its transcript in a .txt beside it (empty = quail's own) | say: say -v '?'
 # rate = 1            # say: words per minute (below 50 = the system rate)
-# ttsModel = ""       # Caramel-2 repo folder (empty = ~/.local/share/quail/voice/caramel-2)
+# ttsModel = ""       # Qwen3-TTS model folder (empty = ~/.local/share/quail/voice/qwen3-tts/model)
 #                      # voice input: ctrl+t in the prompt records, ctrl+t or enter transcribes (brew install sox whisper-cpp)
 # input = true         # false turns ctrl+t off
 # recorder = "auto"    # auto | sox (rec) | ffmpeg

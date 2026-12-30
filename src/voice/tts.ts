@@ -1,46 +1,57 @@
-import { type ChildProcess, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { type ChildProcess, type StdioOptions, spawn } from 'node:child_process';
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config } from '../config';
 import { voiceDir } from '../paths';
 import { realRoot } from '../pathutil';
-import { type Confinement, confinement, installedProgram } from '../sandbox';
+import { type Confinement, confinement } from '../sandbox';
 import { childEnv } from '../util/childenv';
+import { findExecutable } from './dictate';
 import { speakable } from './speakable';
 
 /**
- * Voice output: the Caramel-2 voice (naklecha/caramel-2, a 1.1B-parameter MLX model), made on this machine through a
- * persistent Python subprocess (src/voice/quail_tts.py) that keeps the model loaded and streams 48 kHz audio back.
- * The model loads in a few seconds and makes speech about as fast as it plays, so quail keeps it warm and makes the
- * next chunk while the current one plays. The text helpers are pure so the tests never load the model; the Python
- * helper is spawned only when speech is first made.
- *
- * Caramel-2 is bad at long replies (they cause most of its mistakes), so quail's chunking matters: each chunk is one
- * short sentence or clause.
+ * Voice output: Qwen3-TTS (1.7B Base, 8-bit, through mlx-audio) copying the voice of a short reference clip, made on
+ * this machine through a persistent Python subprocess (src/voice/quail_tts.py) that keeps the model loaded and streams
+ * the audio back. quail's own voice is the clip in assets/voice; `[voice] name` points at another. The audio is 24 kHz,
+ * the model's own rate, which also lets the WAV of a 200-character chunk fit one protocol frame. Chunks are one short
+ * sentence or clause, so that the first one plays sooner. The text helpers are pure so the tests never load the model;
+ * the helper is spawned only when speech is first made.
  */
 
 type VoiceConfig = Config['voice'];
 
-export const CARAMEL_PACKAGE = 'caramel-2';
-export const CARAMEL_URL = 'https://github.com/naklecha/caramel-2';
+/** The model on Hugging Face. quail runs it from a folder it was downloaded to, and never downloads it itself. */
+export const QWEN_MODEL_ID = 'mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit';
 
-/** Where the Caramel-2 repo is looked for when `[voice] ttsModel` is empty (read when called, like every quail path). */
-export const defaultTtsModel = () => join(voiceDir(), CARAMEL_PACKAGE);
+/** The rate of the model's audio and of the helper's frames. */
+export const QWEN_SAMPLE_RATE = 24000;
 
-/** The two English voices of Caramel-2, in one model. */
-export const CARAMEL_VOICES: readonly string[] = ['caramel-2-female', 'caramel-2-male'];
+/** `[voice] speed`: how fast the voice talks, as a tempo over the model's own pace. */
+export const DEFAULT_SPEED = 1.06;
 
-export const DEFAULT_CARAMEL_VOICE = 'caramel-2-female';
+/** The version whose `generate` the helper is written for. */
+const MLX_AUDIO = 'mlx-audio==0.6.13';
 
-/** The delivery tones Caramel-2 takes. */
-export const CARAMEL_TONES: readonly string[] = ['normal', 'thinking', 'happy', 'excited', 'serious', 'shout'];
+/** What a model folder holds: fewer, and mlx-audio would go to the network for the rest. */
+const MODEL_FILES = ['config.json', 'model.safetensors', 'speech_tokenizer/model.safetensors'];
 
-export const DEFAULT_CARAMEL_TONE = 'normal';
+const qwenDir = () => join(voiceDir(), 'qwen3-tts');
 
-/** How many takes Caramel-2 makes and keeps the cleanest of (1 is one take, about twice as fast). */
-export const DEFAULT_BEST_OF = 1;
+/** Where the model is looked for when `[voice] ttsModel` is empty (read when called, like every quail path). */
+export const defaultTtsModel = () => join(qwenDir(), 'model');
+
+/** The venv that holds mlx-audio; the helper runs with its python. */
+export const qwenVenv = () => join(qwenDir(), '.venv');
+
+/** quail's own voice: the clip packed beside the bundle, else the one in a source checkout. */
+export function defaultVoiceClip(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const packed = join(here, 'voice', 'refined.wav');
+  const checkout = join(here, '..', '..', 'assets', 'voice', 'refined.wav');
+  return !existsSync(packed) && existsSync(checkout) ? checkout : packed;
+}
 
 /**
  * The longest chunk `speechChunks` gives: one chunk's WAV must fit a protocol frame, so it matches the protocol's
@@ -50,16 +61,18 @@ export const MAX_CHUNK = 200;
 
 /** Everything needed to make speech. */
 export interface SpeechPlan {
-  /** The Caramel-2 repo root (the folder holding caramel.py and weights/). */
+  /** The model folder. */
   model: string;
-  /** The interpreter to run the helper: the repo's venv python when it exists, else python3. */
+  /** The venv's python, which runs the helper. */
   python: string;
-  /** caramel-2-female or caramel-2-male. */
-  voice: string;
-  /** A delivery tone from CARAMEL_TONES. */
-  tone: string;
-  /** Takes to make and keep the cleanest of, 1–4. */
-  bestOf: number;
+  /** sox, which gives the voice its delivery inside the helper. */
+  sox: string;
+  /** The clip whose voice the model copies. */
+  refAudio: string;
+  /** What is said in that clip. */
+  refText: string;
+  /** Tempo, 0.8–1.3. */
+  speed: number;
 }
 
 /** 16-bit mono PCM. */
@@ -70,47 +83,72 @@ export interface Speech {
 
 const expandHome = (p: string) => (p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p);
 
+/** Whether a `[voice] name` names a clip for Qwen3-TTS rather than a macOS voice for say. */
+export const isVoiceClip = (name: string) => name.includes('/') || name.toLowerCase().endsWith('.wav');
+
+/** The voice as quail names it to the owner: the clip's file name without its extension. */
+export const voiceName = (plan: SpeechPlan) => basename(plan.refAudio, extname(plan.refAudio));
+
+/** A clip and its transcript, or why they can't be used: never quail's own voice in place of one that was asked for. */
+function readVoice(name: string): { ok: true; refAudio: string; refText: string } | { ok: false; message: string } {
+  const refAudio = name ? expandHome(name) : defaultVoiceClip();
+  const transcript = `${refAudio.slice(0, refAudio.length - extname(refAudio).length)}.txt`;
+  const which = name ? `[voice] name = "${name}"` : "quail's own voice ([voice] name is empty)";
+  const fix = name
+    ? 'Set [voice] name to a WAV with its transcript in a .txt beside it, or clear it.'
+    : 'Set [voice] name to a WAV with its transcript in a .txt beside it.';
+  try {
+    if (!statSync(refAudio).isFile()) throw new Error('not a file');
+    accessSync(refAudio, constants.R_OK);
+  } catch {
+    return { ok: false, message: `${which}: can't read the voice clip ${refAudio}. ${fix}` };
+  }
+  let refText = '';
+  try {
+    refText = readFileSync(transcript, 'utf8').trim();
+  } catch {}
+  if (!refText) {
+    return { ok: false, message: `${which}: can't read the clip's transcript, ${transcript}. ${fix}` };
+  }
+  return { ok: true, refAudio, refText };
+}
+
+/** What to say when the model or the venv is missing: the one command that sets both up. */
+function setupMessage(missing: string[]): string {
+  const dir = qwenDir();
+  const get = `mkdir -p "${dir}" && uv venv --python 3.12 "${dir}/.venv" && uv pip install --python "${dir}/.venv/bin/python" ${MLX_AUDIO} && "${dir}/.venv/bin/hf" download ${QWEN_MODEL_ID} --local-dir "${dir}/model"`;
+  const what = existsSync(dir)
+    ? `The Qwen3-TTS voice in ${dir} is incomplete (it lacks ${missing.join(', ')}): set it up again`
+    : `The Qwen3-TTS voice is not installed: set it up (about 3.1 GB) in ${dir}`;
+  return `${what} with ${get}`;
+}
+
 /**
- * Find the Caramel-2 repo and the voice. Returns the plan, or a message saying exactly how to get the model or what
- * to set (quail never downloads it itself).
+ * Find the voice, the model, its venv and sox. Returns the plan, or a message saying exactly how to get what is
+ * missing or what to set (quail never downloads anything itself).
  */
 export function resolveSpeech(v: VoiceConfig): { ok: true; plan: SpeechPlan } | { ok: false; message: string } {
   if (v.engine === 'say') return { ok: false, message: 'Answers are read with macOS say ([voice] engine = "say").' };
-  const voice = v.name || DEFAULT_CARAMEL_VOICE;
-  if (!CARAMEL_VOICES.includes(voice)) {
-    return {
-      ok: false,
-      message: `[voice] name = "${voice}" is not a Caramel-2 voice. Use one of ${CARAMEL_VOICES.join(', ')}; or set [voice] engine = "say" to use a macOS voice.`,
-    };
+  if (!(v.speed >= 0.8 && v.speed <= 1.3)) {
+    return { ok: false, message: `[voice] speed = ${v.speed} is out of range. Set it from 0.8 to 1.3.` };
   }
-  const tone = v.tone || DEFAULT_CARAMEL_TONE;
-  if (!CARAMEL_TONES.includes(tone)) {
-    return {
-      ok: false,
-      message: `[voice] tone = "${tone}" is not a Caramel-2 tone. Use one of ${CARAMEL_TONES.join(', ')}.`,
-    };
-  }
+  const voice = readVoice(v.name);
+  if (!voice.ok) return voice;
   const model = v.ttsModel ? expandHome(v.ttsModel) : defaultTtsModel();
-  const needed = ['caramel.py', 'weights/model.safetensors'];
-  const missing = needed.filter((f) => !existsSync(join(model, f)));
-  if (!missing.length) {
-    const own = join(model, '.venv/bin/python');
-    // Without any python3 this one isn't there either, and the start says so.
-    const python = existsSync(own) ? own : (installedProgram('python3') ?? '/usr/bin/python3');
-    return { ok: true, plan: { model, python, voice, tone, bestOf: v.bestOf } };
-  }
-  if (v.ttsModel) {
+  const missing = MODEL_FILES.filter((f) => !existsSync(join(model, f)));
+  if (v.ttsModel && missing.length) {
     return {
       ok: false,
-      message: `[voice] ttsModel = "${v.ttsModel}" is not a Caramel-2 repo: it lacks ${missing.join(', ')}. Clone ${CARAMEL_URL} and download the model, then point [voice] ttsModel at the ${CARAMEL_PACKAGE} folder, or clear it.`,
+      message: `[voice] ttsModel = "${v.ttsModel}" is not a Qwen3-TTS model folder: it lacks ${missing.join(', ')}. Point it at a folder holding ${QWEN_MODEL_ID}, or clear it.`,
     };
   }
-  const dir = voiceDir();
-  const get = `git clone ${CARAMEL_URL} "${dir}/${CARAMEL_PACKAGE}" && cd "${dir}/${CARAMEL_PACKAGE}" && uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt && .venv/bin/hf download naklecha/caramel-2 config.json tokenizer.json model.safetensors vocoder.safetensors voices.safetensors --local-dir weights`;
-  const what = existsSync(model)
-    ? `The Caramel-2 voice in ${model} is incomplete (it lacks ${missing.join(', ')}): set it up again`
-    : `The Caramel-2 voice is not installed: set it up (about 2.4 GB) in ${model}`;
-  return { ok: false, message: `${what} with ${get}` };
+  const python = join(qwenVenv(), 'bin', 'python');
+  const lacking = [...missing.map((f) => `model/${f}`), ...(existsSync(python) ? [] : ['.venv/bin/python'])];
+  if (lacking.length) return { ok: false, message: setupMessage(lacking) };
+  const sox = findExecutable('sox');
+  if (!sox) return { ok: false, message: 'The Qwen3-TTS voice needs sox: install it with brew install sox.' };
+  const { refAudio, refText } = voice;
+  return { ok: true, plan: { model, python, sox, refAudio, refText, speed: v.speed } };
 }
 
 // ——— Chunks ———
@@ -195,8 +233,7 @@ function packClauses(sentence: string, max: number): string[] {
 /**
  * An answer as the pieces to make speech from, in order: `speakable` (no code, no markup), then one sentence each,
  * with a sentence longer than `max` split at commas and semicolons. Each line (a list item, a heading) is its own
- * sentence. Short pieces matter: the first audio can play once the first piece is made, and Caramel-2 is bad at long
- * replies, so keeping chunks short also keeps its mistakes down.
+ * sentence. Short pieces matter: the first audio can play once the first piece is made.
  */
 export function speechChunks(markdown: string, max = MAX_CHUNK): string[] {
   const chunks = speakable(markdown)
@@ -223,9 +260,8 @@ function firstClause(chunk: string): string[] {
 // ——— Text ———
 
 /**
- * Text as Caramel-2 should hear it. It reads numbers, versions, paths and code identifiers naturally, but reads a
- * minute with a leading zero digit by digit: "10:05" as "ten zero five" and "9:00" as "nine zero zero". That is the
- * one rewrite.
+ * Text as the voice should hear it. Numbers, versions, paths and code identifiers are left to the model; a minute with
+ * a leading zero is written the way it is said aloud, "oh five" or "o'clock". That is the one rewrite.
  */
 export function speechText(text: string): string {
   return text.replace(/(?<![\d:])(\d{1,2}):0(\d)\b(?!:)/g, (_, h, m) => (m === '0' ? `${h} o'clock` : `${h} oh ${m}`));
@@ -270,15 +306,15 @@ function helperPath(): string {
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [join(here, 'quail_tts.py'), join(here, '..', '..', 'src', 'voice', 'quail_tts.py')];
   const found = candidates.find((p) => existsSync(p));
-  if (!found) throw new Error('the Caramel-2 TTS helper is missing (looked for quail_tts.py)');
+  if (!found) throw new Error('the Qwen3-TTS helper is missing (looked for quail_tts.py)');
   return found;
 }
 
 /**
  * What puts the helper in a sandbox: only temp folders and caches are open, and there is no network. Its Python is the
- * one of the model's .venv, which leads to where uv keeps it, in ~/.local/share/uv. A command may write there, so a
+ * one of the voice's .venv, which leads to where uv keeps it, in ~/.local/share/uv. A command may write there, so a
  * program that it left would run at the next answer with all that the owner may do. The helper needs no more than this:
- * it reads the model, and each WAV that it makes is a temp file.
+ * it reads the model and the clip, and sends the audio on its standard output.
  */
 const helperSandbox = (): Confinement => confinement(realRoot(tmpdir()), [], { isOffline: true });
 
@@ -290,14 +326,16 @@ interface Pending {
   /** The listener on `signal`, taken off once the request is settled: the pieces of one answer share a signal. */
   onAbort: () => void;
   chunks: Int16Array[];
+  /** Given each piece of the audio as it arrives. */
+  onPcm?: (pcm: Int16Array) => void;
 }
 
 /**
- * One persistent Caramel-2 subprocess for a plan. It loads the model once (the R frame) and answers one request at a
+ * One persistent helper for a plan. It loads the model once (the R frame) and answers one request at a
  * time; quail's queue in `synthesize` keeps requests serial, so a single pending slot is enough. Aborting a request
  * sends SIGINT, which the helper answers with a C frame and then keeps reading, so the loaded model survives.
  */
-class CaramelClient {
+class VoiceHelper {
   private child?: ChildProcess;
   private ready?: Promise<void>;
   private readyResolve?: () => void;
@@ -318,7 +356,8 @@ class CaramelClient {
       try {
         const { words, env } = helperSandbox();
         const [program = '', ...args] = [...words, this.plan.python, helperPath(), this.plan.model];
-        child = spawn(program, args, { stdio: ['pipe', 'pipe', 'pipe'], env: childEnv(env) });
+        const stdio: StdioOptions = ['pipe', 'pipe', 'pipe'];
+        child = spawn(program, args, { stdio, env: childEnv({ ...env, QUAIL_SOX: this.plan.sox }) });
       } catch (e) {
         reject(e);
         return;
@@ -333,7 +372,7 @@ class CaramelClient {
         this.failPending(e);
       });
       child.on('exit', (code) => {
-        const why = `the Caramel-2 helper stopped (${code ?? 'signal'})${this.stderr ? `: ${this.stderr.trim()}` : ''}`;
+        const why = `the voice helper stopped (${code ?? 'signal'})${this.stderr ? `: ${this.stderr.trim()}` : ''}`;
         this.readyReject?.(new Error(why));
         this.readyReject = undefined;
         this.ready = undefined;
@@ -345,19 +384,25 @@ class CaramelClient {
     return this.ready;
   }
 
-  /** Make speech for one chunk. `signal` stops it, rejecting with an AbortError. */
-  async synthesize(text: string, signal: AbortSignal): Promise<Speech> {
+  /**
+   * Make speech for one chunk, in the voice of `plan`'s clip. `signal` stops it, rejecting with an AbortError.
+   */
+  async synthesize(
+    plan: SpeechPlan,
+    text: string,
+    signal: AbortSignal,
+    onPcm?: (pcm: Int16Array) => void,
+  ): Promise<Speech> {
     signal.throwIfAborted();
     await this.start();
     signal.throwIfAborted();
     return new Promise<Speech>((resolve, reject) => {
       // The helper answers a SIGINT with a C frame and keeps the model loaded.
       const onAbort = () => this.child?.kill('SIGINT');
-      this.pending = { resolve, reject, signal, onAbort, chunks: [] };
+      this.pending = { resolve, reject, signal, onAbort, chunks: [], onPcm };
       signal.addEventListener('abort', onAbort, { once: true });
-      this.child?.stdin?.write(
-        JSON.stringify({ text, voice: this.plan.voice, tone: this.plan.tone, best_of: this.plan.bestOf }) + '\n',
-      );
+      const request = { text, ref_audio: plan.refAudio, ref_text: plan.refText, speed: plan.speed };
+      this.child?.stdin?.write(`${JSON.stringify(request)}\n`);
     });
   }
 
@@ -390,9 +435,12 @@ class CaramelClient {
     if (kind === 'W') {
       // Copy into a fresh buffer: the payload may start at an odd offset in the read buffer, which Int16Array refuses.
       const copy = Buffer.from(payload);
-      p.chunks.push(new Int16Array(copy.buffer, copy.byteOffset, copy.byteLength / 2));
+      const pcm = new Int16Array(copy.buffer, copy.byteOffset, copy.byteLength / 2);
+      p.chunks.push(pcm);
+      // What was already on its way when the request was stopped is not to be heard.
+      if (!p.signal.aborted) p.onPcm?.(pcm);
     } else if (kind === 'D') {
-      this.settle(p, () => p.resolve({ pcm: concat(p.chunks), sampleRate: 48000 }));
+      this.settle(p, () => p.resolve({ pcm: concat(p.chunks), sampleRate: QWEN_SAMPLE_RATE }));
     } else if (kind === 'E') {
       this.settle(p, () => p.reject(new Error(payload.toString('utf8'))));
     } else if (kind === 'C') {
@@ -412,14 +460,14 @@ class CaramelClient {
   }
 }
 
-/** One client per plan (model, voice, tone, best-of), created on first use. */
-const clients = new Map<string, CaramelClient>();
+/** One helper per model, voice and speed, created on first use. */
+const clients = new Map<string, VoiceHelper>();
 
-function client(plan: SpeechPlan): CaramelClient {
-  const key = `${plan.model}|${plan.voice}|${plan.tone}|${plan.bestOf}`;
+function client(plan: SpeechPlan): VoiceHelper {
+  const key = `${plan.model}|${plan.refAudio}|${plan.speed}`;
   let c = clients.get(key);
   if (!c) {
-    c = new CaramelClient(plan);
+    c = new VoiceHelper(plan);
     clients.set(key, c);
   }
   return c;
@@ -432,7 +480,7 @@ export function warmSpeech(plan: SpeechPlan): void {
     .catch(() => {});
 }
 
-/** Stop every Caramel-2 subprocess (on shutdown). */
+/** Stop every helper (on shutdown). */
 export function closeSpeech(): void {
   for (const c of clients.values()) c.close();
   clients.clear();
@@ -442,15 +490,20 @@ export function closeSpeech(): void {
 let queue: Promise<unknown> = Promise.resolve();
 
 /**
- * Speech for one chunk of text (from `speechChunks`), as 16-bit mono PCM at Caramel-2's 48 kHz. `signal` stops it
- * early, rejecting with an AbortError.
+ * Speech for one chunk of text (from `speechChunks`), as 16-bit mono PCM at QWEN_SAMPLE_RATE. `onPcm` is given each
+ * piece as soon as the helper sends it, so it can be played before the chunk is finished. `signal` stops it early,
+ * rejecting with an AbortError.
  */
-export function synthesize(plan: SpeechPlan, text: string, o: { signal?: AbortSignal } = {}): Promise<Speech> {
+export function synthesize(
+  plan: SpeechPlan,
+  text: string,
+  o: { signal?: AbortSignal; onPcm?: (pcm: Int16Array) => void } = {},
+): Promise<Speech> {
   const run = async (): Promise<Speech> => {
     o.signal?.throwIfAborted();
     const said = speechText(text).trim();
-    if (!said) return { pcm: new Int16Array(0), sampleRate: 48000 };
-    return client(plan).synthesize(said, o.signal ?? new AbortController().signal);
+    if (!said) return { pcm: new Int16Array(0), sampleRate: QWEN_SAMPLE_RATE };
+    return client(plan).synthesize(plan, said, o.signal ?? new AbortController().signal, o.onPcm);
   };
   const result = queue.then(run, run);
   queue = result.catch(() => {});

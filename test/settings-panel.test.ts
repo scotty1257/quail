@@ -139,23 +139,22 @@ describe('the settings panel', () => {
     await openAndPressEnter('○ off', 'checkpoints = true\n');
   });
 
-  it("refuses a voice the speech engine doesn't have, says which it has, and leaves the file alone", async () => {
-    const path = tempConfig('[voice]\nname = ""\n');
+  it("refuses a speaking rate say can't use, says what it takes, and leaves the file alone", async () => {
+    const path = tempConfig('[voice]\nengine = "say"\n');
     const { stdin, text, app } = await mount(path);
-    for (let i = 0; i < CONFIG_FIELDS.findIndex((f) => f.key === 'voice.name'); i++) {
+    for (let i = 0; i < CONFIG_FIELDS.findIndex((f) => f.key === 'voice.rate'); i++) {
       stdin.write(DOWN);
       await wait(10);
     }
     stdin.write(ENTER);
     await vi.waitFor(() => expect(text()).toContain('enter save'), 4000);
-    stdin.write('Samantha');
-    await vi.waitFor(() => expect(text()).toContain('Samantha█'), 4000);
+    stdin.write('\x15');
+    await wait(50);
+    stdin.write('7');
+    await vi.waitFor(() => expect(text()).toContain('7█'), 4000);
     stdin.write(ENTER);
-    await vi.waitFor(
-      () => expect(text()).toContain('"Samantha" is not a Caramel-2 voice: use one of caramel-2-female'),
-      4000,
-    );
-    expect(readFileSync(path, 'utf8')).toBe('[voice]\nname = ""\n');
+    await vi.waitFor(() => expect(text()).toContain('7 is too slow'), 4000);
+    expect(readFileSync(path, 'utf8')).toBe('[voice]\nengine = "say"\n');
     app.unmount();
   });
 

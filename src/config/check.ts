@@ -1,5 +1,4 @@
 import { parseTiming } from '../schedule/when';
-import { CARAMEL_TONES, CARAMEL_VOICES, DEFAULT_CARAMEL_VOICE } from '../voice/tts';
 import { exportAdvice, isPastedKey, isPastedVariable } from './envvars';
 import { fits, limitsOf, RANGES, wantedNumber } from './ranges';
 
@@ -41,7 +40,7 @@ const ENUMS: Record<string, string[]> = {
   'ui.links': ['auto', 'on', 'off'],
   'ui.background': ['auto', 'dark', 'light'],
   'voice.recorder': ['auto', 'sox', 'ffmpeg'],
-  'voice.engine': ['caramel', 'say'],
+  'voice.engine': ['qwen', 'say'],
   'assistant.travelBy': ['off', 'car', 'bike', 'foot'],
   'reasoning.replay.*': ['preserve', 'drop'],
   'thinking.models.*': ['off', 'low', 'medium', 'high'],
@@ -406,38 +405,16 @@ function checkCompactionThresholds(
 }
 
 /**
- * `[voice] name`, `tone` and `bestOf` mean different things for each engine, so they are checked after the walk,
- * against the effective engine. With caramel, name must be a Caramel-2 voice, tone a Caramel-2 tone and bestOf a
- * whole number 1–4; with say, name is any say voice and rate is words per minute, where a value below 50 is taken as
- * "the system rate" (so the Caramel-2 default of 1 works too), but one that looks meant as words per minute and is
- * far too slow is reported.
+ * `[voice] rate` means words per minute to say alone, so it is checked after the walk, against the effective engine: a
+ * value below 50 is taken as "the system rate" (so the default of 1 works too), but one that looks meant as words per
+ * minute and is far too slow is reported. `name` is left to whoever speaks: with qwen resolveSpeech reads the clip.
  */
 function checkVoiceOutput(raw: Record<string, unknown>, defaults: Record<string, unknown>, issues: ConfigIssue[]) {
   const user = raw.voice;
   if (!isObj(user)) return;
-  const def = defaults.voice as { engine: string; rate: number; name: string };
-  const engine = (user.engine ?? def.engine) as string;
+  const engine = (user.engine ?? (defaults.voice as { engine: string }).engine) as string;
   const rate = user.rate as number | undefined;
-  if (engine === 'caramel') {
-    const name = user.name as string | undefined;
-    if (name && !CARAMEL_VOICES.includes(name)) {
-      issues.push({
-        path: 'voice.name',
-        message: `is not a Caramel-2 voice: use one of ${CARAMEL_VOICES.join(', ')}, or engine = "say" for a macOS voice; using "${DEFAULT_CARAMEL_VOICE}"`,
-      });
-      delete user.name;
-    }
-    const tone = user.tone as string | undefined;
-    if (tone && !CARAMEL_TONES.includes(tone)) {
-      issues.push({
-        path: 'voice.tone',
-        message: `is not a Caramel-2 tone: use one of ${CARAMEL_TONES.join(', ')}; using "normal"`,
-      });
-      delete user.tone;
-    }
-    return;
-  }
-  if (rate !== undefined && rate > 2 && rate < 50) {
+  if (engine === 'say' && rate !== undefined && rate > 2 && rate < 50) {
     issues.push({
       path: 'voice.rate',
       message: `is too slow: with engine = "say", rate is words per minute (try 180), or below 2 for the system rate; using the system rate`,

@@ -1430,20 +1430,6 @@
     }
   },
   {
-    "id": "config:voice.bestOf",
-    "kind": "config",
-    "label": "voice.bestOf",
-    "classification": "not-yet-mapped",
-    "destination": "",
-    "scenario": "",
-    "test": "",
-    "web": {
-      "status": "native",
-      "destination": "Settings page, generated from config.fields",
-      "test": "test/web-pages.test.ts"
-    }
-  },
-  {
     "id": "config:voice.engine",
     "kind": "config",
     "label": "voice.engine",
@@ -1507,20 +1493,6 @@
     "web": {
       "status": "not-in-browser",
       "reason": "Reads answers aloud with macOS say."
-    }
-  },
-  {
-    "id": "config:voice.tone",
-    "kind": "config",
-    "label": "voice.tone",
-    "classification": "not-yet-mapped",
-    "destination": "",
-    "scenario": "",
-    "test": "",
-    "web": {
-      "status": "native",
-      "destination": "Settings page, generated from config.fields",
-      "test": "test/web-pages.test.ts"
     }
   },
   {

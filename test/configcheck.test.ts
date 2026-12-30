@@ -226,9 +226,7 @@ describe('validateConfig', () => {
       { compaction: { trigger: 0.98, target: 0.98765 } },
       'must be below compaction.trigger (0.78 by default); using the defaults',
     ],
-    [{ voice: { engine: 'caramel', name: 'fake' } }, 'is not a Caramel-2 voice: use one of '],
-    [{ voice: { engine: 'caramel', tone: 'fake' } }, 'is not a Caramel-2 tone: use one of '],
-    [{ voice: { bestOf: 98 } }, 'should be a whole number from 1 to 4; using the default (1)'],
+    [{ voice: { engine: 'fake' } }, 'must be one of "qwen", "say"; using "qwen"'],
     [{ voice: { engine: 'say', rate: 9.8765 } }, 'is too slow: with engine = "say", rate is words per minute'],
   ])('says what may stand there, and not what does: %j', (raw, message) => {
     const { issues } = check(raw);

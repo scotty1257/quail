@@ -8,9 +8,9 @@ import { findExecutable } from '../src/voice/dictate';
 import { closeSpeech, type SpeechPlan, synthesize } from '../src/voice/tts';
 
 /**
- * The Caramel-2 engine talks to a persistent Python helper over a framed protocol (src/voice/quail_tts.py). These
+ * The voice engine talks to a persistent Python helper over a framed protocol (src/voice/quail_tts.py). These
  * tests stand in for the helper with a fake `python` that speaks the same frames, so the framing and the abort path
- * are tested without a 2.4 GB model.
+ *  are tested without the 3.1 GB model. The tests further down run the real helper, with stand-ins for MLX.
  */
 
 /** A fake `python` that emulates the helper: R on start, then W+D per request, echoing the text back as PCM. */
@@ -22,16 +22,16 @@ function fakePython(body: string): string {
   return path;
 }
 
-/** A plan whose `python` is the fake, and whose model folder is ignored (the fake never reads it). */
+/** A plan whose `python` is the fake; the fake reads neither the model folder nor the clip. */
 function plan(python: string): SpeechPlan {
-  return { model: '/m', python, voice: 'caramel-2-female', tone: 'normal', bestOf: 1 };
+  return { model: '/m', python, sox: '/bin/sox', refAudio: '/v/clip.wav', refText: 'Said so.', speed: 1.06 };
 }
 
 afterEach(() => {
   closeSpeech();
 });
 
-describe('Caramel-2 subprocess protocol', () => {
+describe('voice helper protocol', () => {
   it('loads the model once and makes speech for several requests', async () => {
     const python = fakePython(`
 import struct, sys
@@ -46,9 +46,74 @@ for line in sys.stdin:
     const p = plan(python);
     const a = await synthesize(p, 'Hello.');
     const b = await synthesize(p, 'World.');
-    expect(a.sampleRate).toBe(48000);
+    expect(a.sampleRate).toBe(24000);
     expect(a.pcm.length).toBe(2);
     expect(b.pcm.length).toBe(2);
+  });
+
+  it('hands each W frame to onPcm before resolving', async () => {
+    const python = fakePython(`
+import struct, sys
+def send(kind, payload=b""):
+    sys.stdout.buffer.write(struct.pack("<I", len(payload) + 1) + kind + payload)
+    sys.stdout.buffer.flush()
+send(b"R")
+for line in sys.stdin:
+    send(b"W", struct.pack("<hh", 1, 2))
+    send(b"W", struct.pack("<h", 3))
+    send(b"D")
+`);
+    const heard: (number[] | string)[] = [];
+    const speech = await synthesize(plan(python), 'Hello.', { onPcm: (pcm) => heard.push([...pcm]) });
+    heard.push('resolved');
+    expect(heard).toEqual([[1, 2], [3], 'resolved']);
+    expect([...speech.pcm]).toEqual([1, 2, 3]);
+  });
+
+  it('hands nothing more to onPcm once the request is stopped', async () => {
+    const python = fakePython(`
+import signal, struct, sys
+def send(kind, payload=b""):
+    sys.stdout.buffer.write(struct.pack("<I", len(payload) + 1) + kind + payload)
+    sys.stdout.buffer.flush()
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+send(b"R")
+for line in sys.stdin:
+    frame = struct.pack("<I", 3) + b"W" + struct.pack("<h", 1)
+    end = struct.pack("<I", 1) + b"C"
+    # One write, so both W frames are read together.
+    sys.stdout.buffer.write(frame + frame + end)
+    sys.stdout.buffer.flush()
+`);
+    const c = new AbortController();
+    let count = 0;
+    const speech = synthesize(plan(python), 'Hello.', {
+      signal: c.signal,
+      onPcm: () => {
+        count++;
+        c.abort();
+      },
+    });
+    await expect(speech).rejects.toThrow('aborted');
+    expect(count).toBe(1);
+  });
+
+  it('sends the clip, its transcript and the speed with each request, and sox in the environment', async () => {
+    const python = fakePython(`
+import json, os, struct, sys
+def send(kind, payload=b""):
+    sys.stdout.buffer.write(struct.pack("<I", len(payload) + 1) + kind + payload)
+    sys.stdout.buffer.flush()
+send(b"R")
+for line in sys.stdin:
+    send(b"E", json.dumps([json.loads(line), os.environ.get("QUAIL_SOX"), sys.argv[2]]).encode())
+`);
+    const failed = await synthesize(plan(python), 'Hello.').catch((e: Error) => JSON.parse(e.message));
+    expect(failed).toEqual([
+      { text: 'Hello.', ref_audio: '/v/clip.wav', ref_text: 'Said so.', speed: 1.06 },
+      '/bin/sox',
+      '/m',
+    ]);
   });
 
   it('rejects with the helper message when the helper reports an error', async () => {
@@ -84,7 +149,7 @@ for line in sys.stdin:
     const p = plan(python);
     await synthesize(p, 'Hello.', { signal });
     await expect(synthesize(p, 'fail', { signal })).rejects.toThrow('boom');
-    await expect(synthesize(p, 'quit', { signal })).rejects.toThrow('the Caramel-2 helper stopped');
+    await expect(synthesize(p, 'quit', { signal })).rejects.toThrow('the voice helper stopped');
     expect(getEventListeners(signal, 'abort')).toEqual([]);
   });
 

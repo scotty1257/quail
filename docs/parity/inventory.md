@@ -168,13 +168,11 @@ Classifications:
 | config:ui.notifyStyle | config | ui.notifyStyle |  |
 | config:ui.preserveScrollback | config | ui.preserveScrollback |  |
 | config:userName | config | userName |  |
-| config:voice.bestOf | config | voice.bestOf |  |
 | config:voice.engine | config | voice.engine |  |
 | config:voice.input | config | voice.input |  |
 | config:voice.name | config | voice.name |  |
 | config:voice.rate | config | voice.rate |  |
 | config:voice.speak | config | voice.speak |  |
-| config:voice.tone | config | voice.tone |  |
 | config:voice.ttsModel | config | voice.ttsModel |  |
 | config:warmup | config | warmup |  |
 | config:web.provider | config | web.provider |  |
@@ -416,9 +414,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:ui.notify | config | Settings page, generated from config.fields |
 | config:ui.notifyAfter | config | Settings page, generated from config.fields |
 | config:userName | config | Settings page, generated from config.fields |
-| config:voice.bestOf | config | Settings page, generated from config.fields |
 | config:voice.engine | config | Settings page, generated from config.fields |
-| config:voice.tone | config | Settings page, generated from config.fields |
 | config:voice.ttsModel | config | Settings page, generated from config.fields |
 | config:web.provider | config | Settings page, generated from config.fields |
 | config:web.searxngUrl | config | Settings page, generated from config.fields |

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { onTestFinished, vi } from 'vitest';
 import type { StoredMessage } from '../src/agent/request';
 import { type Config, DEFAULTS } from '../src/config';
@@ -40,6 +40,36 @@ export function closedFolder(): string {
     rmSync(dir, { recursive: true, force: true });
   });
   return dir;
+}
+
+/** The files a Qwen3-TTS model folder must hold. */
+export const QWEN_MODEL_FILES = ['config.json', 'model.safetensors', 'speech_tokenizer/model.safetensors'];
+
+/** A folder holding `files`, as a Qwen3-TTS model folder does. Nothing in a test ever loads it. */
+export function fakeQwenModel(files = QWEN_MODEL_FILES, dir = tempDir('qwen-model')): string {
+  for (const file of files) {
+    mkdirSync(join(dir, file, '..'), { recursive: true });
+    writeFileSync(join(dir, file), 'x');
+  }
+  return dir;
+}
+
+/**
+ * For the rest of a test, a voice folder where the Qwen3-TTS voice is set up (the venv's python and the model), and a
+ * sox first on PATH, so resolveSpeech accepts the default settings. Undo with vi.unstubAllEnvs.
+ */
+export function qwenVoice(): { dir: string; model: string; python: string; sox: string } {
+  const dir = tempDir('voice');
+  vi.stubEnv('QUAIL_VOICE_DIR', dir);
+  const model = fakeQwenModel(QWEN_MODEL_FILES, join(dir, 'qwen3-tts', 'model'));
+  const python = join(dir, 'qwen3-tts', '.venv', 'bin', 'python');
+  mkdirSync(join(python, '..'), { recursive: true });
+  writeFileSync(python, 'x');
+  const bin = closedFolder();
+  const sox = join(bin, 'sox');
+  writeFileSync(sox, '#!/bin/sh\n', { mode: 0o755 });
+  vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH}`);
+  return { dir, model, python, sox };
 }
 
 /**
