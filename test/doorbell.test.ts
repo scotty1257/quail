@@ -8,7 +8,17 @@ import { parseCliArgs } from '../src/cli/args';
 import { assistantCommand } from '../src/cli/assistant';
 import { type Config, DEFAULTS, readConfig } from '../src/config';
 import { saveKey } from '../src/config/credentials';
-import { believedKeys, isSignedBy, type MacDoorbell, macDoorbell, ringsFor, serverPasskeys } from '../src/doorbell/mac';
+import {
+  believedKeys,
+  isSignedBy,
+  type MacDoorbell,
+  macDoorbell,
+  NOT_HTTPS,
+  passkeySaid,
+  ringsFor,
+  SIGN_IN_FIRST,
+  serverPasskeys,
+} from '../src/doorbell/mac';
 import { type PhoneAnswer, type Posted, signedText } from '../src/doorbell/types';
 import { configPath } from '../src/paths';
 import { closeDb, getDb } from '../src/store/db';
@@ -519,5 +529,132 @@ describe('quail assistant phone', () => {
     expect(asked).toEqual([]);
     expect(text).toContain('Sign in to quail on the web first: quail remote login.');
     expect(readConfig(configPath()).assistant.phone).toBe(false);
+  });
+});
+
+describe('the list', () => {
+  it('given while the last one is being put, counts as there only once the server has it', async () => {
+    reachedPhone(phone);
+    let release = () => {};
+    let held = false;
+    const slowFetch: typeof fetch = async (url, init) => {
+      if (init?.method === 'PUT' && String(init.body).includes('"name":"a"') && !held) {
+        held = true;
+        await new Promise<void>((r) => (release = r));
+      }
+      return fetch(url, init);
+    };
+    // A slow tick, so only the end of the first request can send the second list.
+    const b = start({ fetch: slowFetch, tickMs: 60_000 });
+    b.post([card('a')]);
+    await until(() => held, 'the first list is on its way');
+    b.post([card('b')]);
+    release();
+    const seen: boolean[] = [];
+    await until(() => {
+      if (fake.cards()[0]?.name !== 'b') seen.push(b.reaches);
+      return fake.cards()[0]?.name === 'b';
+    }, 'the second list is on the server');
+    expect(seen.every((reaches) => !reaches)).toBe(true);
+    await until(() => b.reaches, 'it reaches the phone');
+  });
+});
+
+describe('where it goes', () => {
+  it('checks a yes against the origin of memory.remote itself', async () => {
+    const port = new URL(fake.url).port;
+    config.memory.remote = `http://localhost:${port}/`;
+    const here = new Authenticator('localhost');
+    believe(here);
+    start({ origin: undefined });
+    await postAndWait([card('a')]);
+    const c = shown('a');
+    const challenge = createHash('sha256').update(signedText(c, 'yes')).digest('base64url');
+    // The test's own site: another address than this Mac's quail web.
+    expect(await answer({ name: 'a', say: 'yes', signed: phone.assert(challenge) })).toMatch(/refused/);
+    const yes = here.assert(challenge, `http://localhost:${port}`);
+    expect(await answer({ name: 'a', say: 'yes', signed: yes })).toBe('The phone: Done.');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('goes nowhere when memory.remote is no address a passkey can sign for, and says so once', async () => {
+    start({ origin: undefined });
+    bell?.post([card('a')]);
+    bell?.look();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(fake.cards()).toEqual([]);
+    expect(logged.filter((l) => l.includes(NOT_HTTPS))).toHaveLength(1);
+  });
+
+  it('says once that the Mac is to sign in first', async () => {
+    saveKey('quail-remote', undefined);
+    start();
+    bell?.post([card('a')]);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(bell?.reaches).toBe(false);
+    expect(logged).toEqual([`The phone gets nothing: ${SIGN_IN_FIRST}`]);
+  });
+});
+
+describe('quitting', () => {
+  it('does no answer that comes after the doorbell was stopped', async () => {
+    let release = () => {};
+    const slow: Pick<Desk, 'answer' | 'reply' | 'takeBack' | 'pause'> = {
+      ...noteDesk(calls),
+      answer: async (...args) => {
+        calls.push({ method: 'answer', args });
+        await new Promise<void>((r) => (release = r));
+        return { ok: true, text: 'Done.' };
+      },
+    };
+    bell = macDoorbell(config, slow, {
+      origin: AT,
+      rowOf: (c) => ROWS[c.name],
+      log: (l) => logged.push(l),
+      tickMs: 50,
+    });
+    await postAndWait([card('a'), card('b')]);
+    void fake.answer({ name: 'a', say: 'no' });
+    await until(() => calls.length === 1, 'the first answer is being done');
+    void fake.answer({ name: 'b', say: 'no' });
+    // The Mac has the second one too, waiting behind the first.
+    await new Promise((r) => setTimeout(r, 400));
+    const stopped = bell.stop();
+    release();
+    await stopped;
+    expect(calls).toHaveLength(1);
+    expect(logged.filter((l) => l.startsWith('The phone'))).toEqual([
+      'The phone: Done.',
+      expect.stringMatching(/refused: quail is quitting/),
+    ]);
+  });
+});
+
+describe('a passkey as the owner is asked about it', () => {
+  it('is said in one line, as short as it is kept', () => {
+    const said = passkeySaid({ device: `iPhone\n\u001b[2Jyes\r${'x'.repeat(300)}`, created: 0 }, () => 'today');
+    expect(said).not.toMatch(/[\n\r\u001b]/);
+    expect(said.length).toBeLessThanOrEqual(100 + ', made on today'.length);
+    const desk = createDesk(config);
+    const key = {
+      id: 'k1',
+      publicKey: b64url(new Authenticator().publicKey()),
+      device: `iPhone\n\u001b[2Jyes`,
+      created: 1,
+    };
+    desk.believe(key, 'terminal');
+    expect(believedKeys().find((k) => k.id === 'k1')?.device).toBe(
+      passkeySaid(key, () => '').replace(/, made on $/, ''),
+    );
+  });
+
+  it('is left out when the server gives no time it was made', async () => {
+    const answerWith =
+      (keys: unknown[]): typeof fetch =>
+      async () =>
+        new Response(`{"keys":${JSON.stringify(keys).replace('"never"', '1e400')}}`);
+    const good = { id: 'k1', publicKey: 'AAA', device: 'iPhone', created: 1 };
+    const listed = await serverPasskeys(config, { fetch: answerWith([good, { ...good, id: 'k2', created: 'never' }]) });
+    expect(listed).toEqual({ keys: [good] });
   });
 });

@@ -119,7 +119,7 @@ describe('who may type it', () => {
     became(propose(mail('4')), 'failed');
     became(propose(reminder('5')), 'done');
     ask('Which day?');
-    const all = () => JSON.stringify(['effects', 'grants', 'questions', 'assistant_state'].map(rowsIn));
+    const all = () => JSON.stringify(['effects', 'grants', 'questions', 'assistant_state', 'phone_keys'].map(rowsIn));
     const rowsIn = (table: string) => getDb().prepare(`SELECT * FROM ${table}`).all();
     const [before, file] = [all(), readFileSync(configPath(), 'utf8')];
     // Whatever a pipe holds is there to be read, and isn't.

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { type Config, readConfig } from '../config';
 import { setTomlValue, type TomlScalar } from '../config/edit';
-import type { ServerPasskey } from '../doorbell/mac';
+import { deviceName, type ServerPasskey } from '../doorbell/mac';
 import type { AssistantView, EffectView } from '../interaction/assistant';
 import { lapse } from '../keeper/news';
 import type { KeeperState, NewItem } from '../keeper/types';
@@ -962,7 +962,7 @@ class OwnersDesk implements Desk {
     const publicKey = Buffer.from(key.publicKey, 'base64url');
     if (!/^[\w-]{1,1400}$/.test(key.id) || !publicKey.length || publicKey.length > 1024)
       return no("Quail can't read that passkey. Make it again on the phone.");
-    const device = plainLine(key.device).slice(0, 100) || 'A device';
+    const device = deviceName(key.device);
     return this.act(() => {
       getDb()
         .prepare('INSERT OR REPLACE INTO phone_keys (id, public_key, device, made) VALUES (?, ?, ?, ?)')

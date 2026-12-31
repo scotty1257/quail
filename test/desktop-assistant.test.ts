@@ -638,6 +638,7 @@ describe('the engine of the app', () => {
     const view = o.view ?? {};
     const { desk, asked } = fakeDesk(view, o.faults ?? {});
     const config = o.config ?? settings();
+    const doorbell = { looks: 0, stopped: false };
     engine = startEngine({
       config,
       settings: () => config,
@@ -646,6 +647,12 @@ describe('the engine of the app', () => {
       closeDb: () => {},
       log: () => {},
       makeDesk: () => desk,
+      makeDoorbell: () => ({
+        post: () => {},
+        reaches: false,
+        look: () => void doorbell.looks++,
+        stop: async () => void (doorbell.stopped = true),
+      }),
       refuseNotice: (row) => void refused.push(row),
       pressNudge: (id, how) => {
         pressed.push([id, how]);
@@ -670,7 +677,8 @@ describe('the engine of the app', () => {
       const read = asMainToEngine(structuredClone(msg));
       if (read) handler(read);
     };
-    return { posted, send, asked, pokes, refused, pressed, view, keeper, parts: () => given.parts as KeeperParts };
+    const parts = () => given.parts as KeeperParts;
+    return { posted, send, asked, pokes, refused, pressed, view, keeper, parts, doorbell };
   }
 
   const waitFor = async <T>(pick: () => T | undefined, what: string): Promise<T> => {
@@ -682,6 +690,18 @@ describe('the engine of the app', () => {
       await new Promise((r) => setTimeout(r, 5));
     }
   };
+
+  it('has the phone told at once where the owner is, through the keeper’s own doorbell, which ends at quit', async () => {
+    const { send, parts, doorbell } = start();
+    expect(parts().doorbell).toBeDefined();
+    const before = doorbell.looks;
+    send({ type: 'presence', state: 'locked', since: Date.now() });
+    expect(doorbell.looks).toBe(before + 1);
+    send({ type: 'resumed' });
+    expect(doorbell.looks).toBe(before + 2);
+    await engine?.shutdown();
+    expect(doorbell.stopped).toBe(true);
+  });
 
   it('has Stop in a notification reach takeBack, at the Mac, for the act it names', async () => {
     const { posted, send, asked, parts } = start();

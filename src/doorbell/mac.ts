@@ -7,7 +7,7 @@ import { storedKey } from '../config/credentials';
 import type { Presence } from '../keeper/types';
 import { putStateRow, stateRows } from '../store/assistant';
 import { getDb } from '../store/db';
-import { displayAlone } from '../util/text';
+import { inOneLine } from '../util/text';
 import { type Doorbell, type PhoneAnswer, type Posted, signedText } from './types';
 
 /**
@@ -39,6 +39,9 @@ const ANSWERS_MS = 40_000;
 
 /** What the owner is told when the phone is switched on without quail on the web. */
 export const SIGN_IN_FIRST = 'Sign in to quail on the web first: quail remote login.';
+/** When memory.remote is no address a passkey can sign for, so no yes from the phone could be checked. */
+export const NOT_HTTPS =
+  'memory.remote must be an https address, such as https://quail.fly, for a passkey to sign there.';
 
 /** One of the owner's passkeys as quail web lists it (GET /api/doorbell/keys): the public key is COSE, base64url. */
 export interface ServerPasskey {
@@ -96,7 +99,8 @@ const isPasskey = (k: unknown): k is ServerPasskey => {
     typeof p.publicKey === 'string' &&
     /^[\w-]{1,2000}$/.test(p.publicKey) &&
     typeof p.device === 'string' &&
-    typeof p.created === 'number'
+    typeof p.created === 'number' &&
+    Number.isFinite(p.created)
   );
 };
 
@@ -125,9 +129,18 @@ export async function serverPasskeys(
   }
 }
 
+/** The longest name of a device that is kept or shown: the server's words, so they stay short. */
+const LONGEST_DEVICE = 100;
+
+/**
+ * A device's name as the server gave it, in one line with its controls written out, as the desk keeps it: the owner is
+ * asked about exactly what is then believed.
+ */
+export const deviceName = (device: string): string => inOneLine(device).trim().slice(0, LONGEST_DEVICE) || 'A device';
+
 /** The text of a passkey, as the owner is asked about it: "iPhone, made on 12 December 2026". */
 export const passkeySaid = (k: Pick<ServerPasskey, 'device' | 'created'>, day: (ms: number) => string): string =>
-  `${displayAlone(k.device).trim() || 'A device'}, made on ${day(k.created)}`;
+  `${deviceName(k.device)}, made on ${day(k.created)}`;
 
 const sha256url = (text: string): string => createHash('sha256').update(text).digest('base64url');
 
@@ -234,15 +247,15 @@ export interface MacDoorbell extends Doorbell {
 const STOPPABLE = "('held', 'stopped', 'expired')";
 
 /**
- * The effect a card is, by its digest, or the question it is. A card that waits in whatever state it is in now: the desk
- * says what an answer to it can still do.
+ * The effect a card is, by its digest, or the question it is. A card that waits only while it still waits: one answered
+ * meanwhile is no card any more.
  */
-function rowInDatabase(card: Posted): number | undefined {
+export function rowInDatabase(card: Pick<Posted, 'name' | 'what'>): number | undefined {
   if (card.what === 'question') {
     const id = /^question:(\d+)$/.exec(card.name)?.[1];
     return id === undefined ? undefined : Number(id);
   }
-  const states = card.what === 'held' ? `AND state IN ${STOPPABLE}` : '';
+  const states = card.what === 'held' ? `AND state IN ${STOPPABLE}` : "AND state = 'waiting'";
   const row = getDb()
     .prepare(`SELECT id FROM effects WHERE digest = ? ${states} ORDER BY id DESC LIMIT 1`)
     .get(card.name);
@@ -277,7 +290,10 @@ class MacSide implements MacDoorbell {
   /** The answers are done one after the other, beside the request for the next ones. */
   private work: Promise<void> = Promise.resolve();
   private isStopped = false;
-  private saidSignIn = false;
+  /** What was logged last of why the phone gets nothing, so it is said once. */
+  private saidWhy?: string;
+  /** Goes up with each list the keeper gives: one that came while the last was being put isn't on the server yet. */
+  private givenCount = 0;
   private wasOn = false;
 
   constructor(
@@ -294,16 +310,25 @@ class MacSide implements MacDoorbell {
   private settings = (): Config => this.o.settings?.() ?? this.config;
   private log = (line: string): void => (this.o.log ?? ((l) => void process.stderr.write(`${l}\n`)))(line);
 
-  /** Where it goes, while the phone is switched on and this Mac is signed in; else undefined. */
+  /**
+   * Where it goes, while the phone is switched on, this Mac is signed in and a passkey's signature can be checked for
+   * that address; else undefined, and why is logged once.
+   */
   private server(): { remote: string; token: string } | undefined {
     const s = this.settings();
     if (!s.assistant.phone) return undefined;
     const remote = remoteOf(s);
     const token = storedKey(REMOTE_KEY);
-    if (remote && token) return { remote, token };
-    if (!this.saidSignIn) this.log(`The phone gets nothing: ${SIGN_IN_FIRST}`);
-    this.saidSignIn = true;
+    const why = !remote || !token ? SIGN_IN_FIRST : !this.at(remote) ? NOT_HTTPS : undefined;
+    if (why === undefined) return { remote: remote as string, token: token as string };
+    if (this.saidWhy !== why) this.log(`The phone gets nothing: ${why}`);
+    this.saidWhy = why;
     return undefined;
+  }
+
+  /** The origin a passkey signs with for `remote`, and its host. */
+  private at(remote: string): { origin: string; rpId: string } | undefined {
+    return this.o.origin ?? originOf(remote);
   }
 
   get reaches(): boolean {
@@ -315,13 +340,14 @@ class MacSide implements MacDoorbell {
 
   post(cards: readonly Posted[]): void {
     this.given = cards;
+    this.givenCount++;
     this.send();
   }
 
   look(): void {
     if (this.isStopped) return;
     const on = this.server() !== undefined;
-    if (on) this.saidSignIn = false;
+    if (on) this.saidWhy = undefined;
     if (on && !this.polling) this.poll();
     if (!on) this.polling?.abort();
     if (this.wasOn && !on) this.isTaken = false;
@@ -372,16 +398,18 @@ class MacSide implements MacDoorbell {
     this.isTaken = false;
     const where = server ?? this.lastServer;
     if (!where) return;
-    this.putting = this.put(where, list, text).finally(() => {
+    const given = this.givenCount;
+    this.putting = this.put(where, list, text, given).finally(() => {
       this.putting = undefined;
-      if (this.sentText !== text || !this.isTaken) this.send();
+      // A list given meanwhile goes now: send() does nothing when the server has the latest.
+      this.send();
     });
   }
 
   /** Where the list went last, so that switching the phone off can still empty it there. */
   private lastServer?: { remote: string; token: string };
 
-  private async put(where: { remote: string; token: string }, list: Posted[], text: string): Promise<void> {
+  private async put(where: { remote: string; token: string }, list: Posted[], text: string, given: number) {
     this.lastServer = where;
     try {
       const res = await (this.o.fetch ?? fetch)(`${where.remote}/api/doorbell/cards`, {
@@ -394,7 +422,7 @@ class MacSide implements MacDoorbell {
       const body = (await res.json()) as unknown;
       this.heard = this.lastPut = this.now();
       this.phones = phonesIn(body) ?? [];
-      this.isTaken = this.sentText === text;
+      this.isTaken = this.sentText === text && this.givenCount === given;
       this.putFails = 0;
       if (!list.length && !this.server()) this.lastServer = undefined;
     } catch (e) {
@@ -476,6 +504,8 @@ class MacSide implements MacDoorbell {
 
   /** Does what one answer says, or refuses it, and says which. */
   private async handle(raw: unknown): Promise<string> {
+    // Quail is quitting: the database is about to close, and nothing new begins.
+    if (this.isStopped) return 'refused: quail is quitting. Answer it again once it is open.';
     const a = raw as PhoneAnswer | null;
     if (typeof a !== 'object' || a === null) return REFUSED;
     if (a.say === 'pause') return told(this.desk.pause({}));
@@ -532,7 +562,7 @@ class MacSide implements MacDoorbell {
   private async isTheOwners(card: Posted, signed: unknown, text: string): Promise<boolean> {
     const { nonce } = card;
     if (!nonce || this.spent.has(nonce)) return false;
-    const at = this.o.origin ?? originOf(remoteOf(this.settings()) ?? '');
+    const at = this.at(remoteOf(this.settings()) ?? '');
     if (!at || !(await isSignedBy(signed, text, at))) return false;
     // Checked again after the wait: a second copy of the answer may have been checked meanwhile.
     if (this.spent.has(nonce) || !this.sent.some((c) => c.nonce === nonce && c.name === card.name)) return false;

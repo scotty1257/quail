@@ -15,7 +15,8 @@ export class Authenticator {
   private readonly publicJwk: { x: string; y: string };
   counter = 0;
 
-  constructor() {
+  /** `rpId`: the host the passkey is made for. */
+  constructor(readonly rpId = RP_ID) {
     const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
     this.key = pair.privateKey;
     this.publicJwk = pair.publicKey.export({ format: 'jwk' }) as { x: string; y: string };
@@ -39,7 +40,7 @@ export class Authenticator {
     const flags = 0x01 | (verified ? 0x04 : 0) | (withCredential ? 0x40 : 0);
     const count = Buffer.alloc(4);
     count.writeUInt32BE(this.counter);
-    const head = Buffer.concat([sha256(RP_ID), Buffer.from([flags]), count]);
+    const head = Buffer.concat([sha256(this.rpId), Buffer.from([flags]), count]);
     if (!withCredential) return head;
     const len = Buffer.alloc(2);
     len.writeUInt16BE(this.id.length);
