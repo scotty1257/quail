@@ -3,8 +3,15 @@ import { imageMime } from '../tools/toolimages';
 /** What stable-diffusion.cpp's server is asked for a picture (`POST /sdcpp/v1/img_gen`), worked out without it. */
 
 export type Shape = 'square' | 'portrait' | 'landscape';
-/** quick is 8 steps with an add-on made for so few, about a minute; best is 35 steps, about six. */
-export type Quality = 'quick' | 'best';
+/**
+ * quick is 8 steps with an add-on made for so few, about a minute; best is 35 steps, about six; max is best on the
+ * model's full-precision build.
+ */
+export type Quality = 'quick' | 'best' | 'max';
+/** About how many million points a picture has. The model was made for up to 4. */
+export type Megapixels = 1 | 2 | 4;
+/** The builds of the model, by what their files are called. */
+export type Build = 'Q8_0' | 'BF16';
 
 export interface Size {
   width: number;
@@ -17,6 +24,8 @@ export interface Ask {
   /** Only for a new picture: an edit has the proportions of its `source`. */
   shape: Shape;
   quality: Quality;
+  /** Left out, it is 1. */
+  megapixels?: Megapixels;
   /** The picture to edit, an upright PNG or JPEG (readySource). */
   source?: Buffer;
   seed: number;
@@ -31,7 +40,7 @@ const SIZES: Record<Shape, Size> = {
   landscape: { width: 1248, height: 832 },
 };
 
-/** How many points an edit has: what the model was made for. */
+/** How many points an edit has at one megapixel. */
 const EDIT_POINTS = 1024 ** 2;
 /** The model works in blocks of this many points, so each side is a multiple of it. */
 const BLOCK = 32;
@@ -39,13 +48,19 @@ const SHORTEST_SIDE = 256;
 
 const toBlocks = (points: number) => Math.max(SHORTEST_SIDE, Math.round(points / BLOCK) * BLOCK);
 
-/** The size to draw at: that of the shape, or for an edit about a megapixel in the proportions of `source`. */
-export function sizeFor(shape: Shape, source?: Size): Size {
-  if (!source) return SIZES[shape];
+/** The size to draw at: that of the shape, or for an edit the proportions of `source`, with about that many points. */
+export function sizeFor(shape: Shape, source?: Size, megapixels: Megapixels = 1): Size {
+  const { width, height } = source ? editSize(source) : SIZES[shape];
+  const longer = Math.sqrt(megapixels);
+  return { width: toBlocks(width * longer), height: toBlocks(height * longer) };
+}
+
+/** The size of an edit at one megapixel. */
+function editSize(source: Size): Size {
   // One side at its shortest leaves the other this many times as long; a narrower picture is drawn a little wider.
   const most = EDIT_POINTS / SHORTEST_SIDE ** 2;
   const ratio = Math.min(most, Math.max(1 / most, source.width / source.height));
-  return { width: toBlocks(Math.sqrt(EDIT_POINTS * ratio)), height: toBlocks(Math.sqrt(EDIT_POINTS / ratio)) };
+  return { width: Math.sqrt(EDIT_POINTS * ratio), height: Math.sqrt(EDIT_POINTS / ratio) };
 }
 
 const sizeOf = (width: number, height: number): Size | undefined => (width && height ? { width, height } : undefined);
@@ -76,14 +91,20 @@ export function pictureSize(bytes: Buffer): Size | undefined {
   return mime === 'image/jpeg' ? jpegSize(bytes) : undefined;
 }
 
+const BEST = { steps: 35, guidance: 5, negative: ' ', addons: [] };
+
 /**
- * What differs between the two qualities. The numbers are the model author's, tried by hand
- * (docs/superpowers/specs/2026-12-29-local-pictures-design.md); the one space is theirs too.
+ * What the request says of each quality; max differs from best in the build alone (buildFor). The numbers are the model
+ * author's, tried by hand (docs/superpowers/specs/2026-12-29-local-pictures-design.md); the one space is theirs too.
  */
 const QUALITIES = {
   quick: { steps: 8, guidance: 1, negative: '', addons: [{ path: QUICK_ADDON, multiplier: 1 }] },
-  best: { steps: 35, guidance: 5, negative: ' ', addons: [] },
+  best: BEST,
+  max: BEST,
 };
+
+/** The build a quality is drawn with. A server has one, so to change it takes another server. */
+export const buildFor = (quality: Quality): Build => (quality === 'max' ? 'BF16' : 'Q8_0');
 
 /**
  * The body of the request. `flow_shift` is the author's setting: without it an edit comes out oversaturated and hardly

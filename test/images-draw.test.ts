@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS, readConfig } from '../src/config';
@@ -91,6 +91,15 @@ describe('sizeFor', () => {
     const wide = sizeFor('square', { width: 3000, height: 1000 });
     expect([wide.width % 32, wide.height % 32]).toEqual([0, 0]);
     expect(Math.abs((wide.width * wide.height) / 1024 ** 2 - 1)).toBeLessThan(0.1);
+  });
+
+  it('has more points when more are asked for, for a new picture and an edit', () => {
+    expect(sizeFor('square', undefined, 2)).toEqual({ width: 1440, height: 1440 });
+    expect(sizeFor('square', undefined, 4)).toEqual({ width: 2048, height: 2048 });
+    expect(sizeFor('portrait', undefined, 4)).toEqual({ width: 1664, height: 2496 });
+    const edit = sizeFor('square', { width: 4032, height: 3024 }, 4);
+    expect([edit.width % 32, edit.height % 32]).toEqual([0, 0]);
+    expect(Math.abs((edit.width * edit.height) / 2048 ** 2 - 1)).toBeLessThan(0.05);
   });
 
   it('has no side below 256 for a very narrow one', () => {
@@ -293,6 +302,24 @@ describe('drawPicture', () => {
     await draw();
     vi.unstubAllEnvs();
     expect(Buffer.byteLength(sd.child.socketPath)).toBeLessThan(104);
+  });
+
+  it('draws at Max with the full-precision build, and starts a server only when the build changes', async () => {
+    const buildOf = ({ args }: { args: string[] }) => args[args.indexOf('--diffusion-model') + 1];
+    writeFileSync(join(images.model, 'diffusion-BF16.gguf'), '');
+    await draw({ quality: 'best' });
+    await draw({ quality: 'max', megapixels: 4 });
+    await draw({ quality: 'max' });
+    await draw();
+    expect(sd.starts.map(buildOf)).toEqual(
+      ['Q8_0', 'BF16', 'Q8_0'].map((build) => join(images.model, `diffusion-${build}.gguf`)),
+    );
+    expect(sd.bodies[1]).toMatchObject({ width: 2048, height: 2048, lora: [], sample_params: { sample_steps: 35 } });
+  });
+
+  it('names the file that Max lacks, and still draws the others', async () => {
+    await expect(draw({ quality: 'max' })).rejects.toThrow(/can't draw at Max yet: .*diffusion-BF16\.gguf is missing/);
+    expect((await draw()).bytes.equals(DRAWN)).toBe(true);
   });
 
   it('gives an edit the proportions of its picture', async () => {

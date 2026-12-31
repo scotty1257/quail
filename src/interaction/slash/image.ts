@@ -5,7 +5,7 @@ import { NOT_A_PICTURE, readSource } from '../../images/draw';
 import { drawn } from '../../images/follow';
 import { picturePath } from '../../images/library';
 import { type Pictures, picturesOf, type Wanted } from '../../images/pictures';
-import type { Quality, Shape } from '../../images/request';
+import type { Megapixels, Quality, Shape } from '../../images/request';
 import { resolvePath } from '../../pathutil';
 import { decide } from '../../settings';
 import { imageMime, MAX_TOOL_IMAGE_BYTES } from '../../tools/toolimages';
@@ -34,12 +34,19 @@ export interface ImageArgs {
   prompt: string;
   shape: Shape;
   quality: Quality;
+  /** Left out, it is 1. */
+  megapixels?: Megapixels;
   /** The picture to edit, as the path was written. */
   file?: string;
 }
 
 const OPTIONS: Record<string, Partial<ImageArgs>> = {
+  '--quick': { quality: 'quick' },
   '--best': { quality: 'best' },
+  '--max': { quality: 'max' },
+  '--1mp': { megapixels: 1 },
+  '--2mp': { megapixels: 2 },
+  '--4mp': { megapixels: 4 },
   '--portrait': { shape: 'portrait' },
   '--landscape': { shape: 'landscape' },
   '--square': { shape: 'square' },
@@ -207,11 +214,11 @@ export async function cmdImage({ host, args }: CommandContext): Promise<void> {
   const parsed = parseImageArgs(args, (path) => isPictureIn(cwd, path), { barePaths: host.barePaths });
   const refused = whyNotThis(host, parsed);
   if (refused) return refuse(host, refused);
-  const { prompt, shape, quality, file } = parsed;
+  const { prompt, shape, quality, megapixels, file } = parsed;
   const [attached, ...others] = host.images ?? [];
   const wanted = async (): Promise<Wanted> => {
     const source = file ? await readSource(resolvePath(cwd, file), file) : attached && attachedSource(attached);
-    return { prompt, shape, quality, ...(source && { source }) };
+    return { prompt, shape, quality, ...(megapixels && { megapixels }), ...(source && { source }) };
   };
   if (others.length) host.notice(FIRST_OF_THEM, 'info');
   const pictures = picturesOf(session.config);

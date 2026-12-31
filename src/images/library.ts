@@ -27,7 +27,9 @@ const pictureSchema = z.object({
   /** The words it was drawn from, as they were typed. */
   prompt: z.string(),
   shape: z.enum(['square', 'portrait', 'landscape']),
-  quality: z.enum(['quick', 'best']),
+  quality: z.enum(['quick', 'best', 'max']),
+  /** The size that was asked for. One without it was drawn at 1. */
+  megapixels: z.literal([1, 2, 4]).optional(),
   width: z.number(),
   height: z.number(),
   seed: z.number(),
@@ -115,9 +117,10 @@ export async function savePicture(drawn: Drawn, ask: Ask, from?: string): Promis
   sweepOnce();
   const at = Date.now();
   const id = `${localDate(new Date(at))}-${randomBytes(4).toString('hex')}`;
-  const { prompt, shape, quality, seed, source } = ask;
+  const { prompt, shape, quality, megapixels, seed, source } = ask;
   const picture: Picture = {
     ...{ id, prompt, shape, quality, ...drawn.size, seed, at, ms: drawn.ms },
+    ...(megapixels && { megapixels }),
     ...(from !== undefined && { from }),
     ...(source && { hasSource: true }),
   };

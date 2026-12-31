@@ -295,10 +295,18 @@ describe('the line', () => {
   it('draws again with the same words and source, and a new seed', async () => {
     const source = png(40, 24);
     const { id: from } = await pictures.draw(wanted('a')).done;
-    const edit = await pictures.draw(wanted(PROMPT, { source, from, quality: 'best', shape: 'landscape', seed: 5 }))
-      .done;
+    const edit = await pictures.draw(
+      wanted(PROMPT, { source, from, quality: 'best', megapixels: 2, shape: 'landscape', seed: 5 }),
+    ).done;
     const again = await pictures.again(edit.id).done;
-    expect(again).toMatchObject({ prompt: PROMPT, from, quality: 'best', shape: 'landscape', hasSource: true });
+    expect(again).toMatchObject({
+      prompt: PROMPT,
+      from,
+      quality: 'best',
+      megapixels: 2,
+      shape: 'landscape',
+      hasSource: true,
+    });
     expect(again.id).not.toBe(edit.id);
     expect(again.seed).not.toBe(5);
     const { seed: _, ...same } = sd.bodies[1];

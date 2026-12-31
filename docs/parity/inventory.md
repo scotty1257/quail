@@ -33,7 +33,7 @@ Classifications:
 | slash:/config | slash | show config file locations | Quail ▸ Settings… (⌘,) shows config.toml and opens it |
 | slash:/context | slash | where the context goes: prompt, tools, messages, results | The ring by Send opens where the context goes; /context opens it too |
 | slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) | View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch |
-| slash:/image | slash | draw a picture on this Mac: /image [--best] [--portrait \| --landscape] <what to draw>; @photo.png to edit one | /image draws your words in the conversation, which stays free meanwhile |
+| slash:/image | slash | draw a picture on this Mac: /image [--best \| --max] [--2mp \| --4mp] [--portrait \| --landscape] <what to draw>; @photo.png to edit one | /image draws your words in the conversation, which stays free meanwhile |
 | slash:/mcp | slash | MCP servers and their tools | Gear ▸ Extensions: MCP servers with how each runs, on/off, add, edit, remove and Restart servers |
 | slash:/tune | slash | set this model’s temperature, context window and more | /tune opens a dialog with the model's values, a field for each, and Reload model |
 | slash:/unload | slash | take the model out of memory until your next message | Unload beside the loaded model in the model list, or /unload |

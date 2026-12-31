@@ -5,7 +5,7 @@ import { convertPictureAsync } from '../util/convertpicture';
 import { photoTurn } from '../util/exif';
 import { isWholePicture } from '../util/wholepicture';
 import { plainReason } from './quotes';
-import { type Ask, pictureSize, requestBody, type Size, sizeFor } from './request';
+import { type Ask, type Build, buildFor, pictureSize, requestBody, type Size, sizeFor } from './request';
 import { type ImageServer, stopped } from './server';
 import { FREE_MEMORY, Refusal } from './serverprocess';
 
@@ -125,9 +125,14 @@ async function endJob(server: ImageServer, id: string): Promise<void> {
 }
 
 /** Has the server take the drawing, and gives the id of its job. */
-async function submit(server: ImageServer, body: Record<string, unknown>, signal: AbortSignal): Promise<string> {
+async function submit(
+  server: ImageServer,
+  body: Record<string, unknown>,
+  signal: AbortSignal,
+  build: Build,
+): Promise<string> {
   try {
-    const { id } = (await server.request('POST', '/sdcpp/v1/img_gen', body, signal)) as { id?: unknown };
+    const { id } = (await server.request('POST', '/sdcpp/v1/img_gen', body, signal, build)) as { id?: unknown };
     if (typeof id === 'string' && id) return id;
     throw new Error('The picture server did not take the drawing. Try again.');
   } catch (e) {
@@ -181,8 +186,8 @@ export async function drawPicture(
   if (o.signal.aborted) throw stopped();
   const start = performance.now();
   o.onProgress({ stage: 'starting' });
-  const size = sizeFor(ask.shape, ask.source && pictureSize(ask.source));
-  const id = await submit(server, requestBody(ask, size), o.signal);
+  const size = sizeFor(ask.shape, ask.source && pictureSize(ask.source), ask.megapixels);
+  const id = await submit(server, requestBody(ask, size), o.signal, buildFor(ask.quality));
   let job: JobView;
   try {
     job = await follow(server, id, o);

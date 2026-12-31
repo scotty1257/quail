@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { errorSchema } from './errors';
 import { agentEventSchema, controllerSchema } from './events';
-import { type Method, methodSchemas, pictureId, pictureQuality, pictureShape } from './intents';
+import { type Method, methodSchemas, pictureId, pictureMegapixels, pictureQuality, pictureShape } from './intents';
 import { CAPABILITIES, MAX_FRAME_BYTES, PROTOCOL } from './version';
 
 const count = z.number().int().nonnegative();
@@ -269,6 +269,7 @@ const pictureView = z.strictObject({
   ...words,
   shape: pictureShape,
   quality: pictureQuality,
+  megapixels: pictureMegapixels.optional(),
   width: count,
   height: count,
   seed: count,
@@ -287,6 +288,7 @@ const pictureJobView = z.strictObject({
   ...words,
   shape: pictureShape,
   quality: pictureQuality,
+  megapixels: pictureMegapixels.optional(),
   /** It changes a picture that was given with it, so its words alone would draw something else. */
   isEdit: z.literal(true).optional(),
   state: z.enum(['waiting', 'drawing', 'done', 'failed', 'stopped']),

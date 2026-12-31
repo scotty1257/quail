@@ -571,8 +571,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.37, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 37 });
+  it('is 1.38, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 38 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');
@@ -1057,6 +1057,11 @@ describe('the pictures drawn on this Mac (1.35)', () => {
     const image = 'A'.repeat(PICTURE_LIMITS.imageChars);
     expect(draw({ prompt, from: { image } }).ok).toBe(true);
     expect(draw({ from: { image: `${image}A` } })).toMatchObject({ ok: false, code: 'invalid' });
+  });
+
+  it('takes the sizes there are, and a drawing without one (1.38)', () => {
+    for (const megapixels of [undefined, 1, 2, 4]) expect(draw({ megapixels, quality: 'max' }).ok).toBe(true);
+    for (const megapixels of [3, 64, '4']) expect(draw({ megapixels }).ok).toBe(false);
   });
 
   it('says in a sentence what is wrong with the words', () => {

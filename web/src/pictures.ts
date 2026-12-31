@@ -22,6 +22,7 @@ export type { PictureJobView, PictureView };
 
 export type PictureShape = PictureView['shape'];
 export type PictureQuality = PictureView['quality'];
+export type PictureMegapixels = NonNullable<PictureView['megapixels']>;
 
 export const SHAPES: readonly { value: PictureShape; label: string }[] = [
   { value: 'square', label: 'Square' },
@@ -29,11 +30,33 @@ export const SHAPES: readonly { value: PictureShape; label: string }[] = [
   { value: 'landscape', label: 'Landscape' },
 ];
 
-/** The times are measured (docs/superpowers/specs/2026-12-29-local-pictures-design.md). */
 export const QUALITIES: readonly { value: PictureQuality; label: string }[] = [
-  { value: 'quick', label: 'Quick, about 1 minute' },
-  { value: 'best', label: 'Best, about 6 minutes' },
+  { value: 'quick', label: 'Quick' },
+  { value: 'best', label: 'Best' },
+  { value: 'max', label: 'Max' },
 ];
+
+export const MEGAPIXELS: readonly { value: PictureMegapixels; label: string }[] = [
+  { value: 1, label: '1 MP' },
+  { value: 2, label: '2 MP' },
+  { value: 4, label: '4 MP' },
+];
+
+/**
+ * Minutes on the author's Mac. Quick at 1 and 4 and Best at 1 are measured, and the rest is worked out from the time
+ * of a step at that size. Max was never timed: it has the steps of Best on a build twice as large.
+ */
+const MINUTES: Record<Exclude<PictureQuality, 'max'>, Record<PictureMegapixels, number>> = {
+  quick: { 1: 1, 2: 2, 4: 8 },
+  best: { 1: 6, 2: 17, 4: 60 },
+};
+
+/** How long a drawing takes, for who chooses. */
+export function drawingTime(quality: PictureQuality, megapixels: PictureMegapixels): string {
+  const minutes = MINUTES[quality === 'max' ? 'best' : quality][megapixels];
+  const time = minutes === 60 ? '1 hour' : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  return quality === 'max' ? `${time} or more` : `About ${time}`;
+}
 
 // What is said of a drawing
 
@@ -239,6 +262,8 @@ export interface PictureBoxState {
   words: string;
   shape: PictureShape;
   quality: PictureQuality;
+  /** Left out, it is 1. */
+  megapixels?: PictureMegapixels;
   source?: PictureSource;
 }
 
@@ -394,10 +419,11 @@ export class PicturesStore {
 
   /** Asks for a drawing that failed once more. A second press before the reply is the same one. */
   async retry(job: PictureJobView): Promise<void> {
-    const { id, prompt, shape, quality } = job;
+    const { id, prompt, shape, quality, megapixels } = job;
+    const wanted = { prompt, shape, quality, ...(megapixels && { megapixels }) };
     if (!this.canRetry(job)) return;
     await this.once(`retry ${id}`, async () => {
-      this.follow(id, await this.draw(this.asked.get(id) ?? { prompt, shape, quality }));
+      this.follow(id, await this.draw(this.asked.get(id) ?? wanted));
       this.asked.delete(id);
     });
   }

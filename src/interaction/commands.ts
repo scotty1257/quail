@@ -147,7 +147,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
   }),
   command('/image', {
     title: 'Draw a picture',
-    help: 'draw a picture on this Mac: /image [--best] [--portrait | --landscape] <what to draw>; @photo.png to edit one',
+    help: 'draw a picture on this Mac: /image [--best | --max] [--2mp | --4mp] [--portrait | --landscape] <what to draw>; @photo.png to edit one',
     needsWords: 'What to draw',
     category: 'output',
     args: 'text',

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { MARKS, PATTERNS, SEEDS, SHELLS } from '../../art/egglook';
 import type { Outcome } from '../../autonomy/outcomes';
-import type { Quality, Shape } from '../../images/request';
+import type { Megapixels, Quality, Shape } from '../../images/request';
 import { isTickedList } from '../../interaction/question';
 import { isLongTitle, LONG_TITLE, tooLong } from '../../interaction/text';
 import type { SourceName } from '../../keeper/types';
@@ -116,7 +116,9 @@ export const sentImageId = z.string().regex(/^[0-9a-f]{64}$/, 'must be an image 
 /** The id of a picture in the library (src/images/library.ts): a date and a number, so it can't name another file. */
 export const pictureId = z.string().regex(/^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/, 'must be the id of a picture');
 export const pictureShape = oneOf<Shape>({ square: true, portrait: true, landscape: true });
-export const pictureQuality = oneOf<Quality>({ quick: true, best: true });
+export const pictureQuality = oneOf<Quality>({ quick: true, best: true, max: true });
+/** About how many million points a picture has (1.38); left out, it is 1. */
+export const pictureMegapixels = z.literal([1, 2, 4] satisfies Megapixels[]);
 
 /**
  * The queued message a client names: its place and words as the client saw them and, from 1.25, its id (queue.updated).
@@ -829,6 +831,7 @@ function picturesMethodSchemas() {
       prompt: typed('What to draw', promptChars).min(1, 'Say what to draw.'),
       shape: pictureShape,
       quality: pictureQuality,
+      megapixels: pictureMegapixels.optional(),
       from: z
         .union(
           [
@@ -844,7 +847,7 @@ function picturesMethodSchemas() {
         )
         .optional(),
     }),
-    /** The same words and source with a new seed. */
+    /** The same words, source and size with a new seed. */
     'pictures.again': z.strictObject({ id }),
     'pictures.stop': z.strictObject({ jobId: z.string().min(1).max(64) }),
     /** Deletes it for good. */

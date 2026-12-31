@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Config } from '../config';
 import { expandHome } from '../models/llamastart';
 import { unlessStopped } from '../util/unlessstopped';
-import { QUICK_ADDON } from './request';
+import { type Build, QUICK_ADDON } from './request';
 import {
   type Answer,
   contentOf,
@@ -37,12 +37,12 @@ function wholePath(path: string): string {
   return isAbsolute(expanded) ? expanded : join(homedir(), expanded);
 }
 
-/** The program and the files of the model. */
-function partsOf({ server, model }: ImagesConfig) {
+/** The program and the files of the model, with the `build` that draws. */
+function partsOf({ server, model }: ImagesConfig, build: Build = 'Q8_0') {
   const inModel = (name: string) => join(wholePath(model), name);
   return {
     server: wholePath(server),
-    diffusion: inModel('diffusion-Q8_0.gguf'),
+    diffusion: inModel(`diffusion-${build}.gguf`),
     vae: inModel('vae.safetensors'),
     textEncoder: inModel('text-encoder-Q8_0.gguf'),
     vision: inModel('vision-F16.gguf'),
@@ -51,9 +51,9 @@ function partsOf({ server, model }: ImagesConfig) {
   };
 }
 
-/** The files a drawing needs that are not there, by their whole paths. */
-export function missingParts(images: ImagesConfig): string[] {
-  const { addons: _, ...files } = partsOf(images);
+/** The files a drawing with `build` needs that are not there, by their whole paths. */
+export function missingParts(images: ImagesConfig, build?: Build): string[] {
+  const { addons: _, ...files } = partsOf(images, build);
   return Object.values(files).filter((path) => !existsSync(path));
 }
 
@@ -62,8 +62,8 @@ export function missingParts(images: ImagesConfig): string[] {
  * the rest 10 s after a picture. That is what lets the chat model stay loaded; without it the second picture failed for
  * memory (the hand trial in docs/superpowers/specs/2026-12-29-local-pictures-design.md).
  */
-function serverArgs(images: ImagesConfig, socketPath: string): string[] {
-  const parts = partsOf(images);
+function serverArgs(images: ImagesConfig, build: Build, socketPath: string): string[] {
+  const parts = partsOf(images, build);
   return [
     ...['-l', socketPath],
     ...['--diffusion-model', parts.diffusion],
@@ -111,10 +111,10 @@ process.once('exit', () => {
   for (const server of running) server.stop();
 });
 
-/** A server with the folder of its socket, and the settings it was started with. */
+/** A server with the folder of its socket, and the settings and build it was started with. */
 type Started = RunningServer & { folder: string; startedWith: string };
 
-const startKey = ({ server, model }: ImagesConfig) => JSON.stringify([server, model]);
+const startKey = ({ server, model }: ImagesConfig, build: Build) => JSON.stringify([server, model, build]);
 
 const IDLE_MS = 10 * 60_000;
 /** How long a connection that broke may take to turn out to be the server's end. */
@@ -142,11 +142,18 @@ export class ImageServer {
 
   /**
    * What the server answers. Throws an AbortError when `signal` stops it, and otherwise an error for the owner to read,
-   * which never holds the words of the drawing.
+   * which never holds the words of the drawing. A new drawing says which `build` it needs: a server with the other one is
+   * ended first, since both at once would not fit in memory.
    */
-  async request(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
+  async request(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+    build: Build = 'Q8_0',
+  ): Promise<unknown> {
     if (signal?.aborted) throw stopped();
-    const child = this.childFor(path);
+    const child = this.childFor(path, build);
     const { prompt } = (body ?? {}) as { prompt?: unknown };
     if (typeof prompt === 'string') child.takesOn(prompt);
     clearTimeout(this.idle);
@@ -172,27 +179,30 @@ export class ImageServer {
   }
 
   /** The server for a request to `path`. A job is known only to the server that took it, so none is started for one. */
-  private childFor(path: string): Started {
+  private childFor(path: string, build: Build): Started {
     if (path.startsWith(JOBS)) {
       if (!this.child) throw new Error(this.lastEnd);
       return this.child;
     }
     const images = this.images();
-    if (this.child && this.child.startedWith !== startKey(images)) this.stop();
-    this.child ??= this.start(images);
+    if (this.child && this.child.startedWith !== startKey(images, build)) this.stop();
+    this.child ??= this.start(images, build);
     return this.child;
   }
 
-  private start(images: ImagesConfig): Started {
-    const [missing] = missingParts(images);
-    if (missing) throw new Error(`quail can't draw yet: ${missing} is missing. ${GUIDE}.`);
+  private start(images: ImagesConfig, build: Build): Started {
+    const [missing] = missingParts(images, build);
+    if (missing) {
+      const what = build === 'BF16' ? "quail can't draw at Max yet" : "quail can't draw yet";
+      throw new Error(`${what}: ${missing} is missing. ${GUIDE}.`);
+    }
     const folder = makeSocketFolder();
     const socketPath = join(folder, SOCKET);
     const env = serverEnvironment();
     // It runs in its own folder: it makes some for its output where it is started.
     let process: ServerProcess;
     try {
-      process = this.spawn(partsOf(images).server, serverArgs(images, socketPath), { env, cwd: folder });
+      process = this.spawn(partsOf(images).server, serverArgs(images, build, socketPath), { env, cwd: folder });
     } catch (e) {
       // Some reasons not to start a program are thrown at once, such as a file that is only half there.
       removeFolder(folder);
@@ -200,7 +210,7 @@ export class ImageServer {
     }
     const child: Started = Object.assign(new RunningServer(process, socketPath), {
       folder,
-      startedWith: startKey(images),
+      startedWith: startKey(images, build),
     });
     void child.closed.then(() => {
       this.lastEnd = child.whyEnded();

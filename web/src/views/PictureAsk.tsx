@@ -23,7 +23,10 @@ import { useFocusAfter } from '../focus';
 import { Plus, Xmark } from '../icons';
 import { pictureToEdit } from '../picturecanvas';
 import {
+  drawingTime,
+  MEGAPIXELS,
   type PictureBoxState,
+  type PictureMegapixels,
   type PictureQuality,
   type PictureShape,
   type PictureSource,
@@ -104,8 +107,8 @@ export function focusWords(words: HTMLTextAreaElement | null): void {
 }
 
 /**
- * What to draw: the words, a picture to change, the shape and the quality. ⌘↵ draws from anywhere in the box. The words
- * and the picture stay after it, since the next one is often the same with a small change.
+ * What to draw: the words, a picture to change, the shape, the quality and the size. ⌘↵ draws from anywhere in the box.
+ * The words and the picture stay after it, since the next one is often the same with a small change.
  */
 export function PictureAsk({
   store,
@@ -135,12 +138,13 @@ export function PictureAsk({
 
   const draw = () => {
     if (!canDraw) return;
-    const { shape, quality, source } = box;
+    const { shape, quality, megapixels, source } = box;
     const from = source && ('id' in source ? { picture: source.id } : { image: source.data });
     run(async () => {
       // Before the request: words typed until its reply would be selected, and replaced by the next key.
       focusWords(words.current);
-      await store.draw({ prompt: box.words, shape, quality, ...(from && { from }) });
+      const size = megapixels && { megapixels };
+      await store.draw({ prompt: box.words, shape, quality, ...size, ...(from && { from }) });
     }).catch((e: Error) => fail(e.message));
   };
   const onKeyDown = (e: KeyboardEvent) => {
@@ -216,14 +220,21 @@ export function PictureAsk({
             <SegmentedControlItem key={value} value={value} label={label} />
           ))}
         </SegmentedControl>
-        <Button
-          type="submit"
-          variant="primary"
-          className="picture-draw"
-          label="Draw"
-          tooltip="Draw (⌘↵)"
-          isDisabled={!canDraw}
-        />
+        <SegmentedControl
+          className="picture-choice"
+          layout={isMobile ? 'fill' : 'hug'}
+          label="Size"
+          value={String(box.megapixels ?? 1)}
+          onChange={(size) => onBox({ megapixels: Number(size) as PictureMegapixels })}
+        >
+          {MEGAPIXELS.map(({ value, label }) => (
+            <SegmentedControlItem key={value} value={String(value)} label={label} />
+          ))}
+        </SegmentedControl>
+        <Text type="supporting" className="picture-time" role="status">
+          {drawingTime(box.quality, box.megapixels ?? 1)}
+        </Text>
+        <Button type="submit" variant="primary" label="Draw" tooltip="Draw (⌘↵)" isDisabled={!canDraw} />
       </div>
     </form>
   );

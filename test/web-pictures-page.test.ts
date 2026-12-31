@@ -127,7 +127,8 @@ describe('the Pictures page', () => {
     expect(page.controls('Describe a picture')).toHaveLength(1);
     for (const name of ['Add a picture to edit', 'Square', 'Portrait', 'Landscape', 'Draw'])
       expect(page.text(), name).toContain(name);
-    for (const name of ['Quick, about 1 minute', 'Best, about 6 minutes']) expect(page.text(), name).toContain(name);
+    for (const name of ['Quick', 'Best', 'Max', '1 MP', '2 MP', '4 MP', 'About 1 minute'])
+      expect(page.text(), name).toContain(name);
   });
 
   it('names the missing files and the guide in the place of the box, and keeps the pictures', async () => {
@@ -160,10 +161,17 @@ describe('the Pictures page', () => {
     await open();
     await type(words);
     await page.press('Landscape');
-    await page.press('Best, about 6 minutes');
+    await page.press('Best');
+    await page.press('4 MP');
+    expect(page.text()).toContain('About 1 hour');
     await page.press('Draw');
     await submit();
-    expect(asked('pictures.draw')).toContainEqual({ prompt: words, shape: 'landscape', quality: 'best' });
+    expect(asked('pictures.draw')).toContainEqual({
+      prompt: words,
+      shape: 'landscape',
+      quality: 'best',
+      megapixels: 4,
+    });
     expect(box().value).toBe(words);
     expect(page.focused()).toContain('Describe a picture');
     expect(selected.at(-1)).toBe(box());
@@ -507,7 +515,7 @@ describe('the way to the page', () => {
   };
 
   it('is there in the app where pictures are drawn, and nowhere else', async () => {
-    expect(await visit({ store, offered: true })).toContain('Quick, about 1 minute');
+    expect(await visit({ store, offered: true })).toContain('About 1 minute');
     expect(await visit({ store, offered: false })).toContain('There is no page here.');
     expect(await visit({ offered: true })).toContain('There is no page here.');
   });

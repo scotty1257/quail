@@ -105,6 +105,12 @@ describe('what /image is asked', () => {
     expect(parsed('--best')).toEqual({ ...PLAIN, quality: 'best', prompt: '' });
   });
 
+  it('takes a quality and a size together', () => {
+    expect(parsed('--max --4mp an owl')).toEqual({ ...PLAIN, quality: 'max', megapixels: 4, prompt: 'an owl' });
+    expect(parsed('--2mp --quick an owl')).toEqual({ ...PLAIN, megapixels: 2, prompt: 'an owl' });
+    expect(parsed('--8mp an owl')).toEqual({ ...PLAIN, prompt: '--8mp an owl' });
+  });
+
   it('ends the options at --', () => {
     expect(parsed('--best -- --portrait of an owl')).toEqual({
       ...{ quality: 'best', shape: 'square' },

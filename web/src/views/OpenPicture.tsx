@@ -151,7 +151,7 @@ function Facts({
 }): ReactNode {
   const { at, ms, width, height, quality, seed, hasSource } = picture;
   const from = pictures.find((p) => p.id === picture.from);
-  const name = QUALITIES.find(({ value }) => value === quality)?.label.split(',')[0];
+  const name = QUALITIES.find(({ value }) => value === quality)?.label;
   return (
     <dl className="open-picture-facts">
       <dt>Made</dt>

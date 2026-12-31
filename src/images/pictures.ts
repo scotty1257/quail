@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type { Config } from '../config';
 import { drawPicture, type Progress, readySource } from './draw';
 import { findPicture, isPictureId, type Picture, readPicture, removePicture, savePicture } from './library';
-import type { Ask, Quality, Shape } from './request';
+import type { Ask, Megapixels, Quality, Shape } from './request';
 import { ImageServer, stopped } from './server';
 
 /** The pictures a quail draws: one at a time, in the order they were asked for, whoever asked. */
@@ -12,6 +12,8 @@ export interface Wanted {
   prompt: string;
   shape: Shape;
   quality: Quality;
+  /** Left out, it is 1. */
+  megapixels?: Megapixels;
   /** A picture to edit, of any kind macOS reads. */
   source?: Buffer;
   /** The id of the picture in the library that `source` is. */
@@ -25,6 +27,7 @@ export interface Job {
   prompt: string;
   quality: Quality;
   shape: Shape;
+  megapixels?: Megapixels;
   /** It changes a picture that was given with it: its words alone would draw something else. */
   isEdit?: true;
   state: 'waiting' | 'drawing' | 'done' | 'failed' | 'stopped';
@@ -70,12 +73,16 @@ export class Pictures {
 
   /** Puts a picture in the line. Throws a sentence when there is nothing to draw. */
   draw(wanted: Wanted): Asked {
-    const { prompt, quality, shape, source, from } = wanted;
+    const { prompt, quality, shape, megapixels, source, from } = wanted;
     if (!prompt.trim()) throw new Error('Say what to draw.');
     // The library would keep the picture and never list it.
     if (from !== undefined && !isPictureId(from))
       throw new Error('The picture to edit is not from the library. Choose it again.');
-    const about = { prompt, quality, shape, ...(source && { isEdit: true as const }) };
+    const about = {
+      ...{ prompt, quality, shape },
+      ...(megapixels && { megapixels }),
+      ...(source && { isEdit: true as const }),
+    };
     const job: Job = { id: randomUUID(), ...about, state: 'waiting' };
     const done = new Promise<Picture>((resolve, reject) => {
       this.entries.push({ job, wanted, stop: new AbortController(), resolve, reject });
@@ -86,16 +93,17 @@ export class Pictures {
     return { job, done };
   }
 
-  /** Draws the picture `id` of the library once more: the same words and source with a new seed. */
+  /** Draws the picture `id` of the library once more: the same words, source and size with a new seed. */
   again(id: string): Asked {
     const picture = findPicture(id);
     if (!picture) throw new Error('That picture is no longer in the library.');
-    const { prompt, shape, quality, from, hasSource } = picture;
-    if (!hasSource) return this.draw({ prompt, shape, quality });
+    const { prompt, shape, quality, megapixels, from, hasSource } = picture;
+    const wanted = { prompt, shape, quality, ...(megapixels && { megapixels }) };
+    if (!hasSource) return this.draw(wanted);
     const source = readPicture(id, 'source');
     // Without it the words would be drawn as a new picture, which is not what was asked for.
     if (!source) throw new Error('The picture that this one was edited from is no longer in the library.');
-    return this.draw({ prompt, shape, quality, source, from });
+    return this.draw({ ...wanted, source, from });
   }
 
   /** Stops a job that waits or is drawn, and says whether there was one. One that is drawn ends a moment later. */

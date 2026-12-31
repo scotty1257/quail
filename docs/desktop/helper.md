@@ -1028,18 +1028,19 @@ picture? }`:
 | `pictures.read` | `id`, `which` (`full` or `thumb`) | `{ imageId, bytes, mime }`, then the bytes |
 
 - `pictures.list` has every picture drawn on this Mac, the newest first: `{ id, prompt, promptCut?, shape, quality,
-  width, height, seed, at, ms, from?, hasSource? }`. `at` is when it was done and `ms` how long it took. `from` is the id
+  megapixels?, width, height, seed, at, ms, from?, hasSource? }`. `at` is when it was done and `ms` how long it took. `from` is the id
   of the picture in the library that it was edited from, which may be gone, and `hasSource` says that a picture it was
   edited from is kept with it. `more` is `true` when there are older ones, for which the frame has no room. `jobs` are
   those of the frame. `missing` has the whole paths of the files that drawing needs and that aren't there, and
   `folder` is where the pictures are kept, with `~` for the home folder.
-- `shape` is `square`, `portrait` or `landscape`, and `quality` is `quick` or `best`. The words are drawn from exactly as
+- `shape` is `square`, `portrait` or `landscape`, and `quality` is `quick`, `best` or, from 1.38,
+  `max`. The words are drawn from exactly as
   they came. `from` is the picture to edit: `{ picture }`, an id of the library, or `{ image }`, its bytes in base64, at
   most 983,040 characters so that they fit a frame. Bytes that are no PNG, JPEG, WebP or GIF are `invalid`. An edit has
   the proportions of its picture, whatever `shape` says.
 - `pictures.draw` and `pictures.again` reply once the job is in the line. Where no pictures are drawn they are
   `unavailable`. The other methods work there too, for what is still drawn and what was drawn before.
-- `pictures.again` draws the same words and source with a new seed. An `id` that isn't in the library is `notFound`, as
+- `pictures.again` draws the same words, source and size with a new seed. An `id` that isn't in the library is `notFound`, as
   it is for `from` and `pictures.read`.
 - `stopped` and `removed` are `false` when there was nothing to stop or remove. A picture that is removed is gone for
   good.
@@ -1118,3 +1119,13 @@ desktop app alone, as all of those are.
 - A holding in a reply has `fund` in place of `units` when it is one, and its `name` is the fund's own.
 - In `money.overview`, such a holding has no `price`. Its `cents` are an estimate: the balance, moved by the return of
   what it follows, with dividends, less the difference between the fees.
+
+## Protocol 1.38
+
+1.38 adds a size and a third quality to the pictures drawn on this Mac.
+
+- `pictures.draw` takes `megapixels`: 1, 2 or 4, about how many million points the picture has. Left out, it is 1. A
+  picture and a job in a reply or a frame have it when it was given.
+- `quality` can also be `max`: the steps of `best` on the model's full-precision build. When the file of that build is
+  missing, the job fails with a sentence that names it; `missing` in `pictures.list` doesn't have it, since the other
+  qualities can still be drawn.
