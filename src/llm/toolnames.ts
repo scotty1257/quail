@@ -45,6 +45,7 @@ export const TOOL_NAMES: string[] = [
   'screen',
   'skill',
   'task',
+  'tell',
   'todos',
   'tool_search',
   'view3d',

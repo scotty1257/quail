@@ -12,6 +12,7 @@ import { inboxTool } from '../tools/assistant/inbox';
 import { laterTool } from '../tools/assistant/later';
 import { mailTool } from '../tools/assistant/mail';
 import { assistantRemindersTool } from '../tools/assistant/reminders';
+import { tellTool } from '../tools/assistant/tell';
 import { calculateTool } from '../tools/calc';
 import { writeFileTool } from '../tools/edit';
 import { readFileTool } from '../tools/fs';
@@ -23,6 +24,7 @@ import type { ToolDef } from '../tools/registry';
 import { runCommandTool } from '../tools/shell';
 import { fetchUrlTool, targetUrl, webSearchTool } from '../tools/web';
 import { DRAFT } from './purposes/draft';
+import { INITIATIVE } from './purposes/initiative';
 
 /**
  * What a session that quail starts itself is told and given, by what it is for (docs/superpowers/specs/
@@ -60,6 +62,7 @@ const withSharedLines = (own: PurposeSpec): PurposeSpec => ({ ...own, prompt: [.
 /** Only those that are built. A run with another one is refused: `Quail can't do this yet.` */
 export const PURPOSES: Readonly<Partial<Record<Purpose, PurposeSpec>>> = {
   draft: withSharedLines(DRAFT),
+  initiative: withSharedLines(INITIATIVE),
 };
 
 export const NOT_BUILT = "Quail can't do this yet.";
@@ -67,13 +70,13 @@ export const NOT_BUILT = "Quail can't do this yet.";
 /**
  * The tools a purpose can name. `task` must never be one: a subagent would be a second session that nobody watches,
  * with tools of its own. `mail` and `reminders` are the ones whose calls become rows of `effects`; draft_reply, ask_later,
- * later and finish keep the run's own record, and inbox and free_time only look.
+ * later, tell and finish keep the run's own record, and inbox and free_time only look.
  */
 const BACKGROUND_TOOLS: ReadonlyMap<string, ToolDef> = new Map(
   [
     ...[webSearchTool, fetchUrlTool, weatherTool, routeTool, calculateTool],
     ...[inboxTool, freeTimeTool, draftReplyTool, mailTool, assistantRemindersTool, todosTool, notesHere()],
-    ...[askLaterTool, laterTool, finishTool],
+    ...[askLaterTool, laterTool, tellTool, finishTool],
     ...[readFileTool, writeFileTool, runCommandTool],
   ].map((tool) => [tool.name, tool]),
 );

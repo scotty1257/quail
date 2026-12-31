@@ -1,0 +1,291 @@
+import { randomUUID } from 'node:crypto';
+import type { BackgroundRun, RunEnd } from '../autonomy/background';
+import type { EffectDraft } from '../autonomy/effect';
+import { join, others, type Writer } from '../autonomy/label';
+import { clockSaid } from '../autonomy/said';
+import { runBackground } from '../background/run';
+import { type Config, routeModel, sharedKinds } from '../config';
+import { jobRow, wokeOf } from '../keeper/earlier';
+import type { InboxItem, Job } from '../keeper/types';
+import { runsHere } from '../llm/providers';
+import { mayGet } from '../llm/share';
+import { type MailIn, mailIn } from '../mail/data';
+import { ofLiveMission, parseEffect, withdraw } from '../store/assistant';
+import { getDb } from '../store/db';
+import {
+  addNudge,
+  answering,
+  liveTones,
+  type NewNudge,
+  type NudgeSaid,
+  oldCards,
+  openWants,
+  type Want,
+  withdrawNudges,
+} from '../store/nudges';
+import { headText, plainLine } from '../util/text';
+import { CARD_TOO_OLD, CARDS_WAITING } from './deliver';
+import type { NudgeKind } from './kinds';
+import { piecesFor } from './pieces';
+import { personOf } from './sender';
+
+/**
+ * The look into one conversation, the job `mail:<thread>` of the runner `initiative` (docs/superpowers/specs/
+ * 2026-12-27-assistant/spec-initiative.md, 5.2 and 5.3): a background run of the purpose `initiative`, and what code
+ * makes of how it ended. Also the lines code writes when no model can look, which the runner `nudges` writes as well
+ * for a look the keeper gave up (`gaveup:<job>`). Security-sensitive: the model reads one mail a stranger may have
+ * written, with tools. It can look things up, propose what waits for the owner, and say through `tell` what it would
+ * say; code weighs that, and no job ends without a row.
+ */
+
+/** The start of the ref of a look. The rest is the thread. */
+export const LOOK = 'mail:';
+
+/** How often a look is tried while no model answers, before a line by code stands for it. */
+const TRIES = 3;
+/** As long as a line by code may be: the subject is somebody else's. */
+const TITLE_MOST = 120;
+
+/** Why the cards of an earlier look go: they were drafted before the newest mail. */
+export const NEWER_MAIL = 'A newer mail came.';
+/** On the page, in a line that no model could read. */
+export const NO_MODEL_READS =
+  "Quail couldn't read this: your mail stays on this Mac, and no model runs here. Change it under Sharing.";
+
+/** What code writes into a line: it is no reason to interrupt, whatever the mail said (weigh). */
+export const SAID: Record<'drop' | 'digest', NudgeSaid> = {
+  // Lost to nobody, so the line stays silent.
+  drop: { by: 'sort', welcome: 'unlikely', loss: 'nothing', fades: 'days' },
+  // Worth a line in the summary, and no more.
+  digest: { by: 'sort', welcome: 'maybe', loss: 'small', fades: 'days' },
+};
+
+export const isNewMail = ({ source, kind }: InboxItem): boolean => source === 'mail' && kind === 'mail.new';
+
+/** The conversation a mail belongs to, as nudges and looks name it. */
+export const topicOf = (item: InboxItem): string => `${LOOK}${item.thread ?? item.external}`;
+
+/** A mail as a line is made of: its row, what it says of itself, and who code can stand behind. */
+export interface Lined {
+  item: InboxItem;
+  data: MailIn;
+  person?: Writer;
+}
+
+/** A new mail that may be looked into: readable, and no running mission's. */
+function linedOf(item: InboxItem): Lined | undefined {
+  const data = mailIn.safeParse(item.data).data;
+  if (!isNewMail(item) || !data || ofLiveMission(item.id)) return undefined;
+  const person = personOf(item, data);
+  return { item, data, ...(person && { person }) };
+}
+
+/** "Ana: Lunch?", by code: what the sender calls themselves, which anyone can choose, and the subject. */
+function titleOf({ item, data }: Pick<Lined, 'item' | 'data'>): string {
+  const from = plainLine(data.name || data.from) || 'Somebody';
+  return headText(`${from}: ${plainLine(item.title) || 'No subject'}`, TITLE_MOST);
+}
+
+/** The line code writes for a mail. One key for each mail, so writing it twice writes it once. */
+export function lineOf(c: Lined, o: { kind: NudgeKind; worth: 'drop' | 'digest'; why?: string }): NewNudge {
+  return {
+    ...{ key: `sort|${c.item.external}`, topic: topicOf(c.item), kind: o.kind },
+    ...(c.person && { person: c.person }),
+    ...{ title: titleOf(c), ...(o.why && { body: o.why }), label: c.item.label, woke: [c.item.id] },
+    ...{ said: SAID[o.worth], at: c.item.at },
+  };
+}
+
+/** A mail that could not be written, for the log. */
+export const failedSaid = (item: InboxItem, e: unknown): string =>
+  `${item.id}: ${e instanceof Error ? e.message : String(e)}`;
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** Only the owner's own words may be put before a model as a wish: one whose label can't be read is left out. */
+export const isOwners = (w: Want): boolean => !others(w.label).length;
+
+/**
+ * The line by code of each mail, `digest`: one that sorting wrote already stays, unless `why` says on the page why no
+ * model read it. One mail that can't be written holds up none of the others.
+ */
+function linesByCode(mails: readonly Lined[], now: number, why?: string): string {
+  let written = 0;
+  const failed: string[] = [];
+  for (const c of mails) {
+    const key = `sort|${c.item.external}`;
+    const before = getDb().prepare('SELECT kind FROM nudges WHERE key = ?').get(key);
+    if (before && !why) continue;
+    const kind = (before?.kind as NudgeKind | undefined) ?? 'news';
+    try {
+      if (addNudge(lineOf(c, { kind, worth: 'digest', ...(why && { why }) }), now) !== undefined) written++;
+    } catch (e) {
+      failed.push(failedSaid(c.item, e));
+    }
+  }
+  const said = `${plural(written, 'line')} for the summary.`;
+  return failed.length ? `${said} Not written: ${failed.join('; ')}.` : said;
+}
+
+/** The keys of the open lines of a topic that were made by `by`. */
+const keysBy = (topic: string, by: NudgeSaid['by']): string[] =>
+  getDb()
+    .prepare(
+      `SELECT key FROM nudges WHERE topic = ? AND state IN ('new', 'ready', 'shown')
+       AND json_valid(said) AND json_extract(said, '$.by') = ?`,
+    )
+    .all(topic, by)
+    .map(({ key }) => String(key));
+
+/**
+ * Ends what quail had to say about a topic but `keep`, and what a rule of quail's own said: a bounce or a wait for an
+ * answer is no look's to take back. `shown`: also what the owner has seen.
+ */
+function endLines(topic: string, o: { keep: readonly string[]; shown: boolean; now: number }): number {
+  const keep = [...o.keep, ...keysBy(topic, 'rule')];
+  return withdrawNudges(topic, { now: o.now, keep, shown: o.shown, acted: false, why: NEWER_MAIL });
+}
+
+/** Lines by code in place of what a model said before: what happens when no look could be had. */
+function linesInPlace(topic: string, mails: readonly Lined[], now: number, why?: string): string {
+  endLines(topic, { keep: keysBy(topic, 'sort'), shown: false, now });
+  return linesByCode(mails, now, why);
+}
+
+/**
+ * The model that may read the mail: the assistant's, or the chat's when only that one runs on this Mac and mail may go
+ * to no other (`share.mail`). None: neither may have it, and a line by code stands for the look. A model not known to run
+ * here counts as one that doesn't.
+ */
+export function lookModel(config: Config): 'assistant' | 'chat' | undefined {
+  const shared = sharedKinds(config);
+  const mayRead = (model: string) => mayGet(runsHere(config.host, model), { background: true, shared }, 'mail');
+  if (mayRead(routeModel(config, config.models.assistant || config.models.chat))) return 'assistant';
+  return mayRead(routeModel(config, config.models.chat)) ? 'chat' : undefined;
+}
+
+/** The cards of earlier looks into this conversation that still wait or are held: they were drafted before this mail. */
+const EARLIER_CARDS = `SELECT id FROM effects WHERE state IN ('waiting', 'held') AND cause <> :cause
+  AND (job IN (SELECT id FROM jobs WHERE runner = 'initiative' AND ref = :ref)
+    OR cause IN (SELECT cause FROM nudges WHERE topic = :ref AND cause IS NOT NULL))`;
+
+function takeBackEarlierCards(job: Pick<Job, 'ref' | 'cause'>, now: number): void {
+  for (const { id } of getDb().prepare(EARLIER_CARDS).all({ ref: job.ref, cause: job.cause }))
+    withdraw(Number(id), NEWER_MAIL, now);
+}
+
+const ANSWERS = ['mail.send', 'mail.sendFiles', 'message.send'];
+
+/**
+ * One mail, one answer (BackgroundRun.check): a send to a place that another answer waits for, is held for, is on its
+ * way to, or went to since the newest mail from there, waits for the owner. So no standing yes sends a second one.
+ */
+const oneAnswer =
+  (cause: string, since: number) =>
+  (d: EffectDraft): { ask: string } | undefined => {
+    if (!ANSWERS.includes(d.kind)) return undefined;
+    const other = answering(d.scope, cause, since);
+    if (!other) return undefined;
+    if (other.state === 'done')
+      return { ask: `Quail already answered this at ${clockSaid(other.changed, Date.now())}.` };
+    return { ask: 'Quail has another answer to this waiting.' };
+  };
+
+/** The newest card of this look that still waits or is held. */
+function cardOf(cause: string): { title?: string; kind: string } | undefined {
+  const row = getDb()
+    .prepare("SELECT * FROM effects WHERE cause = ? AND state IN ('waiting', 'held') ORDER BY id DESC LIMIT 1")
+    .get(cause);
+  if (!row) return undefined;
+  const card = parseEffect(row);
+  return { ...(card && { title: card.shown.title }), kind: String(row.kind) };
+}
+
+/** What a line about a card is: an answer, a date, or other news. */
+function kindOfCard(kind: string): NudgeKind {
+  if (kind.startsWith('mail.') || kind.startsWith('message.')) return 'reply';
+  return kind.startsWith('reminder') || kind.startsWith('event') ? 'date' : 'news';
+}
+
+/** A line from the card's title, for a look that proposed something and told nothing: no card appears unannounced. */
+function cardLine(
+  job: Pick<Job, 'ref' | 'cause'>,
+  mails: readonly Lined[],
+  card: { title?: string; kind: string },
+): NewNudge {
+  const newest = mails.at(-1) as Lined;
+  const [first, ...more] = mails.map(({ item }) => item.label);
+  return {
+    ...{ key: job.cause, cause: job.cause, topic: job.ref, kind: kindOfCard(card.kind) },
+    ...(newest.person && { person: newest.person }),
+    title: card.title ? headText(plainLine(card.title), TITLE_MOST) : titleOf(newest),
+    label: join(first, ...more),
+    ...{ woke: mails.map(({ item }) => item.id), said: SAID.digest, at: newest.item.at },
+  };
+}
+
+/** What code makes of how a look ended. Throws, to be tried again, while no model answered and tries are left. */
+function afterLook(job: Job, run: BackgroundRun, end: RunEnd, mails: readonly Lined[], now: number): string {
+  const told = getDb().prepare('SELECT 1 FROM nudges WHERE key = ? AND run = ?').get(job.cause, run.id);
+  if (told) {
+    endLines(job.ref, { keep: [job.cause], shown: true, now });
+    return `Looked into ${job.ref}, and has something to tell.`;
+  }
+  const card = cardOf(job.cause);
+  if (card) {
+    addNudge(cardLine(job, mails, card), now);
+    endLines(job.ref, { keep: [job.cause], shown: true, now });
+    return `Looked into ${job.ref}: a card, and a line for it.`;
+  }
+  const problem = end.problem ?? 'no model answered';
+  if (end.outage && job.tries < TRIES) throw new Error(`Quail couldn't look into it: ${problem}`);
+  if (end.state === 'done') {
+    // What was not shown yet ends. One that was stays, with Draft an answer in place of its card.
+    endLines(job.ref, { keep: [], shown: false, now });
+    return `Looked into ${job.ref}: nothing to tell. ${plainLine(end.said)}`.trim();
+  }
+  return `Quail couldn't look into it: ${problem} ${linesInPlace(job.ref, mails, now)}`;
+}
+
+/** Takes back the cards of quail's own looks that lie there too long, as `deliver` does before it says anything. */
+function tidyCards(now: number): void {
+  for (const id of oldCards(now, CARDS_WAITING)) withdraw(id, CARD_TOO_OLD, now);
+}
+
+/** The job `mail:<thread>`: looks into the new mails of a conversation, and gives the line for the log. */
+export async function lookAtThread(
+  config: Config,
+  job: Job,
+  o: { now: () => number; signal: AbortSignal },
+): Promise<string> {
+  const mails = job.woke.flatMap((item) => linedOf(item) ?? []);
+  if (!mails.length) return 'No new mail to look into.';
+  const model = lookModel(config);
+  if (!model) return `No model may read this mail: ${linesInPlace(job.ref, mails, o.now(), NO_MODEL_READS)}`;
+  takeBackEarlierCards(job, o.now());
+  const items = mails.map(({ item }) => item);
+  const wishes = openWants().filter(isOwners);
+  const run: BackgroundRun = {
+    ...{ id: randomUUID(), purpose: 'initiative', job: job.id, ref: job.ref, cause: job.cause },
+    ...(model === 'chat' && { model: 'chat' as const }),
+    pieces: piecesFor(job, items, { now: o.now(), wishes, tones: liveTones() }),
+    ownWords: '',
+    check: oneAnswer(job.cause, Math.max(...items.map(({ got }) => got))),
+  };
+  const end = await runBackground(config, run, { signal: o.signal });
+  if (o.signal.aborted) throw new Error('The look was stopped.');
+  const said = afterLook(job, run, end, mails, o.now());
+  tidyCards(o.now());
+  return said;
+}
+
+/**
+ * The lines by code of a look the keeper gave up (`gaveup:<job>` of the runner `nudges`): so no mail it was about waits
+ * unseen.
+ */
+export function gaveUpLook(job: number, now: number): string {
+  const row = jobRow(job);
+  if (row?.runner !== 'initiative' || !row.ref.startsWith(LOOK)) return `The job ${job} was no look into mail.`;
+  const mails = wokeOf(row).flatMap((item) => linedOf(item) ?? []);
+  return `Quail gave up looking into ${row.ref}: ${linesInPlace(row.ref, mails, now)}`;
+}

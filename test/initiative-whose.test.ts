@@ -15,7 +15,9 @@ describe('fitOf', () => {
     ['vattenfall.se', sender('faktura@vattenfall.se'), 'sure'],
     ['@vattenfall.se', sender('x@mail.vattenfall.se'), 'sure'],
     [' Vattenfall.SE ', sender('faktura@vattenfall.se'), 'sure'],
-    ['ana@example.com', sender('ana@example.com'), 'sure'],
+    ['ana@example.com', sender('ana@example.com', undefined, { byAddress: true }), 'sure'],
+    // Only her domain is proven: anyone there could have written her From.
+    ['ana@example.com', sender('ana@example.com'), 'name'],
     ['ana@example.com', sender('bob@example.com', 'ana@example.com'), 'no'],
     ['ana@example.com', sender('ana@mail.example.com'), 'no'],
     ['vattenfall.se', sender('x@notvattenfall.se'), 'no'],
@@ -82,6 +84,12 @@ describe('wishMay', () => {
       { ...ana, proven: false },
     ];
     for (const s of forged) expect(may(s.address, s)).toEqual({ most: 'digest', pressing: false });
+  });
+
+  it('never wakes them for a wish that names an address whose domain alone is proven', () => {
+    const stranger = sender('ana@example.com', 'Ana');
+    expect(may('ana@example.com', { ...stranger, byAddress: true })).toEqual({ most: 'now', pressing: true });
+    expect(may('ana@example.com', stranger)).toEqual({ most: 'break', pressing: false });
   });
 });
 

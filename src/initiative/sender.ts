@@ -33,8 +33,9 @@ export function senderOf(item: InboxItem, tones: readonly Tone[]): Sender | unde
   if (!data?.from) return undefined;
   const address = data.from.toLowerCase();
   const sooner = tones.some((t) => t.say === 'sooner' && t.person === `mail:${address}`);
+  const byAddress = isFromAddress(item, data);
   return {
-    ...{ address, ...(data.name && { name: data.name }), proven: data.proven },
-    known: isFromAddress(item, data) && (sooner || correspondent(address) !== undefined),
+    ...{ address, ...(data.name && { name: data.name }), proven: data.proven, ...(byAddress && { byAddress }) },
+    known: byAddress && (sooner || correspondent(address) !== undefined),
   };
 }

@@ -1,8 +1,10 @@
+import { z } from 'zod';
 import type { Config } from '../config';
 import type { InboxItem, Job, KeeperParts, Runner, Wake } from '../keeper/types';
 import { ofLiveMission } from '../store/assistant';
 import { deliver, deliverDue, seen } from './deliver';
 import { AGENDA, agendaJob, bounceJob, followJob, refFor, sentJob, wayJob, waysDue } from './jobs';
+import { gaveUpLook, LOOK } from './look';
 import { anyToTell, type GateAt, meetingsAt, tellNotices } from './notices';
 
 /**
@@ -18,6 +20,8 @@ export const NOTICES = 'notices';
 export const DELIVER = 'deliver';
 /** What the owner did with a mail on another device. */
 export const SEEN = 'seen';
+/** A look into a conversation that the keeper gave up: `gaveup:<job>`. */
+export const GAVE_UP = 'gaveup:';
 export { AGENDA };
 
 /** What a job of this runner has to work with. */
@@ -45,6 +49,7 @@ const JOBS: ReadonlyMap<string, (w: Work) => string | Promise<string>> = new Map
   ['sent', ({ job, now }: Work) => sentJob(job, now)],
   ['follow', ({ job, now }: Work) => followJob(job, now)],
   ['bounce', ({ job, now }: Work) => bounceJob(job, now)],
+  ['gaveup', ({ job, now }: Work) => gaveUpLook(Number(job.ref.slice(GAVE_UP.length)), now)],
 ]);
 
 /**
@@ -72,10 +77,22 @@ function waysAreDue(config: Config, now: number): string[] {
 const isSeenElsewhere = ({ kind, source }: InboxItem): boolean =>
   source === 'mail' && (kind === 'mail.read' || kind === 'mail.gone');
 
+const GAVE_UP_ON = z.object({ runner: z.literal('initiative'), ref: z.string().startsWith(LOOK) });
+
+/**
+ * The look a row says the keeper gave up (src/keeper/work.ts writes it, as quail's own): its mails get the lines by
+ * code that the look would have left, so no job ends without a row (5.2).
+ */
+function gaveUpOn({ source, kind, external, data }: InboxItem): string | undefined {
+  if (source !== 'quail' || kind !== 'job.failed' || !GAVE_UP_ON.safeParse(data).success) return undefined;
+  const job = /^job:(\d+)$/.exec(external)?.[1];
+  return job ? `${GAVE_UP}${job}` : undefined;
+}
+
 /** The job a row wakes, if any. A mission's rows are the mission's. */
 function refOf(item: InboxItem): string | undefined {
   if (ofLiveMission(item.id)) return undefined;
-  return isSeenElsewhere(item) ? SEEN : refFor(item);
+  return isSeenElsewhere(item) ? SEEN : (gaveUpOn(item) ?? refFor(item));
 }
 
 export function nudgesRunner(config: Config, parts: Pick<KeeperParts, 'now' | 'presence' | 'show'>): Runner {

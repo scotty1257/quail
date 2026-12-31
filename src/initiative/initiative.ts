@@ -1,4 +1,4 @@
-import { others, type Writer } from '../autonomy/label';
+import type { Writer } from '../autonomy/label';
 import { limitSaid } from '../background/budget';
 import { type NotSorted, type Sorted, triaged } from '../background/triage';
 import type { Config } from '../config';
@@ -8,9 +8,8 @@ import { type MailIn, mailIn, mailOut } from '../mail/data';
 import { fastModel } from '../models/providerstart';
 import { dropStateRow, ofLiveMission, parseInbox, putStateRow, stateRows, wake } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
-import { addNudge, liveTones, type NewNudge, type NudgeSaid, openWants, type Want } from '../store/nudges';
-import { headText, plainLine } from '../util/text';
-import type { NudgeKind } from './kinds';
+import { addNudge, liveTones, type NewNudge, openWants, type Want } from '../store/nudges';
+import { failedSaid, isNewMail, isOwners, LOOK, lineOf, lookAtThread, topicOf } from './look';
 import { isFromAddress, personOf, senderOf } from './sender';
 import {
   beforeSorting,
@@ -32,14 +31,12 @@ import type { Tone } from './weigh';
  * The runner `initiative` (docs/superpowers/specs/2026-12-27-assistant/spec-initiative.md, 5 and 10): the part of what
  * quail says by itself that needs a model. `sort` sorts new mail (5.1) and writes what came of it into the mail's row
  * (`inbox.data.sorted`) and a line for each into `nudges`, made by code and never louder than the summary. What is
- * worth more wakes `mail:<thread>`, the look into that conversation, which comes with another item: until then that
- * job writes a line by code for what has none. Security-sensitive: everything a mail says goes to the model inside
- * triage's packet, its answer is words from a list, and code has the last word (sort.ts).
+ * worth more wakes `mail:<thread>`, the look into that conversation (look.ts). Security-sensitive: everything a mail
+ * says goes to the model inside triage's packet, its answer is words from a list, and code has the last word (sort.ts).
  */
 
-/** The ref of sorting. A look into a conversation is `mail:<thread>`. */
+/** The ref of sorting. A look into a conversation is `mail:<thread>` (look.ts). */
 export const SORT = 'sort';
-const LOOK = 'mail:';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -47,22 +44,6 @@ const DAY = 24 * 60 * MINUTE;
 export const RETRY_MS = 10 * MINUTE;
 /** How long the page says that the model didn't answer, when nothing has tried since. */
 const TROUBLE_SHOWN_MS = 2 * 60 * MINUTE;
-/** As long as a line by code may be: the subject is somebody else's. */
-const TITLE_MOST = 120;
-
-/** What sorting writes into a line: it is no reason to interrupt, whatever the mail said (weigh). */
-const SAID: Record<'drop' | 'digest', NudgeSaid> = {
-  // Lost to nobody, so the line stays silent.
-  drop: { by: 'sort', welcome: 'unlikely', loss: 'nothing', fades: 'days' },
-  // Worth a line in the summary, and no more.
-  digest: { by: 'sort', welcome: 'maybe', loss: 'small', fades: 'days' },
-};
-
-const isNewMail = ({ source, kind }: InboxItem): boolean => source === 'mail' && kind === 'mail.new';
-
-/** The conversation a mail belongs to, as nudges and looks name it. */
-const topicOf = (item: InboxItem): string => `${LOOK}${item.thread ?? item.external}`;
-
 /** A new mail as sorting reads it: its row, what it says of itself, and what code can stand behind. */
 interface Came {
   item: InboxItem;
@@ -105,29 +86,7 @@ const leftovers = (now: number): InboxItem[] =>
     .all({ since: now - DAY })
     .flatMap((row) => parseInbox(row) ?? []);
 
-/** Only the owner's own words may be put before a model as a wish: one whose label can't be read is left out. */
-const isOwners = (w: Want): boolean => !others(w.label).length;
-
 const wishFacts = (wishes: readonly Want[]): WishFacts[] => wishes.map(({ id, who }) => ({ id, ...(who && { who }) }));
-
-/** "Ana: Lunch?", by code: what the sender calls themselves, which anyone can choose, and the subject. */
-function titleOf({ item, data }: Pick<Came, 'item' | 'data'>): string {
-  const from = plainLine(data.name || data.from) || 'Somebody';
-  return headText(`${from}: ${plainLine(item.title) || 'No subject'}`, TITLE_MOST);
-}
-
-/** The line sorting writes for a mail. One key for each mail, so sorting it twice writes it once. */
-function lineOf(
-  c: Pick<Came, 'item' | 'data' | 'person'>,
-  o: { kind: NudgeKind; worth: 'drop' | 'digest'; why?: string },
-): NewNudge {
-  return {
-    ...{ key: `sort|${c.item.external}`, topic: topicOf(c.item), kind: o.kind },
-    ...(c.person && { person: c.person }),
-    ...{ title: titleOf(c), ...(o.why && { body: o.why }), label: c.item.label, woke: [c.item.id] },
-    ...{ said: SAID[o.worth], at: c.item.at },
-  };
-}
 
 const SET_SORTED = `UPDATE inbox SET data = json_set(data, '$.sorted', :sorted) WHERE id = :id AND json_valid(data)`;
 
@@ -174,9 +133,6 @@ function noteTrouble(config: Config, left: ReadonlyMap<number, NotSorted>, now: 
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-
-/** A mail that could not be written, for the log. */
-const failedSaid = (item: InboxItem, e: unknown): string => `${item.id}: ${e instanceof Error ? e.message : String(e)}`;
 
 /** The line for the log: what one sorting did. */
 function sortedLine(counts: SortedCount, left: number, failed: readonly string[]): string {
@@ -296,30 +252,6 @@ function goesOnWith(item: InboxItem, now: number): { ref: string; who?: 'person'
   return sender && isKnown(sender) ? { ref, who: 'person' } : { ref };
 }
 
-/**
- * The job `mail:<thread>` until the look is there: each mail it was woken for gets the line code writes when no model
- * could look (5.2), unless sorting wrote one already. So no mail waits unseen.
- */
-function lineWithoutLook(job: Job, now: number): string {
-  let written = 0;
-  const failed: string[] = [];
-  for (const item of job.woke) {
-    const data = mailIn.safeParse(item.data).data;
-    if (!isNewMail(item) || !data || ofLiveMission(item.id)) continue;
-    const person = personOf(item, data);
-    const line = lineOf({ item, data, ...(person && { person }) }, { kind: 'news', worth: 'digest' });
-    if (getDb().prepare('SELECT 1 FROM nudges WHERE key = ?').get(line.key)) continue;
-    // One mail that can't be written holds up none of the others.
-    try {
-      if (addNudge(line, now) !== undefined) written++;
-    } catch (e) {
-      failed.push(failedSaid(item, e));
-    }
-  }
-  const said = `Quail doesn't look into mail yet: ${plural(written, 'line')} for the summary.`;
-  return failed.length ? `${said} Not written: ${failed.join('; ')}.` : said;
-}
-
 /** Whether sorting should try again what waits: the last try found no model, and a while has passed. */
 function isRetryDue(now: number): boolean {
   const trouble = stateRows([SORT_TROUBLE_ROW]).get(SORT_TROUBLE_ROW);
@@ -365,7 +297,7 @@ export function initiativeRunner(config: Config, parts: Pick<KeeperParts, 'now' 
     due: (at, { catchingUp } = { catchingUp: false }) => (!catchingUp && isRetryDue(at) ? [SORT] : []),
     run: async (job, { signal }) => {
       if (job.ref === SORT) return sortMail(config, job, now, signal);
-      if (job.ref.startsWith(LOOK)) return lineWithoutLook(job, now());
+      if (job.ref.startsWith(LOOK)) return lookAtThread(config, job, { now, signal });
       return `Nothing is done for ${job.ref} yet.`;
     },
   };

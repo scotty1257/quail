@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDesk } from '../src/autonomy/desk';
-import { type Label, OWNER_SAID } from '../src/autonomy/label';
+import { type Label, OWNER_SAID, QUAIL_SAID } from '../src/autonomy/label';
 import { NOT_SORTED_HERE, PER_REQUEST, type Sorted } from '../src/background/triage';
 import type { Config } from '../src/config';
 import { factsOf as deliverFacts } from '../src/initiative/deliver';
@@ -34,6 +34,13 @@ vi.mock('../src/store/assistant', async (real) => {
   const actual = await real<typeof store>();
   return { ...actual, ofLiveMission: vi.fn(actual.ofLiveMission) };
 });
+/** A look into a conversation is test/initiative-look.test.ts's: here it ends as one that no model could have. */
+vi.mock('../src/background/run', () => ({
+  runBackground: vi.fn(async () => ({
+    ...{ state: 'failed', problem: 'The model is a stand-in.', said: '', label: QUAIL_SAID },
+    ...{ leftOut: [], effects: [], turnedAway: 0, usd: 0 },
+  })),
+}));
 vi.mock('../src/store/nudges', async (real) => {
   const actual = await real<typeof nudges>();
   return { ...actual, addNudge: vi.fn(actual.addNudge) };

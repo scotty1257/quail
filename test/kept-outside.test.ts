@@ -16,6 +16,7 @@ import { inboxTool } from '../src/tools/assistant/inbox';
 import { laterTool } from '../src/tools/assistant/later';
 import { mailTool } from '../src/tools/assistant/mail';
 import { assistantRemindersTool } from '../src/tools/assistant/reminders';
+import { tellTool } from '../src/tools/assistant/tell';
 import { apiDocsTool } from '../src/tools/code';
 import { toolSurface } from '../src/tools/meta';
 import { macNotesTool, notesTool } from '../src/tools/personal';
@@ -55,7 +56,16 @@ const KEEPS_NOTHING = new Set(
 );
 
 /** What only an assistant's own work gets. No money tool is there (canAskMoney), so nothing they keep comes from it. */
-const IN_THE_BACKGROUND = [askLaterTool, draftReplyTool, finishTool, freeTimeTool, inboxTool, laterTool, mailTool];
+const IN_THE_BACKGROUND = [
+  askLaterTool,
+  draftReplyTool,
+  finishTool,
+  freeTimeTool,
+  inboxTool,
+  laterTool,
+  mailTool,
+  tellTool,
+];
 
 const modes: Mode[] = ['ask', 'chat', 'code', 'work'];
 const skill: Skill = {

@@ -20,11 +20,19 @@ export interface Sender {
   name?: string;
   /** The owner's own server says that the mail comes from this domain (isProven). */
   proven: boolean;
+  /**
+   * It proves this very address too, and not only its domain (sender.ts, isFromAddress). Without it anyone at the
+   * domain could have written any From, so a wish that names the address is met by name alone.
+   */
+  byAddress?: boolean;
   /** The owner has written to this address, or said that quail may tell them sooner. */
   known: boolean;
 }
 
-/** How a sender fits whom a wish names. `sure`: the proven address or domain itself. `name`: only what they call themselves. */
+/**
+ * How a sender fits whom a wish names. `sure`: the proven address or domain itself. `name`: only what they call
+ * themselves, or an address whose domain alone is proven.
+ */
 export type Fit = 'sure' | 'name' | 'no';
 
 const wordsOf = (text: string): string[] =>
@@ -39,8 +47,10 @@ export function fitOf(who: string, s: Sender): Fit {
   const domain = s.address.slice(s.address.lastIndexOf('@') + 1);
   const isPlace = /^[^\s@]+(?:@[^\s@]+)?\.[a-z]{2,}$/.test(asked);
   if (isPlace) {
-    const same = asked.includes('@') ? asked === s.address : domain === asked || domain.endsWith(`.${asked}`);
-    return !same ? 'no' : s.proven ? 'sure' : 'name';
+    const isAddress = asked.includes('@');
+    const same = isAddress ? asked === s.address : domain === asked || domain.endsWith(`.${asked}`);
+    const isProven = s.proven && (!isAddress || s.byAddress === true);
+    return !same ? 'no' : isProven ? 'sure' : 'name';
   }
   const [want, have] = [wordsOf(asked), wordsOf(s.name ?? '')];
   if (!want.length) return 'no';

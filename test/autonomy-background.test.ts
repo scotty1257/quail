@@ -115,6 +115,11 @@ const CALLS: [name: string, args: Record<string, unknown>, Outcome][] = [
   ['ask_later', { question: 'Shall I answer Ana?' }, 'record'],
   ['later', { for: 'time', until: '2099-01-04 09:00' }, 'record'],
   ['finish', { said: 'Drafted a reply.' }, 'record'],
+  [
+    'tell',
+    { kind: 'reply', title: 'Ana asks about lunch', text: '', if_missed: 'small', welcome: 'likely', fades: 'hours' },
+    'record',
+  ],
   ['mail', { action: 'send', to: 'ana@example.com', subject: 'Bees', text: 'They swarmed.' }, 'effect'],
   ['mail', { action: 'send', thread: 'none@example.com', text: 'Yes.' }, 'refused'],
   ['mail', { action: 'draft', to: 'ana@example.com', subject: 'Bees', text: 'They swarmed.' }, 'effect'],
@@ -177,9 +182,9 @@ describe('what a purpose gives its session', () => {
     expect(new Set(spec.tools).size).toBe(spec.tools.length);
   });
 
-  it('is only built for drafts so far', () => {
-    expect(Object.keys(PURPOSES)).toEqual(['draft']);
-    for (const purpose of ['initiative', 'mission', 'research', 'demonstration', 'tidy'] as const)
+  it('is only built for drafts and looks so far', () => {
+    expect(Object.keys(PURPOSES)).toEqual(['draft', 'initiative']);
+    for (const purpose of ['mission', 'research', 'demonstration', 'tidy'] as const)
       expect(() => sessionFor(aRun({ purpose }))).toThrow(NOT_BUILT);
     expect(() => sessionFor(aRun({ purpose: 'toString' as Purpose }))).toThrow(NOT_BUILT);
   });
