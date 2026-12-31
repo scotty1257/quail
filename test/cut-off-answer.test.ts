@@ -17,7 +17,7 @@ beforeEach(() => {
   setProviders({ ...DEFAULT_PROVIDERS, fake: { baseUrl: `${llama.base}/v1`, apiKey: 'k' } });
 });
 
-async function session(patch: Partial<Config> = {}, mode: 'code' | 'chat' = 'code') {
+async function session(patch: Partial<Config> = {}, mode: 'code' | 'chat' | 'ask' = 'code') {
   const { createSession } = await import('../src/modes');
   const cwd = mkdtempSync(join(tmpdir(), 'quail-hunt-'));
   const config: Config = {
@@ -100,6 +100,53 @@ describe('/clear in code mode after midnight', () => {
       const sent = JSON.stringify((llama.requests.at(-1) as { messages: unknown }).messages);
       expect(sent).not.toContain(before);
       expect(sent).toContain(todayString());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the date in ask and chat mode', () => {
+  type Sent = { messages: { role: string; content: string }[] };
+  const sent = (r: unknown) => (r as Sent).messages;
+
+  it.each(['chat', 'ask'] as const)('comes with each message and not in the prompt of %s mode', async (mode) => {
+    const { todayString } = await import('../src/clock');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const [first, second] = ['2026-03-01T12:00:00', '2026-03-02T12:00:00'].map((t) => new Date(t));
+      llama.script = [{ content: 'one' }, { content: 'two' }];
+      vi.setSystemTime(first);
+      await run(await session({}, mode), 'hello');
+      vi.setSystemTime(second);
+      await run(await session({}, mode), 'hello');
+      const [before, after] = llama.requests.map(sent);
+      expect(after[0]).toEqual(before[0]);
+      expect(after[0]).toMatchObject({ role: 'system', content: expect.stringMatching(/date and time/) });
+      expect(before.at(-1)?.content).toContain(`Current time: ${todayString(first)}`);
+      expect(after.at(-1)?.content).toContain(`Current time: ${todayString(second)}`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['chat', false],
+    ['ask', false],
+    ['code', true],
+  ] as const)('past midnight, %s mode is reminded of the new date: %s', async (mode, reminded) => {
+    const { todayString } = await import('../src/clock');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-03-01T23:50:00'));
+      const s = await session({}, mode);
+      llama.script = [{ content: 'one' }, { content: 'two' }];
+      await run(s, 'hello');
+      vi.setSystemTime(new Date('2026-03-02T00:10:00'));
+      await run(s, 'still here');
+      const message = sent(llama.requests.at(-1)).at(-1)?.content;
+      expect(message?.includes(`Today is now ${todayString()}.`)).toBe(reminded);
+      expect(message).toContain(todayString());
     } finally {
       vi.useRealTimers();
     }

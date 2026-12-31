@@ -2326,8 +2326,9 @@ export class Session {
     // Not a subagent: it shares its parent's folder, and a notice taken there is used up in a conversation that never
     // started the job, so the parent would not hear that its server died (#194). It is told after the task instead.
     if (isProjectMode(this.mode) && !this.ephemeral) parts.push(...takeJobNotices(this.cwd));
-    // The date in the frozen system prompt went stale (a session running past midnight).
-    if (this.prefix && this.prefixDate && todayString() !== this.prefixDate)
+    // Code mode states the date once, in its first message's project block, and work mode in the frozen system prompt:
+    // stale in a session running past midnight. Ask and chat give the date and time with each message.
+    if (isProjectMode(this.mode) && this.prefix && this.prefixDate && todayString() !== this.prefixDate)
       parts.push(`Today is now ${todayString()}.`);
     // A plan step can name the tag, and a block that is closed early is not taken off again (withoutReminder).
     const text = parts.join('\n\n').replace(/<(\/?reminder)>/g, '[$1]');

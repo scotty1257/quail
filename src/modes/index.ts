@@ -409,7 +409,8 @@ function askPrompt(s: Session): string {
     'Use calculate for any arithmetic. You can call several tools in a row before answering.',
     "For anything about where the user is or is going (nearby places, directions, travel time, weather, local time) use location, places, route and weather — don't guess.",
     FINANCE_LINE,
-    `Today is ${todayString()}. The exact time comes with each message in <context>.`,
+    // Not the date itself: the prompt would change at midnight, and the cache saved on disk for it be of no use.
+    'The current date and time come with each message in <context>.',
   ].join('\n');
 }
 
@@ -464,8 +465,7 @@ function chatPrompt(s: Session): string {
     '- now: the current time.',
     'Chat has no file-editing tools. When asked to build or change code, tell the user to type /code to switch this conversation to code mode.',
     'Never ask the user to paste an API key, password or token, and never read shell startup files (~/.zshrc, ~/.bashrc) for one. Code reads secrets from environment variables, like process.env.NVIDIA_API_KEY.',
-    "Each message from the user starts with a <context> block: the current time, what you remember about them that is relevant, and their open todos. Use it naturally; don't recite it.",
-    `Today is ${todayString()}.`,
+    "Each message from the user starts with a <context> block: the current date and time, what you remember about them that is relevant, and their open todos. Use it naturally; don't recite it.",
   ];
   return parts.filter(Boolean).join('\n\n');
 }

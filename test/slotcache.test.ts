@@ -139,6 +139,24 @@ describe('the prompt cache on disk', () => {
     });
   });
 
+  it('restores the file of the day before: the date is not in the prompt', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-03-01T12:00:00'));
+      llama.script = [{ content: 'one' }];
+      await run(await session(), 'hi');
+      const saved = llama.slotActions[0].body.filename;
+      llama.reset();
+      vi.setSystemTime(new Date('2026-03-02T12:00:00'));
+      llama.script = [{ content: 'two' }];
+      await run(await session(), 'good morning');
+      expect(actions()).toEqual(['restore']);
+      expect(llama.slotActions[0].body.filename).toBe(saved);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe('a restore that had to load the model', () => {
     const LOAD_MS = 300;
     /** The model leaves the router's memory with a slot saved for it. */

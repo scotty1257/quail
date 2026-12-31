@@ -121,14 +121,15 @@ describe('reasoning that no longer goes back', () => {
   });
 
   it('is not counted in a conversation opened again on another day, whose instructions differ', async () => {
+    // Work mode's instructions name the day.
     reasonsFor(4000);
-    const s = await session({ mode: 'chat' });
+    const s = await session({ mode: 'work' });
     await talk(s, 6);
-    const same = await session({ mode: 'chat', saved: s.savedId });
+    const same = await session({ mode: 'work', saved: s.savedId });
     expect(same.lastPromptTokens / s.lastPromptTokens).toBeCloseTo(1, 1);
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 3 * 24 * 3600 * 1000 });
     try {
-      const later = await session({ mode: 'chat', saved: s.savedId });
+      const later = await session({ mode: 'work', saved: s.savedId });
       expect(later.lastPromptTokens).toBeLessThan(s.lastPromptTokens - 16_000);
       await run(later, 'still there?');
       expect(carriedBy(router).at(-1)).toEqual([]);
