@@ -1047,7 +1047,7 @@ export function createSession(o: {
   ): AsyncGenerator<AgentEvent, string | undefined> {
     if (isProjectMode(s.mode)) yield* tellLeftOut(s);
     if (s.mode === 'work') {
-      // No <context> block with the time: the model has the now tool, and the date is in the prompt, as in code mode.
+      // No <context> block with the time: the model has the now tool, and the date is in the prompt.
       yield* checkpointTurn(s, shown);
       const git = gitStatusBlock(s);
       if (git) s.labels.note(FILE_TEXT);

@@ -72,18 +72,17 @@ const argAfter = (args: string[], flag: string) => {
 /** Arguments without `--port <n>`: the router may give the model's server another port each time it loads it. */
 const withoutPort = (args: string[]) => args.filter((a, i) => a !== '--port' && args[i - 1] !== '--port');
 
+/** The router's list of its models. Throws when nothing answers at `root`. */
+const askRouter = (root: string, signal: AbortSignal) =>
+  fetch(`${root}/v1/models`, { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+
 /**
- * An identity for `id` as the router runs it: its server's arguments and its GGUF's size and modification time.
- * Undefined when the router doesn't list the model, its server doesn't save slots in quail's folder (an older server,
- * another data folder's), or the GGUF can't be read: then a saved cache can't be vouched for, so none is used.
- * `mustLoad` says that the router doesn't hold the model yet.
+ * An identity for `id` as the router that answered `res` (askRouter) runs it: its server's arguments and its GGUF's
+ * size and modification time. Undefined when the router doesn't list the model, its server doesn't save slots in
+ * quail's folder (an older server, another data folder's), or the GGUF can't be read: then a saved cache can't be
+ * vouched for, so none is used. `mustLoad` says that the router doesn't hold the model yet.
  */
-async function routerSlot(
-  root: string,
-  id: string,
-  signal: AbortSignal,
-): Promise<{ identity: string; mustLoad: boolean } | undefined> {
-  const res = await fetch(`${root}/v1/models`, { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+async function routerSlot(res: Response, id: string): Promise<{ identity: string; mustLoad: boolean } | undefined> {
   if (!res.ok) return undefined;
   const data = ((await res.json()) as { data?: { id?: string; status?: { value?: unknown; args?: unknown } }[] }).data;
   const model = Array.isArray(data) ? data.find((m) => m?.id === id) : undefined;
@@ -132,14 +131,21 @@ export function pruneSlotFiles(dir: string, keep = SLOT_FILES_KEPT): void {
 }
 
 /**
- * One session's use of the saved prompt cache: restore before its first request, save after its first reply. Each
- * runs at most once; every failure is noted in llama-server.log and otherwise ignored.
+ * One session's use of the saved prompt cache: restore before its first request, save after its first reply. Each is
+ * done at most once, but a restore that no server answered is tried again before the next request (`answered`): quail
+ * starts a server that isn't running only when a request has failed. Every failure is noted in llama-server.log and
+ * otherwise ignored.
  */
 export class SessionSlot {
   private file?: string;
   private prefix?: string;
   private restored = false;
   private saved = false;
+  /**
+   * The server has answered this session, a restore or a request. No restore after that: the slot may hold the
+   * conversation, and a file that the server refused, or crashed on, would only go wrong again.
+   */
+  answered = false;
 
   constructor(
     private readonly root: string,
@@ -153,7 +159,7 @@ export class SessionSlot {
   }
 
   /**
-   * Restore the slot saved for this prefix, when there is one. Call once, before the session's first request. Resolves
+   * Restore the slot saved for this prefix, when there is one. Call before a request, while not `answered`. Resolves
    * to how long it took when it had to load the model first (countLoad), else to 0: the request that follows finds the
    * model there and can't tell. A restore that failed may still have loaded it, so its time counts as well.
    */
@@ -161,7 +167,9 @@ export class SessionSlot {
     this.prefix = prefix;
     let loadingSince: number | undefined;
     try {
-      const slot = await routerSlot(this.root, this.id, signal);
+      const models = await askRouter(this.root, signal);
+      this.answered = true;
+      const slot = await routerSlot(models, this.id);
       if (!slot) return 0;
       this.file = slotFile(prefix, slot.identity);
       const path = join(slotsDir(), this.file);
@@ -192,9 +200,9 @@ export class SessionSlot {
     if (this.saved || this.restored || this.prefix === undefined) return;
     this.saved = true;
     try {
-      // The restore can run before the server is up (quail starts it for the first request), so name the file now.
+      // No name yet when the server answered the first request but no restore before it, as when it was just coming up.
       if (!this.file) {
-        const slot = await routerSlot(this.root, this.id, signal);
+        const slot = await routerSlot(await askRouter(this.root, signal), this.id);
         if (!slot) return;
         this.file = slotFile(this.prefix, slot.identity);
       }

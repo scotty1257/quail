@@ -15,17 +15,29 @@ import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { savedConversation } from '../src/interaction/lifecycle';
 import { llamaLogPath } from '../src/llm/llamalog';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { pruneSlotFiles, SLOT_FILES_KEPT, sessionSlot, singleSlot, slotFile } from '../src/llm/slotcache';
 import { llamaServerArgv } from '../src/models/llamastart';
+import { forgetServersSeen } from '../src/models/seen';
 import { slotsDir } from '../src/paths';
+import { type LoadedSession, loadSessionById } from '../src/store/db';
 import { FakeOpenAI } from './fake-openai';
 
 /** quail's own llama-server router (the fake), with one model whose GGUF is a temp file. */
 const llama = new FakeOpenAI('llama');
 const gguf = join(mkdtempSync(join(tmpdir(), 'quail-gguf-')), 'ornith.gguf');
 let port = 0;
+
+type Ensure = typeof import('../src/models/llamastart').ensureLlamaServer;
+/** How quail starts the server: `ensure` when a test sets it (it brings the fake back up), else for real. */
+const start = vi.hoisted(() => ({ ensure: undefined as Ensure | undefined }));
+vi.mock('../src/models/llamastart', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/models/llamastart')>();
+  const ensureLlamaServer: Ensure = (...args) => (start.ensure ?? real.ensureLlamaServer)(...args);
+  return { ...real, ensureLlamaServer };
+});
 
 beforeAll(async () => {
   await llama.start();
@@ -41,6 +53,8 @@ beforeEach(() => {
 afterEach(() => {
   setProviders(DEFAULT_PROVIDERS);
   llama.reset();
+  start.ensure = undefined;
+  forgetServersSeen();
   rmSync(slotsDir(), { recursive: true, force: true });
 });
 
@@ -67,13 +81,46 @@ async function session(
   return createSession({ config: c, mode, cwd, model, messages });
 }
 
-async function run(s: Session, input: string) {
+/** The conversation saved as `row`, opened in another window. */
+async function savedSession(row: LoadedSession, cwd: string): Promise<Session> {
+  const { createSession } = await import('../src/modes');
+  return createSession({
+    config: config(),
+    mode: 'chat',
+    cwd,
+    model: 'local/ornith-35b-gguf',
+    ...savedConversation(row),
+  });
+}
+
+async function run(s: Session, input: string, signal: AbortSignal = new AbortController().signal) {
   const evs: AgentEvent[] = [];
-  for await (const e of s.run(input, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
+  for await (const e of s.run(input, { signal, approve: async () => 'yes' })) evs.push(e);
   return evs;
 }
 
 const actions = () => llama.slotActions.map((a) => a.action);
+const metrics = (evs: AgentEvent[]) =>
+  evs.flatMap((e) => (e.type === 'assistant' ? [{ ...e.stats.metrics, seconds: e.stats.seconds }] : []));
+
+/** Runs `act` with the first question which models the server has refused, as when nothing listens there yet. */
+async function firstListRefused(act: () => Promise<void>) {
+  const real = globalThis.fetch;
+  let refused = false;
+  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    if (!refused && String(input).endsWith('/v1/models')) {
+      refused = true;
+      return Promise.reject(new TypeError('fetch failed'));
+    }
+    return real(input, init);
+  });
+  try {
+    await act();
+  } finally {
+    spy.mockRestore();
+  }
+  expect(refused).toBe(true);
+}
 
 describe('the prompt cache on disk', () => {
   it('saves the slot once, after the first reply, when there is no file yet', async () => {
@@ -101,23 +148,8 @@ describe('the prompt cache on disk', () => {
   });
 
   it('still saves when the server was not up yet at the restore (quail starts it for the first request)', async () => {
-    const real = globalThis.fetch;
-    let refused = false;
-    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-      if (!refused && String(input).endsWith('/v1/models')) {
-        refused = true;
-        return Promise.reject(new TypeError('fetch failed'));
-      }
-      return real(input, init);
-    });
-    try {
-      const s = await session();
-      llama.script = [{ content: 'one' }];
-      await run(s, 'hi');
-    } finally {
-      spy.mockRestore();
-    }
-    expect(refused).toBe(true);
+    llama.script = [{ content: 'one' }];
+    await firstListRefused(async () => void (await run(await session(), 'hi')));
     expect(actions()).toEqual(['save']);
     expect(existsSync(join(slotsDir(), String(llama.slotActions[0].body.filename)))).toBe(true);
   });
@@ -170,8 +202,6 @@ describe('the prompt cache on disk', () => {
     afterEach(() => {
       llama.loadDelayMs = 20;
     });
-    const metrics = (evs: AgentEvent[]) =>
-      evs.flatMap((e) => (e.type === 'assistant' ? [{ ...e.stats.metrics, seconds: e.stats.seconds }] : []));
 
     it("counts the load in the first request's times, and in no other's", async () => {
       await savedAndUnloaded();
@@ -226,6 +256,158 @@ describe('the prompt cache on disk', () => {
       const [first] = metrics(await run(await session(), 'a different question'));
       expect(actions()).toEqual(['restore']);
       expect(first).toMatchObject({ reloaded: false, loadMs: 0 });
+    });
+  });
+
+  describe('when llama-server is not running and the first message starts it', () => {
+    const LOAD_MS = 300;
+    const starts = vi.fn<Ensure>();
+    /** The server goes away, and comes back when quail starts it. */
+    function goesDown() {
+      llama.reset();
+      llama.close();
+      starts.mockReset().mockImplementation(async () => {
+        await llama.start(port);
+      });
+      start.ensure = starts;
+    }
+    /** A slot saved for chat mode by an earlier conversation. */
+    async function saved() {
+      llama.script = [{ content: 'one' }];
+      await run(await session(), 'hi');
+      expect(actions()).toEqual(['save']);
+    }
+    const starting = () => session(config({ start: true }));
+
+    it('restores the saved slot once it is up, before the request that is answered', async () => {
+      await saved();
+      const s = await starting();
+      goesDown();
+      llama.loadDelayMs = LOAD_MS;
+      llama.routerModels![0].status = 'unloaded';
+      llama.script = [{ content: 'good morning' }];
+      try {
+        const evs = await run(s, 'a different question');
+        expect(starts).toHaveBeenCalledTimes(1);
+        expect(actions()).toEqual(['restore']);
+        expect(llama.slotActions[0].chatsBefore).toBe(0);
+        expect(llama.requests).toHaveLength(1);
+        expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'good morning' });
+        const [first] = metrics(evs);
+        expect(first.reloaded).toBe(true);
+        expect(first.loadMs).toBeGreaterThan(LOAD_MS * 0.8);
+        expect(evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []))).toEqual(['Starting llama-server…']);
+      } finally {
+        llama.loadDelayMs = 20;
+      }
+    });
+
+    it('saves the slot once when there is no file yet', async () => {
+      const s = await starting();
+      goesDown();
+      llama.script = [{ content: 'one' }, { content: 'two' }];
+      await run(s, 'hi');
+      await run(s, 'again');
+      expect(starts).toHaveBeenCalledTimes(1);
+      expect(actions()).toEqual(['save']);
+    });
+
+    it('restores with the next message when Stop ended the wait for it', async () => {
+      await saved();
+      const s = await starting();
+      goesDown();
+      starts.mockImplementation(
+        (_local, o) => new Promise((resolve) => o?.signal?.addEventListener('abort', () => resolve())),
+      );
+      const stop = new AbortController();
+      const stopped = expect(run(s, 'hi', stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.waitFor(() => expect(starts).toHaveBeenCalled());
+      stop.abort();
+      await stopped;
+      await llama.start(port);
+      llama.script = [{ content: 'two' }];
+      await run(s, 'hello?');
+      expect(actions()).toEqual(['restore']);
+      expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'two' });
+    });
+
+    it('loads nothing for a model that the owner has left meanwhile', async () => {
+      await saved();
+      const s = await session();
+      goesDown();
+      await expect(run(s, 'hi')).rejects.toThrow(/Can't reach/);
+      await llama.start(port);
+      llama.routerModels!.push({ id: 'other', status: 'loaded', path: gguf });
+      s.model = 'local/other';
+      llama.script = [{ content: 'two' }];
+      await run(s, 'hello?');
+      expect(actions()).toEqual([]);
+    });
+
+    it('never replaces the slot of a conversation that has a reply', async () => {
+      const s = await starting();
+      llama.script = [{ content: 'one' }];
+      await firstListRefused(async () => void (await run(s, 'hi')));
+      expect(actions()).toEqual(['save']);
+      goesDown();
+      llama.script = [{ content: 'two' }];
+      await run(s, 'again');
+      expect(starts).toHaveBeenCalledTimes(1);
+      expect(actions()).toEqual([]);
+    });
+
+    it('never replaces the slot of a conversation that another window went on with', async () => {
+      await saved();
+      const s = await session();
+      goesDown();
+      await expect(run(s, 'hi')).rejects.toThrow(/Can't reach/);
+      await llama.start(port);
+      const row = loadSessionById(s.savedId!)!;
+      const other = await savedSession(row, s.cwd);
+      llama.script = [{ content: 'two' }, { content: 'three' }];
+      await run(other, 'hello?');
+      expect(llama.requests).toHaveLength(1);
+      expect(s.catchUp()).toBeDefined();
+      llama.slotActions = [];
+      await run(s, 'and here');
+      expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'three' });
+      expect(actions()).toEqual([]);
+    });
+
+    it('never replaces the slot of a conversation whose first message the server had begun to read', async () => {
+      await saved();
+      llama.reset();
+      const s = await session();
+      const stop = new AbortController();
+      const reports = Array.from({ length: 40 }, (_, i) => ({
+        total: 90_000,
+        cache: 0,
+        processed: (i + 1) * 1000,
+        time_ms: (i + 1) * 100,
+      }));
+      llama.script = [{ reading: { reports, everyMs: 100, ends: 'hang' } }, { content: 'two' }];
+      await firstListRefused(async () => {
+        const evs = s.run('a long message', { signal: stop.signal, approve: async () => 'yes' });
+        const stopped = (async () => {
+          for await (const e of evs) if (e.type === 'reading') stop.abort();
+        })();
+        await expect(stopped).rejects.toMatchObject({ name: 'AbortError' });
+      });
+      await run(s, 'hello?');
+      expect(actions()).not.toContain('restore');
+    });
+
+    it('tries a restore that the server refused only once', async () => {
+      await saved();
+      const s = await starting();
+      llama.reset();
+      starts.mockReset().mockResolvedValue(undefined);
+      start.ensure = starts;
+      llama.slotError = { status: 400, message: 'Unable to restore slot: invalid slot save file' };
+      llama.script = [{ dropConnection: true }, { content: 'back again' }];
+      await run(s, 'hi');
+      expect(starts).toHaveBeenCalledTimes(1);
+      expect(actions()).toEqual(['restore', 'save']);
     });
   });
 

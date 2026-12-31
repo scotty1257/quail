@@ -1244,6 +1244,8 @@ export class Session {
     const newer = { ...saved, messages: sessionImages(saved.id, saved.messages) };
     const elsewhere = this.savedCopy.uid !== newer.uid && this.savedCopy.id !== undefined;
     this.conversation = this.conversation.goneOn(newer, { newestCheckpointCount: this.history.adopt(newer.id) });
+    // As for a resumed conversation: the slot may hold what the other window had answered, so nothing replaces it.
+    this.slotCache = null;
     this.title = newer.title;
     this.textHeldBack = this.placedHeldBack(newer.textHeldBack);
     // An off here stays, typed here or kept by /resume in a run that was off: only /web in this window ends it.
@@ -3032,7 +3034,10 @@ export class Session {
     if (this.slotCache === undefined) {
       const resumed = this.conversation.view.messages.some((m) => m.role === 'assistant');
       this.slotCache = resumed || this.background ? null : (sessionSlot(this.config, this.model) ?? null);
-      const ms = await this.slotCache?.restore(prefixBytes(this.frozenPrefix), opts.signal);
+    }
+    // Again before the retry when nothing answered the first time: the failed request had quail start the server.
+    if (this.slotCache && !this.slotCache.answered && this.slotCache.model === this.model) {
+      const ms = await this.slotCache.restore(prefixBytes(this.frozenPrefix), opts.signal);
       if (ms) state.earlierLoad = { model: this.model, ms, prevUse: this.lastUseOf(this.model) };
     }
     yield this.requestEvent(req, own);
@@ -3096,6 +3101,8 @@ export class Session {
         signal: watch.signal,
       });
       for await (const ev of shownReading(stream)) {
+        // Also when it is only reading: the slot then holds this conversation.
+        if (this.slotCache) this.slotCache.answered = true;
         // Before the rest, since it is nothing of the reply: the watchdog goes on counting to the first token.
         if (ev.type === 'reading') {
           yield ev;
