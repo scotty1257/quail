@@ -3,20 +3,25 @@ import { throughItsRow } from '../../apple';
 import { type EffectDraft, NotDone } from '../../autonomy/effect';
 import type { Kind } from '../../autonomy/kinds';
 import { type Label, unseenBy } from '../../autonomy/label';
+import { MOST_PUT_AWAY } from '../../autonomy/words';
+import { personOf } from '../../initiative/sender';
 import type { InboxItem } from '../../keeper/types';
 import { mailAccount } from '../../mail/account';
 import { isMailAddress } from '../../mail/address';
 import { type MailIn, mailIn } from '../../mail/data';
-import { parseDraft, parseInbox } from '../../store/assistant';
+import { parseDraft, parseInbox, stateRows } from '../../store/assistant';
 import { getDb } from '../../store/db';
+import { correspondent } from '../../store/nudges';
+import { countOf } from '../../util/count';
 import { headText, holdsUnseen, inOneLine, isBlank, plainLine } from '../../util/text';
 import { defineTool, type ToolContext, traitsFor } from '../registry';
 
 /**
  * The owner's mail, for a session of the assistant's (docs/superpowers/specs/2026-12-27-assistant/spec-autonomy.md, 3.6
- * and 4.4): a reply in a thread, a new mail, or a draft left in their Drafts. Security-sensitive: who gets a mail is
- * worked out by code from the rows of the inbox and the owner's correspondents, never taken from what a model writes,
- * and src/autonomy/perform/mail.ts works it out again from the same rows before it sends.
+ * and 4.4): a reply in a thread, a new mail, or a draft left in their Drafts, and mails archived, marked read or
+ * labelled. Security-sensitive: who gets a mail is worked out by code from the rows of the inbox and the owner's
+ * correspondents, never taken from what a model writes, and src/autonomy/perform/mail.ts works it out again from the
+ * same rows before it sends. Which mails are put away, and whose they are, comes from the inbox's rows alone too.
  */
 
 /** The most people one mail goes to. */
@@ -35,8 +40,12 @@ const NOBODY_READS = /^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|mailer[-_.]?daemo
  */
 class Unfit extends NotDone {}
 
+/** The actions that put mails away, rather than write one. */
+export const PUT_AWAY_ACTIONS = ['archive', 'read', 'label'] as const;
+type PutAwayAction = (typeof PUT_AWAY_ACTIONS)[number];
+
 export const MAIL_FIELDS = {
-  action: z.enum(['send', 'draft']),
+  action: z.enum(['send', 'draft', ...PUT_AWAY_ACTIONS]),
   draft: z.number().int().min(1).optional().describe('A reply that draft_reply wrote, by its number'),
   thread: z.string().optional().describe('For a reply: the thread, as inbox shows it'),
   to: z
@@ -46,6 +55,8 @@ export const MAIL_FIELDS = {
   cc: z.string().optional().describe('For a reply: "all" for everyone in the thread. For a new mail: addresses'),
   subject: z.string().optional().describe("For a new mail, or in place of the draft's. A reply has its thread's"),
   text: z.string().optional().describe('The whole text of the mail, in plain text'),
+  ids: z.array(z.int()).optional().describe('For archive, read and label: the numbers inbox showed, at most 50'),
+  label: z.string().optional().describe('For label: the label or folder, as the owner calls it'),
 };
 
 const MAIL_SCHEMA = z.object(MAIL_FIELDS);
@@ -267,6 +278,7 @@ function filled(args: Record<string, string | number | undefined>): Record<strin
  * performer calls it again before it sends, so a row means what it meant when the owner said yes, or nothing goes.
  */
 export function planMail(a: MailArgs, own: string): MailPlan {
+  if (isPutAway(a.action)) throw new Unfit(`action=${a.action} writes no mail.`);
   const kind = a.action === 'draft' ? 'mail.draft' : 'mail.send';
   const cc = isAll(a.cc) ? 'all' : undefined;
   if (a.draft !== undefined) {
@@ -339,6 +351,176 @@ function draftOf(plan: MailPlan, own: string): EffectDraft {
 
 const MOST_PEOPLE_SAID = `A mail goes to at most ${MOST_PEOPLE} people.`;
 
+const isPutAway = (action: string): action is PutAwayAction => (PUT_AWAY_ACTIONS as readonly string[]).includes(action);
+
+/** The most mails one call puts away. The inbox tool shows ten at a time, so more is a search gone wide. */
+const MOST_MAILS = 50;
+/** The most labels a problem names. */
+const MOST_LABELS_SAID = 30;
+
+/** One mail to put away, as the inbox has it. */
+export interface MailToPutAway {
+  /** Its number in the inbox. */
+  id: number;
+  messageId: string;
+  /** In lower case, as the mail source wrote it. */
+  from: string;
+  /** The owner's server proved that it comes from `from`, or from its domain (personOf). */
+  proven: boolean;
+  subject: string;
+  /** It was read before quail was asked, as far as quail knows. */
+  wasRead: boolean;
+  sorted?: MailIn['sorted'];
+}
+
+/** What putting mails away is, as code worked it out from a call and the rows it names. */
+export interface PutAwayPlan {
+  kind: Extract<Kind, 'mail.file' | 'mail.label'>;
+  action: PutAwayAction;
+  mails: readonly MailToPutAway[];
+  /** For label: the label, or the folder where the server has no labels. */
+  label?: { name: string; gmail: boolean };
+  /** `from:<address>` when every mail is proven to be from that one address, else `mailbox:<own address>`. */
+  scope: string;
+  /** The one sender the scope names. */
+  sender?: string;
+  shown: EffectDraft['shown'];
+  args: { readonly [name: string]: string | number | readonly number[] };
+}
+
+/** The labels the mail source found the last time it opened (src/keeper/sources/mail.ts). */
+const KNOWN_LABELS = z.object({ gmail: z.boolean(), names: z.array(z.string()) });
+
+/** The owner's own labels or folders. Throws Unfit when quail hasn't seen them, or can't read what it noted. */
+function knownLabels(): z.infer<typeof KNOWN_LABELS> {
+  const row = stateRows(['mail.labels']).get('mail.labels');
+  let known: z.infer<typeof KNOWN_LABELS> | undefined;
+  try {
+    known = row && KNOWN_LABELS.safeParse(JSON.parse(row.value)).data;
+  } catch {
+    known = undefined;
+  }
+  if (!known) throw new Unfit("Quail doesn't know your labels yet. Try again once it has looked at your mail.");
+  return known;
+}
+
+/** The label a call names, letter for letter as the server has it. Quail makes none. */
+function labelNamed(asked: string | undefined): { name: string; gmail: boolean } {
+  if (asked === undefined || isBlank(asked)) throw new Unfit('label is required for action=label: its name.');
+  const name = asked.trim();
+  const { gmail, names } = knownLabels();
+  if (names.includes(name)) return { name, gmail };
+  const what = gmail ? 'label' : 'folder';
+  const there = names.slice(0, MOST_LABELS_SAID).map((n) => inOneLine(n));
+  const choices = there.length ? `There are: ${there.join(', ')}.` : `You have none, and quail makes no ${what}s.`;
+  throw new Unfit(`There is no ${what} "${headText(inOneLine(name), 60)}". ${choices}`);
+}
+
+/** That a mail went out of the Inbox, or was read, as the mail source noted it afterwards. */
+const CHANGED = "SELECT rev FROM inbox WHERE source = 'mail' AND external = ? AND rev IN ('gone', 'read')";
+
+const NOT_A_MAIL = (id: number) =>
+  `There is no mail #${id} in the inbox. Use the inbox tool, and give a number it shows.`;
+
+/**
+ * The mail of an inbox row, for putting it away. Throws Unfit for a number that is no mail quail can find again by its
+ * Message-ID, and, at the card, for one that has left the Inbox since: a mail that isn't there can't be put away now.
+ */
+function mailOfRow(id: number, atCard: boolean): MailToPutAway {
+  const row = getDb().prepare('SELECT * FROM inbox WHERE id = ?').get(id);
+  if (!row) throw new Unfit(NOT_A_MAIL(id));
+  const item = parseInbox(row);
+  if (!item) throw new Unfit(`Quail can't read mail #${id}, so it puts nothing away.`);
+  if (item.source !== 'mail' || (item.kind !== 'mail.new' && item.kind !== 'mail.old')) throw new Unfit(NOT_A_MAIL(id));
+  const data = mailIn.safeParse(item.data).data;
+  if (!data) throw new Unfit(`Quail can't read mail #${id}, so it puts nothing away.`);
+  if (!MESSAGE_ID.test(data.messageId))
+    throw new Unfit(`Mail #${id} has no id quail can find it by, so it stays where it is.`);
+  const changed = getDb()
+    .prepare(CHANGED)
+    .all(item.external)
+    .map((r) => r.rev);
+  if (atCard && changed.includes('gone')) throw new Unfit(`Mail #${id} is not in the inbox any more.`);
+  return {
+    ...{ id, messageId: data.messageId, from: data.from.toLowerCase(), proven: personOf(item, data) !== undefined },
+    ...{ subject: item.title, wasRead: data.read === true || changed.includes('read') },
+    ...(data.sorted && { sorted: data.sorted }),
+  };
+}
+
+/** The mails a call names, once each, in the order of their numbers. */
+function mailsOf(ids: readonly number[] | undefined, action: PutAwayAction, atCard: boolean): MailToPutAway[] {
+  const asked = [...new Set(ids ?? [])].sort((a, b) => a - b);
+  if (!asked.length) throw new Unfit(`ids is required for action=${action}: the numbers inbox shows.`);
+  if (asked.length > MOST_MAILS)
+    throw new Unfit(`That is ${asked.length} mails. Put away at most ${MOST_MAILS} at once.`);
+  const mails = asked.map((id) => mailOfRow(id, atCard));
+  const twice = mails.find((m, i) => mails.findIndex((o) => o.messageId === m.messageId) !== i);
+  if (twice) throw new Unfit(`Mail #${twice.id} is the same mail as another of these. Give each once.`);
+  return mails;
+}
+
+/** What the card says it does. */
+function titleOf(
+  action: PutAwayAction,
+  count: string,
+  sender: string | undefined,
+  label?: { name: string; gmail: boolean },
+) {
+  if (action === 'archive') return `Archive ${count}${sender ? ` from ${sender}` : ''}`;
+  if (action === 'read') return `Mark ${count} read`;
+  const name = inOneLine(label?.name ?? '');
+  return label?.gmail ? `Label ${count}: ${name}` : `Move ${count} to ${name}`;
+}
+
+/** Why a mail that is put away waits for the owner in the background, whatever they allowed (spec-autonomy 3.6). */
+function asksOf(mails: readonly MailToPutAway[]): string | undefined {
+  const why = [
+    mails.length > MOST_PUT_AWAY ? `it is ${mails.length} mails at once` : undefined,
+    mails.some((m) => m.from && correspondent(m.from)) ? 'you write to this person' : undefined,
+    mails.some((m) => m.sorted === undefined || m.sorted === 'now') ? 'the mail looked urgent' : undefined,
+  ].filter((reason) => reason !== undefined);
+  return why.length ? why.join(', and ') : undefined;
+}
+
+/**
+ * What a call that puts mails away is, from its arguments, the inbox's rows and the labels quail saw. Throws Unfit.
+ * `atCard`: for a card, where a mail that has left the Inbox is refused. The performer works it out again, and lets the
+ * server say what is where.
+ */
+export function planPutAway(a: MailArgs, own: string, { atCard }: { atCard: boolean }): PutAwayPlan {
+  if (!isPutAway(a.action)) throw new Unfit(`action=${a.action} puts no mail away.`);
+  const action = a.action;
+  const label = action === 'label' ? labelNamed(a.label) : undefined;
+  const mails = mailsOf(a.ids, action, atCard);
+  const senders = [...new Set(mails.map((m) => m.from))];
+  const [only] = senders;
+  // Only a sender the owner's server proved: anyone can write any From, and a yes for a shop is for the shop's mail.
+  const sender = senders.length === 1 && isMailAddress(only) && mails.every((m) => m.proven) ? only : undefined;
+  return {
+    ...{ kind: action === 'label' ? 'mail.label' : 'mail.file', action, mails, ...(label && { label }) },
+    ...{ scope: sender ? `from:${sender}` : `mailbox:${own.toLowerCase()}`, ...(sender && { sender }) },
+    shown: {
+      title: titleOf(action, countOf(mails.length, 'mail'), sender, label),
+      rows: mails.map((m) => ({
+        label: m.from ? inOneLine(m.from) : 'Unknown sender',
+        value: headText(inOneLine(m.subject), MOST_SUBJECT) || '(no subject)',
+      })),
+    },
+    args: { action, ids: mails.map((m) => m.id), ...(label && { label: label.name }) },
+  };
+}
+
+/** The card of a call that puts mails away. Asked about in the background as asksOf() says; a chat asks anyway. */
+function putAwayDraft(a: MailArgs, own: string, inBackground: boolean): EffectDraft {
+  const plan = planPutAway(a, own, { atCard: true });
+  const asks = inBackground ? asksOf(plan.mails) : undefined;
+  return {
+    ...{ kind: plan.kind, scope: plan.scope, recipients: [], args: plan.args, shown: plan.shown },
+    ...(asks && { asks }),
+  };
+}
+
 /** Why there can be no mail at all: the owner hasn't set theirs up. */
 export const NOT_SET_UP = "Your mail isn't set up. Run quail mail setup.";
 
@@ -348,11 +530,12 @@ export const NOT_SET_UP = "Your mail isn't set up. Run quail mail setup.";
  */
 export function mailDraft(
   a: MailArgs,
-  ctx: Pick<ToolContext, 'config'>,
+  ctx: Pick<ToolContext, 'config'> & Partial<Pick<ToolContext, 'background'>>,
 ): EffectDraft | { problem: string } | undefined {
   const own = mailAccount(ctx.config)?.address;
   if (!own) return { problem: NOT_SET_UP };
   try {
+    if (isPutAway(a.action)) return putAwayDraft(a, own, ctx.background !== undefined);
     const plan = planMail(a, own);
     const count = everyoneIn(plan).length;
     if (count > MOST_PEOPLE) return { problem: `That is ${count} people. ${MOST_PEOPLE_SAID}` };
@@ -371,6 +554,7 @@ export const MAIL_LOOKED_UP: Label = { writers: ['owner'], holds: { mail: [] } }
 
 /** The call in a few words, for its line in the transcript. */
 function mailLabel(a: MailArgs): string {
+  if (isPutAway(a.action)) return `${a.action} ${countOf(a.ids?.length ?? 0, 'mail')}`;
   const what = a.action === 'draft' ? 'draft' : 'send';
   if (a.draft !== undefined) return `${what} #${a.draft}`;
   if (a.thread && !isBlank(a.thread)) return `${what} reply`;
@@ -396,6 +580,7 @@ export const mailTool = defineTool({
     'action=send sends one, action=draft leaves it in their Drafts.',
     'A reply: draft (a number from draft_reply), or thread and text. Code finds who gets it in the thread.',
     'A new mail: to, subject and text.',
+    'action=archive takes mails out of the Inbox, action=read marks them read, action=label gives them a label (label): ids, the numbers inbox shows.',
   ].join(' '),
   schema: MAIL_SCHEMA,
   risk: 'write',

@@ -305,6 +305,8 @@ describe('what can be allowed before quail ever did it', () => {
       ['events', 'Put events in the calendar Quail', true, undefined],
       ['drafts', 'Leave replies in Drafts', true, undefined],
       ['files', 'Keep files in ~/Quail', true, undefined],
+      ['put-away', 'Archive mail from one sender', false, { label: 'Sender', typed: true }],
+      ['label-mail', 'Label mail from one sender', false, { label: 'Sender', typed: true }],
       ['answer', 'Answer someone by itself', false, { label: 'Their address', typed: true }],
       ['tick', 'Tick off reminders', false, { label: 'List', typed: false }],
       ['move-events', 'Move events that have no guests', false, { label: 'Calendar', typed: false }],
@@ -332,6 +334,12 @@ describe('what can be allowed before quail ever did it', () => {
     expect(given('files')).toEqual(one('Write files in ~/Quail', 100));
     expect(given('tick', 'Groceries')).toEqual(one('Tick off reminders in the list "Groceries"', 30));
     expect(given('move-events', 'Home')).toEqual(one('Move events without guests in the calendar "Home"', 10));
+    expect(given('put-away', 'news@shop.example')).toEqual(
+      one('Archive mail from news@shop.example and mark it read', 20),
+    );
+    expect(given('label-mail', 'news@shop.example')).toEqual(
+      one('Label mail from news@shop.example, or move it to a folder', 20),
+    );
     expect(given('answer', ANA)).toEqual([
       "Send mail to ana@example.com by itself, when only your words or ana@example.com's led to it: up to 10 a day, until 27 March 2027. Quail can check that a mail comes from example.com, not which person there wrote it. It may say when you are free. Each one waits 10 minutes first, or 2 minutes once quail has done it well for a while, so you can stop it.",
     ]);
@@ -345,11 +353,14 @@ describe('what can be allowed before quail ever did it', () => {
     expect(scopes('drafts')).toEqual(['mail.draft drafts:me@example.com']);
     expect(scopes('tick', 'A, B ')).toEqual(['reminder.done list:A, B ']);
     expect(scopes('answer', ' Ana@Example.COM ')).toEqual([`mail.send to:${ANA}`]);
+    expect(scopes('put-away', ' News@Shop.Example ')).toEqual(['mail.file from:news@shop.example']);
+    expect(scopes('label-mail', 'news@shop.example')).toEqual(['mail.label from:news@shop.example']);
   });
 
   it('is nowhere that a card could not offer it', () => {
     for (const { name, grants } of STARTERS) {
-      const all = grants(name === 'answer' ? ANA : 'Home', { now: NOW, own: OWN, address: 'me@example.com' });
+      const place = ['answer', 'put-away', 'label-mail'].includes(name) ? ANA : 'Home';
+      const all = grants(place, { now: NOW, own: OWN, address: 'me@example.com' });
       if ('problem' in all) throw new Error(`${name}: ${all.problem}`);
       expect(all.length, name).toBeGreaterThan(0);
       expect(all.map((g) => [g.mission, g.mayTell, placeProblem(g, OWN)]).flat(2), name).toEqual(
@@ -363,7 +374,10 @@ describe('what can be allowed before quail ever did it', () => {
     const noMail = { problem: 'Set up mail first: quail mail setup.' };
     expect(starter('drafts').grants(undefined, o)).toEqual(noMail);
     expect(starter('answer').grants(ANA, o)).toEqual(noMail);
+    for (const name of ['put-away', 'label-mail']) expect(starter(name).grants(ANA, o)).toEqual(noMail);
     for (const place of [undefined, '', ' ']) {
+      for (const name of ['put-away', 'label-mail'])
+        expect(given(name, place)).toBe('Give one whole address, such as news@shop.example.');
       expect(given('tick', place)).toBe('Choose a list first.');
       expect(given('move-events', place)).toBe('Choose a calendar first.');
       expect(given('answer', place)).toBe('Give one whole address, such as ana@example.com.');
@@ -384,7 +398,9 @@ describe('what can be allowed before quail ever did it', () => {
     'ana@example.1',
     'ana@-example.com',
     `${'a'.repeat(65)}@example.com`,
-  ])('gives no yes for the address %j', (place) =>
-    expect(given('answer', place)).toBe('Give one whole address, such as ana@example.com.'),
-  );
+  ])('gives no yes for the address %j', (place) => {
+    expect(given('answer', place)).toBe('Give one whole address, such as ana@example.com.');
+    for (const name of ['put-away', 'label-mail'])
+      expect(given(name, place)).toBe('Give one whole address, such as news@shop.example.');
+  });
 });

@@ -123,6 +123,10 @@ const CALLS: [name: string, args: Record<string, unknown>, Outcome][] = [
   ['mail', { action: 'send', to: 'ana@example.com', subject: 'Bees', text: 'They swarmed.' }, 'effect'],
   ['mail', { action: 'send', thread: 'none@example.com', text: 'Yes.' }, 'refused'],
   ['mail', { action: 'draft', to: 'ana@example.com', subject: 'Bees', text: 'They swarmed.' }, 'effect'],
+  // There is no mail in this inbox: test/mail-put-away.test.ts has the rest.
+  ['mail', { action: 'archive', ids: [1] }, 'refused'],
+  ['mail', { action: 'read', ids: [99] }, 'refused'],
+  ['mail', { action: 'label', ids: [1], label: 'Receipts' }, 'refused'],
   ['reminders', { action: 'add', title: 'Call Ana', when: '2099-01-04 09:00' }, 'effect'],
   ['reminders', { action: 'list' }, 'looks up'],
   ['reminders', { action: 'done', id: 1 }, 'refused'],

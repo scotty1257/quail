@@ -227,11 +227,30 @@ export const startersNow = (look: Look): Starter[] =>
 /** How many people a starter names to choose from. */
 const MOST_PEOPLE = 10;
 
+/**
+ * The senders whose mail sorting said `drop` or `digest` to most often since then, proven to be from them. A yes for a
+ * sender counts only for such mail (spec-autonomy 3.6), so one that never passes the check isn't offered.
+ */
+const SORTED_AWAY = `SELECT json_extract(data, '$.from') AS sender, count(*) AS n FROM inbox
+WHERE source = 'mail' AND kind IN ('mail.new', 'mail.old') AND got > ? AND json_valid(data)
+AND json_extract(data, '$.sorted') IN ('drop', 'digest') AND json_extract(data, '$.proven') = 1
+AND who = 'mail:' || json_extract(data, '$.from')
+GROUP BY sender ORDER BY n DESC, sender LIMIT ?`;
+
+const mostSortedAway = (since: number, most: number): string[] =>
+  getDb()
+    .prepare(SORTED_AWAY)
+    .all(since, most)
+    .map(({ sender }) => String(sender))
+    .filter(isMailAddress);
+
 /** The places to choose from. A list or a calendar is one that a look-up showed, or quail's own. */
 export function choicesFor(starter: Starter, now: number): string[] {
   if (!starter.place) return [];
+  const kinds = kindsOf(starter, now);
+  if (kinds.includes('mail.file') || kinds.includes('mail.label')) return mostSortedAway(now - 30 * DAY, MOST_PEOPLE);
   if (starter.place.typed) return mostWritten(now - 90 * DAY, MOST_PEOPLE);
-  const what = kindsOf(starter, now).includes('reminder.done') ? 'reminder' : 'event';
+  const what = kinds.includes('reminder.done') ? 'reminder' : 'event';
   return [...new Set([NUMBERS.own, ...seenPlaces(what)])];
 }
 

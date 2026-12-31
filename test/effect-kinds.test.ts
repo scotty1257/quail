@@ -9,7 +9,7 @@ import { type Label, OWNER_SAID } from '../src/autonomy/label';
 import { DEFAULTS } from '../src/config';
 import type { NewItem } from '../src/keeper/types';
 import { canSandbox } from '../src/sandbox';
-import { addToInbox, proposeRow, type Seen, see } from '../src/store/assistant';
+import { addToInbox, proposeRow, putStateRow, type Seen, see } from '../src/store/assistant';
 import { addTodo, closeDb, getDb, setTodoDone, todoById } from '../src/store/db';
 import { EDITABLE, effectTool } from '../src/tools/assistant/effecttools';
 import { DRAFT_ASKS } from '../src/tools/assistant/mail';
@@ -64,7 +64,10 @@ beforeEach(() => {
   setTodoDone(2, true);
   addTodo('x'.repeat(201), undefined, undefined); // #3
   see(SEEN, 0);
-  addToInbox(LUNCH, 0);
+  addToInbox(LUNCH, 0); // #1
+  addToInbox(shopMail('order-1@shop.example', 'Your order'), 0); // #2
+  addToInbox(shopMail('order-2@shop.example', 'It is on its way'), 0); // #3
+  putStateRow('mail.labels', JSON.stringify({ gmail: true, names: ['Receipts', 'Travel'] }), 0);
 });
 afterEach(() => {
   pretendPlatform(realPlatform);
@@ -72,7 +75,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-type Args = Record<string, string | number | boolean>;
+type Args = Record<string, string | number | boolean | number[]>;
 
 /** The folder of the run, which only a command goes by. */
 const PROJECT = realTempDir('kinds-project');
@@ -89,6 +92,19 @@ const LUNCH = {
     ...{ references: [], files: [], proven: true },
   },
 } satisfies NewItem;
+
+/** A mail from a shop, proven by the owner's server and sorted as one that can wait. */
+function shopMail(messageId: string, title: string): NewItem {
+  const from = 'news@shop.example';
+  const label: Label = { writers: [`domain:shop.example`], holds: { mail: [from] } };
+  return {
+    ...{ source: 'mail', external: `in:${messageId}`, kind: 'mail.new', at: 0, who: `mail:${from}`, title, label },
+    data: {
+      ...{ uid: 2, validity: 1, from, to: [OWN], cc: [], messageId, references: [], files: [], proven: true },
+      sorted: 'drop',
+    },
+  };
+}
 
 const background = { run: { id: 'run-1', cause: 'job:1' }, since: 0 } as unknown as BackgroundHost;
 const ctx = (over: Partial<ToolContext> = {}): ToolContext => ({
@@ -281,6 +297,38 @@ const CASES: Case[] = [
     inChat: { scope: `drafts:${OWN}`, asks: DRAFT_ASKS },
     asks: DRAFT_ASKS,
   },
+  {
+    ...{
+      kind: 'mail.file',
+      tool: 'mail',
+      scope: 'from:news@shop.example',
+      title: 'Archive 2 mails from news@shop.example',
+    },
+    args: { action: 'archive', ids: [2, 3] },
+    silent: ['action', 'ids'],
+    rows: [
+      ['news@shop.example', 'Your order'],
+      ['news@shop.example', 'It is on its way'],
+    ],
+    inChat: { scope: 'from:news@shop.example' },
+  },
+  {
+    ...{ kind: 'mail.file', tool: 'mail', scope: 'from:news@shop.example', title: 'Mark 1 mail read' },
+    args: { action: 'read', ids: [3] },
+    silent: ['action', 'ids'],
+    rows: [['news@shop.example', 'It is on its way']],
+    inChat: { scope: 'from:news@shop.example' },
+  },
+  {
+    ...{ kind: 'mail.label', tool: 'mail', scope: 'from:news@shop.example', title: 'Label 2 mails: Receipts' },
+    args: { action: 'label', ids: [2, 3], label: 'Receipts' },
+    silent: ['action', 'ids'],
+    rows: [
+      ['news@shop.example', 'Your order'],
+      ['news@shop.example', 'It is on its way'],
+    ],
+    inChat: { scope: 'from:news@shop.example' },
+  },
 ];
 
 describe.each(CASES)(
@@ -313,7 +361,7 @@ describe.each(CASES)(
 
     it('shows every argument on the card, and each change of one changes what the yes is to', () => {
       const { shown } = draft();
-      const card = [...shown.rows.map((r) => r.value), shown.body ?? ''].join('\n');
+      const card = [shown.title, ...shown.rows.map((r) => r.value), shown.body ?? ''].join('\n');
       for (const [name, value] of Object.entries(args))
         if (!silent.includes(name)) expect(card).toContain(said[name] ?? String(value));
       expect(shown.title).not.toContain('\n');
@@ -351,7 +399,10 @@ describe.each(CASES)(
 );
 
 /** Some values a tool takes, by the type its schema gives them. A flag that is off is one a small model fills in. */
-const VALUES_OF: Record<string, (number | boolean)[]> = { number: [7, 0], integer: [7, 1], boolean: [false] };
+const VALUES_OF: Record<string, (number | boolean | number[])[]> = {
+  ...{ number: [7, 0], integer: [7, 1], boolean: [false] },
+  array: [[7], []],
+};
 
 const NO_SUCH_EVENT = /^There is no event #\d+\. Use action=events, and give a number it shows\.$/;
 const NO_SUCH_REMINDER = /^There is no reminder #\d+\. Use action=list, and give a number it shows\.$/;
@@ -456,6 +507,26 @@ describe('what can’t be proposed', () => {
     ['a note without words', 'notes', { action: 'add', title: 'Boiler', text: ' ' }, /^text is required: a blank note/],
     ['a note with hidden words', 'notes', { action: 'add', text: 'Call\u202e Ana' }, /nobody can see/],
     ...PROBLEMS,
+    ['mail put away without numbers', 'mail', { action: 'archive' }, /^ids is required for action=archive/],
+    ['a number that is no mail', 'mail', { action: 'read', ids: [2, 9] }, /^There is no mail #9 in the inbox\./],
+    [
+      'more mails than one card takes',
+      'mail',
+      { action: 'archive', ids: Array.from({ length: 51 }, (_, i) => i + 1) },
+      'That is 51 mails. Put away at most 50 at once.',
+    ],
+    [
+      'a label without its name',
+      'mail',
+      { action: 'label', ids: [2] },
+      'label is required for action=label: its name.',
+    ],
+    [
+      'a label that isn’t there',
+      'mail',
+      { action: 'label', ids: [2], label: 'Reciepts' },
+      'There is no label "Reciepts". There are: Receipts, Travel.',
+    ],
   ])('is %s', (_what, tool, args, problem) => {
     expect(drafted(tool, args)).toEqual({
       problem: typeof problem === 'string' ? problem : expect.stringMatching(problem),

@@ -36,6 +36,15 @@ function allow(kind: Kind, scope: string, now: number, person?: string): GrantDr
 
 const NO_MAIL = { problem: 'Set up mail first: quail mail setup.' };
 
+/** A yes for the mail of one sender: what a card for mails all proven to be theirs would offer. */
+function fromSender(kind: Kind, place: string | undefined, now: number, address: string | undefined) {
+  if (!address) return NO_MAIL;
+  const sender = place?.trim().toLowerCase() ?? '';
+  // It stands in the sentence without quotation marks, and a comma would make it two.
+  if (!isMailAddress(sender)) return { problem: 'Give one whole address, such as news@shop.example.' };
+  return allow(kind, `from:${sender}`, now);
+}
+
 function answerTo(place: string | undefined, now: number, address: string | undefined) {
   if (!address) return NO_MAIL;
   const person = place?.trim().toLowerCase() ?? '';
@@ -84,6 +93,20 @@ export const STARTERS: readonly Starter[] = [
     said: `Keep files in ~/${NUMBERS.own}`,
     ticked: true,
     grants: (_, { now, own }) => allow('file.write', `folder:${own.files}`, now),
+  },
+  {
+    name: 'put-away',
+    said: 'Archive mail from one sender',
+    ticked: false,
+    place: { label: 'Sender', typed: true },
+    grants: (place, { now, address }) => fromSender('mail.file', place, now, address),
+  },
+  {
+    name: 'label-mail',
+    said: 'Label mail from one sender',
+    ticked: false,
+    place: { label: 'Sender', typed: true },
+    grants: (place, { now, address }) => fromSender('mail.label', place, now, address),
   },
   {
     name: 'answer',

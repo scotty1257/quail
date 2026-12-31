@@ -3,12 +3,22 @@ import { stampOf } from '../../calendar';
 import { readConfig } from '../../config';
 import { type MailAccount, mailAccount } from '../../mail/account';
 import { mailIn } from '../../mail/data';
-import { NoSentFolder, type Outbox, type OutgoingMail, openOutbox } from '../../mail/send';
+import { type Filed, type Filing, NoSentFolder, type Outbox, type OutgoingMail, openOutbox } from '../../mail/send';
 import { configPath } from '../../paths';
 import { parseDraft, parseInbox } from '../../store/assistant';
 import { getDb } from '../../store/db';
-import { everyoneIn, MAIL_FIELDS, type MailPlan, mailRows, messageIdOf, planMail } from '../../tools/assistant/mail';
-import { headText, plainLine } from '../../util/text';
+import {
+  everyoneIn,
+  MAIL_FIELDS,
+  type MailPlan,
+  mailRows,
+  messageIdOf,
+  type PutAwayPlan,
+  planMail,
+  planPutAway,
+} from '../../tools/assistant/mail';
+import { countOf } from '../../util/count';
+import { headText, inOneLine, plainLine } from '../../util/text';
 import { type EffectRow, NotDone, type Performer, type Receipt } from '../effect';
 import { whenSaid } from '../said';
 import { argsOf, refOf } from './quail';
@@ -20,6 +30,10 @@ import { argsOf, refOf } from './quail';
  *
  * What each failure leaves: NotDone only before the server took the mail (the row is `failed`, and nothing went out).
  * Anything after that is "maybe", and run.ts asks look(), which says `done` only for a mail it finds.
+ *
+ * It also archives the owner's mails, marks them read and labels them (mail.file, mail.label), and takes that back.
+ * Nothing is ever deleted: a mail goes between the Inbox and the archive or a folder, or a flag or a label goes on or
+ * off. The receipt keeps which mails were changed now, so an Undo leaves alone what the owner had done before.
  */
 
 /** How long one act may take: signing in to read, looking in Sent, signing in to send, sending, and keeping a copy. */
@@ -259,13 +273,19 @@ function stale(e: EffectRow): string | undefined {
   try {
     const since = writtenSince(e);
     if (!since) return undefined;
-    // The time, to the second, makes a later mail another reason: a yes to this one is no yes to what came after it.
-    const stamp = stampOf(new Date(since.got));
-    const when = `${whenSaid(stamp.slice(0, 'YYYY-MM-DD HH:MM'.length))}${stamp.slice('YYYY-MM-DD HH:MM'.length)}`;
-    return `${since.who} has written again since this was drafted (${when}). Read it again.`;
+    return `${since.who} has written again since this was drafted (${secondSaid(since.got)}). Read it again.`;
   } catch {
     return CANT_TELL_NEWS;
   }
+}
+
+/**
+ * A moment to the second. It makes a later change another reason: a yes to a card that said one is no yes to what came
+ * after it (Performer.stale).
+ */
+function secondSaid(ms: number): string {
+  const stamp = stampOf(new Date(ms));
+  return `${whenSaid(stamp.slice(0, 'YYYY-MM-DD HH:MM'.length))}${stamp.slice('YYYY-MM-DD HH:MM'.length)}`;
 }
 
 /** What a row's card says of a mail: whom it was for, and its subject. */
@@ -306,8 +326,223 @@ async function removeDraft(e: EffectRow): Promise<'undone' | 'changed'> {
 
 const takes = () => ({ ms: ACT_MS });
 
-/** The kinds that write the owner's mail. */
+const NOTHING_CHANGED = 'Nothing was changed.';
+
+/** The account to put mails away in: the assistant has to be on. Throws NotDone. */
+function accountToChange(): MailAccount {
+  if (!readConfig(configPath()).assistant.on) throw new NotDone(`The assistant is switched off. ${NOTHING_CHANGED}`);
+  const account = accountNow();
+  if (!account) throw new NotDone(`Your mail isn't set up any more. Run quail mail setup. ${NOTHING_CHANGED}`);
+  return account;
+}
+
+/**
+ * The mails a row puts away, worked out again from its arguments and the inbox's rows, and only when they are what its
+ * card shows: the same mails from the same senders, the same label, the same place. Throws NotDone.
+ */
+function putAwayOf(e: EffectRow, own: string): PutAwayPlan {
+  let plan: PutAwayPlan;
+  try {
+    plan = planPutAway(argsOf(MAIL_ROW, e), own, { atCard: false });
+  } catch (error) {
+    if (error instanceof NotDone) throw new NotDone(`${error.message} ${NOTHING_CHANGED}`);
+    throw new NotDone(`Quail can't work out these mails again. ${NOTHING_CHANGED}`);
+  }
+  const isAsShown =
+    plan.kind === e.kind &&
+    plan.scope === e.scope &&
+    e.recipients.length === 0 &&
+    plan.shown.title === e.shown.title &&
+    sameRows(plan.shown.rows, e.shown.rows);
+  if (!isAsShown) throw new NotDone(`These aren't the mails the card shows. ${NOTHING_CHANGED}`);
+  return plan;
+}
+
+/** The sender of each mail by its Message-ID, as the receipt keeps it for Undo. */
+const sendersOf = (plan: PutAwayPlan): Record<string, string> =>
+  Object.fromEntries(plan.mails.map((m) => [m.messageId, m.from]));
+
+/** Puts the mails away (`on`), or takes that back. */
+function filedAs(
+  outbox: Outbox,
+  how: { action: PutAwayPlan['action']; label?: string },
+  ids: readonly string[],
+  on: boolean,
+  o: Filing,
+): Promise<Filed> {
+  if (how.action === 'archive') return outbox.file(ids, on ? 'archive' : 'inbox', o);
+  if (how.action === 'read') return outbox.file(ids, on ? 'read' : 'unread', o);
+  if (how.label === undefined) throw new NotDone(`Quail can't tell which label this was. ${NOTHING_CHANGED}`);
+  return outbox.label(ids, how.label, on, o);
+}
+
+/** What a receipt says was done, and of the mails it wasn't done to. */
+function verbsOf(plan: PutAwayPlan): { did: (count: string) => string; so: string; gone: string } {
+  const label = inOneLine(plan.label?.name ?? '');
+  if (plan.action === 'archive')
+    return { did: (n) => `Archived ${n}`, so: 'archived already', gone: 'not in the inbox any more' };
+  if (plan.action === 'read')
+    return { did: (n) => `Marked ${n} read`, so: 'read already', gone: 'not in the inbox or the archive any more' };
+  if (plan.label?.gmail)
+    return {
+      did: (n) => `Labelled ${n}: ${label}`,
+      so: `labelled ${label} already`,
+      gone: 'not in your mail any more',
+    };
+  return { did: (n) => `Moved ${n} to ${label}`, so: `in ${label} already`, gone: 'not in the inbox any more' };
+}
+
+const howMany = (n: number): string => (n === 1 ? 'One was' : `${n} were`);
+
+/** The receipt of mails put away: how many, and what of the rest. `ref` is what Undo goes by. */
+function putAwayReceipt(plan: PutAwayPlan, filed: Filed): Receipt {
+  const all = plan.mails.length;
+  const { did, so, gone } = verbsOf(plan);
+  const missing = all - filed.done.length - filed.already.length;
+  const head =
+    filed.done.length === all
+      ? `${did(countOf(all, 'mail'))}${plan.sender && plan.action === 'archive' ? ` from ${plan.sender}` : ''}.`
+      : `${did(`${filed.done.length || 'none'} of ${countOf(all, 'mail')}`)}.`;
+  const said = [
+    head,
+    filed.already.length ? `${howMany(filed.already.length)} ${so}.` : undefined,
+    missing ? `${howMany(missing)} ${gone}.` : undefined,
+  ];
+  return {
+    text: said.filter(Boolean).join(' '),
+    ref: { done: [...filed.done], already: [...filed.already], from: sendersOf(plan) },
+  };
+}
+
+/** Said when the server had none of the mails: nothing was changed. */
+const NONE_THERE = {
+  archive: 'These mails are not in the inbox any more.',
+  read: 'These mails are not in the inbox or the archive any more.',
+  label: 'These mails are not in your mail any more.',
+} as const;
+
+/**
+ * The mails and the outbox to put them away with. Throws NotDone, whatever went wrong: nothing has been asked of the
+ * server yet, so an unreadable config or database must not leave the row `unknown`.
+ */
+async function readyToPutAway(e: EffectRow): Promise<{ plan: PutAwayPlan; outbox: Outbox }> {
+  try {
+    const account = accountToChange();
+    return { plan: putAwayOf(e, account.address), outbox: await openOutbox(account) };
+  } catch (error) {
+    throw error instanceof NotDone
+      ? error
+      : new NotDone(`Quail couldn't get ready to put these mails away. ${NOTHING_CHANGED}`);
+  }
+}
+
+async function putAway(e: EffectRow, { signal }: { signal: AbortSignal }): Promise<Receipt> {
+  const { plan, outbox } = await readyToPutAway(e);
+  if (signal.aborted) throw new NotDone(`Quail was stopped before it changed anything. ${NOTHING_CHANGED}`);
+  const ids = plan.mails.map((m) => m.messageId);
+  // From here on a failure that isn't NotDone may have changed some: run.ts asks look(), which can't tell.
+  const filed = await filedAs(outbox, { action: plan.action, label: plan.label?.name }, ids, true, {
+    from: new Map(Object.entries(sendersOf(plan))),
+    signal,
+  });
+  if (!filed.done.length && !filed.already.length) throw new NotDone(NONE_THERE[plan.action]);
+  return putAwayReceipt(plan, filed);
+}
+
+/**
+ * Whether it happened is nothing quail can find out afterwards: that a mail is archived doesn't say who archived it, and
+ * a Message-ID is only what its sender wrote. So a row whose answer got lost waits for the owner's word (settled).
+ */
+const lookPutAway = async (): Promise<'unsure'> => 'unsure';
+
+/**
+ * The owner looked and says it happened. Every mail of the card is taken for changed now, but for one quail knew was
+ * read before: Undo then puts back what the card would have changed.
+ */
+function settledPutAway(e: EffectRow, happened: boolean): Receipt | undefined {
+  if (!happened) return undefined;
+  const account = accountNow();
+  if (!account) return undefined;
+  try {
+    const plan = putAwayOf(e, account.address);
+    const before = (m: PutAwayPlan['mails'][number]) => plan.action === 'read' && m.wasRead;
+    const filed = {
+      done: plan.mails.filter((m) => !before(m)).map((m) => m.messageId),
+      already: plan.mails.filter(before).map((m) => m.messageId),
+    };
+    return { ...putAwayReceipt(plan, filed), text: `${e.shown.title}: done, you said.` };
+  } catch {
+    return undefined;
+  }
+}
+
+const PUT_AWAY = z.object({
+  done: z.array(z.string()),
+  already: z.array(z.string()),
+  from: z.record(z.string(), z.string()),
+});
+const PUT_AWAY_ARGS = z.object({ action: z.enum(['archive', 'read', 'label']), label: z.string().optional() });
+
+/**
+ * Takes back what was done to the mails the receipt names, and nothing else: one the owner had archived before stays
+ * archived. From the row alone: the inbox's rows may be forgotten by now. `changed`: none of them is where quail left
+ * it, so nothing was touched.
+ */
+async function takeBack(e: EffectRow): Promise<'undone' | 'changed'> {
+  const { done, from } = refOf(PUT_AWAY, e);
+  const how = PUT_AWAY_ARGS.safeParse(e.args).data;
+  if (!how) throw new Error("Quail can't read what it was to do.");
+  if (!done.length) return 'undone';
+  const account = accountNow();
+  if (!account) throw new Error("Your mail isn't set up, so quail can't reach these mails.");
+  const outbox = await openOutbox(account);
+  const filed = await filedAs(outbox, { action: how.action, label: how.label?.trim() }, done, false, {
+    from: new Map(Object.entries(from)),
+  });
+  return filed.done.length || filed.already.length ? 'undone' : 'changed';
+}
+
+const IDS = z.object({ ids: z.array(z.int()) });
+
+/** Since when each mail of a row was read or put away, as the mail source noted it. */
+const CHANGED_SINCE = `SELECT count(DISTINCT c.external) AS n, max(c.got) AS got FROM inbox m
+JOIN inbox c ON c.source = 'mail' AND c.external = m.external AND c.rev IN ('gone', 'read')
+WHERE m.id IN (SELECT value FROM json_each(:ids)) AND c.got > :since`;
+
+/**
+ * Why a card that puts mails away is out of date: one of its mails was read or put away since it was made, by the owner
+ * or by quail. Asked again, the tool refuses a mail that has left the Inbox. Fails closed, as stale() does.
+ */
+function putAwayStale(e: EffectRow): string | undefined {
+  try {
+    const ids = IDS.safeParse(e.args).data?.ids;
+    if (!ids) return "Quail can't tell which mails these are. Read it again.";
+    const row = getDb()
+      .prepare(CHANGED_SINCE)
+      .get({ ids: JSON.stringify(ids), since: e.made });
+    const n = Number(row?.n ?? 0);
+    if (!n) return undefined;
+    const which = n === 1 ? 'One of these mails has' : `${n} of these mails have`;
+    return `${which} been read or put away since this was asked (${secondSaid(Number(row?.got))}). Read it again.`;
+  } catch {
+    return "Quail couldn't tell whether these mails changed since. Read it again.";
+  }
+}
+
+/** Puts mails away and takes them back: mail.file and mail.label. */
+const PUTS_AWAY: Performer = {
+  stale: putAwayStale,
+  takes,
+  act: putAway,
+  look: lookPutAway,
+  undo: takeBack,
+  settled: settledPutAway,
+};
+
+/** The kinds that write the owner's mail, or put it away. */
 export const MAIL = {
   'mail.send': { stale, takes, act: send, look },
   'mail.draft': { stale, takes, act: leaveDraft, look, undo: removeDraft },
+  'mail.file': PUTS_AWAY,
+  'mail.label': PUTS_AWAY,
 } as const satisfies Record<string, Performer>;

@@ -44,6 +44,17 @@ export interface Filed {
   already: readonly string[];
 }
 
+/** How mails are put away or taken back. */
+export interface Filing {
+  /**
+   * The sender each mail has by its Message-ID, as quail's row of it says. An id is only what a sender wrote: a mail
+   * from a shop can carry the id of the bank's warning, so a mail at the server from anyone else is left alone.
+   */
+  from?: ReadonlyMap<string, string>;
+  /** Hangs up when it aborts: before anything was changed that is NotDone, afterwards "maybe". */
+  signal?: AbortSignal;
+}
+
 /**
  * What quail can do with the owner's mail, for src/autonomy/perform/mail.ts alone. Each thing connects, works and hangs
  * up. NotDone means that it certainly didn't happen; any other error means "maybe".
@@ -66,9 +77,9 @@ export interface Outbox {
   /** Puts a draft in the bin. `gone`: there is none with this id. `changed`: it isn't as quail left it, so it stays. */
   removeDraft(messageId: string): Promise<'removed' | 'gone' | 'changed'>;
   /** Moves mails between Inbox and archive, or marks them. */
-  file(messageIds: readonly string[], to: 'archive' | 'inbox' | 'read' | 'unread'): Promise<Filed>;
+  file(messageIds: readonly string[], to: 'archive' | 'inbox' | 'read' | 'unread', o?: Filing): Promise<Filed>;
   /** Labels mails in Gmail, where they stay. Elsewhere it moves them to the folder of that name. `on: false`: back. */
-  label(messageIds: readonly string[], name: string, on: boolean): Promise<Filed>;
+  label(messageIds: readonly string[], name: string, on: boolean, o?: Filing): Promise<Filed>;
 }
 
 /** Quail can't tell whether it happened. The words are quail's own, as in MailTrouble. */
@@ -390,15 +401,19 @@ const senderOf = (m: FetchMessageObject): string => m.envelope?.from?.[0]?.addre
 /** Mails by their Message-ID. */
 type Found = Map<string, FetchMessageObject[]>;
 
+/** The sender each mail must have, by its Message-ID (Filing.from). Absent: whoever it is. */
+type Senders = ReadonlyMap<string, string> | undefined;
+
 /**
  * mailsWith for each of `ids`, in each of `folders`. An id is only what the sender wrote: one that mails of two senders
  * share, in whichever of these folders, names neither, or a mail from a shop could have the bank's warning put away with
- * it. The last folder stays open.
+ * it. Nor does one whose mail is from anyone but `from` says. The last folder stays open.
  */
 async function foundIn(
   client: ImapFlow,
   folders: readonly string[],
   ids: readonly string[],
+  from: Senders,
   more?: { labels: true },
 ): Promise<Found[]> {
   const found: Found[] = [];
@@ -411,8 +426,12 @@ async function foundIn(
     }
     found.push(here);
   }
-  const isShared = (id: string) => new Set(found.flatMap((f) => f.get(id) ?? []).map(senderOf)).size > 1;
-  for (const id of ids.filter(isShared)) for (const here of found) here.delete(id);
+  const sendersOf = (id: string) => new Set(found.flatMap((f) => f.get(id) ?? []).map(senderOf));
+  const isOthers = (id: string) => {
+    const senders = sendersOf(id);
+    return senders.size > 1 || (from !== undefined && senders.size === 1 && !senders.has(from.get(id) ?? ''));
+  };
+  for (const id of ids.filter(isOthers)) for (const here of found) here.delete(id);
   return found;
 }
 
@@ -441,9 +460,15 @@ async function move(box: Mailbox, uids: readonly number[], to: string): Promise<
  * answer says how all of it went. The Inbox comes first both ways, since Gmail's archive also holds what is in the
  * Inbox. Coming back from there is a copy: taking a mail out of All Mail is deleting it.
  */
-async function moveMails(box: Mailbox, ids: readonly string[], folder: string, way: 'out' | 'back'): Promise<Filed> {
+async function moveMails(
+  box: Mailbox,
+  ids: readonly string[],
+  folder: string,
+  way: 'out' | 'back',
+  from: Senders,
+): Promise<Filed> {
   const { client } = box;
-  const [inbox, elsewhere] = await foundIn(client, [INBOX, folder], ids);
+  const [inbox, elsewhere] = await foundIn(client, [INBOX, folder], ids, from);
   for (const id of inbox.keys()) elsewhere.delete(id);
   const [done, already] = way === 'out' ? [inbox, elsewhere] : [elsewhere, inbox];
   const uids = uidsOf(done.values());
@@ -476,10 +501,10 @@ async function mark(
 }
 
 /** Marks mails as read or unread, wherever they are of the Inbox and the archive. */
-async function markRead(box: Mailbox, ids: readonly string[], archive: string | undefined, on: boolean) {
+async function markRead(box: Mailbox, ids: readonly string[], archive: string | undefined, on: boolean, from: Senders) {
   const filed: { done: string[]; already: string[] } = { done: [], already: [] };
   const folders = [INBOX, ...(archive ? [archive] : [])];
-  const found = await foundIn(box.client, folders, ids);
+  const found = await foundIn(box.client, folders, ids, from);
   for (const [i, folder] of folders.entries()) {
     for (const id of [...filed.done, ...filed.already]) found[i].delete(id);
     if (!found[i].size) continue;
@@ -491,21 +516,26 @@ async function markRead(box: Mailbox, ids: readonly string[], archive: string | 
   return { done: ids.filter((id) => filed.done.includes(id)), already: ids.filter((id) => filed.already.includes(id)) };
 }
 
-async function file(box: Mailbox, ids: readonly string[], to: 'archive' | 'inbox' | 'read' | 'unread'): Promise<Filed> {
+async function file(
+  box: Mailbox,
+  ids: readonly string[],
+  to: 'archive' | 'inbox' | 'read' | 'unread',
+  from: Senders,
+): Promise<Filed> {
   const { archive } = await foldersOf(box.client);
-  if (to === 'read' || to === 'unread') return markRead(box, ids, archive, to === 'read');
+  if (to === 'read' || to === 'unread') return markRead(box, ids, archive, to === 'read', from);
   if (!archive) throw noArchive(box.client);
-  return moveMails(box, ids, archive, to === 'archive' ? 'out' : 'back');
+  return moveMails(box, ids, archive, to === 'archive' ? 'out' : 'back', from);
 }
 
-async function label(box: Mailbox, ids: readonly string[], name: string, on: boolean): Promise<Filed> {
+async function label(box: Mailbox, ids: readonly string[], name: string, on: boolean, from: Senders): Promise<Filed> {
   const { client } = box;
   const folders = await foldersOf(client);
   const own = folders.own(name);
   if (!own) throw new NotDone(`There is no ${isGmail(client) ? 'label' : 'folder'} "${itsWords(name)}" in your mail.`);
-  if (!isGmail(client)) return moveMails(box, ids, own, on ? 'out' : 'back');
+  if (!isGmail(client)) return moveMails(box, ids, own, on ? 'out' : 'back', from);
   if (!folders.archive) throw noArchive(client);
-  const [found] = await foundIn(client, [folders.archive], ids, { labels: true });
+  const [found] = await foundIn(client, [folders.archive], ids, from, { labels: true });
   return mark(box, found, (m) => m.labels?.has(own) === true, { flag: own, on, label: true });
 }
 
@@ -549,7 +579,8 @@ const neverCertain = <T>(work: Promise<T>): Promise<T> =>
 /** The owner's outgoing mail. Reads the password once; throws NotDone when there is none for this account. */
 export async function openOutbox(account: MailAccount): Promise<Outbox> {
   const password = passwordOrNotDone(account);
-  const inbox = <T>(work: (box: Mailbox) => Promise<T>) => inMailbox(account, password, work);
+  const inbox = <T>(work: (box: Mailbox) => Promise<T>, signal?: AbortSignal) =>
+    inMailbox(account, password, work, signal);
   // Sent gets the bytes that went out, date and all. The outbox of an effect writes one mail.
   let last: { of: string; raw: Buffer } | undefined;
   const bytesOf = async (m: OutgoingMail) => {
@@ -588,8 +619,8 @@ export async function openOutbox(account: MailAccount): Promise<Outbox> {
       await (folder === 'sent' ? neverCertain(saving) : saving);
     },
     removeDraft: (id) => inbox((box) => removeDraft(box, id)),
-    file: (ids, to) => inbox((box) => file(box, [...new Set(ids)], to)),
-    label: (ids, name, on) => inbox((box) => label(box, [...new Set(ids)], name, on)),
+    file: (ids, to, o = {}) => inbox((box) => file(box, [...new Set(ids)], to, o.from), o.signal),
+    label: (ids, name, on, o = {}) => inbox((box) => label(box, [...new Set(ids)], name, on, o.from), o.signal),
   };
 }
 
