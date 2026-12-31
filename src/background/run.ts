@@ -272,6 +272,7 @@ async function converse(run: BackgroundRun, on: OnModel): Promise<RunEnd> {
     ...end,
     ...(!end.problem && session.unsaved && { problem: `The conversation could not be saved: ${session.unsaved}` }),
     said: progress.finished?.said ?? progress.said,
+    ...(progress.finished && { calledFinish: true as const }),
     ...(progress.finished?.as && { finished: progress.finished.as }),
     ...{ label: session.labels.label, leftOut, turnedAway: progress.turnedAway, usd: purse.usd },
     effects: [...new Set([...progress.effects, ...effectsOf(run.id)])].sort((a, b) => a - b),

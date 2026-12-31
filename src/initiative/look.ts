@@ -5,7 +5,7 @@ import { join, others, type Writer } from '../autonomy/label';
 import { clockSaid } from '../autonomy/said';
 import { runBackground } from '../background/run';
 import { type Config, routeModel, sharedKinds } from '../config';
-import { jobRow, wokeOf } from '../keeper/earlier';
+import { causeOf, jobRow, wokeOf } from '../keeper/earlier';
 import type { InboxItem, Job } from '../keeper/types';
 import { runsHere } from '../llm/providers';
 import { mayGet } from '../llm/share';
@@ -21,6 +21,7 @@ import {
   oldCards,
   openWants,
   type Want,
+  withdrawCards,
   withdrawNudges,
 } from '../store/nudges';
 import { headText, plainLine } from '../util/text';
@@ -48,6 +49,8 @@ const TITLE_MOST = 120;
 
 /** Why the cards of an earlier look go: they were drafted before the newest mail. */
 export const NEWER_MAIL = 'A newer mail came.';
+/** Why a card goes that was proposed by a look whose model could not have the mail. */
+const NOT_READ = "Quail couldn't read the mail this would answer.";
 /** On the page, in a line that no model could read. */
 export const NO_MODEL_READS =
   "Quail couldn't read this: your mail stays on this Mac, and no model runs here. Change it under Sharing.";
@@ -164,8 +167,12 @@ export function lookModel(config: Config): 'assistant' | 'chat' | undefined {
   return mayRead(routeModel(config, config.models.chat)) ? 'chat' : undefined;
 }
 
-/** The cards of earlier looks into this conversation that still wait or are held: they were drafted before this mail. */
-const EARLIER_CARDS = `SELECT id FROM effects WHERE state IN ('waiting', 'held') AND cause <> :cause
+/**
+ * The cards of earlier looks into this conversation that still wait, or that a standing yes holds: they were drafted
+ * before this mail. One the owner said yes to stays theirs: they can still stop it.
+ */
+const EARLIER_CARDS = `SELECT id FROM effects WHERE cause <> :cause
+  AND (state = 'waiting' OR (state = 'held' AND decided_by = 'grant'))
   AND (job IN (SELECT id FROM jobs WHERE runner = 'initiative' AND ref = :ref)
     OR cause IN (SELECT cause FROM nudges WHERE topic = :ref AND cause IS NOT NULL))`;
 
@@ -226,6 +233,11 @@ function cardLine(
 
 /** What code makes of how a look ended. Throws, to be tried again, while no model answered and tries are left. */
 function afterLook(job: Job, run: BackgroundRun, end: RunEnd, mails: readonly Lined[], now: number): string {
+  // The model was given the headings alone: what it said or proposed was not about the mail.
+  if (end.leftOut.some(({ kind }) => kind === 'mail')) {
+    withdrawCards(job.cause, NOT_READ, now);
+    return `No model may read this mail: ${linesInPlace(job.ref, mails, now, NO_MODEL_READS)}`;
+  }
   const told = getDb().prepare('SELECT 1 FROM nudges WHERE key = ? AND run = ?').get(job.cause, run.id);
   if (told) {
     endLines(job.ref, { keep: [job.cause], shown: true, now });
@@ -239,7 +251,8 @@ function afterLook(job: Job, run: BackgroundRun, end: RunEnd, mails: readonly Li
   }
   const problem = end.problem ?? 'no model answered';
   if (end.outage && job.tries < TRIES) throw new Error(`Quail couldn't look into it: ${problem}`);
-  if (end.state === 'done') {
+  // Words alone may be what a small model meant to tell: only finish() says that there is nothing.
+  if (end.state === 'done' && end.calledFinish) {
     // What was not shown yet ends. One that was stays, with Draft an answer in place of its card.
     endLines(job.ref, { keep: [], shown: false, now });
     return `Looked into ${job.ref}: nothing to tell. ${plainLine(end.said)}`.trim();
@@ -287,5 +300,11 @@ export function gaveUpLook(job: number, now: number): string {
   const row = jobRow(job);
   if (row?.runner !== 'initiative' || !row.ref.startsWith(LOOK)) return `The job ${job} was no look into mail.`;
   const mails = wokeOf(row).flatMap((item) => linedOf(item) ?? []);
-  return `Quail gave up looking into ${row.ref}: ${linesInPlace(row.ref, mails, now)}`;
+  // Only what this look said: a newer one may have told something since.
+  const others = getDb()
+    .prepare("SELECT key FROM nudges WHERE topic = ? AND cause IS NOT ? AND state IN ('new', 'ready', 'shown')")
+    .all(row.ref, causeOf(row))
+    .map(({ key }) => String(key));
+  withdrawNudges(row.ref, { now, keep: others, shown: false, acted: false, why: NEWER_MAIL });
+  return `Quail gave up looking into ${row.ref}: ${linesByCode(mails, now)}`;
 }

@@ -111,6 +111,23 @@ export function toneFor(tones: readonly Tone[], kind: NudgeKind, person: Writer 
   return undefined;
 }
 
+/** How much quieter each word of the owner's keeps a row: the lower, the quieter. */
+const QUIET: Record<Tone['say'], number> = { never: 0, unread: 0, digest: 1, sooner: 3 };
+const NOTHING_SAID = 2;
+const quietness = (say: Tone['say'] | undefined) => (say === undefined ? NOTHING_SAID : QUIET[say]);
+
+/**
+ * What the owner said about a row. Where only the domain of its mail is proven, what they said of the address in From
+ * counts too, but only to keep it quieter: anyone at the domain can write that From, and so claim a Sooner.
+ */
+function toneOf(tones: readonly Tone[], n: Row, sender: Sender | undefined): Tone['say'] | undefined {
+  const said = toneFor(tones, n.kind, n.person);
+  if (!n.person?.startsWith('domain:') || !sender?.address) return said;
+  const ofAddress = toneFor(tones, n.kind, `mail:${sender.address}`);
+  if (ofAddress === undefined || ofAddress === 'sooner') return said;
+  return quietness(ofAddress) < quietness(said) ? ofAddress : said;
+}
+
 /** Why somebody's mail may not interrupt; undefined for a proven address the owner has written to. */
 const strangeness = (s: Sender): Held | undefined => (!s.proven ? 'unproven' : !s.known ? 'stranger' : undefined);
 
@@ -175,7 +192,7 @@ export function weigh(n: Row, f: Facts): WeighedRow {
   // The owner pressed for it and waits, so nothing holds it back. The gate shows it without sound and doesn't count it.
   if (n.said.asked) return { ...row, most: 'break', least: 'break', pressing: true };
   const origin = originOf(n, f);
-  const tone = toneFor(f.tones, n.kind, n.person);
+  const tone = toneOf(f.tones, n, f.sender);
   const { most, held } = limitsOn(origin, tone, f).reduce((a, b) => (quieter(a.most, b.most) === a.most ? a : b));
   return {
     ...row,

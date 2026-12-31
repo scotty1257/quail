@@ -1,6 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Label } from '../src/autonomy/label';
+import { noteSpent } from '../src/background/budget';
+import { runBackground } from '../src/background/run';
 import type { Config } from '../src/config';
 import { initiativeRunner } from '../src/initiative/initiative';
 import { lineOf, NEWER_MAIL, NO_MODEL_READS } from '../src/initiative/look';
@@ -14,13 +16,19 @@ import { PURPOSES } from '../src/modes/background';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
-import { addNudge, addWant, noteWritten, nudgesAbout } from '../src/store/nudges';
+import { addNudge, addTone, addWant, noteWritten, nudgesAbout } from '../src/store/nudges';
 import type { Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
-import { backgroundConfigFor, backgroundHome } from './fakes/background';
+import { backgroundConfigFor, backgroundHome, HOSTED, toFake } from './fakes/background';
 import { noStandIns, standIn } from './fakes/performers';
 
 vi.mock('../src/autonomy/perform', async (real) => (await import('./fakes/performers')).withStandIns(await real()));
+
+/** The real run, which a test can have end otherwise once. */
+vi.mock('../src/background/run', async (real) => {
+  const own = await real<typeof import('../src/background/run')>();
+  return { ...own, runBackground: vi.fn(own.runBackground) };
+});
 
 /** Every session waits next to nothing before it asks a busy server again. */
 vi.mock('../src/modes', async (real) => {
@@ -37,6 +45,7 @@ vi.mock('../src/modes', async (real) => {
  */
 
 const near = new FakeOpenAI('llama');
+const far = new FakeOpenAI('openai');
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 /** 9:12 in the morning, when Ana writes. */
@@ -46,10 +55,16 @@ const ANA = 'ana@example.com';
 const THREAD = 'lunch';
 const TOLD = 'Ana asks if Thursday at one works';
 
-beforeAll(() => near.start());
-afterAll(() => near.close());
+beforeAll(async () => {
+  await Promise.all([near.start(), far.start()]);
+});
+afterAll(() => {
+  near.close();
+  far.close();
+});
 beforeEach(() => {
   near.reset();
+  far.reset();
   backgroundHome(NOW);
   noteWritten([{ address: ANA, name: 'Ana' }], NOW - 7 * DAY);
 });
@@ -255,6 +270,113 @@ describe('Ana’s mail at 9:12', () => {
   });
 });
 
+describe('how a look ends', () => {
+  it('leaves the line of the mail when the model stops with words and neither tells nor finishes', async () => {
+    const config = configFor();
+    const mail = mailFrom();
+    addNudge(lineOf({ item: mail, data: mail.data as MailIn }, { kind: 'reply', worth: 'digest' }), NOW);
+    wakeLook(mail);
+    near.script = [{ content: 'Done.' }];
+    expect(await runNext(config, NOW)).toBe(true);
+    expect(open().map((n) => n.key)).toEqual([`sort|${mail.external}`]);
+  });
+
+  it('writes the line by code for a mail sorting had no line for, when the model only answers in words', async () => {
+    const config = configFor();
+    const mail = mailFrom();
+    wakeLook(mail);
+    near.script = [{ content: 'Ana wants lunch.' }];
+    await runNext(config, NOW);
+    expect(open().map((n) => ({ key: n.key, by: n.said.by }))).toEqual([{ key: `sort|${mail.external}`, by: 'sort' }]);
+  });
+
+  it('takes back for a newer mail a card that waits, or that a standing yes holds, but not one the owner said yes to', async () => {
+    const config = configFor();
+    const states = (): unknown[] =>
+      getDb()
+        .prepare('SELECT state, decided_by FROM effects ORDER BY id')
+        .all()
+        .map((row) => ({ ...row }));
+    for (const [decided, kept] of [
+      ['grant', false],
+      ['owner', true],
+    ] as const) {
+      getDb().prepare('DELETE FROM effects').run();
+      getDb().prepare('DELETE FROM jobs').run();
+      wakeLook(mailFrom());
+      near.script = answersAna();
+      await runNext(config, NOW);
+      getDb()
+        .prepare("UPDATE effects SET state = 'held', decided_by = ?, grant_id = 1, due = ?")
+        .run(decided, NOW + 10 * MINUTE);
+      wakeLook(mailFrom({ title: 'Re: Lunch?', body: 'Or Friday?' }), NOW + MINUTE);
+      near.script = [call('tell', { ...TELL, title: 'Ana asks about Friday' }), call('finish')];
+      await runNext(config, NOW + MINUTE);
+      expect(states()).toEqual([{ state: kept ? 'held' : 'expired', decided_by: decided }]);
+    }
+  });
+
+  it('asks the owner before a second answer to somebody quail already answered since their newest mail', async () => {
+    const config = configFor();
+    wakeLook(mailFrom());
+    near.script = answersAna();
+    await runNext(config, NOW);
+    // The owner said yes, and it went out at 9:30.
+    const sent = NOW + 18 * MINUTE;
+    for (const state of ['held', 'sending', 'done'])
+      getDb()
+        .prepare("UPDATE effects SET state = ?, decided_by = 'owner', decided = ?, changed = ?")
+        .run(state, sent, sent);
+    const again = mailFrom({ title: 'Re: Lunch?', body: 'Great, and shall I book?', at: NOW + 10 * MINUTE });
+    wakeLook(again, NOW + 40 * MINUTE);
+    near.script = answersAna();
+    await runNext(config, NOW + 40 * MINUTE);
+    const [, second] = getDb().prepare('SELECT state, why FROM effects ORDER BY id').all();
+    expect(second).toMatchObject({ state: 'waiting', why: 'Quail already answered this at 09:30.' });
+  });
+
+  it('runs on the chat’s model when the assistant’s is hosted, mail may not go to it, and the chat’s runs here', async () => {
+    const config = configFor();
+    toFake(far);
+    config.models = { ...config.models, assistant: HOSTED };
+    wakeLook(mailFrom());
+    near.script = [call('tell', TELL), call('finish')];
+    await runNext(config, NOW);
+    expect(far.requests).toEqual([]);
+    expect(near.requests.length).toBeGreaterThan(0);
+    expect(open().map((n) => n.title)).toEqual([TOLD]);
+  });
+
+  it('writes the line by code when the day’s money for the assistant is used up', async () => {
+    const config = configFor();
+    toFake(far);
+    config.models = { ...config.models, assistant: HOSTED };
+    config.share = { ...config.share, mail: true };
+    config.assistant = { ...config.assistant, spendPerDay: 2 };
+    noteSpent({ run: 'earlier', what: 'run', model: HOSTED, cost: { costUsd: 2.5 } });
+    const mail = mailFrom();
+    wakeLook(mail);
+    expect(await runNext(config, NOW)).toBe(true);
+    expect(far.requests).toEqual([]);
+    expect(open().map((n) => ({ key: n.key, by: n.said.by }))).toEqual([{ key: `sort|${mail.external}`, by: 'sort' }]);
+  });
+
+  it('counts as one that no model could read when the mail was left out of what the model got', async () => {
+    const config = configFor();
+    const real = (await vi.importActual<typeof import('../src/background/run')>('../src/background/run')).runBackground;
+    vi.mocked(runBackground).mockImplementationOnce(async (...a) => ({
+      ...(await real(...a)),
+      leftOut: [{ kind: 'mail', count: 1 }],
+    }));
+    wakeLook(mailFrom());
+    near.script = [call('tell', TELL), call('finish')];
+    await runNext(config, NOW);
+    expect(open().map((n) => ({ title: n.title, body: n.body }))).toEqual([
+      { title: 'Ana: Lunch?', body: NO_MODEL_READS },
+    ]);
+  });
+});
+
 describe('a look that is killed', () => {
   it.each([0, 1, 2, 3, 4])('at request %i, and started again, still gives one line and one card', async (at) => {
     const config = configFor();
@@ -295,7 +417,7 @@ describe('a look without a model', () => {
     ]);
   });
 
-  it('that may read the mail runs no look, and the line says why', async () => {
+  it('when no model may read the mail, runs no look, and the line says why', async () => {
     const config = configFor();
     config.models = { ...config.models, chat: 'openrouter/lab/magpie', assistant: '' };
     wakeLook(mailFrom());
@@ -328,6 +450,26 @@ describe('a look without a model', () => {
     await nudges.run(gaveUp, { signal: new AbortController().signal });
     expect(open().map((n) => n.title)).toEqual(['Ana: Lunch?']);
   });
+
+  it('given up by the keeper, ends only what that look said, and leaves a newer look’s line', async () => {
+    const config = configFor();
+    const mail = mailFrom();
+    wakeLook(mail);
+    const job = Number(getDb().prepare('SELECT id FROM jobs').get()?.id);
+    getDb().prepare("UPDATE jobs SET state = 'failed' WHERE id = ?").run(job);
+    // A newer mail was looked into meanwhile, and its look told.
+    wakeLook(mailFrom({ title: 'Re: Lunch?', body: 'Or Friday?' }), NOW + MINUTE);
+    near.script = [call('tell', { ...TELL, title: 'Ana asks about Friday' }), call('finish')];
+    await runNext(config, NOW + MINUTE);
+    const nudges = nudgesRunner(config, { now: () => NOW, presence: () => undefined, show: () => {} });
+    const gaveUp: Job = { id: 1, runner: 'nudges', ref: `gaveup:${job}`, woke: [], cause: 'c', tries: 1, before: [] };
+    await nudges.run(gaveUp, { signal: new AbortController().signal });
+    expect(
+      open()
+        .map((n) => n.title)
+        .sort(),
+    ).toEqual(['Ana asks about Friday', 'Ana: Lunch?']);
+  });
 });
 
 describe('what a mail can make quail say', () => {
@@ -352,6 +494,23 @@ describe('what a mail can make quail say', () => {
     expect(line.want).toBeUndefined();
     expect(messagesOf(0)[1].content).toContain('proves only that the newest mail comes from example.com');
     expect(await deliverAt(config, NOW + MINUTE)).toEqual([]);
+  });
+
+  it('is quiet when the owner said Never to the From address, though only its domain is proven', async () => {
+    const config = configFor();
+    const said = { kind: '' as const, person: `mail:${ANA}` as const, said: 'Never about Ana.' };
+    for (const say of ['never', 'sooner'] as const) {
+      getDb().prepare('DELETE FROM nudges').run();
+      getDb().prepare('DELETE FROM jobs').run();
+      addTone({ ...said, say }, NOW - DAY);
+      wakeLook(mailFrom({ writer: 'domain' }));
+      near.script = [call('tell', { ...TELL, if_missed: 'serious', welcome: 'sure' }), call('finish')];
+      await runNext(config, NOW);
+      expect(await deliverAt(config, NOW + MINUTE)).toEqual([]);
+      // Never quiets it; Sooner, which anyone at the domain could claim, makes it no louder than the summary.
+      const channel = getDb().prepare('SELECT channel FROM nudges').get()?.channel;
+      expect(channel).toBe(say === 'never' ? 'silent' : 'digest');
+    }
   });
 
   it('names no wish it wasn’t given, and no time that is past or no time', async () => {

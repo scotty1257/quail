@@ -56,6 +56,11 @@ export interface RunEnd {
   /** What it told finish(), or its last answer. */
   said: string;
   finished?: Finished;
+  /**
+   * finish() was called. Without it a run that is `done` only stopped with words of its own, which say nothing code can
+   * stand behind: a small model may have meant to tell something.
+   */
+  calledFinish?: true;
   label: Label;
   leftOut: readonly LeftOut[];
   /** The effects it proposed, by id. */
