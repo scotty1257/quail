@@ -1309,6 +1309,13 @@ describe('Stop and Send now', () => {
     expect(await desk.takeBack(99, 'desktop')).toEqual({ ok: false, text: "Quail can't find that any more." });
   });
 
+  it('says that one whose time ran out, as in a sleep, did not go out', async () => {
+    const waits = held(mail(), mayDo());
+    exec(`UPDATE effects SET state = 'expired' WHERE id = ${waits.id}`);
+    const told = { ok: false, text: "This didn't go out: its time was over." };
+    expect(await desk.takeBack(waits.id, 'phone')).toEqual(told);
+  });
+
   it('says why it was put off for now, and no more of that once it was stopped', async () => {
     const act = standIn('mail.send');
     act.wait = () => 'You are using the Mac.';

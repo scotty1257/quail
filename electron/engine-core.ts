@@ -1,5 +1,6 @@
 import { createDesk, type Desk, type Told } from '../src/autonomy/desk';
 import { type Config, readConfig } from '../src/config';
+import { macDoorbell } from '../src/doorbell/mac';
 import { settleOnceStarted } from '../src/engine/assistant';
 import { type FramePort, serveChannel } from '../src/engine/channel';
 import { type ConversationLists, SessionHub } from '../src/engine/hub';
@@ -66,6 +67,8 @@ export interface EngineOptions {
   heldInBar?: () => readonly number[];
   /** Does Later or Not this kind for a nudge, pressed at the Mac. Default pressNudge; the tests pass a fake. */
   pressNudge?: (nudge: number, press: NudgePress) => Told;
+  /** Makes the way to the owner's phone (src/doorbell/mac.ts). Default macDoorbell; the tests pass a fake. */
+  makeDoorbell?: typeof macDoorbell;
 }
 
 export interface Engine {
@@ -130,8 +133,24 @@ export function startEngine(o: EngineOptions): Engine {
   let presence: Presence = nobodyHere();
   let madeKeeper: Keeper | undefined;
   const shown = new ShownNotices(o.refuseNotice ?? refuseNotice, toLog);
+  // Made before the keeper, whose parts take the doorbell that answers through it. It calls the keeper only later.
+  const desk = (o.makeDesk ?? createDesk)(
+    o.config,
+    () => {
+      keeper.poke('row');
+      parts.changed();
+    },
+    () => madeKeeper?.state,
+  );
+  // It does nothing while assistant.phone is off, and follows the switch; it rings only while the owner is away.
+  const doorbell = (o.makeDoorbell ?? macDoorbell)(o.config, desk, {
+    settings,
+    presence: () => presence,
+    log: toLog,
+  });
   const parts = {
     ...mac,
+    doorbell,
     // Another quail's conversations are the owner's too. Those are asked for only when none of these works.
     idleMs: () => {
       const own = idleMs();
@@ -159,14 +178,6 @@ export function startEngine(o: EngineOptions): Engine {
   };
   const keeper = (o.startKeeper ?? createKeeper)(o.config, withFeatures(o.config, parts));
   madeKeeper = keeper;
-  const desk = (o.makeDesk ?? createDesk)(
-    o.config,
-    () => {
-      keeper.poke('row');
-      parts.changed();
-    },
-    () => keeper.state,
-  );
   const post = (said: AssistantSaid) => o.parent.post({ type: 'assistant', ...said });
   const press = o.pressNudge ?? ((id, how) => pressNudge(id, how, 'desktop', settings(), Date.now()));
   const pressed = (id: number, how: NudgePress): Told => {
@@ -185,7 +196,7 @@ export function startEngine(o: EngineOptions): Engine {
     cancelSettling();
     assistant.close();
     shown.close();
-    stopping ??= closeEverything({ keeper, hub, mcp, assistant }, o.closeDb ?? closeStore, () => {
+    stopping ??= closeEverything({ keeper, hub, mcp, assistant, doorbell }, o.closeDb ?? closeStore, () => {
       stopObserving();
       stopWatching();
       lists.cancel();
@@ -207,6 +218,7 @@ export function startEngine(o: EngineOptions): Engine {
         // A turn the sleep stopped or slowed shows in the log next to this line.
         log(`--- ${new Date().toISOString()} The Mac woke from sleep.\n`);
         keeper.poke('woke');
+        doorbell.look();
         assistant.changed();
         return;
       case 'env':
@@ -216,6 +228,8 @@ export function startEngine(o: EngineOptions): Engine {
         const { type: _, ...now } = msg;
         presence = cameBack(presence, now);
         keeper.poke('row');
+        // Locked, away or about to sleep, the phone is to ring for what waits: the list goes again at once.
+        doorbell.look();
         return;
       }
       case 'assistant':
@@ -588,7 +602,13 @@ const LAST_ACTS_MS = 8_000;
  * back to zero.
  */
 async function closeEverything(
-  { keeper, hub, mcp, assistant }: { keeper: Keeper; hub: SessionHub; mcp: McpHost; assistant: AssistantLine },
+  {
+    keeper,
+    hub,
+    mcp,
+    assistant,
+    doorbell,
+  }: { keeper: Keeper; hub: SessionHub; mcp: McpHost; assistant: AssistantLine; doorbell: { stop(): Promise<void> } },
   closeDb: () => void,
   done: () => void,
 ): Promise<void> {
@@ -609,6 +629,11 @@ async function closeEverything(
     process.stderr.write(`The engine could not stop the MCP servers: ${messageOf(e)}\n`);
   }
   await keeperEnded;
+  // After the keeper, which may still post, and before the database, where it notes which answers it had.
+  await within(
+    KEEPER_FIRST_MS,
+    doorbell.stop().catch(() => {}),
+  );
   try {
     closeDb();
   } catch (e) {

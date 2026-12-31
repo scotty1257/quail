@@ -108,6 +108,7 @@ describe('who may type it', () => {
   const NEEDS_OWNER = [
     ...['setup', 'on', 'resume', 'yes 1', 'yes 1 --from-now-on', 'edit 1', 'reply 1 Tuesday', 'now 2', 'settle 3 yes'],
     ...['settle 3 no', 'again 4', 'may allow reminders', 'may allow 5', 'may keep 1', 'may again 1', 'may go-on 1'],
+    'phone',
   ];
 
   it.each(NEEDS_OWNER)('refuses %s without a terminal, with nothing done', async (line) => {

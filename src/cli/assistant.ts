@@ -53,7 +53,7 @@ const USAGE = `Usage: ${HOW} [status] | setup [day|mail] | on | off | pause [1h 
        ${HOW} yes 12 [--from-now-on] | no 12 | edit 12 | reply 3 "Tuesday"
        ${HOW} back 41 | now 41 | settle 41 yes|no | again 41 | wrong 41
        ${HOW} may [allow <what> [address or place] | end 5 | keep 5 | again 5 | go-on 5 | not-now 12 [--for-good]]
-       ${HOW} did [41] | record`;
+       ${HOW} did [41] | record | phone`;
 
 const NOT_FROM_A_SCRIPT = "Type this in a terminal yourself: quail doesn't take an answer from a script.";
 
@@ -180,6 +180,7 @@ const ACTIONS: Readonly<Record<string, Action>> = {
     run: (my, words) => (words.length ? withRow((_, e) => say(cardText(e, Date.now(), HOW)))(my, words) : printDid(my)),
   },
   record: { run: alone(printRecord) },
+  phone: { needsOwner: true, run: alone(setUpPhone) },
 };
 
 /** What comes after `may`. */
@@ -535,6 +536,55 @@ async function keepGrant(my: My, id: number): Promise<void> {
   say(`${inOneLine(grant.title)}\n\n${grantBody(grant)}\n`);
   if (await isYes(my, 'Keep it for longer? [y/N] ')) return tell(my.desk.renew(id, 'terminal'));
   say('Left as it is.');
+}
+
+// The phone
+
+/**
+ * `phone`: which of the owner's passkeys on quail web may answer a card from the phone, one question for each, and then
+ * the switch. Only here and in the app: from then on what such a passkey signs counts as the owner's own answer.
+ */
+async function setUpPhone(my: My): Promise<void> {
+  const [{ believedKeys, passkeySaid, serverPasskeys }, { daySaid }] = await Promise.all([
+    import('../doorbell/mac'),
+    import('../autonomy/words'),
+  ]);
+  const listed = await serverPasskeys(my.config);
+  if ('problem' in listed) return failWhenPrinted(listed.problem);
+  if (!listed.keys.length)
+    return failWhenPrinted(
+      'Quail on the web has no passkey yet. Sign in there on your phone first, then run this again.',
+    );
+  say('A yes or an answer on your phone counts only when a passkey you believe here signed it, each time.');
+  const believed = new Set(believedKeys().map(({ id }) => id));
+  for (const key of listed.keys.filter(({ id }) => !believed.has(id))) {
+    if (await isYes(my, `Believe a yes from this passkey? ${passkeySaid(key, daySaid)}. [y/N] `))
+      tell(my.desk.believe(key, 'terminal'));
+  }
+  // One the server no longer has can still sign on the phone it is on, so the owner says whether it goes.
+  for (const key of believedKeys().filter(({ id }) => !listed.keys.some((k) => k.id === id))) {
+    const said = passkeySaid({ device: key.device, created: key.made }, daySaid);
+    if (await isYes(my, `Quail on the web no longer has this passkey: ${said}. Forget it here too? [y/N] `))
+      tell(my.desk.forget(key.id));
+  }
+  const now = believedKeys();
+  if (!now.length) return say('Quail takes no yes from your phone.');
+  say(`Quail takes a yes from: ${now.map(({ device }) => inOneLine(device)).join(', ')}.`);
+  if (my.config.assistant.phone) return;
+  switchPhoneOn(my.config);
+  say(
+    [
+      'What waits for you now shows on your phone too.',
+      'On the iPhone, open quail on the web in Safari, press Share, then Add to Home Screen. Open it from there and press Allow notifications.',
+    ].join('\n'),
+  );
+}
+
+function switchPhoneOn(config: Config): void {
+  const field = CONFIG_FIELDS.find(({ key }) => key === 'assistant.phone');
+  if (!field) throw new Error('quail has no setting assistant.phone.');
+  ensureConfigFile();
+  saveField(configPath(), config, field, true);
 }
 
 // Whether it runs

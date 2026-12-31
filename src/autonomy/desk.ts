@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { type Config, readConfig } from '../config';
 import { setTomlValue, type TomlScalar } from '../config/edit';
+import type { ServerPasskey } from '../doorbell/mac';
 import type { AssistantView, EffectView } from '../interaction/assistant';
 import { lapse } from '../keeper/news';
 import type { KeeperState, NewItem } from '../keeper/types';
@@ -167,6 +168,13 @@ export interface Desk {
   endMission(mission: string, why: string): void;
   /** The owner was asked about a standing yes they often take back, and wants it to go on. Gives nothing new. */
   goOn(grant: number): Told;
+  /**
+   * Believes a yes from this passkey on the phone, through the doorbell (core 12.6). Only at the Mac, after the owner
+   * read which passkey it is: from then on what it signs is the owner's own answer to a card.
+   */
+  believe(key: ServerPasskey, on: Surface): Told;
+  /** Believes a yes from it no more. It only takes away. */
+  forget(passkey: string): Told;
 }
 
 const ok = (text: string): Told => ({ ok: true, text });
@@ -686,6 +694,8 @@ class OwnersDesk implements Desk {
       switch (row.state) {
         case 'done':
           return this.undo(row);
+        case 'expired':
+          return no("This didn't go out: its time was over.");
         case 'undone':
           return ok(`Put back: ${row.shown.title}.`);
         case 'stopped':
@@ -943,6 +953,30 @@ class OwnersDesk implements Desk {
         .run(Date.now(), grant);
       return ok(ASKS_FROM_NOW_ON);
     });
+  }
+
+  // The phone
+
+  believe(key: ServerPasskey, on: Surface): Told {
+    if (!mayGrant(on)) return no(ALLOW_ON_THE_MAC);
+    const publicKey = Buffer.from(key.publicKey, 'base64url');
+    if (!/^[\w-]{1,1400}$/.test(key.id) || !publicKey.length || publicKey.length > 1024)
+      return no("Quail can't read that passkey. Make it again on the phone.");
+    const device = plainLine(key.device).slice(0, 100) || 'A device';
+    return this.act(() => {
+      getDb()
+        .prepare('INSERT OR REPLACE INTO phone_keys (id, public_key, device, made) VALUES (?, ?, ?, ?)')
+        .run(key.id, publicKey, device, Date.now());
+      return ok(`Quail now takes a yes from ${device} for its own.`);
+    });
+  }
+
+  forget(passkey: string): Told {
+    return this.act(() =>
+      getDb().prepare('DELETE FROM phone_keys WHERE id = ?').run(passkey).changes
+        ? ok('Quail takes no yes from that passkey any more.')
+        : no("Quail didn't take a yes from that passkey."),
+    );
   }
 
   goOn(grant: number): Told {
