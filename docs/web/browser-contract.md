@@ -80,14 +80,14 @@ The assistant acts on the Mac alone. quail web shows its cards to the owner's ph
 - **The Mac checks.** `src/doorbell/mac.ts` acts on a yes or a reply only for a card on the list it put last, with
   that posting's nonce unspent, signed with user verification at the origin of `memory.remote` by a passkey in its own
   `phone_keys`, which only `quail assistant phone` at the Mac fills. It does the card as it posted it, never as the
-  server showed it. A Stop finds only what is still held, so it never becomes an Undo. A list counts as taken only once
+  server showed it. A Stop acts only on what is still held (a stopped or expired one it only names), so it never becomes an Undo. A list counts as taken only once
   the server answered for the newest one, and `reaches` counts only phones whose passkey the Mac believes.
 - **What a server that was taken over can still do** (core 12.6 accepts it): read the cards it holds; show one card
   while the passkey signs another that also waits, since what is signed is the name and the nonce and not the words
   shown; show a reply's question and choices in other words, or have the owner sign other text than they meant to
   type, which the Mac then takes as theirs; list a passkey it made itself while the owner believes the server's list
-  at the Mac, which is why each one is asked by its device and date; and report phones that don't exist, so a hold
-  runs out while the Mac is locked and nobody was rung. It can't make up a card, use a yes twice, or have a Stop, a No
+  at the Mac, which is why each one is asked by its device and date; report phones that don't exist, and drop the owner's No or Stop
+  while the phone shows "The Mac has it.", so a hold runs out while the Mac is locked and nobody was rung. It can't make up a card, use a yes twice, or have a Stop, a No
   or a Pause do more than make quail quieter.
 
 ## The Projects page
