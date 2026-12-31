@@ -836,13 +836,25 @@ the start address, go to OpenStreetMap, at most 20 times a day; traffic and publ
 also says when nobody answered your question in three working days and when a mail came back, naming who it bounced
 from. New mail is sorted by `models.fast` (a hosted one needs `share.mail`) into now, the summary or left out; sorting
 never interrupts you, trusts a sender only when the mail proves that address, and the Assistant page says when it can't
-sort. `quail assistant did` counts what was sorted today.
+sort. `quail assistant did` counts what was sorted today. A mail that matters then gets a closer look by
+`models.assistant` (or by the chat model when only that one runs on this Mac and `share.mail` is off): quail reads it
+and its thread, says what it is in one line ("Ana asks if Thursday at one works"), and when the answer is clear drafts
+it as a card for you to send. Nothing goes out without your yes; without a model that may read the mail it gets a
+summary line only. The assistant can also archive mail, mark it read, or label it (or move it to a folder you already
+have), each on a card naming the sender and how many, with Undo that puts back exactly what it changed. It never
+deletes and makes no labels, and on a mail server that can't move mail without deleting it, it leaves the mail where it
+is. A standing yes for one sender is the starter "Archive mail from one sender" or "Label mail from one sender"; a card
+still asks for more than five mails at once, for someone you write to, and for mail that looked urgent or wasn't
+sorted.
 
 On your phone, quail web's Assistant page shows what the Mac waits on, whole, and when the Mac was last heard. Add it to
 the Home Screen on the iPhone, open it from there and press **Allow notifications** so quail rings the phone when it
 needs you; the push only opens the page. **Yes** asks for your passkey; **No**, **Stop** and **Pause** don't. The cards
 live only in the server's memory; what stays on its disk is each phone's push address and keys, until you sign out.
-The Mac's side arrives in a later wave.
+To set it up, run `quail remote login`, then `quail assistant phone`: it asks about each passkey quail web has
+("Believe a yes from this passkey? iPhone, made on 12 December 2026."), then turns on `assistant.phone`. A yes from the
+phone counts only from a passkey you believed at the Mac, and the Mac checks the signature itself against its own card.
+The phone rings only while you are away, or the Mac is locked or asleep, and not in quiet hours.
 
 With the assistant on, a new chat also has the tool `assistant`: it says what waits for your answer and what goes out
 soon, stops something held before it goes out, and writes a mail you ask for, shown to you on a card first. A rule that

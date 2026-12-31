@@ -3233,6 +3233,16 @@ export function initiativeRunner(config: Config, parts: { presence(): Presence |
 
 ### Wave 12: The answer is already drafted, and the phone rings
 
+**Landed** 2026-12-30: C13b, A9a and IH2. Decided: a newer mail takes back only waiting cards and those a standing yes
+holds, never one the owner said yes to; a look that ends in words without `finish` writes the line by code; a domain-only
+line takes the From address's Never, Unread or Summary but never its Sooner; `Sender.byAddress` makes an address wish
+fit `sure` only when the address itself is proven; putting away never copies-deletes-expunges and refuses on a server
+without MOVE; an id two mails share in one folder, or with no readable sender, is left alone; domain proof is enough for
+a `from:` put-away scope (3.6). Not built: "Set up your phone" on the page (needs a protocol method, app-only),
+`phone.reaches` on the page, `quail keep`'s doorbell, the `message` tool in the initiative purpose (wave 18), and a mail
+put back by Undo can't be put away again (its `gone` rev stays). Still to try: a real "lunch Thursday?" mail on Ornith
+(tell, not plain words), Undo twice for archive, read and label, and the phone end to end after a deploy.
+
 Ends with: Ana's mail at 9:12 becomes one line at the next pause, with the answer drafted and a card. Away from the Mac, the owner reads the card on the phone and confirms with Face ID. Mails can be put away, with Undo.
 
 #### C13b. The Mac's side of the phone
