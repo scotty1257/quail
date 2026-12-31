@@ -398,7 +398,8 @@ const howMany = (n: number): string => (n === 1 ? 'One was' : `${n} were`);
 function putAwayReceipt(plan: PutAwayPlan, filed: Filed): Receipt {
   const all = plan.mails.length;
   const { did, so, gone } = verbsOf(plan);
-  const missing = all - filed.done.length - filed.already.length;
+  const unclear = filed.unclear?.length ?? 0;
+  const missing = all - filed.done.length - filed.already.length - unclear;
   const head =
     filed.done.length === all
       ? `${did(countOf(all, 'mail'))}${plan.sender && plan.action === 'archive' ? ` from ${plan.sender}` : ''}.`
@@ -407,12 +408,16 @@ function putAwayReceipt(plan: PutAwayPlan, filed: Filed): Receipt {
     head,
     filed.already.length ? `${howMany(filed.already.length)} ${so}.` : undefined,
     missing ? `${howMany(missing)} ${gone}.` : undefined,
+    unclear ? `${howMany(unclear)} left alone: ${UNCLEAR}.` : undefined,
   ];
   return {
     text: said.filter(Boolean).join(' '),
     ref: { done: [...filed.done], already: [...filed.already], from: sendersOf(plan) },
   };
 }
+
+/** Why a mail was left alone that is at the server: its id names another mail as well, or one of nobody quail knows. */
+const UNCLEAR = "quail couldn't tell for sure which mail its id names";
 
 /** Said when the server had none of the mails: nothing was changed. */
 const NONE_THERE = {
@@ -445,7 +450,10 @@ async function putAway(e: EffectRow, { signal }: { signal: AbortSignal }): Promi
     from: new Map(Object.entries(sendersOf(plan))),
     signal,
   });
-  if (!filed.done.length && !filed.already.length) throw new NotDone(NONE_THERE[plan.action]);
+  if (!filed.done.length && !filed.already.length)
+    throw new NotDone(
+      filed.unclear?.length ? `Quail left these mails alone: ${UNCLEAR}. ${NOTHING_CHANGED}` : NONE_THERE[plan.action],
+    );
   return putAwayReceipt(plan, filed);
 }
 
@@ -456,8 +464,18 @@ async function putAway(e: EffectRow, { signal }: { signal: AbortSignal }): Promi
 const lookPutAway = async (): Promise<'unsure'> => 'unsure';
 
 /**
- * The owner looked and says it happened. Every mail of the card is taken for changed now, but for one quail knew was
- * read before: Undo then puts back what the card would have changed.
+ * Whether the inbox's rows show that a mail was so before the act: read, or out of the Inbox, noted by the mail source
+ * before the yes. Of a Gmail label they can tell nothing.
+ */
+function wasSoBefore(plan: PutAwayPlan, m: PutAwayPlan['mails'][number], since: number): boolean {
+  const before = (at: number | undefined) => at !== undefined && at <= since;
+  if (plan.action === 'read') return m.readFirst || before(m.readAt);
+  return plan.label?.gmail ? false : before(m.goneAt);
+}
+
+/**
+ * The owner looked and says it happened. Every mail of the card is taken for changed now, but for one the rows show was
+ * so before: Undo then puts back what the card would have changed, and leaves alone what the owner had done.
  */
 function settledPutAway(e: EffectRow, happened: boolean): Receipt | undefined {
   if (!happened) return undefined;
@@ -465,7 +483,7 @@ function settledPutAway(e: EffectRow, happened: boolean): Receipt | undefined {
   if (!account) return undefined;
   try {
     const plan = putAwayOf(e, account.address);
-    const before = (m: PutAwayPlan['mails'][number]) => plan.action === 'read' && m.wasRead;
+    const before = (m: PutAwayPlan['mails'][number]) => wasSoBefore(plan, m, e.decided ?? e.made);
     const filed = {
       done: plan.mails.filter((m) => !before(m)).map((m) => m.messageId),
       already: plan.mails.filter(before).map((m) => m.messageId),

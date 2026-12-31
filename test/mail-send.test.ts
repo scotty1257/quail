@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotDone } from '../src/autonomy/effect';
 import { type Config, DEFAULTS } from '../src/config';
 import { connectionOptions, mailAccount, passwordText, troubleOf } from '../src/mail/account';
-import { ID, notTaken, type OutgoingMail, openOutbox } from '../src/mail/send';
+import { ID, notTaken, type Outbox, type OutgoingMail, openOutbox } from '../src/mail/send';
 import { mailPasswordPath } from '../src/paths';
 import { writePrivateFile } from '../src/privatefs';
 import { MESSAGE_ID } from '../src/tools/assistant/mail';
@@ -593,7 +593,28 @@ describe('Sent and Drafts', () => {
 describe('putting away', () => {
   const box = (path: string) => server.box.box(path) as NonNullable<ReturnType<typeof server.box.box>>;
   const arrives = (subject: string, from = 'news@shop.example') => server.box.arrives({ from, subject });
-  const outbox = () => openOutbox(server.account);
+  /**
+   * The sender of each mail at the server by its id, the first one found, as quail's rows would have it. These tests are
+   * about the IMAP side; test/mail-put-away.test.ts gives the senders from the rows.
+   */
+  const sendersAt = (): Map<string, string> => {
+    const senders = new Map<string, string>();
+    for (const b of server.box.boxes)
+      for (const [i, id] of b.ids().entries()) {
+        const from = b.mails[i].headers.find(([name]) => name.toLowerCase() === 'from')?.[1] ?? '';
+        const address = /([^<>\s]+@[^<>\s]+)>?\s*$/.exec(from)?.[1]?.toLowerCase() ?? '';
+        if (!senders.has(id)) senders.set(id, address);
+      }
+    return senders;
+  };
+  const outbox = async () => {
+    const out = await openOutbox(server.account);
+    return {
+      ...out,
+      file: (ids: readonly string[], to: Parameters<Outbox['file']>[1]) => out.file(ids, to, { from: sendersAt() }),
+      label: (ids: readonly string[], name: string, on: boolean) => out.label(ids, name, on, { from: sendersAt() }),
+    };
+  };
   /** Every move quail asked for, by the folder it was to. */
   const movedTo = () => server.box.asked.flatMap((c) => /^UID MOVE \S+ (.*)$/.exec(c)?.[1] ?? []);
 
@@ -807,7 +828,8 @@ describe('putting away', () => {
     server.box.arrives({ from: 'alerts@bank.example', subject: 'Warning', headers });
     server.box.arrives({ from: 'news@shop.example', subject: 'Offer', headers });
     const out = await outbox();
-    for (const to of ['archive', 'read'] as const) expect(await out.file([id], to)).toEqual({ done: [], already: [] });
+    for (const to of ['archive', 'read'] as const)
+      expect(await out.file([id], to)).toEqual({ done: [], already: [], unclear: [id] });
     expect(box('INBOX').ids()).toEqual([id, id]);
     expect(box('INBOX').mails.flatMap((k) => [...k.flags])).toEqual([]);
   });
@@ -819,12 +841,12 @@ describe('putting away', () => {
     box(folder === 'INBOX' ? 'Archive' : 'INBOX').add({ from: 'news@shop.example', subject: 'Offer', headers });
     const out = await outbox();
     for (const to of ['archive', 'inbox', 'read'] as const)
-      expect(await out.file([id], to), to).toEqual({ done: [], already: [] });
+      expect(await out.file([id], to), to).toEqual({ done: [], already: [], unclear: [id] });
     expect([box('INBOX').ids(), box('Archive').ids()]).toEqual([[id], [id]]);
     expect([...box('INBOX').mails, ...box('Archive').mails].flatMap((k) => [...k.flags])).toEqual([]);
   });
 
-  it('puts both copies of one mail away', async () => {
+  it('leaves alone two mails with one id in one folder, from one sender too', async () => {
     const mail = {
       from: 'list@example.com',
       subject: 'Twice',
@@ -832,30 +854,43 @@ describe('putting away', () => {
     };
     server.box.arrives(mail);
     server.box.arrives(mail);
-    expect(await (await outbox()).file(['two@example.com'], 'archive')).toEqual({
-      done: ['two@example.com'],
-      already: [],
-    });
-    expect(box('INBOX').ids()).toEqual([]);
+    const out = await outbox();
+    for (const to of ['archive', 'read'] as const)
+      expect(await out.file(['two@example.com'], to)).toEqual({ done: [], already: [], unclear: ['two@example.com'] });
+    expect(box('INBOX').ids()).toEqual(['two@example.com', 'two@example.com']);
+    expect(box('INBOX').mails.flatMap((k) => [...k.flags])).toEqual([]);
   });
 
-  it('removes nothing else where the server can only move by deleting', async () => {
-    server.box.capabilities = ['IMAP4rev1', 'UIDPLUS'];
+  it('leaves alone a mail whose sender can’t be read, or that quail knows of no sender for', async () => {
+    const headers: [string, string][] = [['Message-ID', '<nobody@example.com>']];
+    server.box.arrives({ from: '', subject: 'No From', headers });
+    const out = await openOutbox(server.account);
+    for (const from of ['', 'news@shop.example'])
+      expect(
+        await out.file(['nobody@example.com'], 'archive', { from: new Map([['nobody@example.com', from]]) }),
+      ).toEqual({ done: [], already: [], unclear: ['nobody@example.com'] });
+    const a = arrives('a');
+    expect(await out.file([a], 'archive', { from: new Map() })).toEqual({ done: [], already: [], unclear: [a] });
+    expect(box('INBOX').ids()).toEqual(['nobody@example.com', a]);
+  });
+
+  it.each([
+    ['UIDPLUS', ['IMAP4rev1', 'UIDPLUS']],
+    ['nothing', ['IMAP4rev1']],
+  ])('moves nothing where the server can only move by deleting, with %s', async (_, capabilities) => {
+    server.box.capabilities = capabilities;
     const [a, b] = [arrives('a'), arrives('b')];
     box('INBOX').mails[1].flags.add('\\Deleted'); // The owner's, in a program that keeps them until it is told to.
-    expect(await (await outbox()).file([a], 'archive')).toEqual({ done: [a], already: [] });
-    expect(box('INBOX').ids()).toEqual([b]);
-  });
-
-  it('moves nothing where that would take the mails the owner marked as deleted with it', async () => {
-    server.box.capabilities = ['IMAP4rev1'];
-    const [a, b] = [arrives('a'), arrives('b')];
-    box('INBOX').mails[1].flags.add('\\Deleted');
-    const e = await failure((await outbox()).file([a], 'archive'));
-    expect(e).toBeInstanceOf(NotDone);
-    expect(e.message).toBe("Your mail server can't move one mail alone, so quail leaves it where it is.");
+    server.box.boxes.push(new FakeBox('Receipts'));
+    const out = await outbox();
+    for (const ask of [() => out.file([a], 'archive'), () => out.label([a], 'Receipts', true)]) {
+      const e = await failure(ask());
+      expect(e).toBeInstanceOf(NotDone);
+      expect(e.message).toBe("Your mail server can't move mail without deleting it, so quail leaves it where it is.");
+    }
     expect(box('INBOX').ids()).toEqual([a, b]);
     expect(box('Archive').ids()).toEqual([]);
+    expect(server.box.asked.filter((c) => /\\Deleted|EXPUNGE|COPY/i.test(c))).toEqual([]);
   });
 
   it("can't tell when the server fails at the move", async () => {

@@ -368,8 +368,11 @@ export interface MailToPutAway {
   /** The owner's server proved that it comes from `from`, or from its domain (personOf). */
   proven: boolean;
   subject: string;
-  /** It was read before quail was asked, as far as quail knows. */
-  wasRead: boolean;
+  /** It was read before quail first saw it. */
+  readFirst: boolean;
+  /** When the mail source first noted that it was read elsewhere, or had left the Inbox. */
+  readAt?: number;
+  goneAt?: number;
   sorted?: MailIn['sorted'];
 }
 
@@ -417,7 +420,8 @@ function labelNamed(asked: string | undefined): { name: string; gmail: boolean }
 }
 
 /** That a mail went out of the Inbox, or was read, as the mail source noted it afterwards. */
-const CHANGED = "SELECT rev FROM inbox WHERE source = 'mail' AND external = ? AND rev IN ('gone', 'read')";
+const CHANGED = `SELECT rev, min(got) AS got FROM inbox WHERE source = 'mail' AND external = ? AND rev IN ('gone', 'read')
+GROUP BY rev`;
 
 const NOT_A_MAIL = (id: number) =>
   `There is no mail #${id} in the inbox. Use the inbox tool, and give a number it shows.`;
@@ -436,14 +440,19 @@ function mailOfRow(id: number, atCard: boolean): MailToPutAway {
   if (!data) throw new Unfit(`Quail can't read mail #${id}, so it puts nothing away.`);
   if (!MESSAGE_ID.test(data.messageId))
     throw new Unfit(`Mail #${id} has no id quail can find it by, so it stays where it is.`);
-  const changed = getDb()
-    .prepare(CHANGED)
-    .all(item.external)
-    .map((r) => r.rev);
-  if (atCard && changed.includes('gone')) throw new Unfit(`Mail #${id} is not in the inbox any more.`);
+  const changed = new Map(
+    getDb()
+      .prepare(CHANGED)
+      .all(item.external)
+      .map((r) => [String(r.rev), Number(r.got)]),
+  );
+  const [readAt, goneAt] = [changed.get('read'), changed.get('gone')];
+  if (atCard && goneAt !== undefined) throw new Unfit(`Mail #${id} is not in the inbox any more.`);
   return {
     ...{ id, messageId: data.messageId, from: data.from.toLowerCase(), proven: personOf(item, data) !== undefined },
-    ...{ subject: item.title, wasRead: data.read === true || changed.includes('read') },
+    ...{ subject: item.title, readFirst: data.read === true },
+    ...(readAt !== undefined && { readAt }),
+    ...(goneAt !== undefined && { goneAt }),
     ...(data.sorted && { sorted: data.sorted }),
   };
 }

@@ -231,10 +231,10 @@ const MOST_PEOPLE = 10;
  * The senders whose mail sorting said `drop` or `digest` to most often since then, proven to be from them. A yes for a
  * sender counts only for such mail (spec-autonomy 3.6), so one that never passes the check isn't offered.
  */
-const SORTED_AWAY = `SELECT json_extract(data, '$.from') AS sender, count(*) AS n FROM inbox
+const SORTED_AWAY = `SELECT lower(json_extract(data, '$.from')) AS sender, count(*) AS n FROM inbox
 WHERE source = 'mail' AND kind IN ('mail.new', 'mail.old') AND got > ? AND json_valid(data)
 AND json_extract(data, '$.sorted') IN ('drop', 'digest') AND json_extract(data, '$.proven') = 1
-AND who = 'mail:' || json_extract(data, '$.from')
+AND who = 'mail:' || lower(json_extract(data, '$.from'))
 GROUP BY sender ORDER BY n DESC, sender LIMIT ?`;
 
 const mostSortedAway = (since: number, most: number): string[] =>

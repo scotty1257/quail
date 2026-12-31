@@ -73,6 +73,8 @@ beforeEach(async () => {
   labelsAre(false);
 });
 afterEach(async () => {
+  // Putting away never deletes a mail, not even to move it.
+  expect(server.box.asked.filter((c) => /\\Deleted|EXPUNGE/i.test(c))).toEqual([]);
   closeDb();
   await server.close();
   rmSync(mailPasswordPath(), { force: true });
@@ -109,7 +111,7 @@ function arrives(o: Arrival = {}): { id: number; messageId: string } {
   addToInbox(
     {
       ...{ source: 'mail', external: `in:${messageId}`, kind: 'mail.new', at: Date.now() - 10 * MINUTE },
-      ...{ who: proven ? `mail:${from}` : undefined, thread: messageId, title: subject, body: 'Hello.' },
+      ...{ who: proven ? `mail:${from.toLowerCase()}` : undefined, thread: messageId, title: subject, body: 'Hello.' },
       ...{ data: data as never, label },
     },
     Date.now() - 10 * MINUTE,
@@ -365,6 +367,45 @@ describe.each(['another server', 'Gmail'])('archiving at %s', (which) => {
   });
 });
 
+describe('the owner’s word that it happened', () => {
+  /** A row whose answer got lost: the line dropped at the change. */
+  async function lost(args: Args, command: string) {
+    server.box.dropAtCommand = command;
+    const after = await run(saidYes(args));
+    server.box.dropAtCommand = undefined;
+    expect(after.state).toBe('unknown');
+    return after;
+  }
+
+  it('sets aside what the rows show was read before the yes', async () => {
+    const [a, b, c] = [arrives(), arrives(), arrives()];
+    const after = await lost({ action: 'read', ids: [a.id, b.id, c.id] }, 'STORE');
+    noted(a.messageId, 'read', (after.decided ?? after.made) - 1);
+    noted(b.messageId, 'read', (after.decided ?? after.made) + 1000); // quail's own, noted afterwards
+    expect(performerOf('mail.file').settled?.(after, true)?.ref).toMatchObject({
+      done: [b.messageId, c.messageId],
+      already: [a.messageId],
+    });
+  });
+
+  it('sets aside what the rows show had left the Inbox before the yes, but can tell nothing of a Gmail label', async () => {
+    const [a, b] = [arrives(), arrives()];
+    const archived = await lost({ action: 'archive', ids: [a.id, b.id] }, 'MOVE');
+    labelsAre(true, 'Receipts');
+    // As the owner's answer finds it: settled() reads only the row and quail's own rows.
+    const labelled = saidYes({ action: 'label', ids: [a.id, b.id], label: 'Receipts' });
+    noted(a.messageId, 'gone', (archived.decided ?? archived.made) - 1);
+    expect(performerOf('mail.file').settled?.(archived, true)?.ref).toMatchObject({
+      done: [b.messageId],
+      already: [a.messageId],
+    });
+    expect(performerOf('mail.label').settled?.(labelled, true)?.ref).toMatchObject({
+      done: [a.messageId, b.messageId],
+      already: [],
+    });
+  });
+});
+
 describe('marking read and labelling', () => {
   it('marks read, and Undo makes them unread again', async () => {
     const mails = [arrives(), arrives()];
@@ -420,6 +461,57 @@ describe('marking read and labelling', () => {
   });
 });
 
+describe('a mail quail can’t be sure of', () => {
+  it('is left alone when neither its row nor the server names a sender', async () => {
+    const id = server.box.arrives({ from: '', subject: 'No From', headers: [['Message-ID', '<nofrom@example.com>']] });
+    const row = arrives({ from: '', messageId: id, proven: false });
+    const after = await run(saidYes({ action: 'archive', ids: [row.id] }));
+    expect(after).toMatchObject({
+      state: 'failed',
+      why: "Quail left these mails alone: quail couldn't tell for sure which mail its id names. Nothing was changed.",
+    });
+    expect(box('INBOX').ids()).toEqual([id]);
+    expect(changes()).toEqual([]);
+  });
+
+  it('is left alone when one folder holds two mails with its id, and the receipt says so', async () => {
+    const headers: [string, string][] = [['Message-ID', '<twice@shop.example>']];
+    for (let i = 0; i < 2; i++) server.box.arrives({ from: SHOP, subject: 'Twice', headers });
+    const twice = arrives({ messageId: 'twice@shop.example' });
+    const other = arrives();
+    const after = await run(saidYes({ action: 'archive', ids: [twice.id, other.id] }));
+    expect(after).toMatchObject({
+      state: 'done',
+      receipt: {
+        text: "Archived 1 of 2 mails. One was left alone: quail couldn't tell for sure which mail its id names.",
+        ref: { done: [other.messageId], already: [] },
+      },
+    });
+    expect(box('INBOX').ids()).toEqual(['twice@shop.example', 'twice@shop.example']);
+  });
+
+  it.each([
+    ['UIDPLUS', ['IMAP4rev1', 'UIDPLUS', 'SPECIAL-USE']],
+    ['nothing', ['IMAP4rev1', 'SPECIAL-USE']],
+  ])('is not moved where the server can’t move without deleting, with %s', async (_, capabilities) => {
+    server.box.capabilities = capabilities;
+    server.box.boxes.push(new FakeBox('Receipts'));
+    labelsAre(false, 'Receipts');
+    const { id } = arrives();
+    const calls: Args[] = [
+      { action: 'archive', ids: [id] },
+      { action: 'label', ids: [id], label: 'Receipts' },
+    ];
+    for (const args of calls)
+      expect(await run(saidYes(args))).toMatchObject({
+        state: 'failed',
+        why: "Your mail server can't move mail without deleting it, so quail leaves it where it is.",
+      });
+    expect(box('INBOX').ids()).toHaveLength(1);
+    expect(changes()).toEqual([]);
+  });
+});
+
 describe('another sender’s mail (E10)', () => {
   /** What the starter put-away gives for the shop, as the owner allowed it. */
   const shopGrant = (): Grant[] => {
@@ -458,7 +550,7 @@ describe('another sender’s mail (E10)', () => {
     const warning = server.box.arrives({ from: BANK, subject: 'Your card was used abroad' });
     const shop = arrives({ messageId: warning });
     const after = await run(saidYes({ action: 'archive', ids: [shop.id] }));
-    expect(after).toMatchObject({ state: 'failed', why: 'These mails are not in the inbox any more.' });
+    expect(after).toMatchObject({ state: 'failed', why: expect.stringMatching(/^Quail left these mails alone/) });
     expect(box('INBOX').ids()).toEqual([warning]);
     expect(changes()).toEqual([]);
   });
@@ -479,7 +571,7 @@ describe('the senders a starter offers', () => {
   it('are those whose proven mail sorting put away most, for both starters', () => {
     for (let i = 0; i < 3; i++) arrives();
     arrives({ from: 'deals@shop.example', sorted: 'digest' });
-    arrives({ from: 'deals@shop.example', sorted: 'digest' });
+    for (let i = 0; i < 3; i++) arrives({ from: 'Deals@Shop.Example', sorted: 'digest' });
     arrives({ from: 'ana@example.com', sorted: 'now' });
     arrives({ from: 'spoof@bank.example', proven: false });
     arrives({ from: 'spoof@bank.example', proven: false });
@@ -488,7 +580,7 @@ describe('the senders a starter offers', () => {
     for (const name of ['put-away', 'label-mail']) {
       const starter = STARTERS.find((s) => s.name === name);
       if (!starter) throw new Error(name);
-      expect(choicesFor(starter, Date.now())).toEqual([SHOP, 'deals@shop.example']);
+      expect(choicesFor(starter, Date.now())).toEqual(['deals@shop.example', SHOP]);
       expect(choicesFor(starter, Date.now() + 31 * 24 * 60 * MINUTE)).toEqual([]);
     }
   });

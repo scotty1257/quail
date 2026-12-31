@@ -112,7 +112,7 @@ describe('the password of the mail', () => {
         () => outbox.send(mail, signal),
         () => outbox.append('drafts', mail),
         () => outbox.inSent(mail.messageId),
-        () => outbox.file([mail.messageId], 'read'),
+        () => outbox.file([mail.messageId], 'read', { from: new Map([[mail.messageId, 'ana@example.com']]) }),
       ])
         expectNone(wholeOf(await work().catch((e: unknown) => e)));
     }
