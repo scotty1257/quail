@@ -195,6 +195,17 @@ and the MTP draft state included) takes about 0.25 s. The second request still r
 run, cache on or off: thinking switches off after a successful tool call and this template re-renders history when
 it does. quail learns that per model, in its data folder, and every bench run started with a fresh one.
 
+**The two times it missed (2026-12-31).** The file is named by the prefix's bytes, and ask and chat had the date in
+theirs, so the first conversation of every day read it all again; and a restore that found no server running wasn't
+tried again once quail had started one. New chats through `quail serve` with LFM3-1.7B, a 4,780-token prompt:
+
+| New chat | Read before | Read after |
+|---|---|---|
+| Server not running, file on disk | 4,789 tokens (920 ms) | 4 tokens (9 ms) |
+| Server running, file saved the day before | 4,790 tokens (882 ms) | 48 tokens (46 ms) |
+
+Work mode still has the date in its prompt, since its messages don't carry the time.
+
 Two runs on a fresh server hung for 13–16 minutes with the server showing no progress, and the watchdog didn't cut
 them off; six more runs (three with the cache, three without) didn't reproduce it.
 

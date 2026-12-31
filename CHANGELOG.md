@@ -311,6 +311,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: opening Edit, the note or Something else on an approval or question card puts the cursor in its text box, so you can type at once. In the desktop app, Allow Once is off while a question waits, so ⌘↩ cannot allow an approval waiting behind it.
 
 ### Fixed
+- **The first chat of a day starts as fast as the ones after it.** The date was part of the instructions quail keeps in its saved prompt cache, so each midnight made the cache useless and the first question to chat or ask waited for all of it to be read again (about 9 s with Qwen4). The date and time still come with every message.
+- A new conversation whose first message has to start llama-server uses the saved prompt cache too, instead of reading all of quail's instructions and tools again. This was so in the desktop app, quail web and `quail serve`, and in the terminal when the server had stopped since quail started.
 - **A stray `</think>` no longer ends up in the answer.** Some small models go on with drafts after their reasoning ended and then close it a second time. The drafts now go to the reasoning and the answer is what follows, in the Quail app, quail web and the saved conversation. The terminal prints an answer as it comes, so what it has already printed stays there.
 - In quail web and the Quail app, moving up a conversation with a key, Tab or the scrollbar just as a reply grows no longer drops you back at its end, and Find no longer jumps away from a match in a reply that is still being written.
 - A request that quail makes again, because the provider was busy, the connection dropped or the reply broke off, no longer counts as one of a turn's `maxSteps`.
