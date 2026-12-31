@@ -123,7 +123,13 @@ const quietness = (say: Tone['say'] | undefined) => (say === undefined ? NOTHING
 function toneOf(tones: readonly Tone[], n: Row, sender: Sender | undefined): Tone['say'] | undefined {
   const said = toneFor(tones, n.kind, n.person);
   if (!n.person?.startsWith('domain:') || !sender?.address) return said;
-  const ofAddress = toneFor(tones, n.kind, `mail:${sender.address}`);
+  const address = `mail:${sender.address}` as const;
+  // Only what they said of this very address: one of the domain's, or of the kind, is in `said` already.
+  const ofAddress = toneFor(
+    tones.filter((t) => t.person === address),
+    n.kind,
+    address,
+  );
   if (ofAddress === undefined || ofAddress === 'sooner') return said;
   return quietness(ofAddress) < quietness(said) ? ofAddress : said;
 }

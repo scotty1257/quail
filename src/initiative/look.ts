@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { BackgroundRun, RunEnd } from '../autonomy/background';
 import type { EffectDraft } from '../autonomy/effect';
-import { join, others, type Writer } from '../autonomy/label';
+import { join, kindsIn, others, type Writer } from '../autonomy/label';
 import { clockSaid } from '../autonomy/said';
 import { runBackground } from '../background/run';
 import { type Config, routeModel, sharedKinds } from '../config';
@@ -21,7 +21,6 @@ import {
   oldCards,
   openWants,
   type Want,
-  withdrawCards,
   withdrawNudges,
 } from '../store/nudges';
 import { headText, plainLine } from '../util/text';
@@ -171,10 +170,30 @@ export function lookModel(config: Config): 'assistant' | 'chat' | undefined {
  * The cards of earlier looks into this conversation that still wait, or that a standing yes holds: they were drafted
  * before this mail. One the owner said yes to stays theirs: they can still stop it.
  */
-const EARLIER_CARDS = `SELECT id FROM effects WHERE cause <> :cause
-  AND (state = 'waiting' OR (state = 'held' AND decided_by = 'grant'))
+const UNDECIDED = "(state = 'waiting' OR (state = 'held' AND decided_by = 'grant'))";
+const EARLIER_CARDS = `SELECT id FROM effects WHERE cause <> :cause AND ${UNDECIDED}
   AND (job IN (SELECT id FROM jobs WHERE runner = 'initiative' AND ref = :ref)
     OR cause IN (SELECT cause FROM nudges WHERE topic = :ref AND cause IS NOT NULL))`;
+
+/** This look's own cards that the owner has not said yes to, for a look whose model could not have the mail. */
+function takeBackOwnCards(cause: string, now: number): void {
+  for (const { id } of getDb().prepare(`SELECT id FROM effects WHERE cause = ? AND ${UNDECIDED}`).all(cause))
+    withdraw(Number(id), NOT_READ, now);
+}
+
+/**
+ * Whether a piece with mail in it was left out of what the model got: for any of the kinds it holds, since a count says
+ * only how many pieces were held back for each kind. Fails closed: another piece left out for one of those kinds counts.
+ */
+function isMailLeftOut(run: BackgroundRun, end: RunEnd): boolean {
+  const kinds = new Set(
+    run.pieces
+      .map(({ label }) => kindsIn(label))
+      .filter((k) => k.includes('mail'))
+      .flat(),
+  );
+  return end.leftOut.some(({ kind }) => kinds.has(kind));
+}
 
 function takeBackEarlierCards(job: Pick<Job, 'ref' | 'cause'>, now: number): void {
   for (const { id } of getDb().prepare(EARLIER_CARDS).all({ ref: job.ref, cause: job.cause }))
@@ -234,8 +253,8 @@ function cardLine(
 /** What code makes of how a look ended. Throws, to be tried again, while no model answered and tries are left. */
 function afterLook(job: Job, run: BackgroundRun, end: RunEnd, mails: readonly Lined[], now: number): string {
   // The model was given the headings alone: what it said or proposed was not about the mail.
-  if (end.leftOut.some(({ kind }) => kind === 'mail')) {
-    withdrawCards(job.cause, NOT_READ, now);
+  if (isMailLeftOut(run, end)) {
+    takeBackOwnCards(job.cause, now);
     return `No model may read this mail: ${linesInPlace(job.ref, mails, now, NO_MODEL_READS)}`;
   }
   const told = getDb().prepare('SELECT 1 FROM nudges WHERE key = ? AND run = ?').get(job.cause, run.id);

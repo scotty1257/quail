@@ -95,7 +95,9 @@ function configFor(): Config {
 
 let mails = 0;
 /** A mail from Ana that came, as the mail source writes it. `writer: 'domain'`: only her domain is proven. */
-function mailFrom(o: { title?: string; body?: string; at?: number; writer?: 'address' | 'domain' } = {}): InboxItem {
+function mailFrom(
+  o: { title?: string; body?: string; at?: number; writer?: 'address' | 'domain'; holds?: Label['holds'] } = {},
+): InboxItem {
   mails++;
   const { title = 'Lunch?', body = 'Does Thursday at one work for you?', at = NOW, writer = 'address' } = o;
   const data: MailIn = {
@@ -104,7 +106,7 @@ function mailFrom(o: { title?: string; body?: string; at?: number; writer?: 'add
   };
   const label: Label = {
     writers: [writer === 'address' ? `mail:${ANA}` : 'domain:example.com'],
-    holds: { mail: [ANA, OWNER] },
+    holds: { mail: [ANA, OWNER], ...o.holds },
   };
   const external = `in:m${mails}`;
   store.addToInbox(
@@ -375,6 +377,36 @@ describe('how a look ends', () => {
       { title: 'Ana: Lunch?', body: NO_MODEL_READS },
     ]);
   });
+
+  it('takes back what it proposed, also what a standing yes holds, when the mail was left out', async () => {
+    const config = configFor();
+    const real = (await vi.importActual<typeof import('../src/background/run')>('../src/background/run')).runBackground;
+    vi.mocked(runBackground).mockImplementationOnce(async (...a) => {
+      const end = await real(...a);
+      // A standing yes holds the card, to go out in ten minutes.
+      getDb()
+        .prepare("UPDATE effects SET state = 'held', decided_by = 'grant', grant_id = 1, due = ?")
+        .run(NOW + 10 * MINUTE);
+      return { ...end, leftOut: [{ kind: 'mail', count: 1 }] };
+    });
+    wakeLook(mailFrom());
+    near.script = answersAna();
+    await runNext(config, NOW);
+    expect(effects()).toMatchObject([{ kind: 'mail.send', state: 'expired' }]);
+  });
+
+  it('counts as one that no model could read when a mail was left out for anything else it holds', async () => {
+    const config = configFor();
+    const real = (await vi.importActual<typeof import('../src/background/run')>('../src/background/run')).runBackground;
+    vi.mocked(runBackground).mockImplementationOnce(async (...a) => ({
+      ...(await real(...a)),
+      leftOut: [{ kind: 'calendar', count: 1 }],
+    }));
+    wakeLook(mailFrom({ holds: { calendar: [OWNER] } }));
+    near.script = [call('tell', TELL), call('finish')];
+    await runNext(config, NOW);
+    expect(open().map((n) => n.body)).toEqual([NO_MODEL_READS]);
+  });
 });
 
 describe('a look that is killed', () => {
@@ -511,6 +543,17 @@ describe('what a mail can make quail say', () => {
       const channel = getDb().prepare('SELECT channel FROM nudges').get()?.channel;
       expect(channel).toBe(say === 'never' ? 'silent' : 'digest');
     }
+  });
+
+  it('keeps a Never for the From address, though the owner said Sooner of its whole domain', async () => {
+    const config = configFor();
+    addTone({ kind: '', person: `mail:${ANA}`, say: 'never', said: 'Never about Ana.' }, NOW - DAY);
+    addTone({ kind: 'reply', person: '@example.com', say: 'sooner', said: 'Sooner about example.com.' }, NOW - DAY);
+    wakeLook(mailFrom({ writer: 'domain' }));
+    near.script = [call('tell', { ...TELL, if_missed: 'serious', welcome: 'sure' }), call('finish')];
+    await runNext(config, NOW);
+    expect(await deliverAt(config, NOW + MINUTE)).toEqual([]);
+    expect(getDb().prepare('SELECT channel FROM nudges').get()?.channel).toBe('silent');
   });
 
   it('names no wish it wasn’t given, and no time that is past or no time', async () => {
