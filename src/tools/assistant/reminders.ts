@@ -263,16 +263,16 @@ function cardText(a: WideArgs, ctx: ToolContext): string | undefined {
   return [...lines, ...(body ? ['', body] : [])].join('\n');
 }
 
-/**
- * It has the name of the narrow one, so that prompts and saved calls go on working. What a rule for that name covers
- * doesn't grow with it: EffectDraft.asks.
- */
 /** What a model hears that named people in a field this tool hasn't got. */
 const INVITE_INSTEAD = [
   'Nothing was added. To invite people by mail, put them in invite: addresses, or names of people the user writes to.',
   'Otherwise leave this out.',
 ].join(' ');
 
+/**
+ * It has the name of the narrow one, so that prompts and saved calls go on working. What a rule for that name covers
+ * doesn't grow with it: EffectDraft.asks.
+ */
 export const assistantRemindersTool = defineTool({
   name: 'reminders',
   description: [
