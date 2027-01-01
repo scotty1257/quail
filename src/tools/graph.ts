@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { QUAIL_SAID } from '../autonomy/label';
 import { buildGraphCard } from '../interaction/card';
 import {
+  type Allowance,
+  allowanceFor,
   compileFormula,
   type Formula,
   fitY,
@@ -11,7 +13,7 @@ import {
   type Span,
   sampleCurve,
 } from '../interaction/graphmath';
-import { graphSentences, rangeText } from '../interaction/graphwords';
+import { graphSentences, rangeText, sharesToSay } from '../interaction/graphwords';
 import { defineTool, traitsFor } from './registry';
 
 /** The x a graph has unless the call says otherwise. */
@@ -46,7 +48,7 @@ function readFormulas(sent: string): Formula[] {
  * a model that filled in what it doesn't use.
  */
 function readRange(from: number | undefined, to: number | undefined): Span {
-  if (!from && !to) return USUAL_X;
+  if (from === to && !from) return USUAL_X;
   const wide = USUAL_X[1] - USUAL_X[0];
   const [low, high] = USUAL_X;
   const start = from ?? (to !== undefined && to <= low ? to - wide : low);
@@ -59,9 +61,9 @@ function readRange(from: number | undefined, to: number | undefined): Span {
 }
 
 /** The height that shows the curves, or an error that names one with nothing to show. */
-function heightOf(formulas: Formula[], x: Span): Span {
+function heightOf(formulas: Formula[], x: Span, allowance: Allowance): Span {
   const curves = formulas.map(({ text, at }) => {
-    const runs = sampleCurve(at, x, FIT_POINTS);
+    const runs = sampleCurve(at, x, FIT_POINTS, allowance);
     if (runs.length === 0)
       throw new Error(
         `${text} has no value for ${rangeText(x)}, so there is nothing to draw. Graph another range with from and to, or another formula.`,
@@ -91,10 +93,11 @@ export const graphTool = defineTool({
     try {
       const formulas = readFormulas(sent);
       const x = readRange(from, to);
-      const y = heightOf(formulas, x);
+      const allowance = allowanceFor(formulas.length + sharesToSay(formulas.length));
+      const y = heightOf(formulas, x, allowance);
       const shown = 'The user sees the graph. Don’t draw it again or describe it point by point.';
       return {
-        output: [...graphSentences(formulas, x, y), shown].join('\n'),
+        output: [...graphSentences(formulas, x, y, allowance), shown].join('\n'),
         summary: rangeText(x),
         card: buildGraphCard({ formulas: formulas.map((f) => f.text), x, y }),
       };

@@ -1,5 +1,7 @@
 import type { GraphCard } from '../interaction/card';
 import {
+  type Allowance,
+  allowanceFor,
   type Formula,
   niceTicks,
   type Point,
@@ -81,7 +83,7 @@ function clipped(a: Point, b: Point, bottom: number): [Point, Point] | undefined
 }
 
 /** One curve in dots. */
-function plotted({ at }: Formula, { x, y }: GraphCard, width: number, rows: number): DotGrid {
+function plotted({ at }: Formula, { x, y }: GraphCard, width: number, rows: number, allowance: Allowance): DotGrid {
   const grid = new DotGrid(width, rows);
   const [right, bottom] = [width * 2 - 1, rows * 4 - 1];
   const dotAt = (p: Point): Point => ({
@@ -89,7 +91,7 @@ function plotted({ at }: Formula, { x, y }: GraphCard, width: number, rows: numb
     y: clamp(((y[1] - p.y) / (y[1] - y[0])) * bottom, -FAR, FAR),
   });
   // Two points a dot, so that a bend between two dots still shows.
-  for (const run of sampleCurve(at, x, right * 2 + 1)) {
+  for (const run of sampleCurve(at, x, right * 2 + 1, allowance)) {
     const dots = run.map(dotAt);
     dots.forEach((dot, i) => {
       const line = clipped(dots[Math.max(0, i - 1)], dot, bottom);
@@ -138,7 +140,8 @@ export function graphDrawing(card: GraphCard, formulas: Formula[], width: number
   const isInside = ([lo, hi]: Span) => lo < 0 && hi > 0;
   const zeroRow = isInside(y) ? rowAt(0) : undefined;
   const zeroColumn = isInside(x) ? columnAt(0) : undefined;
-  const grids = formulas.map((formula) => plotted(formula, card, plot, rows));
+  const allowance = allowanceFor(formulas.length);
+  const grids = formulas.map((formula) => plotted(formula, card, plot, rows, allowance));
 
   const cellAt = (row: number, column: number): CardSeg => {
     const on = grids.findIndex((grid) => grid.cells[row][column]);

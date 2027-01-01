@@ -577,6 +577,11 @@ describe('a graph', () => {
     expect(away.join('')).not.toMatch(/[\u2800-\u28ff]/);
   });
 
+  it('dots the points of a curve that has no more than points', () => {
+    const plot = lines({ kind: 'graph', formulas: ['x!'], x: [0, 5], y: [-5, 126] }).slice(1, -2);
+    expect(plot.join('').match(/[\u2800-\u28ff]/g)).toHaveLength(6);
+  });
+
   it('wraps a legend that is longer than a line', () => {
     const long: GraphCard = { ...graph, formulas: [Array(40).fill('x').join(' + '), 'x'] };
     const [first, second] = lines(long);

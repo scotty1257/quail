@@ -39,11 +39,36 @@ describe('graph', () => {
     expect((await graph({ formulas: 'e^x' })).output).toContain('e^x, for x from -10 to 10: no zeros, peaks or lows.');
   });
 
+  it('lists numbers that read the same once', async () => {
+    expect((await graph({ formulas: 'x^2-6.2x+9.61' })).output).toContain(
+      ': a zero near x = 3.1; no peaks; a low near',
+    );
+  });
+
+  it('says where a curve lies on 0, and not that it has no zeros', async () => {
+    const said = async (formulas: string) => (await graph({ formulas })).output.split('\n')[0].split(': ')[1];
+    expect(await said('max(x,0)')).toBe('on 0 from x = -10 to 0; no peaks; no lows.');
+    expect(await said('floor(x)')).toBe('on 0 from x = 0 to 1; no peaks; no lows.');
+    expect(await said('0')).toBe('on 0 from x = -10 to 10; no peaks; no lows.');
+    expect(await said('max(x,0)*(x-5)')).toMatch(/^on 0 from x = -10 to 0; a zero near x = 5; no peaks; a low near/);
+  });
+
+  it('answers soon for four formulas that never settle', async () => {
+    const wild = (n: number) => `sin(1e9x)${'+sin(9x)'.repeat(18)}+${n}`;
+    const started = performance.now();
+    const r = await graph({ formulas: [1, 2, 3, 4].map(wild).join(';') });
+    expect(r.card).toBeDefined();
+    // About 0.1 s on a quiet Mac, and 4 s before the curves shared one allowance. The rest is for a busy one.
+    expect(performance.now() - started).toBeLessThan(2500);
+  });
+
   it.each([
     [{ from: 0, to: 20 }, [0, 20]],
     [{ from: 5, to: -5 }, [-5, 5]],
     [{ from: 30 }, [30, 50]],
     [{ from: 2 }, [2, 10]],
+    [{ from: 0 }, [0, 10]],
+    [{ to: 0 }, [-10, 0]],
     [{ to: -30 }, [-50, -30]],
     [{ to: 3 }, [-10, 3]],
     // Models that fill in every argument send 0 for the ones they don't use.
@@ -68,7 +93,10 @@ describe('graph', () => {
       'A graph has room for 4 formulas, and these are 5. Leave some out, or call graph again for the rest.',
     ],
     [{ formulas: 'x; t^2' }, 'In "t^2": A graph is drawn against x, and this formula uses "t". Write it with x.'],
-    [{ formulas: 'x^2+y^2=1' }, 'Only formulas of the form y = f(x) can be graphed.'],
+    [
+      { formulas: 'x^2+y^2=1' },
+      'Only formulas of the form y = f(x) can be graphed. Write a circle as two halves, such as sqrt(1-x^2); -sqrt(1-x^2).',
+    ],
     [{ formulas: 'x', from: 3, to: 3 }, 'from and to are too close together. Set them further apart.'],
     [{ formulas: 'x', from: 0, to: 1e9 }, 'from and to can be from -1000000 to 1000000. Set them within that.'],
   ])('refuses %j, and says why', async (args, sentence) => {

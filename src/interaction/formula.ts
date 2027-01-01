@@ -66,8 +66,11 @@ function commasIn(name: string): Commas {
  */
 const MAX_DEPTH = 40;
 
-/** What an equation, such as a circle's, is refused with. */
-export const ONLY_Y_OF_X = 'Only formulas of the form y = f(x) can be graphed.';
+/** What an equation is refused with; one with a y squared in it is mostly a circle, which has a way. */
+export const onlyYOfX = (source: string): string =>
+  `Only formulas of the form y = f(x) can be graphed.${
+    /y *(?:²|(?:\^|\*\*) *2)/i.test(source) ? ' Write a circle as two halves, such as sqrt(1-x^2); -sqrt(1-x^2).' : ''
+  }`;
 
 /** "pow takes 2 values, as in pow(x, 2)." */
 function wrongCount(name: string): string {
@@ -208,7 +211,9 @@ export function parseFormula(source: string, { graph = false } = {}): FormulaNod
   }
   function unknown(word: string): never {
     const name = word.toLowerCase();
-    if (name === 'y') throw new Error(ONLY_Y_OF_X);
+    if (name === 'y') throw new Error(onlyYOfX(src));
+    const times = /^x(\d+)$/.exec(name)?.[1];
+    if (times) throw new Error(`Write x^${times} or ${times}x in place of ${word}.`);
     const meant = FUNCTIONS_BY_LENGTH.find((f) => name === `${f}x`);
     if (meant) throw new Error(`Write ${meant} with parentheses, as in ${meant}(x).`);
     if (name.length > 1 && ahead(/\(/))
@@ -216,7 +221,12 @@ export function parseFormula(source: string, { graph = false } = {}): FormulaNod
     throw new Error(`A graph is drawn against x, and this formula uses "${word}". Write it with x.`);
   }
   function call(name: string): FormulaNode {
-    if (!eat('(')) throw new Error(`Write ${name} with parentheses, as in ${name}(x).`);
+    if (!eat('(')) {
+      const power = match(/(?:\^|\*\*) *(\d+)|[²³]/y);
+      if (!power) throw new Error(`Write ${name} with parentheses, as in ${name}(x).`);
+      const exponent = power[1] ?? (power[0] === '²' ? '2' : '3');
+      throw new Error(`Put the power after the parentheses, as in ${name}(x)^${exponent}.`);
+    }
     const list = args(commasIn(name));
     const [least, most] = ARITY[name];
     if (list.length < least || list.length > most) throw new Error(wrongCount(name));

@@ -96,16 +96,22 @@ describe('reading a formula', () => {
   it.each([
     ['x^2+t', 'A graph is drawn against x, and this formula uses "t". Write it with x.'],
     ['a*x^2', 'A graph is drawn against x, and this formula uses "a". Write it with x.'],
-    ['x^2+y^2=1', 'Only formulas of the form y = f(x) can be graphed.'],
+    ...['x^2+y^2=1', 'y² = 4 - x²', 'x^2 + y ** 2'].map((f) => [
+      f,
+      'Only formulas of the form y = f(x) can be graphed. Write a circle as two halves, such as sqrt(1-x^2); -sqrt(1-x^2).',
+    ]),
+    ['x = y', 'Only formulas of the form y = f(x) can be graphed.'],
     ['x = 3', 'Only formulas of the form y = f(x) can be graphed.'],
-    ['x^2+y^2', 'Only formulas of the form y = f(x) can be graphed.'],
     ['y > x', 'Only formulas of the form y = f(x) can be graphed.'],
     ['', 'There is no formula to graph. Write one, such as x^2.'],
     ['y =', 'There is no formula to graph. Write one, such as x^2.'],
     ['x^2 +', 'This formula stops too early. Write all of it, such as x^2 + 1.'],
     ['sin(x', 'A parenthesis is not closed in this formula. Add the missing ")".'],
     ['sin x', 'Write sin with parentheses, as in sin(x).'],
-    ['sin^2(x)', 'Write sin with parentheses, as in sin(x).'],
+    ['sin^2(x)', 'Put the power after the parentheses, as in sin(x)^2.'],
+    ['cos ³ (2x)', 'Put the power after the parentheses, as in cos(x)^3.'],
+    ['x2', 'Write x^2 or 2x in place of x2.'],
+    ['4X3 + 1', 'Write x^3 or 3x in place of X3.'],
     ['cosx', 'Write cos with parentheses, as in cos(x).'],
     ['pow(x)', 'pow takes 2 values, as in pow(x, 2).'],
     ['|x|', 'Write abs(x) in place of |x|.'],
@@ -249,6 +255,40 @@ describe('sampling a curve', () => {
     for (const count of [60, 101, 1000]) expect(sampleCurve(at(formula), TEN, count)).toHaveLength(1);
   });
 
+  it.each<[string, Span, number, number]>([
+    ['1/(1+(x-3.3)^2)', [-10_000, 10_000], 3.3, 1],
+    ['-1/(1+(x-3.3)^2)', [-10_000, 10_000], 3.3, -1],
+    ['1/(1+1e6x^2)', [-7.3, 11.1], 0, 1],
+    ['1/(1e-9+x^2)', [-7.3, 11.1], 0, 1e9],
+  ])('keeps the top of the narrow peak of %s on %j', (formula, x, place, height) => {
+    for (const count of [1001, 2001]) {
+      const runs = sampleCurve(at(formula), x, count);
+      expect(runs).toHaveLength(1);
+      const top = runs[0].reduce((a, b) => (Math.abs(b.y) > Math.abs(a.y) ? b : a));
+      expect(top.x).toBeCloseTo(place, 5);
+      expect(top.y / height).toBeCloseTo(1, 6);
+      const [lo, hi] = fitY(runs);
+      expect(height > 0 ? hi : -lo).toBeGreaterThan(Math.abs(height));
+    }
+    const { peaks, lows } = studyCurves([at(formula)], x)[0];
+    expect([...peaks, ...lows]).toEqual([{ x: expect.closeTo(place, 5), y: expect.closeTo(height, 1) }]);
+  });
+
+  it('parts a pole wherever it lies between two points', () => {
+    for (const formula of ['1/(x-P)', '1/(x-P)^2', '1/(x-P)^4', 'ln(abs(x-P))'])
+      for (let i = 0; i < 200; i++) {
+        const pole = -9.9 + 19.8 * ((i * 0.6180339887498949) % 1);
+        expect(sampleCurve(at(formula.replace('P', `(${pole})`)), TEN, 317), `${formula}, ${pole}`).toHaveLength(2);
+      }
+  });
+
+  it('has the whole numbers of a curve with a value at them alone, however the points fall', () => {
+    const points = (formula: string, x: Span, count: number) => sampleCurve(at(formula), x, count).flat();
+    const factorials = [1, 1, 2, 6, 24, 120].map((y, x) => ({ x, y }));
+    for (const count of [60, 223, 1001]) expect(points('x!', [0, 5], count)).toEqual(factorials);
+    expect(points('(-2)^x', [0.5, 3.5], 100)).toEqual([1, 2, 3].map((x) => ({ x, y: (-2) ** x })));
+  });
+
   it('has no run where there is no value, and is quick with a function that never settles', () => {
     expect(sampleCurve(at('sqrt(-1-x^2)'), TEN, 100)).toEqual([]);
     expect(sampleCurve(at('ln(-x^2)'), TEN, 101)).toEqual([]);
@@ -280,6 +320,15 @@ describe('the height of a graph', () => {
     const [lo, hi] = heightOf('exp(-20x^2)');
     expect(lo).toBeCloseTo(-0.05, 2);
     expect(hi).toBeCloseTo(1.05, 2);
+  });
+
+  it('shows every point of a curve that is only points', () => {
+    const [lo, hi] = fitY(sampleCurve(at('x!'), [0, 5], 1001));
+    expect(lo).toBeLessThan(1);
+    expect(hi).toBeGreaterThan(120);
+    expect(hi).toBeLessThan(130);
+    const both = fitY(sampleCurve(at('(-2)^x'), [0, 5], 1001));
+    expect(both).toEqual([expect.closeTo(-34.4, 5), expect.closeTo(18.4, 5)]);
   });
 
   it('gives a flat curve one either side', () => {
@@ -329,8 +378,33 @@ describe('what a curve does', () => {
     ['max(0, x)', []],
     ['0', []],
     ['x-10', [10]],
+    // A value too small for a double is no zero, but x^40 has one among them.
+    ['exp(1/x)', []],
+    ['exp(1/(x-pi))', []],
+    ['exp(-1/x^2)', []],
+    ['exp(-10x^2)', []],
+    ['x^2+2x+1', [-1]],
+    ['x^3-3x^2+3x-1', [1]],
+    ['cos(x)-1', [-2 * Math.PI, 0, 2 * Math.PI]],
+    ['x^40', [0]],
+    ['x^40*sqrt(x)', [0]],
   ])('finds the zeros of %s', (formula, zeros) => {
     expect(study(formula).zeros).toEqual(near(zeros));
+  });
+
+  it.each<[string, Span[] | undefined]>([
+    ['max(x,0)', [[-10, 0]]],
+    ['floor(x)', [[0, 1]]],
+    ['trunc(x)', [[-1, 1]]],
+    ['0', [[-10, 10]]],
+    ['max(abs(x)-3, 0)-max(abs(x)-5, 0)', [[-3, 3]]],
+    ['x^2', undefined],
+    ['x^2+2x+1', undefined],
+    ['cos(x)-1', undefined],
+    ['exp(-10x^2)', undefined],
+    ['exp(1/x)', undefined],
+  ])('finds where %s lies on 0', (formula, along) => {
+    expect(study(formula).along).toEqual(along?.map(near));
   });
 
   it('gives at most six of each, the first ones', () => {
@@ -352,6 +426,34 @@ describe('what a curve does', () => {
     expect(crossings(at('1/x'), at('0'), TEN)).toEqual([]);
     expect(crossings(at('x'), at('x'), TEN)).toEqual([]);
     expect(crossings(at('sin(x)^2+cos(x)^2'), at('1'), TEN)).toEqual([]);
+  });
+
+  it.each([
+    ['(x+1)^2', 'x^2+2x+1'],
+    ['(x-1)^2', 'x^2-2x+1'],
+    ['(x+1)^3', 'x^3+3x^2+3x+1'],
+    ['cos(x)^2', '1-sin(x)^2'],
+    ['cos(2x)', '2cos(x)^2-1'],
+    ['sin(x+pi)', '-sin(x)'],
+    ['tan(x)', 'sin(x)/cos(x)'],
+    ['1/(x-1)-1/(x+1)', '2/(x^2-1)'],
+    ['(x^2-1)/(x-1)', 'x+1'],
+    ['2^x', 'e^(x*ln(2))'],
+  ])('finds no crossing of %s and %s, which are one curve', (a, b) => {
+    for (const x of [TEN, [-5, 5], [0, 7], [-1, 1.3]] as Span[])
+      expect(crossings(at(a), at(b), x), x.join(' to ')).toEqual([]);
+  });
+
+  it.each([
+    ['x^2', 'x^2+x/10^6', [0]],
+    ['(x+1)^2', 'x^2+2.000001x+1', [0]],
+    ['10^10+x', '10^10', [0]],
+    ['sin(x)', 'sin(x)+(x-1)(x-2)/10^6', [1, 2]],
+    ['1/x', '1/x+(x-3)/10^6', [3]],
+    ['x^2', '2x-1', [1]],
+    ['cos(x)', '1', [-2 * Math.PI, 0, 2 * Math.PI]],
+  ])('still finds where %s and %s cross, which are close', (a, b, places) => {
+    expect(crossings(at(a), at(b), TEN).map((p) => p.x)).toEqual(places.map((v) => expect.closeTo(v, 3)));
   });
 });
 
