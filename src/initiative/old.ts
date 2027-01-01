@@ -4,7 +4,15 @@ import type { InboxItem } from '../keeper/types';
 import { mailIn } from '../mail/data';
 import { ofLiveMission, parseInbox, parseSource, putStateRow, stateRows } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
-import { addNudge, chooseChannel, correspondent, type NewNudge, readNudge, showNudge } from '../store/nudges';
+import {
+  addNudge,
+  chooseChannel,
+  correspondent,
+  LOOKED_BACK,
+  type NewNudge,
+  readNudge,
+  showNudge,
+} from '../store/nudges';
 import { judgedForDigest } from './digest';
 import { failedSaid, lineOf, topicOf } from './look';
 import type { GateAt } from './notices';
@@ -18,9 +26,6 @@ import { personOf } from './sender';
 
 /** The ref of its job. */
 export const OLD = 'old';
-/** The row of `assistant_state` that says that it was done, for who sets up mail before quail may speak first. */
-const DONE_ROW = 'old:done';
-
 const DAY = 24 * 3_600_000;
 const DAYS = 14;
 const MOST = 10;
@@ -58,7 +63,7 @@ const PLACES = z.object({ inbox: z.unknown(), sent: z.unknown() });
  * at its server: one that keeps Sent to itself is `limited`. It reads two rows, so it can be asked at every pass.
  */
 export function oldDue(config: Config): boolean {
-  if (!config.sources.mail || stateRows([DONE_ROW]).size) return false;
+  if (!config.sources.mail || stateRows([LOOKED_BACK]).size) return false;
   const row = parseSource(getDb().prepare("SELECT * FROM sources WHERE name = 'mail'").get());
   const places = PLACES.partial().safeParse(row?.cursor).data;
   return places?.inbox !== undefined && (places.sent !== undefined || row?.state === 'ok');
@@ -100,7 +105,7 @@ export function oldJob(at: GateAt): string {
       failed.push(failedSaid(item, e));
     }
   }
-  putStateRow(DONE_ROW, String(now), now);
+  putStateRow(LOOKED_BACK, String(now), now);
   const said = `Mail from before: ${written} waiting for an answer.`;
   return failed.length ? `${said} Not written: ${failed.join('; ')}.` : said;
 }

@@ -10,7 +10,7 @@ import { type Config, digestTimes, quietAt } from '../config';
 import { type WeatherHour, weatherKind } from '../interaction/weather';
 import { agendaNow, type Meeting, openReminders } from '../keeper/agenda';
 import type { AssistantNotice, InboxItem, KeeperParts, SourceName } from '../keeper/types';
-import { mailIn } from '../mail/data';
+import { mailIn, mailOut } from '../mail/data';
 import {
   ofLiveMission,
   parseEffect,
@@ -21,6 +21,7 @@ import {
   UNREADABLE,
   withdraw,
 } from '../store/assistant';
+import { ANY_JSON, jsonOf } from '../store/columns';
 import { getDb, inTransaction } from '../store/db';
 import {
   addDigest,
@@ -473,27 +474,39 @@ const nudgesIn = (sql: string, values: Record<string, number> = {}): Nudge[] =>
 const wokeOf = (table: string) => `json_each(CASE WHEN json_valid(${table}.woke) THEN ${table}.woke ELSE '[]' END)`;
 
 /**
- * Whether the owner sent a mail in the thread since the newest mail of a line. Not one that a standing yes sent: that is
+ * The newest mail of a line, and each mail the owner sent in its thread since. Not one that a standing yes sent: that is
  * no answer of theirs, and the line says that quail gave it. The plus keeps SQLite from going by the source, which would
  * read every mail there is.
  */
-const ANSWERED_SINCE = `SELECT 1 FROM inbox m
+const ANSWERED_SINCE = `SELECT m.data AS theirs, s.data AS sent FROM inbox m
 JOIN inbox s ON s.source = 'mail' AND s.thread = m.thread AND s.kind = 'mail.sent' AND s.who = 'owner'
   AND (s.at > m.at OR (s.at = m.at AND s.id > m.id))
 WHERE m.id = (SELECT i.id FROM inbox i WHERE i.id IN (SELECT value FROM json_each(:woke)) AND +i.source = 'mail'
     AND i.kind IN ('mail.new', 'mail.old') ORDER BY i.at DESC, i.id DESC LIMIT 1)
   AND NOT EXISTS (SELECT 1 FROM effects e WHERE e.decided_by = 'grant' AND e.decided IS NOT NULL AND e.state = 'done'
     AND e.kind IN ('mail.send', 'mail.sendFiles') AND json_valid(e.receipt) AND json_valid(s.data)
-    AND json_extract(e.receipt, '$.ref.messageId') = json_extract(s.data, '$.messageId'))
-LIMIT 1`;
+    AND json_extract(e.receipt, '$.ref.messageId') = json_extract(s.data, '$.messageId'))`;
 
-/** Whether a line that somebody waits for an answer is no longer true: the owner has written in the thread since. */
+const DATA = jsonOf(ANY_JSON);
+
+/** Whether a mail the owner sent went to who the other is from, proven or not. One that can't be read went to nobody. */
+function wentTo({ theirs, sent }: Record<string, unknown>): boolean {
+  const from = mailIn.safeParse(DATA.safeParse(theirs).data).data?.from.toLowerCase();
+  const mail = mailOut.safeParse(DATA.safeParse(sent).data).data;
+  return !!from && !!mail && [...mail.to, ...mail.cc].some((address) => address.toLowerCase() === from);
+}
+
+/**
+ * Whether a line that somebody waits for an answer is no longer true: the owner has written to them in the thread since.
+ * A mail to somebody else, such as a forward, is no answer.
+ */
 const isAnswered = ({ kind, topic, woke }: Nudge): boolean =>
   ANSWERED.includes(kind) &&
   topic.startsWith(LOOK) &&
   getDb()
     .prepare(ANSWERED_SINCE)
-    .get({ woke: JSON.stringify(woke) }) !== undefined;
+    .all({ woke: JSON.stringify(woke) })
+    .some(wentTo);
 
 const HAS_CARD = `SELECT 1 FROM effects WHERE cause = ? AND state IN ('waiting', 'held', 'sending', 'unknown') LIMIT 1`;
 const hasCard = ({ cause }: Nudge): boolean =>
@@ -630,7 +643,7 @@ const TOO_LATE = `SELECT * FROM nudges n WHERE state = 'ended' AND ended_why = '
     AND l.state <> 'silent') ORDER BY at, id`;
 
 const WENT_BEFORE = `SELECT 1 FROM inbox WHERE source = 'calendar' AND external = :external AND kind = 'event.gone'
-  AND at < :by LIMIT 1`;
+  AND at >= :made AND at < :by LIMIT 1`;
 
 /**
  * What came too late to be told. Not what the owner never wants to hear of, what a newer line replaced, what they have
@@ -639,11 +652,11 @@ const WENT_BEFORE = `SELECT 1 FROM inbox WHERE source = 'calendar' AND external 
  */
 function tooLate(at: GateAt, since: number, agenda: readonly Meeting[]): Nudge[] {
   const now = new Map(agenda.map((m) => [m.external, m.rev]));
-  const isOff = ({ about, by = 0 }: Nudge) =>
+  const isOff = ({ about, made, by = 0 }: Nudge) =>
     about?.events.some(
       ({ external, rev }) =>
         (now.has(external) && now.get(external) !== rev) ||
-        (rev !== null && getDb().prepare(WENT_BEFORE).get({ external, by }) !== undefined),
+        (rev !== null && getDb().prepare(WENT_BEFORE).get({ external, made, by }) !== undefined),
     );
   return nudgesIn(TOO_LATE, { since, now: at.now }).filter(
     (n) => !isOff(n) && !isAnswered(n) && judgedForDigest(n, at).w.most !== 'silent',
@@ -985,6 +998,17 @@ function makeDigest(at: GateAt, unsorted: Unsorted): { lines: number; isTold: bo
     askNotice({ what: 'digest', digest: id, count, events, day: body.day }, now);
   }
   return { lines: told.length + late.length + before.length, isTold };
+}
+
+/**
+ * The notice of a summary as it is true now: after a crash it can go up on a later day, when "tomorrow" is another one,
+ * and then it names none. Undefined when the day was all it had to say.
+ */
+export function asOfNow(n: AssistantNotice, now: number): AssistantNotice | undefined {
+  if (n.what !== 'digest') return n;
+  const made = getDb().prepare('SELECT shown FROM digests WHERE id = ?').get(n.digest)?.shown;
+  if (typeof made !== 'number' || isSameDay(made, now)) return n;
+  return n.count ? { ...n, events: false } : undefined;
 }
 
 /** The job `digest`. Gives the line for the log, which names nothing. */

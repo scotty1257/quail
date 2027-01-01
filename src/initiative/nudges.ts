@@ -3,7 +3,7 @@ import type { Config } from '../config';
 import type { InboxItem, Job, KeeperParts, Runner, Wake } from '../keeper/types';
 import { ofLiveMission } from '../store/assistant';
 import { deliver, deliverDue, seen } from './deliver';
-import { DIGEST, digestDue, tellDigest } from './digest';
+import { asOfNow, DIGEST, digestDue, tellDigest } from './digest';
 import { AGENDA, agendaJob, bounceJob, followJob, refFor, sentJob, wayJob, waysDue } from './jobs';
 import { gaveUpLook, LOOK } from './look';
 import { anyToTell, type GateAt, meetingsAt, tellNotices } from './notices';
@@ -113,7 +113,11 @@ function refOf(item: InboxItem): string | undefined {
 
 export function nudgesRunner(config: Config, parts: Pick<KeeperParts, 'now' | 'presence' | 'show'>): Runner {
   const at = (now = parts.now()): GateAt => ({ config, now, presence: parts.presence(), meetings: meetingsAt(now) });
-  const gate = { at: () => at(), show: parts.show };
+  const show: KeeperParts['show'] = (notice, way, row) => {
+    const said = asOfNow(notice, parts.now());
+    if (said) parts.show(said, way, row);
+  };
+  const gate = { at: () => at(), show };
   const initiative = () => config.assistant.initiative;
   return {
     name: 'nudges',

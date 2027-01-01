@@ -837,6 +837,12 @@ export const digestBefore = (before?: number): DigestRow | undefined =>
 export const markDigestRead = (id: number, now: number): boolean =>
   getDb().prepare('UPDATE digests SET read = :now WHERE id = :id AND read IS NULL').run({ id, now }).changes > 0;
 
+/**
+ * The row of `assistant_state` that says that the look back at the mail from before setup was done (old.ts). It is true
+ * of one mail account, so it goes with the mails.
+ */
+export const LOOKED_BACK = 'old:done';
+
 /** Somebody the owner has written to. */
 export interface Correspondent {
   address: string;

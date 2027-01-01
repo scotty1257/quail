@@ -21,7 +21,7 @@ import {
 import { type Earlier, isOwners, type Person, receivedRow, sentPeople, sentRow } from '../../mail/parse';
 import { dropStateRow, parseEffect, parseInbox, parseSource, putStateRow } from '../../store/assistant';
 import { getDb, inTransaction } from '../../store/db';
-import { noteWritten } from '../../store/nudges';
+import { LOOKED_BACK, noteWritten } from '../../store/nudges';
 import { countOf } from '../../util/count';
 import { within } from '../../util/within';
 import type { InboxItem, NewItem, Source, SourceHealth } from '../types';
@@ -531,13 +531,14 @@ function sentTo(messageId: string): readonly string[] {
 }
 
 /**
- * Deletes all that quail keeps of the owner's mail: the mails, whom they write to, their folders, and up to where it has
- * read. The row in `sources` stays, since a source that is open writes into it.
+ * Deletes all that quail keeps of the owner's mail: the mails, whom they write to, their folders, up to where it has
+ * read, and that it looked back in them. The row in `sources` stays, since a source that is open writes into it.
  */
 export function forgetMail(): void {
   inTransaction(() => {
     getDb().exec(`DELETE FROM inbox WHERE source = 'mail'; DELETE FROM correspondents;
       UPDATE sources SET cursor = NULL, looked = NULL, said = NULL, state = 'starting' WHERE name = 'mail'`);
     dropStateRow('mail.labels');
+    dropStateRow(LOOKED_BACK);
   });
 }

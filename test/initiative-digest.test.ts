@@ -25,8 +25,9 @@ import { meetingsAt } from '../src/initiative/notices';
 import { DELIVER, DIGEST, nudgesRunner, OLD } from '../src/initiative/nudges';
 import { clockSaid } from '../src/initiative/why';
 import type { CalendarSeen, Meeting } from '../src/keeper/agenda';
+import { forgetMail } from '../src/keeper/sources/mail';
 import type { AssistantNotice, Job, Presence } from '../src/keeper/types';
-import type { MailIn } from '../src/mail/data';
+import type { MailIn, MailOut } from '../src/mail/data';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
@@ -250,7 +251,16 @@ const sourceIs = (name: string, state: string) =>
   getDb().prepare('UPDATE sources SET state = ? WHERE name = ?').run(state, name);
 
 let mails = 0;
-type Mail = { from?: string; at: number; thread?: string; title?: string; body?: string; kind?: string };
+type Mail = {
+  from?: string;
+  to?: string[];
+  cc?: string[];
+  at: number;
+  thread?: string;
+  title?: string;
+  body?: string;
+  kind?: string;
+};
 function mailFrom(o: Mail & { data?: Partial<MailIn> }): number {
   mails++;
   const from = o.from ?? ANA;
@@ -259,12 +269,18 @@ function mailFrom(o: Mail & { data?: Partial<MailIn> }): number {
     ...{ references: [], files: [], proven: true },
     ...o.data,
   };
+  const sent: MailOut = { to: o.to ?? [ANA], cc: o.cc ?? [], messageId: data.messageId, references: [] };
   const label: Label = { writers: [`mail:${from}`], holds: { mail: [from, 'owner@example.com'] } };
   const external = `in:m${mails}`;
   store.addToInbox(
     {
       ...{ source: 'mail', external, kind: o.kind ?? 'mail.new', at: o.at, thread: o.thread ?? `t${mails}` },
-      ...{ title: o.title ?? 'Lunch', body: o.body ?? 'Are you free?', data: data as never, label },
+      ...{
+        title: o.title ?? 'Lunch',
+        body: o.body ?? 'Are you free?',
+        data: (o.kind === 'mail.sent' ? sent : data) as never,
+        label,
+      },
       who: o.kind === 'mail.sent' ? 'owner' : `mail:${from}`,
     },
     o.at,
@@ -541,6 +557,30 @@ describe('what the summary tells', () => {
     expect(slots()).toHaveLength(1);
   });
 
+  it.each([
+    ['news, without the name of a day that is over', true],
+    ['nothing when the day was all it had', false],
+  ])('first shown the next morning, says %s', async (_what, hasNews) => {
+    const k = await keeperSince(at(9));
+    sourcesAt(at(18), [meeting('Stand-up', { start: at(9, 0, 29), end: at(9, 15, 29) })]);
+    if (hasNews) line('a', at(17));
+    k.now = at(18);
+    let asked = 0;
+    const at18 = { config: k.config, now: at(18), presence: typing(at(18)), meetings: {} };
+    const gate = {
+      at: () => {
+        if (asked++) throw new Error('it ended here');
+        return at18;
+      },
+      show: () => {},
+    };
+    expect(() => tellDigest(gate)).toThrow('it ended here');
+    await keeper(k.shown).passAt(at(7, 45, 29));
+    const notice = { what: 'digest', digest: 1, count: 1, events: false, day: 'tomorrow' };
+    expect(k.shown.map((s) => s.notice)).toEqual(hasNews ? [notice] : []);
+    expect(getDb().prepare('SELECT count(*) AS n FROM notices WHERE way IS NULL').get()).toEqual({ n: 0 });
+  });
+
   it('takes what waits for a pause and the waiting notices with it, so no second notification follows', async () => {
     const k = await keeperSince(at(9));
     sourcesAt(at(17, 30));
@@ -688,6 +728,20 @@ describe('what the summary tells', () => {
     },
   );
 
+  it('has a line still when the owner’s mail in the thread went to somebody else', async () => {
+    const k = await keeperSince();
+    sourcesAt(at(8));
+    const lineIn = (thread: string) => line(thread, at(7), { kind: 'money', woke: [mailFrom({ thread, at: at(7) })] });
+    const forwarded = lineIn('forwarded');
+    const [copied, capitals] = [lineIn('copied'), lineIn('capitals')];
+    mailFrom({ thread: 'forwarded', to: ['bo@example.com'], at: at(7, 30), kind: 'mail.sent' });
+    mailFrom({ thread: 'copied', to: ['bo@example.com'], cc: [ANA], at: at(7, 30), kind: 'mail.sent' });
+    mailFrom({ thread: 'capitals', to: ['Ana@Example.com'], at: at(7, 30), kind: 'mail.sent' });
+    await k.passAt(at(8));
+    expect(partsOf()).toEqual({ 'Needs an answer': [forwarded] });
+    expect([copied, capitals].map((id) => readNudge(id)?.state)).toEqual(['ended', 'ended']);
+  });
+
   it('still has a line when a later mail came, or when it was quail that wrote by itself', async () => {
     const k = await keeperSince();
     sourcesAt(at(8));
@@ -771,6 +825,25 @@ describe('what the summary tells', () => {
     sourcesAt(at(18));
     await k.passAt(at(18));
     expect(latest().body.parts.flatMap(({ nudges }) => nudges)).toEqual([missed]);
+  });
+
+  it('says it was too late for an event that went, and was put back before the line was made', async () => {
+    const k = await keeperSince(at(9));
+    const gone = {
+      source: 'calendar',
+      external: 'dentist',
+      rev: 'gone',
+      kind: 'event.gone',
+      title: 'Dentist',
+    } as const;
+    store.addToInbox({ ...gone, at: at(9, 30), label: OWNER_SAID }, at(9, 30));
+    const id = line('leave|dentist|2|x', at(11), {
+      ...{ kind: 'leave', topic: 'event:dentist', by: at(13, 30), after: at(13, 10), said: WORTHY },
+      about: { events: [{ external: 'dentist', rev: '2' }] },
+    });
+    sourcesAt(at(18));
+    await k.passAt(at(18));
+    expect(partsOf()).toEqual({ 'Held back': [id] });
   });
 
   it('has no line for an unsorted mail the owner has put away', async () => {
@@ -963,6 +1036,19 @@ describe('the first look back', () => {
     mailAt('ok', 'inbox', 'sent');
     expect(await k.passAt(at(9, 1))).toContain(OLD);
     expect(lines()).toHaveLength(1);
+  });
+
+  it('looks back again in the mail of another account', async () => {
+    sourcesAt(at(9));
+    const k = keeper();
+    expect(await k.passAt(at(9))).toContain(OLD);
+    forgetMail();
+    expect(await k.passAt(at(10))).not.toContain(OLD);
+    noteWritten([{ address: ANA }], at(8, 0, 1));
+    old({ thread: 'theirs' });
+    sourcesAt(at(11));
+    expect(await k.passAt(at(11))).toContain(OLD);
+    expect(lines().map(({ key }) => key)).toEqual(['old|theirs']);
   });
 
   it('is done once where the server has no Sent, and where no mail was there', async () => {
