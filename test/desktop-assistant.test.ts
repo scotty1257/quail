@@ -55,6 +55,7 @@ const HELD: AssistantNotice = { what: 'held', effect: 4, due: at(12, 10), title:
 const AGAIN: AssistantNotice = { ...HELD, due: at(8, 14), again: true };
 const SCREEN: AssistantNotice = { what: 'held', effect: 5, due: at(16, 10), title: 'Fill in the form', screen: true };
 const UNKNOWN: AssistantNotice = { what: 'unknown', effect: 4, title: TITLE };
+const FAILED: AssistantNotice = { what: 'failed', effect: 4, title: TITLE };
 const SOURCE: AssistantNotice = { what: 'source', source: 'calendar' };
 const NUDGE: AssistantNotice = {
   what: 'nudge',
@@ -144,7 +145,7 @@ describe('a notification of the assistant (core 16.7)', () => {
   it('names nothing with the details off, as they are by default, and no title leaves the engine', () => {
     expect(DEFAULTS.assistant.noticeDetails).toBe(false);
     const said = (n: AssistantNotice) => noticeSaid(n, { way: 'sound', row: 7 }, settings(), HERE);
-    for (const n of [WAITING, HELD, UNKNOWN, SCREEN]) {
+    for (const n of [WAITING, HELD, UNKNOWN, FAILED, SCREEN]) {
       expect(said(n)?.details).toBe(false);
       expect(JSON.stringify(said(n))).not.toContain('Send a mail');
       expect(JSON.stringify(said(n))).not.toContain('form');
@@ -172,7 +173,7 @@ describe('a notification of the assistant (core 16.7)', () => {
   });
 
   it('shows nothing while the assistant is off', () => {
-    for (const n of [WAITING, HELD, UNKNOWN, SOURCE])
+    for (const n of [WAITING, HELD, UNKNOWN, FAILED, SOURCE])
       expect(noticeSaid(n, { way: 'sound', row: 7 }, settings({ on: false }), HERE)).toBeUndefined();
   });
 });
@@ -444,6 +445,7 @@ describe('the messages of the assistant between the main process and the engine'
       { what: 'held', effect: 'x', due: 1 },
       { what: 'held', effect: 4 },
       { what: 'unknown' },
+      { what: 'failed' },
       { what: 'source', source: 'diary' },
       { what: 'waiting', count: 0 },
       { what: 'allowed', effect: 4 },

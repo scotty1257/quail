@@ -285,7 +285,7 @@ const CASES: Case[] = [
   {
     ...{ kind: 'mail.send', tool: 'mail', scope: 'to:ana@example.com', title: 'Send a mail to ana@example.com' },
     args: { action: 'send', thread: THREAD, text: 'Thursday at one works.\n\nSee you.' },
-    ...{ recipients: ['ana@example.com'], silent: ['action', 'thread'], others: ['draft'] },
+    ...{ recipients: ['ana@example.com'], silent: ['action', 'thread'], others: ['draft', 'at'] },
     rows: [
       ['To', 'ana@example.com'],
       ['Subject', 'Re: Lunch'],
@@ -296,13 +296,23 @@ const CASES: Case[] = [
   {
     ...{ kind: 'mail.send', tool: 'mail', title: 'Send a mail to ana@example.com, bo@example.org' },
     scope: 'to:ana@example.com,bo@example.org,cy@example.net',
-    args: { action: 'send', to: 'ana@example.com, bo@example.org', cc: 'cy@example.net', subject: 'Keys', text: 'Hi.' },
+    args: {
+      action: 'send',
+      to: 'ana@example.com, bo@example.org',
+      cc: 'cy@example.net',
+      subject: 'Keys',
+      text: 'Hi.',
+      at: '2026-12-31 08:00',
+    },
     ...{ recipients: ['ana@example.com', 'bo@example.org', 'cy@example.net'], silent: ['action'] },
+    // With the zone it is a time in, which the card names as well.
+    said: { at: `${THURSDAY}, 08:00 (${Intl.DateTimeFormat().resolvedOptions().timeZone})` },
     others: ['draft', 'thread'],
     rows: [
       ['To', 'ana@example.com, bo@example.org'],
       ['Cc', 'cy@example.net'],
       ['Subject', 'Keys'],
+      ['Goes out', `${THURSDAY}, 08:00 (${Intl.DateTimeFormat().resolvedOptions().timeZone})`],
     ],
     body: 'Hi.',
     inChat: { scope: 'to:ana@example.com,bo@example.org,cy@example.net' },
@@ -312,7 +322,7 @@ const CASES: Case[] = [
     ...{ scope: 'to:ana@example.com', recipients: ['ana@example.com'] },
     args: { action: 'send', to: 'ana@example.com', subject: 'The plan', text: 'Here it is.', files: [PLAN] },
     // Its files have a place of their own on the card (test/mail-files.test.ts).
-    ...{ silent: ['action', 'files'], others: ['draft', 'thread', 'cc'] },
+    ...{ silent: ['action', 'files'], others: ['draft', 'thread', 'cc', 'at'] },
     rows: [
       ['To', 'ana@example.com'],
       ['Subject', 'The plan'],
@@ -323,7 +333,7 @@ const CASES: Case[] = [
   {
     ...{ kind: 'mail.draft', tool: 'mail', scope: `drafts:${OWN}`, title: 'Leave a draft to ana@example.com' },
     args: { action: 'draft', thread: THREAD, text: 'Yes.' },
-    ...{ silent: ['action', 'thread'], others: ['draft'] },
+    ...{ silent: ['action', 'thread'], others: ['draft', 'at'] },
     rows: [
       ['To', 'ana@example.com'],
       ['Subject', 'Re: Lunch'],
@@ -340,7 +350,8 @@ const CASES: Case[] = [
       title: 'Archive 2 mails from news@shop.example',
     },
     args: { action: 'archive', ids: [2, 3] },
-    silent: ['action', 'ids'],
+    // A time is refused there: it is done at once.
+    ...{ silent: ['action', 'ids'], others: ['at'] },
     rows: [
       ['news@shop.example', 'Your order'],
       ['news@shop.example', 'It is on its way'],
@@ -350,14 +361,14 @@ const CASES: Case[] = [
   {
     ...{ kind: 'mail.file', tool: 'mail', scope: 'from:news@shop.example', title: 'Mark 1 mail read' },
     args: { action: 'read', ids: [3] },
-    silent: ['action', 'ids'],
+    ...{ silent: ['action', 'ids'], others: ['at'] },
     rows: [['news@shop.example', 'It is on its way']],
     inChat: { scope: 'from:news@shop.example' },
   },
   {
     ...{ kind: 'mail.label', tool: 'mail', scope: 'from:news@shop.example', title: 'Label 2 mails: Receipts' },
     args: { action: 'label', ids: [2, 3], label: 'Receipts' },
-    silent: ['action', 'ids'],
+    ...{ silent: ['action', 'ids'], others: ['at'] },
     rows: [
       ['news@shop.example', 'Your order'],
       ['news@shop.example', 'It is on its way'],

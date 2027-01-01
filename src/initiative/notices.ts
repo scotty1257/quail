@@ -37,6 +37,7 @@ export function noticeName(n: AssistantNotice): string {
       return 'waiting';
     case 'held':
     case 'unknown':
+    case 'failed':
       return `${n.what}:${n.effect}`;
     case 'source':
       return `source:${n.source}`;
@@ -87,7 +88,8 @@ export function stillSo(n: AssistantNotice, now: number): { notice: AssistantNot
       return { notice: { ...n, due: row.due }, asks };
     }
     case 'unknown':
-      return readEffect(n.effect)?.state === 'unknown' ? { notice: n, asks: { what: 'unknown' } } : undefined;
+    case 'failed':
+      return readEffect(n.effect)?.state === n.what ? { notice: n, asks: { what: n.what } } : undefined;
     case 'source': {
       const state = sourceState(n.source);
       return state === 'denied' || state === 'failed' ? { notice: n, asks: { what: 'source' } } : undefined;

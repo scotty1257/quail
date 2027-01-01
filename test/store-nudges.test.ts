@@ -898,6 +898,7 @@ describe('a notice', () => {
       { what: 'waiting', count: 1, title: 'Answer Ana' },
       { what: 'held', effect: 1, due: 2, title: 't', again: true, screen: true },
       { what: 'unknown', effect: 1, title: 't' },
+      { what: 'failed', effect: 1, title: 't' },
       { what: 'source', source: 'mail' },
       { what: 'nudge', nudge: 1, kind: 'leave', title: 't', text: 'x', more: 2 },
       { what: 'digest', digest: 1, count: 2, events: true, day: 'today' },

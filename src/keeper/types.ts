@@ -196,6 +196,8 @@ export type AssistantNotice =
   /** `again`: its hold started again, because nobody was here. `screen`: it will use the mouse and keyboard. */
   | { what: 'held'; effect: number; due: number; title?: string; again?: true; screen?: true }
   | { what: 'unknown'; effect: number; title?: string }
+  /** What was planned for a time and was not done at it. */
+  | { what: 'failed'; effect: number; title?: string }
   | { what: 'source'; source: SourceName }
   /** `replaces`: the nudge whose notification this one takes the place of, without sound. */
   | { what: 'nudge'; nudge: number; kind: string; title: string; text: string; more?: number; replaces?: number }

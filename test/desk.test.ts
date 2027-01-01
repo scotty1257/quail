@@ -482,6 +482,34 @@ describe('a yes', () => {
   });
 });
 
+describe('a yes after the time on the card', () => {
+  const late = { tool: 'mail', args: { to: ANA, text: 'Hello.', at: '2026-12-29 08:00' } };
+  const IS_OVER = 'Its time has passed. Say yes and it goes now.';
+
+  it('counts once they have read that it goes now, with all the other reasons', async () => {
+    const act = standIn('mail.send');
+    act.stale = () => 'Ana has written again.';
+    mood.alwaysAsk = 'it names a place outside';
+    const card = propose(late);
+    vi.setSystemTime(new Date(2026, 11, 29, 8, 1));
+    expect(await yes(card)).toMatchObject({ ok: false });
+    expect(row(card.id).why).toBe(`it names a place outside. Ana has written again. ${IS_OVER}`);
+    expect(await yes(card)).toMatchObject({ ok: true });
+    expect(act.did).toHaveLength(1);
+  });
+
+  it('doesn’t count for news that came after they read it', async () => {
+    const act = standIn('mail.send');
+    const card = propose(late);
+    vi.setSystemTime(new Date(2026, 11, 29, 8, 1));
+    await yes(card);
+    act.stale = () => 'Ana has written again.';
+    expect(await yes(card)).toMatchObject({ ok: false });
+    expect(row(card.id)).toMatchObject({ state: 'waiting', why: `Ana has written again. ${IS_OVER}` });
+    expect(act.asked).toEqual([]);
+  });
+});
+
 describe('a no', () => {
   it('counts from anywhere, once, and whoever waits hears of it', async () => {
     for (const on of SURFACES) {

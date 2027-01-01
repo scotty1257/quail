@@ -5,13 +5,16 @@ import { throughItsRow } from '../../apple';
 import { type EffectDraft, type FileShown, NotDone } from '../../autonomy/effect';
 import type { Kind } from '../../autonomy/kinds';
 import { FILE_TEXT, join, type Label, UNLABELLED, unseenBy } from '../../autonomy/label';
+import { clockSaid, whenSaid } from '../../autonomy/said';
 import { MOST_PUT_AWAY } from '../../autonomy/words';
+import { readConfig } from '../../config';
 import { personOf } from '../../initiative/sender';
 import type { InboxItem } from '../../keeper/types';
 import { mailAccount } from '../../mail/account';
 import { isMailAddress } from '../../mail/address';
 import { type MailIn, mailIn } from '../../mail/data';
 import { filesFor } from '../../mail/files';
+import { configPath } from '../../paths';
 import { resolvePath } from '../../pathutil';
 import { parseDraft, parseInbox, stateRows } from '../../store/assistant';
 import { getDb } from '../../store/db';
@@ -19,7 +22,7 @@ import { correspondent } from '../../store/nudges';
 import { countOf } from '../../util/count';
 import { headText, holdsUnseen, inOneLine, isBlank, plainLine } from '../../util/text';
 import { fileList } from '../expert';
-import { defineTool, type ToolContext, traitsFor } from '../registry';
+import { defineTool, type ToolContext, type ToolResult, traitsFor } from '../registry';
 import { isSecretFileName, secretPathReason } from '../sensitive';
 
 /**
@@ -74,6 +77,12 @@ export function whyPrivate(path: string): string | undefined {
   return `${basename(path)} usually holds passwords or keys`;
 }
 
+/** When a mail goes out, as both tools take it. */
+export const MAIL_AT = z
+  .string()
+  .optional()
+  .describe('To send it later: YYYY-MM-DD HH:MM. Leave it out to send it now');
+
 export const MAIL_FIELDS = {
   action: z.enum(['send', 'draft', ...PUT_AWAY_ACTIONS]),
   draft: z.number().int().min(1).optional().describe('A reply that draft_reply wrote, by its number'),
@@ -86,6 +95,7 @@ export const MAIL_FIELDS = {
   subject: z.string().optional().describe("For a new mail, or in place of the draft's. A reply has its thread's"),
   text: z.string().optional().describe('The whole text of the mail, in plain text'),
   files: MAIL_FILES,
+  at: MAIL_AT,
   ids: z.array(z.int()).optional().describe('For archive, read and label: the numbers inbox showed, at most 50'),
   label: z.string().optional().describe('For label: the label or folder, as the owner calls it'),
 };
@@ -106,6 +116,8 @@ export interface MailPlan {
   draft?: { id: number; made: number; label?: Label };
   /** The files that go along, as the call names them. What is at those paths is for mailDraft() and the performer. */
   files: readonly string[];
+  /** When the owner wants it to go out. Absent: at once. */
+  at?: SetTime;
   /** The arguments that count, as the card shows them (EffectDraft.args), but for the files. */
   args: { readonly [name: string]: string | number };
 }
@@ -118,6 +130,127 @@ function given(name: string, text: string | undefined, most: number): string | u
   if (said.length > most) throw new Unfit(`${name} is over ${most.toLocaleString('en-US')} characters. Shorten it.`);
   return said;
 }
+
+/** A time the owner set, on the clock of one time zone. */
+export interface SetTime {
+  /** As the row keeps it: "2026-12-29 08:00 Europe/Zurich". */
+  text: string;
+  /** As the card has it: "Tuesday 29 December 2026, 08:00 (Europe/Zurich)". */
+  said: string;
+  /** The moment that is. */
+  ms: number;
+}
+
+/** What `at` may look like. The zone is there in a saved row, and a call may name one. Seconds only as :00. */
+const AT = /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})(?::00)?(?: ([A-Za-z][\w+/-]*))?$/;
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** The zone's name as the system has it, by default this Mac's own. Throws for one there is not. */
+const zoneNamed = (timeZone?: string): string =>
+  new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone;
+
+/** What the clocks of a zone show at a moment, to the minute, as if it were a time in UTC: for reckoning alone. */
+function onTheClock(ms: number, timeZone: string): number {
+  const digits = { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' } as const;
+  const parts = new Intl.DateTimeFormat('en-US', { ...digits, timeZone, hourCycle: 'h23' }).formatToParts(ms);
+  const of = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  return Date.UTC(of('year'), of('month') - 1, of('day'), of('hour'), of('minute'));
+}
+
+/** The moments at which the clocks of a zone show this: none when they go forward over it, two when they go back. */
+function momentsOf(shown: number, timeZone: string): number[] {
+  // The clocks go by one of the two offsets they have a day before and a day after.
+  const offsets = [-DAY_MS, DAY_MS].map((d) => onTheClock(shown + d, timeZone) - (shown + d));
+  const moments = [...new Set(offsets)].map((offset) => shown - offset);
+  return moments.filter((ms) => onTheClock(ms, timeZone) === shown);
+}
+
+/**
+ * The time a call sets, or undefined for none. It is a time on the clock of this Mac as it is now, and both the card and
+ * the row name that zone. So the row means the same moment for ever: 08:00 in Zurich stays that when the Mac is in
+ * New York by then, and nothing here asks where the Mac is when it reads the row again. Throws Unfit for a time it
+ * can't read or that isn't one moment, since a mail that was to wait must never go at once.
+ */
+function timeSet(at: string | undefined): SetTime | undefined {
+  if (at === undefined || isBlank(at)) return undefined;
+  const asked = at.trim();
+  const shown = `"${headText(inOneLine(asked), 60)}"`;
+  const unreadable = `Quail can't read ${shown} as a time. Write at as YYYY-MM-DD HH:MM, in 24-hour time.`;
+  const [, day, hour, minute, named] = AT.exec(asked) ?? [];
+  if (!day) throw new Unfit(unreadable);
+  let zone: string;
+  try {
+    zone = zoneNamed(named);
+  } catch {
+    throw new Unfit(unreadable);
+  }
+  const clock = `${day} ${hour.padStart(2, '0')}:${minute}`;
+  const said = whenSaid(clock);
+  if (!said) throw new Unfit(`${shown} doesn't exist on the calendar or the clock. Give a real date and time.`);
+  const inZone = `${said} (${zone})`;
+  const [ms, second] = momentsOf(Date.parse(`${clock.replace(' ', 'T')}:00Z`), zone);
+  if (ms === undefined) throw new Unfit(`${inZone} doesn't exist: the clocks go forward over it. Give another time.`);
+  if (second !== undefined)
+    throw new Unfit(`${inZone} comes twice, because the clocks go back. Give a time before or after that hour.`);
+  return { text: `${clock} ${zone}`, said: inZone, ms };
+}
+
+/** The time a call sets, which only a mail that is sent can wait for: the rest would be done at once. Throws Unfit. */
+function timeFor({ action, at }: Pick<MailArgs, 'action' | 'at'>): SetTime | undefined {
+  if (at !== undefined && !isBlank(at) && action !== 'send')
+    throw new Unfit(`at is only for action=send. action=${action} is done at once: leave at out.`);
+  return timeSet(at);
+}
+
+/**
+ * A time the owner wrote in place of the one on a card, on the clock that card names: theirs says "(Europe/Zurich)"
+ * beside it, wherever the Mac is by now.
+ */
+export function onSameClock(at: string, saved: string): string {
+  const [zone, isNamed] = [AT.exec(saved.trim())?.[4], AT.exec(at.trim())?.[4]];
+  return zone && !isNamed && !isBlank(at) ? `${at.trim()} ${zone}` : at;
+}
+
+/** How long ahead a mail can be planned. */
+const MOST_DAYS_AHEAD = 60;
+/** The summary of the refusal of a time that is over. The desk knows it by this, since a card can outlast its time. */
+export const TIME_PASSED = 'time passed';
+
+/** Why a mail can't wait for this time, by the clock and the settings as they are now. */
+function planProblem({ ms, said }: SetTime, now: number): { output: string; summary?: string } | undefined {
+  if (ms <= now)
+    return {
+      output: `${said} has passed, so nothing was planned. It is now ${clockSaid(now, now)}. Give a later time.`,
+      summary: TIME_PASSED,
+    };
+  if (ms > now + MOST_DAYS_AHEAD * DAY_MS)
+    return { output: `Quail can plan a mail for at most ${MOST_DAYS_AHEAD} days ahead. Give an earlier time.` };
+  // Only the keeper sends it then, and there is none while the assistant is off.
+  if (!readConfig(configPath()).assistant.on)
+    return { output: 'Quail can only send later while the assistant is on. Turn it on first.' };
+  return undefined;
+}
+
+/**
+ * What speaks against sending a mail at the time its call sets (ToolDef.refusal), for both tools. Apart from
+ * mailDraft(), which has no clock, as the card is worked out again from its row.
+ */
+export async function mailRefusal({ action, at }: Pick<MailArgs, 'action' | 'at'>): Promise<ToolResult | undefined> {
+  try {
+    const set = timeFor({ action, at });
+    const problem = set && planProblem(set, Date.now());
+    return problem && { ...problem, isError: true };
+  } catch (e) {
+    if (e instanceof Unfit) return { output: e.message, isError: true };
+    throw e;
+  }
+}
+
+/** Whether a saved call of `mail` answers somebody in their thread, where they may have written again meanwhile. */
+export const isAnswer = ({ action, draft, thread }: { readonly [name: string]: unknown }): boolean =>
+  action === 'send' && (draft !== undefined || (typeof thread === 'string' && !isBlank(thread)));
 
 /** The subject of a new mail, or one in place of a draft's. */
 function subjectGiven(subject: string | undefined): string | undefined {
@@ -314,7 +447,8 @@ export function planMail(a: MailArgs, own: string): MailPlan {
   if (isPutAway(a.action)) throw new Unfit(`action=${a.action} writes no mail.`);
   const files = filesNamed(a.files);
   const sends = files.length ? 'mail.sendFiles' : 'mail.send';
-  const common = { kind: a.action === 'draft' ? 'mail.draft' : sends, files } as const;
+  const at = timeFor(a);
+  const common = { kind: a.action === 'draft' ? 'mail.draft' : sends, files, ...(at && { at }) } as const;
   const cc = isAll(a.cc) ? 'all' : undefined;
   if (a.draft !== undefined) {
     const draft = draftRow(a.draft);
@@ -324,14 +458,14 @@ export function planMail(a: MailArgs, own: string): MailPlan {
     return {
       ...{ ...common, ...reply, subject: subject ?? reply.subject, text: text ?? textOf(draft.text) },
       draft: { id: a.draft, made: draft.made, ...(isAsWritten && { label: draft.label }) },
-      args: filled({ action: a.action, draft: a.draft, cc, subject, text }),
+      args: filled({ action: a.action, draft: a.draft, cc, subject, text, at: at?.text }),
     };
   }
   if (a.thread !== undefined && !isBlank(a.thread)) {
     const thread = a.thread.trim();
     const text = textOf(a.text);
     const reply = replyIn(thread, isAll(a.cc), own);
-    return { ...common, ...reply, text, args: filled({ action: a.action, thread, cc, text }) };
+    return { ...common, ...reply, text, args: filled({ action: a.action, thread, cc, text, at: at?.text }) };
   }
   const to = people(addressesIn(a.to), own);
   if (!to.length) throw new Unfit('to is required for a new mail: an address, or the name of someone you write to.');
@@ -339,19 +473,28 @@ export function planMail(a: MailArgs, own: string): MailPlan {
   const subject = subjectGiven(a.subject);
   if (subject === undefined) throw new Unfit('subject is required for a new mail.');
   const text = textOf(a.text);
-  const args = filled({ action: a.action, to: to.join(', '), cc: copied.join(', ') || undefined, subject, text });
+  const args = filled({
+    ...{ action: a.action, to: to.join(', '), cc: copied.join(', ') || undefined },
+    ...{ subject, text, at: at?.text },
+  });
   return { ...common, to, cc: copied, subject, text, args };
 }
 
 /** Everyone a mail goes to, in lower case and in order, as a scope and a grant name them. */
 export const everyoneIn = ({ to, cc }: Pick<MailPlan, 'to' | 'cc'>): string[] => [...new Set([...to, ...cc])].sort();
 
-/** The rows of a card for a mail: who gets it, and its subject. */
-export function mailRows({ to, cc, subject }: Pick<MailPlan, 'to' | 'cc' | 'subject'>): EffectDraft['shown']['rows'] {
+/** The rows of a card for a mail: who gets it, its subject, and when it goes out if that isn't at once. */
+export function mailRows({
+  to,
+  cc,
+  subject,
+  at,
+}: Pick<MailPlan, 'to' | 'cc' | 'subject' | 'at'>): EffectDraft['shown']['rows'] {
   return [
     { label: 'To', value: to.join(', ') },
     ...(cc.length ? [{ label: 'Cc', value: cc.join(', ') }] : []),
     { label: 'Subject', value: subject },
+    ...(at ? [{ label: 'Goes out', value: at.said }] : []),
   ];
 }
 
@@ -399,6 +542,7 @@ function draftOf(plan: MailPlan, own: string, files: FileShown[], hasRead: Label
       ...(files.length && { files }),
     },
     ...(content && { content }),
+    ...(plan.at && { notBefore: plan.at.ms }),
     ...(isDraft && !isOwnDraft(plan) && { asks: DRAFT_ASKS }),
   };
 }
@@ -553,6 +697,7 @@ function asksOf(mails: readonly MailToPutAway[]): string | undefined {
  */
 export function planPutAway(a: MailArgs, own: string, { atCard }: { atCard: boolean }): PutAwayPlan {
   if (!isPutAway(a.action)) throw new Unfit(`action=${a.action} puts no mail away.`);
+  timeFor(a);
   const action = a.action;
   const label = action === 'label' ? labelNamed(a.label) : undefined;
   const mails = mailsOf(a.ids, action, atCard);
@@ -650,6 +795,7 @@ export const mailTool = defineTool({
     'A reply: draft (a number from draft_reply), or thread and text. Code finds who gets it in the thread.',
     'A new mail: to, subject and text.',
     'files sends files with it: the owner is always asked first.',
+    'at sends it later, at that time.',
     'action=archive takes mails out of the Inbox, action=read marks them read, action=label gives them a label (label): ids, the numbers inbox shows.',
   ].join(' '),
   schema: MAIL_SCHEMA,
@@ -664,6 +810,7 @@ export const mailTool = defineTool({
   brings: () => MAIL_LOOKED_UP,
   label: mailLabel,
   effect: mailDraft,
+  refusal: mailRefusal,
   preview: async (a, ctx) => cardText(a, ctx),
   run: async () => throughItsRow(),
 });

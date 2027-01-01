@@ -474,6 +474,19 @@ describe('the gate', () => {
     expect(g.runner.on()).toBe(true);
   });
 
+  it('tells of something planned that was not sent, and drops that once it is no longer so', async () => {
+    const g = gate();
+    const { effect } = heldAct() as Extract<AssistantNotice, { what: 'held' }>;
+    getDb().prepare("UPDATE effects SET state = 'sending' WHERE id = ?").run(effect);
+    g.ask({ what: 'failed', effect, title: 'Send a mail to Ana' });
+    await g.pass();
+    expect(g.said()).toEqual([]);
+    getDb().prepare("UPDATE effects SET state = 'failed' WHERE id = ?").run(effect);
+    g.ask({ what: 'failed', effect, title: 'Send a mail to Ana' });
+    await g.pass();
+    expect(g.said()).toEqual([`failed:${effect} silent`]);
+  });
+
   it('tells in a pause too, so that the owner hears quail is not sure something was sent', async () => {
     const g = gate();
     g.ask(unsure());

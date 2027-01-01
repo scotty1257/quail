@@ -3,7 +3,7 @@ import type { EffectRow } from '../autonomy/effect';
 import { specOf } from '../autonomy/kinds';
 import { NUMBERS } from '../autonomy/numbers';
 import { GOES_TOO_LATE, quietEnds } from '../autonomy/quiet';
-import { asSentence, runEffect, usesScreen, waitsFor } from '../autonomy/run';
+import { asSentence, GOES_NOW, runEffect, usesScreen, waitsFor } from '../autonomy/run';
 import { clockSaid } from '../autonomy/said';
 import type { Config } from '../config';
 import { HOLD_AGAIN, putStateRow, readEffect, stateRows, withdraw, worldNow } from '../store/assistant';
@@ -46,8 +46,9 @@ function leftBehind({ decidedBy, decided }: EffectRow, now: number): string {
     : `Quail stopped just after you said yes at ${when}. Say it again if you still want it.`;
 }
 
-const wasOff = (due: number, now: number) =>
-  `Quail was not at work at ${clockSaid(due, now)}, so this has not gone out. Say yes and it goes now.`;
+/** Quail was off or paused, or it was at work and couldn't look whether somebody had written again. */
+const wasMissed = (due: number, now: number) =>
+  `Quail couldn't send this at ${clockSaid(due, now)}, so it has not gone out. ${GOES_NOW}`;
 
 /** What comes of a held row now. `again`: its hold starts again. */
 export type Next = 'wait' | 'go' | 'again' | { ask: string };
@@ -71,7 +72,7 @@ function nextOfYes(row: EffectRow, due: number, { now, usesScreen }: Now): Next 
   if (isPlanned(row)) {
     if (now < due) return 'wait';
     if (usesScreen) return { ask: TAKES_YOUR_SCREEN };
-    return now - due > NUMBERS.setLateMs ? { ask: wasOff(due, now) } : 'go';
+    return now - due > NUMBERS.setLateMs ? { ask: wasMissed(due, now) } : 'go';
   }
   if (now - due < LEFT_BEHIND_MS) return 'wait';
   if (usesScreen) return { ask: SCREEN_LEFT_BEHIND };
@@ -190,8 +191,23 @@ export class HeldRows {
   async doWhatIsDue(): Promise<void> {
     for (const id of idsOf(DUE, { now: this.parts.now() })) {
       if (!this.o.mayGoOn()) return;
+      const hadItsTime = readEffect(id)?.notBefore != null;
       await this.look(id);
+      // Apart from look(): a notice that can't be given is no act that wasn't begun.
+      if (hadItsTime)
+        await this.o.troubles.during(`The owner was not told of the act ${id}`, () => this.tellMissed(id));
     }
+  }
+
+  /**
+   * Tells the owner that what they planned did not go out, and waits for them again or has failed: they count on it, and
+   * tellNew() looks at new rows alone. Once, since a row is no longer held by then.
+   */
+  private tellMissed(id: number): void {
+    const row = readEffect(id);
+    if (row?.state === 'failed') this.parts.notify({ what: 'failed', effect: id, title: row.shown.title });
+    // Initiative's cards have a nudge of their own (16.7).
+    if (row?.state === 'waiting' && row.origin !== 'initiative') this.tellWaiting(id);
   }
 
   /** One that throws was not begun, and is as it was. */

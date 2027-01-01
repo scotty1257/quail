@@ -37,6 +37,7 @@ import {
 } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
 import { effectTool } from '../tools/assistant/effecttools';
+import { onSameClock, TIME_PASSED } from '../tools/assistant/mail';
 import { plainLine } from '../util/text';
 import {
   type Allowable,
@@ -73,7 +74,16 @@ import type { GrantDraft } from './offer';
 import { OUTCOMES, type Outcome } from './outcomes';
 import { performerOf } from './perform';
 import { endsGrant } from './record';
-import { actTakes, asSentence, inOrdinaryLine, runEffect, settleUnfinished } from './run';
+import {
+  actTakes,
+  asSentence,
+  inOrdinaryLine,
+  isTimeOver,
+  runEffect,
+  saysGoesNow,
+  settleUnfinished,
+  TIME_IS_OVER,
+} from './run';
 import { clockSaid, LOOKS_LATER, waitSaid } from './said';
 import { askTool, rulesNow, rulesOn, type SavedCall } from './savedcall';
 import { readState } from './state';
@@ -194,6 +204,8 @@ const BY_ITSELF = 'Quail now does this by itself.';
 const ASKS_ALWAYS = 'Quail always asks before this.';
 const PAUSED_FOR_LONGER =
   'Quail is paused for longer than that already. Only you can have it go on sooner: type this in a terminal yourself.';
+const KEEPS_ITS_TIME =
+  'A mail with a time needs one, and one without goes out at once. Say No, and ask quail for the other.';
 const MAY_COME_YET = "It may still be done later: press Stop if you don't want that.";
 
 /** Why the owner can't say yet whether something happened. */
@@ -300,6 +312,12 @@ const isSamePlace = (draft: EffectDraft, { kind, scope, recipients }: EffectRow)
   draft.scope === scope &&
   JSON.stringify([...draft.recipients].sort()) === JSON.stringify([...recipients].sort());
 
+/** What the owner changed, with a new time on the clock their card names and not on the one the Mac has by now. */
+function onTheCardsClock(edit: NonNullable<Answer['edit']>, { args }: EffectRow): NonNullable<Answer['edit']> {
+  if (typeof edit.at !== 'string' || typeof args.at !== 'string') return edit;
+  return { ...edit, at: onSameClock(edit.at, args.at) };
+}
+
 /** Where a row came from, for the one that takes its place: whose words led to it doesn't change. */
 const originsOf = (row: EffectRow) => ({
   ...{ tool: row.tool, cause: row.cause, control: row.control, content: row.content, model: row.model },
@@ -334,7 +352,7 @@ function cameOf({ state, receipt, shown, why, due }: EffectRow, now: number): To
 /** Does a row that is due now, and says what came of it. `ifNot`: what becomes of one that couldn't be begun. */
 async function carryOut(id: number, ifNot: (why: string) => string): Promise<Told> {
   try {
-    const after = await runEffect(id, { now: Date.now, signal: new AbortController().signal });
+    const after = await runEffect(id, { now: Date.now, signal: new AbortController().signal, byOwner: true });
     return cameOf(after, Date.now());
   } catch (e) {
     return no(ifNot(`Quail couldn't begin this: ${asSentence(e)}`)); // it throws only when nothing was done
@@ -565,22 +583,43 @@ class OwnersDesk implements Desk {
   }
 
   /**
-   * Leaves a card with all the reasons it has by now, when the owner has to read them first. Else it gives the news that
-   * is on the card, which they have read.
+   * Leaves a card with all the reasons it has by now, when the owner has to read them first. Else it gives what is on
+   * the card that their yes has to answer, which they have read: the news, or that its time is over.
    */
   private newsRead(row: EffectRow, call: SavedCall): string | undefined {
+    const now = Date.now();
     const { asks } = judged(call);
     const news = performerFor(row.kind).stale?.(row);
+    if (isTimeOver(row, now)) return this.overTimeRead(row, [asks && asSentence(asks), news], now);
     const why = asks && news ? `${asSentence(asks)} ${news}` : (asks ?? news);
     if (why === undefined || why === row.why) return news;
-    getDb().prepare(ASKS_BECAUSE).run({ id: row.id, why, now: Date.now() });
+    getDb().prepare(ASKS_BECAUSE).run({ id: row.id, why, now });
     return refuse(news ? `${news} Read it again.` : REASON_CHANGED);
+  }
+
+  /**
+   * newsRead() for a card whose time came and went. A yes sends it at once then, which is not what its rows say, so the
+   * owner reads that first. The keeper can have said it in other words already.
+   */
+  private overTimeRead(row: EffectRow, reasons: readonly (string | undefined)[], now: number): string | undefined {
+    const all = reasons.filter((reason) => reason !== undefined);
+    if (saysGoesNow(row) && all.every((reason) => row.why?.includes(reason))) return row.why ?? undefined;
+    const why = [...all, TIME_IS_OVER].join(' ');
+    getDb().prepare(ASKS_BECAUSE).run({ id: row.id, why, now });
+    return refuse(why);
+  }
+
+  /** What the tool has against the call, but for a time that is over and was so on the card: newsRead() says that. */
+  private async refusalOf({ tool, args, ctx, draft }: SavedCall, row: EffectRow) {
+    const refusal = await tool.refusal?.(args as never, ctx);
+    const isOwnTime = row.notBefore !== null && draft.notBefore === row.notBefore;
+    return refusal?.summary === TIME_PASSED && isOwnTime ? undefined : refusal;
   }
 
   /** Whether a yes to this card can count now. Gives the news on it, as newsRead() does. */
   private async checkAgain(row: EffectRow): Promise<string | undefined> {
     const call = this.asShown(row);
-    const refusal = await call.tool.refusal?.(call.args as never, call.ctx);
+    const refusal = await this.refusalOf(call, row);
     if (refusal) this.over(row.id, inOrdinaryLine(refusal.output));
     return this.newsRead(row, call);
   }
@@ -611,19 +650,23 @@ class OwnersDesk implements Desk {
     const other = Object.keys(edit).find((name) => !names.includes(name));
     if (other !== undefined) refuse(`${inOrdinaryLine(other)} can't be changed here. Press No, and ask for it.`);
     this.newsRead(row, this.asShown(row));
-    const call = askTool(row, { ...row.args, ...edit });
+    const call = askTool(row, { ...row.args, ...onTheCardsClock(edit, row) });
     if ('problem' in call) return refuse(inOrdinaryLine(call.problem));
+    if ((call.draft.notBefore === undefined) !== (row.notBefore === null)) refuse(KEEPS_ITS_TIME);
     if (!isSamePlace(call.draft, row)) refuse('That would go somewhere else. Press No, and ask for it.');
     if (!hasSameFiles(call.draft.shown, row.shown)) this.over(row.id, NOT_WHAT_WAS_SHOWN);
     if (digestFor(call) === row.digest) return row;
-    const refusal = await call.tool.refusal?.(call.args as never, call.ctx);
+    const refusal = await this.refusalOf(call, row);
     if (refusal) refuse(inOrdinaryLine(refusal.output));
+    // "Say yes and it goes now" is not so of a new time. Whatever else there was to read is found again.
+    const hasNewTime = call.draft.notBefore !== (row.notBefore ?? undefined);
+    const why = hasNewTime && saysGoesNow(row) ? undefined : (row.why ?? undefined);
     return inTransaction(() => {
       const now = Date.now();
       const { id, digest } = row;
       if (!getDb().prepare(TURN_DOWN).run({ id, digest, state: 'edited', on, now }).changes) refuse(ANSWERED_ALREADY);
       noteEffect(id, now);
-      return writeCard(row, call, 'edit', row.why ?? undefined, now);
+      return writeCard(row, call, 'edit', why, now);
     });
   }
 
@@ -663,7 +706,9 @@ class OwnersDesk implements Desk {
         if (call.draft.until !== undefined && call.draft.until <= now) refuse('It is too late for this one.');
         const { denied, asks } = judged(call);
         if (denied) refuse(NOT_PERMITTED);
-        writeCard(row, call, 'again', asks ?? 'You asked for it again.', now);
+        const why = asks ?? 'You asked for it again.';
+        const isOver = (call.draft.notBefore ?? now) < now;
+        writeCard(row, call, 'again', isOver ? `${asSentence(why)} ${TIME_IS_OVER}` : why, now);
         return ok('It waits for your answer again.');
       }),
     );

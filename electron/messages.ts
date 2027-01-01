@@ -354,7 +354,8 @@ function noticeFrom(value: unknown): AssistantNotice | undefined {
         ...(n.screen === true && { screen: true }),
       };
     case 'unknown':
-      return isId(n.effect) ? { what: 'unknown', effect: n.effect, ...title } : undefined;
+    case 'failed':
+      return isId(n.effect) ? { what: n.what, effect: n.effect, ...title } : undefined;
     case 'source':
       return isSource(n.source) ? { what: 'source', source: n.source } : undefined;
     case 'nudge': {

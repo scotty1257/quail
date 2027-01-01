@@ -65,13 +65,15 @@ export const engineNow = (viewNow: number, cameAt: number, at: number = performa
 /**
  * The time left on a held one, by the engine's clock: `viewNow` is AssistantView.now, and `since` how long ago, by the
  * page's own steady clock (performance.now()), the view came. A page whose wall clock is off, or that slept, is right
- * again once it has read the view anew. Under an hour it ticks ("Goes out in 9:42"); at 0:00 it says it goes now, which
- * can show for as long as the keeper takes to claim the row.
+ * again once it has read the view anew. Under an hour it ticks ("Goes out in 9:42"); at 0:00 it says it goes now, for the
+ * minute the keeper may take to claim the row.
  */
 export function countdown(due: number | undefined, viewNow: number, since: number): string {
   if (due === undefined) return 'Waits until you are back';
   const now = viewNow + Math.max(0, since);
   const left = due - now;
+  // A planned one waits after a sleep, in a pause, and for the mail source to look.
+  if (left <= -MINUTE) return 'Goes out as soon as Quail can';
   if (left <= 0) return 'Going out now.';
   if (left < HOUR) return `Goes out in ${leftSaid(left)}`;
   return goesOutAt(due, now);

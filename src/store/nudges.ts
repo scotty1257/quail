@@ -577,6 +577,7 @@ const NOTICE = z.discriminatedUnion('what', [
     screen: YES,
   }),
   z.object({ what: z.literal('unknown'), effect: z.int(), title: z.string().optional() }),
+  z.object({ what: z.literal('failed'), effect: z.int(), title: z.string().optional() }),
   z.object({ what: z.literal('source'), source: SOURCE_NAME }),
   z.object({
     what: z.literal('nudge'),

@@ -6,7 +6,7 @@ export type Asks =
   | { what: 'held'; stage: 'trial' | 'trusted'; screen?: true }
   /** A nudge whose channel is chosen. `asked`: the owner pressed for it and waits. */
   | { what: 'nudge'; channel: 'now' | 'break'; pressing?: true; asked?: true }
-  | { what: 'unknown' | 'waiting' | 'source' | 'mission' | 'digest' };
+  | { what: 'unknown' | 'failed' | 'waiting' | 'source' | 'mission' | 'digest' };
 
 /**
  * How it goes out. `bar`: the menu bar and the page alone. `summary`: not by itself any more, the next summary has it.
@@ -26,7 +26,7 @@ export function wayOf(a: Asks, m: Moment, between: boolean): Way {
   if (a.what === 'nudge' && (quiet || full)) return 'summary';
   if (a.what === 'nudge' && a.channel === 'now') return 'sound';
   if (quiet) return 'wait';
-  if (full && a.what !== 'unknown') return 'summary';
+  if (full && a.what !== 'unknown' && a.what !== 'failed') return 'summary';
   return between ? 'silent' : 'wait';
 }
 

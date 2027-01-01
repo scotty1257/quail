@@ -1,7 +1,19 @@
 import { spawn } from 'node:child_process';
-import { epochPath } from '../paths';
-import { CLAIM, END, END_GRANTS, noteEffect, readEffect, readGrants, UNREADABLE, withdraw } from '../store/assistant';
+import { readConfig } from '../config';
+import { configPath, epochPath } from '../paths';
+import {
+  CLAIM,
+  END,
+  END_GRANTS,
+  noteEffect,
+  parseSource,
+  readEffect,
+  readGrants,
+  UNREADABLE,
+  withdraw,
+} from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
+import { isAnswer } from '../tools/assistant/mail';
 import { tildify } from '../util/format';
 import { displayText, headText, plainLine } from '../util/text';
 import { within } from '../util/within';
@@ -37,6 +49,14 @@ const TOO_LATE = 'Its time had passed, so nothing was done.';
 const WAS_STOPPED = 'Quail was stopped while it did this.';
 const TOOK_TOO_LONG = 'It took too long, so quail stopped it.';
 const CANT_TELL = "Quail can't tell whether it was done. Look there, then say.";
+
+/** How a card ends whose yes sends it at once, though another time stands on it. */
+export const GOES_NOW = 'Say yes and it goes now.';
+/** What a card says whose time came and went before the owner's yes. */
+export const TIME_IS_OVER = `Its time has passed. ${GOES_NOW}`;
+const NOT_LOOKED = "Quail couldn't look whether somebody has written in this thread since.";
+/** How old the mail source's last look may be for an answer to go out. A healthy one looks every two minutes. */
+const LOOKED_MS = 5 * 60_000;
 
 type Takes = ReturnType<NonNullable<Performer['takes']>>;
 
@@ -99,13 +119,50 @@ function isStillGranted(row: EffectRow, now: number): boolean {
   return decide(row, world).do !== 'ask';
 }
 
+/** Whether the time that was set for a row is over: a yes to its card sends it at once. */
+export const isTimeOver = ({ notBefore }: EffectRow, now: number): boolean => notBefore !== null && notBefore <= now;
+
+/** Whether its card said that a yes sends it at once. */
+export const saysGoesNow = ({ why }: EffectRow): boolean => why?.includes(GOES_NOW) === true;
+
+/**
+ * Whether the owner said yes only after the time on the card, and the card didn't say what that means. In a chat the
+ * question can stand open over it.
+ */
+const isLateYes = (row: EffectRow): boolean =>
+  row.decidedBy !== 'grant' &&
+  row.notBefore !== null &&
+  row.decided !== null &&
+  row.decided > row.notBefore &&
+  !saysGoesNow(row);
+
+/** Why an old yes doesn't count now, as the card says it, which then needs only one more yes. */
+function askedAgainWith(why: string, row: EffectRow, now: number): string {
+  return isTimeOver(row, now) && !why.includes(GOES_NOW) ? `${why} ${TIME_IS_OVER}` : why;
+}
+
+/**
+ * Whether a planned answer has to wait for the mail source: somebody may have written again in its thread, which quail
+ * knows only once the source has looked, after a start, a sleep or a night without a network. Not while the source is
+ * off, as nobody looks then. Fails closed: settings that can't be read throw, and the row stays as it is.
+ */
+function waitsForLook(row: EffectRow, now: number): boolean {
+  if (row.notBefore === null || row.tool !== 'mail' || !isAnswer(row.args)) return false;
+  if (!readConfig(configPath()).sources.mail) return false;
+  const source = parseSource(getDb().prepare("SELECT * FROM sources WHERE name = 'mail'").get());
+  const { state, looked } = source ?? {};
+  const isHealthy = state === 'ok' || state === 'limited';
+  return !isHealthy || typeof looked !== 'number' || Math.abs(now - looked) > LOOKED_MS;
+}
+
 /** Why the owner has to be asked again before a held row is done, or undefined when what was decided still stands. */
 function whyAskAgain(row: EffectRow, performer: Performer, now: number): string | undefined {
   const { tool, args, kind, scope, recipients } = row;
   if (digestOf({ tool, args, kind, scope, recipients, shown: row.shown as unknown as Json }) !== row.digest)
     return NOT_WHAT_WAS_ASKED;
   const news = performer.stale?.(row);
-  if (news && news !== row.why) return news; // YES keeps there what the owner had read of it
+  if (news && !row.why?.includes(news)) return news; // YES keeps there what the owner had read of it
+  if (isLateYes(row)) return TIME_IS_OVER;
   return row.decidedBy !== 'grant' || isStillGranted(row, now) ? undefined : NO_LONGER_ALLOWED;
 }
 
@@ -136,7 +193,7 @@ type Claimed =
  * can change in between, and no other quail ever sees the row in `sending` without seeing that this one is at it.
  * Whatever throws here leaves the row as it was.
  */
-function claim(id: number, now: number): Claimed {
+function claim(id: number, now: number, byOwner: boolean): Claimed {
   const asItIs = (): Claimed => ({ isMine: false, row: rowNow(id) });
   let endWork = () => {};
   const take = (): Claimed => {
@@ -149,7 +206,13 @@ function claim(id: number, now: number): Claimed {
     const performer = performerFor(row);
     const why = whyAskAgain(row, performer, now);
     if (why) {
-      askAgain(id, why, now);
+      askAgain(id, askedAgainWith(why, row, now), now);
+      return asItIs();
+    }
+    if (!byOwner && waitsForLook(row, now)) {
+      // One that a standing yes holds for longer than its time would be held again and again, so the owner decides.
+      if (row.decidedBy === 'grant' && row.due !== row.notBefore)
+        askAgain(id, askedAgainWith(NOT_LOOKED, row, now), now);
       return asItIs();
     }
     const takes = performer.takes?.(row) ?? { ms: ACT_MS };
@@ -254,6 +317,8 @@ function keepAwake({ ms, screen }: Takes): () => void {
 interface RunOptions {
   now: () => number;
   signal: AbortSignal;
+  /** The owner has just pressed for it, so it waits for no look of quail's own (waitsForLook). */
+  byOwner?: boolean;
 }
 
 /**
@@ -335,7 +400,7 @@ export async function runEffect(id: number, o: RunOptions): Promise<EffectRow> {
     throw new Error("An act can't begin in a transaction: its row has to be on the disk first.");
   checkEpochOnce();
   if (o.signal.aborted) return rowNow(id);
-  const claimed = claim(id, o.now());
+  const claimed = claim(id, o.now(), o.byOwner === true);
   if (!claimed.isMine) return claimed.row;
   try {
     const ended = await perform(claimed, o);

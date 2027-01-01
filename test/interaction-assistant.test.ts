@@ -40,6 +40,10 @@ describe('a notification', () => {
       "Quail isn't sure something was sent / Look at it on the Assistant page.",
     ],
     [
+      { what: 'failed', effect: 4, title: TITLE },
+      "Something you planned wasn't sent / Ask for it again on the Assistant page, or type quail assistant again 4.",
+    ],
+    [
       { what: 'source', source: 'calendar' },
       "Quail can't read your calendar any more / Open the Assistant page to see why.",
     ],
@@ -76,6 +80,10 @@ describe('a notification', () => {
     [
       { what: 'unknown', effect: 4, title: TITLE },
       "Quail isn't sure this was done / Send a mail to ana@example.com. Look at it on the Assistant page.",
+    ],
+    [
+      { what: 'failed', effect: 4, title: TITLE },
+      "Quail didn't send what you planned / Send a mail to ana@example.com. It was not sent. Ask for it again on the Assistant page, or type quail assistant again 4.",
     ],
     [{ what: 'nudge', nudge: 1, kind: 'reply', title: 'Ana asks', text: 'Lunch?' }, 'Ana asks / Lunch?'],
     [

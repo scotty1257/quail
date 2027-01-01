@@ -11,7 +11,7 @@ import { keepReason } from '../kept';
 import { tellable } from '../leftout';
 import { defineTool, type Risk, type ToolContext, type ToolResult, traitsFor } from '../registry';
 import { effectTool } from './effecttools';
-import { filesNamed, MAIL_FILES, MAIL_LOOKED_UP, mailDraft } from './mail';
+import { filesNamed, MAIL_AT, MAIL_FILES, MAIL_LOOKED_UP, mailDraft, mailRefusal } from './mail';
 import { inItem } from './records';
 
 /**
@@ -192,6 +192,7 @@ const SCHEMA = z.object({
   subject: z.string().optional(),
   text: z.string().optional().describe('For mail: the whole text, in plain text'),
   files: MAIL_FILES,
+  at: MAIL_AT,
   id: z.number().int().optional().describe('For status, one entry whole; for stop, the one to stop'),
 });
 type Args = z.infer<typeof SCHEMA>;
@@ -199,8 +200,8 @@ type Args = z.infer<typeof SCHEMA>;
 /** The card of a mail: the `mail` tool's, so its row is that tool's call. */
 function draftOf(a: Args, ctx: ToolContext): EffectDraft | { problem: string } | undefined {
   if (a.action !== 'mail') return undefined;
-  const { to, subject, text, files } = a;
-  const draft = mailDraft({ action: 'send', to, subject, text, files }, ctx);
+  const { to, subject, text, files, at } = a;
+  const draft = mailDraft({ action: 'send', to, subject, text, files, at }, ctx);
   return draft && !('problem' in draft) ? { ...draft, tool: 'mail' } : draft;
 }
 
@@ -212,7 +213,7 @@ export const assistantTool = defineTool({
     'What quail does for the owner by itself.',
     'action=status lists what waits for their answer, what goes out soon and what quail did since yesterday; with id, one of them whole.',
     'action=stop holds back one that goes out soon (id).',
-    'action=mail writes a mail: to, subject and text, and files to send with it. The owner sees it on a card before anything is sent.',
+    'action=mail writes a mail: to, subject and text, files to send with it, and at to send it later. The owner sees it on a card before anything is sent.',
     'action=message sends a message: to and text.',
     "To watch for something, start a mission or run a skill, the owner types /tell-me-when, /mission or the skill's name: tell them so.",
   ].join(' '),
@@ -238,6 +239,7 @@ export const assistantTool = defineTool({
   label: (a) =>
     `${a.action}${a.id === undefined ? '' : ` #${a.id}`}${a.to ? ` to ${plainLine(a.to).slice(0, 60)}` : ''}`,
   effect: draftOf,
+  refusal: async ({ action, at }) => (action === 'mail' ? mailRefusal({ action: 'send', at }) : undefined),
   async run(a, ctx) {
     const now = Date.now();
     if (a.action === 'status') return a.id === undefined ? status(ctx, now) : oneWhole(a.id, ctx, now);

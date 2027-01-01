@@ -213,6 +213,14 @@ const unknownText = ({ title }: NoticeOf<'unknown'>): NoticeText =>
     ? { title: "Quail isn't sure something was sent", body: 'Look at it on the Assistant page.' }
     : { title: "Quail isn't sure this was done", body: `${title}. Look at it on the Assistant page.` };
 
+/** Something planned that was not done: the owner counts on it, so this says what to do next. */
+function failedText({ effect, title }: NoticeOf<'failed'>): NoticeText {
+  const next = `Ask for it again on the Assistant page, or type quail assistant again ${effect}.`;
+  return title === undefined
+    ? { title: "Something you planned wasn't sent", body: next }
+    : { title: "Quail didn't send what you planned", body: `${title}. It was not sent. ${next}` };
+}
+
 function nudgeText({ kind, title, text, more = 0 }: NoticeOf<'nudge'>, details: boolean): NoticeText {
   if (details) return { title, body: more ? `${text} And ${more} more on the Assistant page.` : text };
   if (kind === 'leave') return { title: 'Time to leave', body: 'Open Quail to see where to.' };
@@ -250,6 +258,8 @@ export function noticeText(n: AssistantNotice, details: boolean): { title: strin
       return heldText({ ...n, title });
     case 'unknown':
       return unknownText({ ...n, title });
+    case 'failed':
+      return failedText({ ...n, title });
     case 'source':
       return { title: `Quail can't read your ${n.source} any more`, body: 'Open the Assistant page to see why.' };
     case 'nudge':

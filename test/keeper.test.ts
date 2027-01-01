@@ -134,14 +134,16 @@ const CLEANED = /^[^\p{Cc}\p{Cf}]*no answer Quail asks because: you asked for th
 
 let count = 0;
 /** Writes an act that was decided `at` a time: by the owner, by a rule of theirs, or under the standing yes `grant`. */
-function held(o: Partial<EffectDraft> & { at?: number; due?: number; grant?: number; by?: 'rule' } = {}): EffectRow {
-  const { at = NOW, due = at, grant, by = 'owner', ...draft } = o;
+function held(
+  o: Partial<EffectDraft> & { at?: number; due?: number; grant?: number; by?: 'rule'; origin?: 'mission' } = {},
+): EffectRow {
+  const { at = NOW, due = at, grant, by = 'owner', origin = 'initiative', ...draft } = o;
   count++;
   return store.proposeRow(
     { ...MAIL, ...draft },
     {
       ...{ tool: 'mail', args: { n: count }, key: `key ${count}`, cause: `job:${count}` },
-      ...{ control: OWNER_SAID, content: OWNER_SAID, model: 'ornith', origin: 'initiative', state: 'held', due },
+      ...{ control: OWNER_SAID, content: OWNER_SAID, model: 'ornith', origin, state: 'held', due },
       ...(grant === undefined ? { by } : { by: 'grant' as const, grant }),
     } as store.NewEffect,
     at,
@@ -846,7 +848,7 @@ describe('what the owner said yes to', () => {
     expect(mail.did.map((e) => e.id)).toEqual([early.id]);
     expect(effect(late.id)).toMatchObject({
       state: 'waiting',
-      why: 'Quail was not at work at 07:50, so this has not gone out. Say yes and it goes now.',
+      why: "Quail couldn't send this at 07:50, so it has not gone out. Say yes and it goes now.",
     });
   });
 });
@@ -1180,6 +1182,8 @@ describe('what can’t be taken back', () => {
   const EVENING = on(27, 22);
   const MORNING = on(28, 8, 4);
   const ANA_WROTE = 'Ana has written again since this was drafted.';
+  /** What a planned one says as well, since a yes sends it at once by now. */
+  const ANA_WROTE_AND_LATE = `${ANA_WROTE} Its time has passed. Say yes and it goes now.`;
 
   /** A keeper from `start` on, with a mail source that takes 3 seconds to bring the mail that came at 02:00. */
   const withSlowMail = (start: number) => {
@@ -1210,7 +1214,7 @@ describe('what can’t be taken back', () => {
     await sleep(parts, MORNING - EVENING);
     await parts.clock.advance(3 * MINUTE);
     expect(mail.asked).toEqual([]);
-    expect(effect(acts[0].id)).toMatchObject({ state: 'waiting', why: ANA_WROTE });
+    expect(effect(acts[0].id)).toMatchObject({ state: 'waiting', why: ANA_WROTE_AND_LATE });
     // Nobody could stop this one in the last two minutes, so its hold starts again.
     expect(effect(acts[1].id)?.state).toBe('held');
     await parts.clock.advance(10 * MINUTE + A_PASS);
@@ -1228,7 +1232,7 @@ describe('what can’t be taken back', () => {
     await keep(parts);
     await parts.clock.advance(3 * MINUTE);
     expect(mail.asked).toEqual([]);
-    expect(acts.map(({ id }) => effect(id)?.why)).toEqual([ANA_WROTE, ANA_WROTE, ANA_WROTE]);
+    expect(acts.map(({ id }) => effect(id)?.why)).toEqual([ANA_WROTE_AND_LATE, ANA_WROTE, ANA_WROTE]);
   });
 
   it.each<[string, (keeper: Keeper, parts: FakeParts) => void]>([
@@ -1255,7 +1259,7 @@ describe('what can’t be taken back', () => {
     expect(waitState(wait)).toBe('met');
     await parts.clock.advance(3 * MINUTE);
     expect(mail.asked).toEqual([]);
-    expect(effect(id)).toMatchObject({ state: 'waiting', why: ANA_WROTE });
+    expect(effect(id)).toMatchObject({ state: 'waiting', why: ANA_WROTE_AND_LATE });
   });
 
   it('goes out two minutes after a start when nothing came, and waits for nothing after that', async () => {
@@ -1272,6 +1276,77 @@ describe('what can’t be taken back', () => {
     held({ due: at, notBefore: at });
     await parts.clock.advance(MINUTE + A_PASS);
     expect(mail.did).toHaveLength(2);
+  });
+});
+
+describe('a planned act that was not done', () => {
+  const at = NOW + 3 * MINUTE;
+  const planned = (o: Parameters<typeof held>[0] = {}) =>
+    held({ at: NOW - DAY, due: at, notBefore: at, origin: 'mission', ...o });
+  /** What one keeper tells while the time comes and goes, and what the next one does after it. */
+  async function told(parts = fakeParts({ start: NOW })) {
+    const keeper = await keep(parts);
+    await parts.clock.advance(10 * MINUTE);
+    const stopped = keeper.stop();
+    await parts.clock.advance(SECOND);
+    await stopped;
+    const next = fakeParts({ start: parts.now() });
+    await keep(next);
+    await next.clock.advance(10 * MINUTE);
+    expect(next.notices).toEqual([]);
+    return parts.notices;
+  }
+
+  it('is told of once when it failed, and one that was not planned is not', async () => {
+    resume();
+    Object.assign(standIn('mail.send'), { acting: 'refuses' });
+    const { id } = planned();
+    const other = held({ at: NOW - MINUTE });
+    expect(await told()).toEqual([{ what: 'failed', effect: id, title: 'Send a mail to Ana' }]);
+    expect([id, other.id].map((n) => effect(n)?.state)).toEqual(['failed', 'failed']);
+  });
+
+  it('is told of once when it could not be begun three times and waits for an answer', async () => {
+    resume();
+    const mail = standIn('mail.send');
+    mail.stale = () => {
+      throw new Error('the disk is full');
+    };
+    const { id } = planned();
+    expect(await told()).toEqual([{ what: 'waiting', count: 1, title: 'Send a mail to Ana' }]);
+    expect(effect(id)?.state).toBe('waiting');
+    expect(mail.asked).toEqual([]);
+  });
+
+  it('is told of once when it is new to the keeper as well', async () => {
+    resume();
+    standIn('mail.send');
+    const parts = fakeParts({ start: NOW });
+    await keep(parts);
+    planned({ due: NOW - 5 * HOUR, notBefore: NOW - 5 * HOUR });
+    await parts.clock.advance(5 * MINUTE);
+    expect(parts.notices).toEqual([{ what: 'waiting', count: 1, title: 'Send a mail to Ana' }]);
+  });
+
+  it('leaves the cards of initiative to their own nudge', async () => {
+    resume();
+    Object.assign(standIn('mail.send'), { stale: () => 'Ana has written again.' });
+    planned({ origin: undefined });
+    expect(await told()).toEqual([]);
+  });
+
+  it('is not told of twice when a pause asks about it again', async () => {
+    resume();
+    standIn('mail.send');
+    const { id } = planned({ grant: mayMailAna(NOW - DAY) });
+    const parts = fakeParts({ start: NOW });
+    await keep(parts);
+    store.stopRunning(NOW);
+    await parts.clock.advance(5 * MINUTE);
+    expect(effect(id)).toMatchObject({ state: 'waiting', why: 'The assistant was paused.' });
+    resume(parts.now());
+    await parts.clock.advance(10 * MINUTE);
+    expect(parts.notices).toEqual([]);
   });
 });
 
