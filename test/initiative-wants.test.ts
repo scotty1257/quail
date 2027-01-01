@@ -230,6 +230,9 @@ describe('what the words may ask for', () => {
     expect(want('the invoice comes', { every: true }).again).toBe(false);
     expect(want('every invoice that comes', { every: true }).again).toBe(true);
     expect(want('every invoice that comes').again).toBe(false);
+    // What can't mean anything else counts though the model missed it, as a local one did.
+    for (const words of ['news from example.org comes, whenever there is some', 'a bill comes, every time'])
+      expect(want(words).again, words).toBe(true);
   });
 
   it('ends the day at its midnight on this Mac’s clock, in whole milliseconds', () => {

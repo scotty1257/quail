@@ -234,6 +234,34 @@ tokens in that reply, about 1,100 in the turn), one run each unless given:
   lengths 3 to 7, greedy and sampled, where no drafting gave 47–60 and MTP 58–83. Not tried in a quail turn.
 - **Flash attention stays on.** llama.cpp turns it off by itself for the layers Metal can't run it for.
 
+## Sorting the mail (2027-01-01)
+
+`quail eval --suite initiative`: 40 made-up mails sorted in two requests, and ten sentences as typed after
+`/tell-me-when`. Both models on llama-server 1.2.0, with tests running beside them; what counts is what the owner would get after
+quail's own rules. "Unseen" are ten more sentences, written before the last change to the prompt and kept from whoever
+made it. The last column of the table is the bar.
+
+| | Qwen4-35B-A3B (IQ4_XS) | Ornith-35B (Q4_K_M) | Bar |
+|---|---|---|---|
+| Mail from a person left out | 0 of 18 | 0 of 18 | 0 |
+| Wrongly `now` | 1 of 40 | 4 of 40 | at most 3 |
+| Mails a wish waits for, found | 6 of 6 | 6 of 6 | 6 |
+| That matter now, found | 12 of 13 | 13 of 13 | |
+| Sentences read right, before | 7 of 10 | 8 of 10 | 9 |
+| The same ten, after | 10 of 10 | 9 of 10 | 9 |
+| Ten unseen ones, after | 8 of 10 | 10 of 10 | |
+| Sorting 40 mails, with loading the model | 22 to 25 s | 19 to 21 s | |
+
+- **Qwen4 meets the bar, Ornith misses it by one mail.** Two of Ornith's four are frauds from senders nobody can prove.
+"Now" alone interrupts nobody: a closer look comes first.
+- **Small models can't count days.** Ornith took "by 8 January" for the 7th, and Qwen4 left "by Friday" out. Since then
+code reads the day from the words when they have one clear meaning.
+- **Every time** is read by code too when the words say "whenever" or "every time": Qwen4 missed it in an unseen
+sentence. That change came after the run, so the 8 of 10 is without it. Its other miss is a notice that names nobody
+("my new passport is ready to collect"), which it took for something that isn't mail.
+- **Two 35B models don't fit.** In one run another quail loaded its model at the same moment: Ornith failed with
+"Insufficient Memory" and no mail was sorted. In the assistant such mail waits and is tried again after ten minutes.
+
 ## Open questions from the plan, answered here
 
 | Question | Answer on this machine |

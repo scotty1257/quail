@@ -223,6 +223,8 @@ function isLoud(words: string): boolean {
 const maybeLoud = (words: string): boolean => !new RegExp(NO, 'i').test(words);
 
 const EVERY = /\b(?:every|each|whenever|always|all|any ?time)\b/i;
+/** Words that can mean nothing else. A small model misses them (docs/performance.md, "Sorting the mail"). */
+const EVERY_TIME = /\b(?:whenever|(?:every|each) time)\b/i;
 
 const isDay = (by: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(by) && whenSaid(by) !== undefined;
 
@@ -359,7 +361,12 @@ export function understood(
   if (missingBy !== undefined && (missingBy <= o.now || missingBy > o.now + (DAYS + 1) * DAY))
     return { problem: NOT_A_DAY };
   const want: NewWant = {
-    ...{ words, ...(from.who && { who: from.who }), channel, again: said.every && EVERY.test(words) },
+    ...{
+      words,
+      ...(from.who && { who: from.who }),
+      channel,
+      again: EVERY_TIME.test(words) || (said.every && EVERY.test(words)),
+    },
     ...(missingBy !== undefined && { missingBy }),
     label: o.label ?? OWNER_SAID,
     // Past the day there has to be time left to say that it hasn't come.
