@@ -1129,3 +1129,12 @@ desktop app alone, as all of those are.
 - `quality` can also be `max`: the steps of `best` on the model's full-precision build. When the file of that build is
   missing, the job fails with a sentence that names it; `missing` in `pictures.list` doesn't have it, since the other
   qualities can still be drawn.
+
+## Protocol 1.39
+
+1.39 adds two methods for the Thinking menu of a page that has no conversation open yet, and changes no earlier shape.
+Each takes a `model` id and a `mode`, and replies with `{ think, thinkLevels }`, as `session.open` says them.
+
+- `thinking.get`: the level a new conversation on that model starts at in that mode, and the levels the model takes.
+- `thinking.set`: also takes a `level`, and saves it for the model, in every mode, as `/think` does. Conversations that
+  are open keep theirs. A level the model doesn't take is `invalid`, with the sentence to show.

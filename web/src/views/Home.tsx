@@ -22,6 +22,7 @@ import {
   writePickedModel,
 } from '../modelpicker';
 import { MODES, type Mode, pickMode, projectFor, shownMode, showsProject } from '../pickers';
+import type { StatusLine, ThinkLevel } from '../store';
 import { carryHomeTerminal, HOME_TERMINAL, homeTerminalFolder, setHomeFolder, whenReported } from '../terminal/home';
 import { liveTerminals, toggleTerminal } from '../terminal/live';
 import { subscribeTerminal, terminalOpen } from '../terminal/pane';
@@ -38,6 +39,7 @@ import { ModelPicker, useModels } from './ModelPicker';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
 import { SideRow } from './SideRow';
 import { TerminalPane, TerminalWaiting } from './Terminal';
+import { ThinkMenu } from './ThinkMenu';
 import { TalkButton } from './Voice';
 
 /** A conversation's kind, defined beside the pickers' logic; named here too for the modules that start one. */
@@ -157,6 +159,29 @@ export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
 }
 
 /**
+ * The Thinking menu's state on home: the level a conversation started now would have, and `pick` to change it. The
+ * level is the model's, saved by the engine as `/think` saves it, so home keeps none of its own. Undefined until the
+ * engine says (it knows a hosted model's levels once it has read the model list, so `model` waits for that), and when
+ * it can't: the menu is left out then.
+ */
+function useThinking(
+  request: Request,
+  model: string | undefined,
+  mode: Mode,
+): { status?: Pick<StatusLine, 'think' | 'thinkLevels'>; pick: (level: ThinkLevel) => Promise<void> } {
+  const { data, error, reload } = useLoad(
+    async () => (model ? await request('thinking.get', { model, mode }) : undefined),
+    [request, model, mode],
+  );
+  const pick = async (level: ThinkLevel) => {
+    if (!model) return;
+    await request('thinking.set', { model, mode, level });
+    reload();
+  };
+  return { status: error === undefined ? data : undefined, pick };
+}
+
+/**
  * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column
  * centred in the main area with its contents on the column's left edge. The top right corner is empty: the egg that
  * stands there in a conversation, beside the context meter and Share, would be alone here. The greeting, with the
@@ -200,6 +225,7 @@ export function HomePage({
   const pickedModel = offeredPick(remembered, models.data?.models);
   const model = chosenModel(mode, models.data?.defaults, pickedModel);
   const modelName = modelLabel(models.data?.models, model);
+  const thinking = useThinking(request, models.data && model, mode);
   const [error, setError] = useState<string>();
   const loaded = useLoad(() => loadHome(request), []);
   const data = loaded.data;
@@ -317,7 +343,7 @@ export function HomePage({
     });
   }, [shell]);
 
-  // Mode, Project, then Model: the mode decides the model's default, so it is chosen first.
+  // Mode, Project, Model, then Thinking: the mode decides the model's default, and the model the levels there are.
   const pickers = (
     <>
       <Selector
@@ -364,6 +390,12 @@ export function HomePage({
       >
         <span className="home-model-name">{modelName}</span>
       </Button>
+      {thinking.status && (
+        <ThinkMenu
+          status={{ ...thinking.status, busy: false }}
+          onPick={(level) => void thinking.pick(level).catch((e: Error) => setError(e.message))}
+        />
+      )}
       {shell && (
         <IconButton
           className="composer-pick"

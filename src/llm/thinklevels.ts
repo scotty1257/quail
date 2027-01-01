@@ -71,6 +71,23 @@ export function clampLevel(level: ThinkLevel, offered: ThinkLevel[]): ThinkLevel
   return best;
 }
 
+/** What a level is called to the user: `on` for the high level of a model that only takes off or on. */
+export function levelName(level: ThinkLevel, offered: ThinkLevel[]): string {
+  return level === 'high' && offered.length === 2 && offered[0] === 'off' ? 'on' : level;
+}
+
+/** The words for a list of levels: `low, medium or high`. */
+function orList(words: string[]): string {
+  return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`;
+}
+
+/** Why `model` can't be set to `level`, with the levels it takes; undefined when it takes it. */
+export function levelRefusal(model: string, level: ThinkLevel, offered: ThinkLevel[]): string | undefined {
+  if (offered.includes(level)) return undefined;
+  if (level === 'off' && offered.length > 1) return `${model} always thinks: choose ${orList(offered)}`;
+  return `${model} takes ${offered.map((l) => levelName(l, offered)).join(', ')}`;
+}
+
 export const isLevel = (v: unknown): v is ThinkLevel => SCALE.includes(v as ThinkLevel);
 
 /** The level saved for `model` under `[thinking.models]`, as near as the model offers it; undefined for none. */

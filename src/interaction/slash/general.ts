@@ -3,7 +3,16 @@ import { isProjectMode } from '../../config';
 import { saveThinkLevel } from '../../config/edit';
 import { type AgentDef, agentNotes, loadAgents } from '../../custom/agents';
 import { doctorMarkdown, runDoctor } from '../../doctor';
-import { ignoredThink, levelOf, offeredLevels, onLevel, type ThinkLevel, thinkOf } from '../../llm/thinklevels';
+import {
+  ignoredThink,
+  levelName,
+  levelOf,
+  levelRefusal,
+  offeredLevels,
+  onLevel,
+  type ThinkLevel,
+  thinkOf,
+} from '../../llm/thinklevels';
 import { mcpReport } from '../../mcp';
 import { commandsDir, configPath, userSkillDirs } from '../../paths';
 import { PROJECT_SKILL_DIRS, projectProblem, settingsProblems, trustedSummary, trustProject } from '../../settings';
@@ -103,16 +112,6 @@ export function cmdOutput(ctx: CommandContext) {
 const LEVELS: ThinkLevel[] = ['off', 'low', 'medium', 'high'];
 const THINK_USAGE = 'Usage: /think [off|low|medium|high|on]';
 
-/** What a level is called to the user: `on` for the high level of a model that only takes off or on. */
-function levelName(level: ThinkLevel, offered: ThinkLevel[]): string {
-  return level === 'high' && offered.length === 2 && offered[0] === 'off' ? 'on' : level;
-}
-
-/** The words for a list of levels: `low, medium or high`. */
-function orList(words: string[]): string {
-  return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`;
-}
-
 /** The level a `/think` argument asks for; undefined for a word that is none. Bare `/think` toggles. */
 function wantedLevel(arg: string, current: ThinkLevel, on: ThinkLevel): ThinkLevel | undefined {
   const word = arg.trim().toLowerCase();
@@ -143,12 +142,8 @@ export function cmdThink(ctx: CommandContext) {
   }
   const level = wantedLevel(arg, current, onLevel(s.config, s.model, s.mode));
   if (level === undefined) return notice(THINK_USAGE, 'warn');
-  if (!offered.includes(level)) {
-    if (level === 'off' && offered.length > 1) {
-      return notice(`${s.model} always thinks: choose ${orList(offered)}`, 'warn');
-    }
-    return notice(`${s.model} takes ${offered.map((l) => levelName(l, offered)).join(', ')}`, 'warn');
-  }
+  const refusal = levelRefusal(s.model, level, offered);
+  if (refusal) return notice(refusal, 'warn');
   const name = levelName(level, offered);
   if (level === current) return notice(`Thinking is already ${name}`, 'info');
   s.think = thinkOf(level);

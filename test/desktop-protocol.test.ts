@@ -312,7 +312,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(130);
+    expect(Object.keys(methodSchemas)).toHaveLength(132);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -325,6 +325,8 @@ describe('request params are checked against their method', () => {
         'sessions.pin',
         'sessions.seen',
         'todos.set',
+        'thinking.get',
+        'thinking.set',
         'tune.get',
         'tune.set',
         'tune.reload',
@@ -571,8 +573,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.38, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 38 });
+  it('is 1.39, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 39 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

@@ -526,6 +526,9 @@ export type MethodResults = {
    * what it doesn't reach (a conversation where web search was turned off), in sentences to show after "Saved.".
    */
   'config.set': { saved: true; applies: 'now' | 'restart'; note?: string };
+  /** 1.39: the level a new conversation starts at and the levels its model takes, as OpenResult says them. */
+  'thinking.get': Required<Pick<OpenResult, 'think' | 'thinkLevels'>>;
+  'thinking.set': Required<Pick<OpenResult, 'think' | 'thinkLevels'>>;
   /** The rows as they are after what was asked. `note` is a sentence to show, such as how the reload went. */
   'tune.get': { view: TuneView; note?: string };
   'tune.set': { view: TuneView; note?: string };
