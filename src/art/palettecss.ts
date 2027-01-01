@@ -1,11 +1,13 @@
 /**
- * The page's themes as a stylesheet: web/src/palettes.css, which `npm run palettes` writes and test/web-palettes.test.ts
- * holds equal to this. astryx.css is Fjord; each other theme overrides its tokens under `data-palette` on <html>, which
- * web/theme.js sets before the first paint.
+ * The page's themes as a stylesheet: web/src/palettes.css, which `npm run palettes` writes and
+ * test/web-palettes.test.ts holds equal to this. astryx.css is Fjord; each other theme overrides its tokens under
+ * `data-palette` on <html>, which web/theme.js sets before the first paint.
  */
 
+import { contrast, mix } from './colour';
 import {
   DARK_THEMES,
+  DATA_GROUNDS,
   LIGHT_THEMES,
   type PagePalette,
   pagePalette,
@@ -114,9 +116,7 @@ export function paletteTokens(p: PagePalette): Record<string, string> {
     'quail-mode-code': p.modes.code,
     'quail-mode-work': p.modes.work,
     'quail-mode-ask': p.modes.ask,
-    'quail-page-sessions': p.pages.sessions,
-    'quail-page-money': p.pages.money,
-    'quail-page-pictures': p.pages.pictures,
+    ...Object.fromEntries(Object.entries(p.pages).map(([page, colour]) => [`quail-page-${page}`, colour])),
     'quail-kind-search': p.kinds.search,
     'quail-kind-edit': p.kinds.edit,
     'quail-tip-fill': p.tip.fill,
@@ -126,6 +126,27 @@ export function paletteTokens(p: PagePalette): Record<string, string> {
     'quail-chart-rule': p.chart.rule,
     'quail-chart-before': p.chart.before,
     'quail-bubble-user': c.you,
+  };
+}
+
+/** The Money page's deepest day: its chart colour drawn toward the strong ink, this much of it left. */
+const DEEPEST_DAY = { fjord: 85, eased: 80 };
+const deepestDay = (percent: number) =>
+  `color-mix(in oklab, var(--quail-chart-1) ${percent}%, var(--quail-strong-ink))`;
+const composerGlass = (share: number) =>
+  `color-mix(in srgb, var(--quail-composer-fill) ${Math.round(share * 100)}%, transparent)`;
+
+/** The tokens that are a mixture, which a theme sets only where Fjord's share of it doesn't read: [its own, Fjord's]. */
+export function paletteMixtures(p: PagePalette): Record<string, [own: string, fjord: string]> {
+  const fjordShare = pagePalette(p.scheme).composerShare;
+  const day = mix(DATA_GROUNDS[p.scheme].chart, p.strongInk, 1 - DEEPEST_DAY.fjord / 100);
+  return {
+    ...(p.composerShare !== fjordShare && {
+      'quail-composer-glass': [composerGlass(p.composerShare), composerGlass(fjordShare)],
+    }),
+    ...(contrast(p.roles.onAccent, day) < 4.6 && {
+      'quail-deepest-day': [deepestDay(DEEPEST_DAY.eased), deepestDay(DEEPEST_DAY.fjord)],
+    }),
   };
 }
 
@@ -142,10 +163,15 @@ function themeCss(scheme: Scheme, name: ThemeName): string {
     const [light, dark] = scheme === 'light' ? [colour, fjord[token]] : [fjord[token], colour];
     return `  --${token}: light-dark(${light}, ${dark});`;
   });
+  const mixtures = Object.entries(paletteMixtures(pagePalette(scheme, name))).map(([token, [mine, fjords]]) => {
+    const [light, dark] = scheme === 'light' ? [mine, fjords] : [fjords, mine];
+    return [`  --${token}: light-dark(`, `    ${light},`, `    ${dark}`, '  );'].join('\n');
+  });
   return [
     `${root},`,
     `${root} [data-astryx-theme] {`,
     ...tokens,
+    ...mixtures,
     '}',
     '',
     '/* The page before Astryx draws. */',
@@ -161,7 +187,8 @@ export function palettesCss(): string {
   return [
     '/*',
     " * The page's themes other than Fjord, generated from src/art/pagethemes.ts: change a colour there and run",
-    ' * `npm run palettes`. A theme is drawn while <html> carries its name in data-palette (web/theme.js, web/src/theme.ts).',
+    ' * `npm run palettes`. A theme is drawn while <html> carries its name in data-palette (web/theme.js and',
+    ' * web/src/theme.ts set it).',
     ' */',
     ...others(LIGHT_THEMES).map((name) => `\n${themeCss('light', name)}`),
     ...others(DARK_THEMES).map((name) => `\n${themeCss('dark', name)}`),

@@ -8144,7 +8144,7 @@ button.row-title:disabled {
 }
 
 .money [data-step="5"] {
-  background-color: color-mix(in oklab, var(--quail-chart-1) 80%, var(--quail-strong-ink));
+  background-color: var(--quail-deepest-day);
   color: var(--color-on-accent);
 }
 

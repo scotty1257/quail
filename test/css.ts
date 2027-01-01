@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { DEFAULT_PAIR, pagePalette, type ThemePair } from '../src/art/pagethemes';
-import { paletteTokens } from '../src/art/palettecss';
+import { paletteMixtures, paletteTokens } from '../src/art/palettecss';
 
 export const ROOT = join(__dirname, '..');
 export const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -330,7 +330,22 @@ export function wearPalettes(pair: ThemePair = DEFAULT_PAIR): void {
   const isFjord = pair.light === 'fjord' && pair.dark === 'fjord';
   worn = isFjord
     ? {}
-    : Object.fromEntries(Object.keys(light).map((name) => [name, `light-dark(${light[name]}, ${dark[name]})`]));
+    : {
+        ...Object.fromEntries(Object.keys(light).map((name) => [name, `light-dark(${light[name]}, ${dark[name]})`])),
+        ...wornMixtures(pair),
+      };
+}
+
+/** The mixtures a pair sets, each half Fjord's where that half's theme leaves it alone. */
+function wornMixtures(pair: ThemePair): Record<string, string> {
+  const light = paletteMixtures(pagePalette('light', pair.light));
+  const dark = paletteMixtures(pagePalette('dark', pair.dark));
+  return Object.fromEntries(
+    [...new Set([...Object.keys(light), ...Object.keys(dark)])].map((name) => [
+      name,
+      `light-dark(${light[name]?.[0] ?? dark[name]?.[1]}, ${dark[name]?.[0] ?? light[name]?.[1]})`,
+    ]),
+  );
 }
 
 /** A token as astryx.css writes it in the `[data-astryx-theme]` block, its whitespace collapsed. */

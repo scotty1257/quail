@@ -21,6 +21,9 @@ import { Viewer } from './views/Viewer';
  * connection, which speaks only the viewer and mockup frames: the 3D viewer while a part is open, the Mockups pane
  * while there are mockups, one above the other when both. The session id is the server's TERMINAL_VIEWER_SESSION:
  * one conversation, so the id names nothing.
+ *
+ * It is drawn in Fjord, whatever theme Settings has: the server takes a new port each time, and so a new origin, whose
+ * storage never holds the choice kept by the app or quail web. That is accepted.
  */
 const SESSION = 'terminal';
 

@@ -156,7 +156,8 @@ export function setThemeName<S extends Scheme>(scheme: S, name: ThemePair[S]): v
 
 /**
  * Tells the desktop app the choices, so macOS draws its title bars, menus, dialogs and glass in a forced scheme too,
- * and the glass and a new window in the themes' colours (electron/appearance.ts). Nothing in a browser, or in an app whose bridge predates the call.
+ * and the glass and a new window in the themes' colours (electron/appearance.ts). Nothing in a browser, or in an app
+ * whose bridge predates the call.
  */
 function tellDesktop(): void {
   desktopBridge()?.theme?.(choice, pair);

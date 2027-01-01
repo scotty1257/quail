@@ -16,8 +16,9 @@ export interface FlowchartSvg {
 }
 
 /**
- * The page's palette, Fjord, as Mermaid's theme. The drawing is shown as an image, which can't read the stylesheet's
- * tokens, so these are the same values from src/art/pagethemes.ts. It stands on the code colour, as the block around it.
+ * The theme the page is drawn in (`name`, or Fjord) as Mermaid's. The drawing is shown as an image, which can't read
+ * the stylesheet's tokens, so these are the same values from src/art/pagethemes.ts. It stands on the code colour, as
+ * the block around it.
  */
 function themeVariables(theme: Theme, name?: ThemeName): Record<string, string> {
   const c = pagePalette(theme, name).roles;

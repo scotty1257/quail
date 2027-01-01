@@ -7,7 +7,7 @@
  * The stylesheet's copy is web/src/palettes.css, generated from here (palettecss.ts).
  */
 
-import { contrast, lighten, mix } from './colour';
+import { apart, contrast, lighten, mix } from './colour';
 import { type CoveyRoles, DARK_PALETTE, FJORD, LIGHT_PALETTE, RISK } from './palette';
 
 /** The two schemes a theme is for. */
@@ -39,6 +39,9 @@ interface ThemeSource extends Record<Hue, string> {
   syntax: Record<SyntaxKind, Hue | `#${string}`>;
 }
 
+/** The pages with an icon colour of their own in the sidebar. */
+type Page = 'sessions' | 'projects' | 'money' | 'assistant' | 'pictures' | 'extensions';
+
 /** A theme as the page draws it: every colour readable where it is used. */
 export interface PagePalette {
   scheme: Scheme;
@@ -47,10 +50,12 @@ export interface PagePalette {
   syntax: Record<SyntaxKind, string>;
   /** Code, work and ask mode; chat is the accent. */
   modes: { code: string; work: string; ask: string };
-  /** The pages with a colour of their own, neither the accent's nor a mode's. */
-  pages: { sessions: string; money: string; pictures: string };
+  /** Each page's icon in the sidebar, but home's: that is the accent. */
+  pages: Record<Page, string>;
   /** A tool step that searches or edits. */
   kinds: { search: string; edit: string };
+  /** How much of the composer's glass is its surface: --quail-composer-glass in astryx.css. */
+  composerShare: number;
   /** The sidebar over the desktop in the Mac app, as #rrggbbaa. */
   glass: string;
   /** Ink for words on a sky or a chart's fill, which a soft ink doesn't read on. */
@@ -131,7 +136,7 @@ const LIGHT_SOURCES = {
     surface: '#fcfcfc',
     code: '#f3f4f5',
     fill: '#ebeef0',
-    sel: '#dfe3e6',
+    sel: '#e4e8eb',
     line: '#d9dde1',
     ink: '#5c6166',
     muted: '#787b80',
@@ -163,7 +168,7 @@ const LIGHT_SOURCES = {
     surface: '#f7f8fa',
     code: '#e6e9ef',
     fill: '#dce0e8',
-    sel: '#ccd0da',
+    sel: '#d5d9e2',
     line: '#ccd0da',
     ink: '#4c4f69',
     muted: '#6c6f85',
@@ -194,7 +199,7 @@ const LIGHT_SOURCES = {
     surface: '#fffbf0',
     code: '#f5efdc',
     fill: '#eee8d5',
-    sel: '#e4ddc8',
+    sel: '#e9e2ce',
     line: '#ddd6c1',
     ink: '#586e75',
     muted: '#657b83',
@@ -258,7 +263,7 @@ const LIGHT_SOURCES = {
     surface: '#fffaf3',
     code: '#f4ede8',
     fill: '#f2e9e1',
-    sel: '#e6ddd8',
+    sel: '#ebe2dc',
     line: '#dfdad9',
     ink: '#575279',
     muted: '#797593',
@@ -292,7 +297,7 @@ const LIGHT_SOURCES = {
     surface: '#fffbef',
     code: '#f4f0d9',
     fill: '#efebd4',
-    sel: '#e0dcc7',
+    sel: '#e8e4cd',
     line: '#d8d3bc',
     ink: '#5c6a72',
     muted: '#829181',
@@ -514,7 +519,7 @@ const DARK_SOURCES = {
     sel: '#30364e',
     line: '#3b4261',
     ink: '#c0caf5',
-    muted: '#a9b1d6',
+    muted: '#9aa5ce',
     red: '#f7768e',
     orange: '#ff9e64',
     yellow: '#e0af68',
@@ -592,7 +597,7 @@ const named = <Name extends string>(sources: Record<string, ThemeSource>) => [
 export const LIGHT_THEMES = named<LightTheme>(LIGHT_SOURCES);
 export const DARK_THEMES = named<DarkTheme>(DARK_SOURCES);
 
-/** `value` as a theme of `scheme`, or undefined: it comes from a page's storage or a renderer, so it may be anything. */
+/** `value` as a theme of `scheme`, or undefined: it comes from a page's storage or a renderer and may be anything. */
 export function asThemeName<S extends Scheme>(scheme: S, value: unknown): ThemePair[S] | undefined {
   const isName = value === 'fjord' || (typeof value === 'string' && Object.hasOwn(SOURCES[scheme], value));
   return isName ? (value as ThemePair[S]) : undefined;
@@ -636,29 +641,56 @@ const TINT = 0.14;
 const HOVER = 0.06;
 /** How much of the accent its tint holds, as --color-accent-muted's alpha does. */
 const ACCENT_TINT: Record<Scheme, number> = { light: 0.14, dark: 0.2 };
-/** How much of the composer's glass is its surface: --quail-composer-glass in astryx.css. */
-const COMPOSER_GLASS = 0.83;
+/** The share of surface in Fjord's composer glass, and the most another theme's may take to keep its muted words. */
+const COMPOSER_SHARE = { least: 0.83, most: 0.95 };
+/** How far ink stands from muted, as a contrast, so a secondary line is seen to be one. Fjord's are 2.4 and 2. */
+const INK_OVER_MUTED = 1.6;
+/** Colours told apart at an icon's size: an OKLab distance, × 100, tried from the first down to the last. */
+const APART = { most: 8, least: 5 };
 /**
  * The grounds of data that a theme's ink may be too soft for: the palest-inked sky of the weather's (weatherscene.ts)
- * and the deepest step of the Money page's days that still takes ink (app.css, .money [data-step="4"]).
+ * and the deepest step of the Money page's days that still takes ink (app.css, .money [data-step="4"]),
+ * which is the chart's first colour.
  */
-const DATA_GROUNDS: Record<Scheme, { sky: string; chart: string }> = {
+export const DATA_GROUNDS: Record<Scheme, { sky: string; chart: string }> = {
   light: { sky: '#aabfc9', chart: '#257de0' },
   dark: { sky: '#3a4756', chart: '#338ced' },
 };
+
+/**
+ * A colour for each of `wanted`, all told apart from each other and from `taken`: the wanted one where it is, else the
+ * nearest to it of `others` that is. The distance asked for comes down until there is an answer, as a theme may have few hues.
+ */
+function pickApart(wanted: string[], others: string[], taken: string[]): string[] {
+  const choices = wanted.map((colour) => [colour, ...others.toSorted((a, b) => apart(a, colour) - apart(b, colour))]);
+  const pick = (least: number, picked: string[]): string[] | undefined => {
+    if (picked.length === wanted.length) return picked;
+    for (const colour of choices[picked.length]) {
+      if ([...taken, ...picked].some((other) => apart(colour, other) < least)) continue;
+      const rest = pick(least, [...picked, colour]);
+      if (rest) return rest;
+    }
+    return undefined;
+  };
+  for (let least = APART.most; least >= APART.least; least -= 0.5) {
+    const picked = pick(least, []);
+    if (picked) return picked;
+  }
+  return wanted;
+}
 
 /** A published theme as the page draws it. */
 function resolve(scheme: Scheme, source: ThemeSource): PagePalette {
   const { page, side, surface, code, fill, sel, line } = source;
   const grounds = [page, side, surface, code, fill];
-  const ink = readable(source.ink, scheme, [
+  const ownInk = readable(source.ink, scheme, [
     [INK, () => [page, surface]],
     [TEXT, () => [...grounds, sel]],
   ]);
   /** Words in a hue also sit on a tint of it over the page or a card: a mode's tag, a selected row, a banner. */
   const onTints = (c: string) => [
     ...grounds,
-    mix(page, ink, HOVER),
+    mix(page, ownInk, HOVER),
     ...[page, side, surface].map((g) => mix(g, c, TINT)),
   ];
   const text = (colour: string) => readable(colour, scheme, [[TEXT, onTints]]);
@@ -669,13 +701,18 @@ function resolve(scheme: Scheme, source: ThemeSource): PagePalette {
     [TEXT, onTints],
     [TEXT, accentTint],
   ]);
-  const muted = readable(source.muted, scheme, [
-    // A turn's ground is the page under a little ink, and a hovered row the same over any ground.
-    [TEXT, () => [...grounds, sel].map((g) => mix(g, ink, HOVER))],
-    // The composer's placeholder, on its glass over the accent scrolling under it.
-    [TEXT, () => [mix(accent, surface, COMPOSER_GLASS)]],
+  const mutedOnPlain = readable(source.muted, scheme, [
+    [TEXT, () => [...grounds, sel, mix(page, ownInk, HOVER)]],
     [MARK, () => [line]],
   ]);
+  // The composer's placeholder, on its glass over the accent scrolling under it. A bright accent would whiten every
+  // muted word on the page, so the glass is made less clear first, and the words move only for what that leaves.
+  const placeholderGround = (share: number) => mix(accent, surface, share);
+  let composerShare = COMPOSER_SHARE.least;
+  while (composerShare < COMPOSER_SHARE.most && contrast(mutedOnPlain, placeholderGround(composerShare)) < TEXT)
+    composerShare = Math.round(composerShare * 100 + 1) / 100;
+  const muted = readable(mutedOnPlain, scheme, [[TEXT, () => [placeholderGround(composerShare)]]]);
+  const ink = readable(ownInk, scheme, [[INK_OVER_MUTED, () => [muted]]]);
   const syntaxOf = (kind: SyntaxKind) => {
     const colour = source.syntax[kind];
     return readable(colour.startsWith('#') ? colour : source[colour as Hue], scheme, [
@@ -695,8 +732,16 @@ function resolve(scheme: Scheme, source: ThemeSource): PagePalette {
     toast: ink,
     onToast: scheme === 'light' ? surface : page,
   };
-  /** The blue of searching, unless the accent took it: then the purple, so two rows of the sidebar differ. */
-  const second = source.accent === 'blue' ? hue.purple : hue.blue;
+  // The hues in the order of the colour wheel, each blended with the next, and all of them a shade further from the page.
+  const blends = HUES.map((h, i) => text(mix(source[h], source[HUES[(i + 1) % HUES.length]], 0.5)));
+  const plain = [...HUES.map((h) => hue[h]), ...blends];
+  const shades = [...plain, ...plain.map((colour) => lighten(colour, scheme === 'light' ? -0.08 : 0.08))];
+  const [projects, sessions, money, assistant, extensions, pictures] = pickApart(
+    [hue.green, hue.blue, hue.teal, hue.orange, hue.yellow, hue.pink],
+    shades,
+    [accent],
+  );
+  const [search, edit] = pickApart([hue.blue, hue.pink], shades, [hue.green, ink, muted, hue.red, hue.yellow]);
   return {
     scheme,
     roles,
@@ -715,8 +760,9 @@ function resolve(scheme: Scheme, source: ThemeSource): PagePalette {
       work: hue[source.workMode ?? 'green'],
       ask: hue[source.askMode ?? 'yellow'],
     },
-    pages: { sessions: second, money: hue.teal, pictures: hue.pink },
-    kinds: { search: hue.blue, edit: hue.pink },
+    pages: { sessions, projects, money, assistant, pictures, extensions },
+    kinds: { search, edit },
+    composerShare,
     glass: withAlpha(scheme === 'light' ? surface : mix(page, side, 0.5), GLASS_ALPHA[scheme]),
     strongInk: readable(ink, scheme, [
       [TEXT, () => [DATA_GROUNDS[scheme].sky, mix(surface, DATA_GROUNDS[scheme].chart, 0.65)]],
@@ -743,7 +789,11 @@ const FJORD_PALETTE: Record<Scheme, PagePalette> = {
       tag: '#9a2f22',
     },
     modes: { code: '#985200', work: '#2f6f4a', ask: '#69570b' },
-    pages: { sessions: '#2f5288', money: '#17646b', pictures: '#9a4b2c' },
+    pages: {
+      ...{ sessions: '#2f5288', projects: '#2f6f4a', money: '#17646b' },
+      ...{ assistant: '#985200', pictures: '#9a4b2c', extensions: '#69570b' },
+    },
+    composerShare: COMPOSER_SHARE.least,
     kinds: { search: '#2f5288', edit: '#8a3f6e' },
     glass: '#f7ffff9e',
     strongInk: FJORD.light.ink,
@@ -765,7 +815,11 @@ const FJORD_PALETTE: Record<Scheme, PagePalette> = {
       tag: '#ef9c86',
     },
     modes: { code: '#dc8a48', work: '#9fd1ae', ask: '#e3b46a' },
-    pages: { sessions: '#9ab6e0', money: '#7fc9cf', pictures: '#d38d66' },
+    pages: {
+      ...{ sessions: '#9ab6e0', projects: '#9fd1ae', money: '#7fc9cf' },
+      ...{ assistant: '#dc8a48', pictures: '#d38d66', extensions: '#e3b46a' },
+    },
+    composerShare: COMPOSER_SHARE.least,
     kinds: { search: '#9ab6e0', edit: '#dba3c6' },
     glass: '#0d1a1ab5',
     strongInk: FJORD.dark.ink,
@@ -785,6 +839,13 @@ export function pagePalette(scheme: Scheme, name: ThemeName = 'fjord'): PagePale
   const palette = resolved.get(key) ?? resolve(scheme, source);
   resolved.set(key, palette);
   return palette;
+}
+
+/** What the composer's glass looks like over each thing that scrolls under it: the grounds of what stands on it. */
+export function composerGlass(scheme: Scheme, name: ThemeName = 'fjord'): string[] {
+  const { roles: c, composerShare } = pagePalette(scheme, name);
+  const under = [c.page, c.surface, c.code, c.fill, c.you, c.sel, c.accent, mix(c.page, c.accent, ACCENT_TINT[scheme])];
+  return under.map((ground) => mix(ground, c.surface, composerShare));
 }
 
 /** A theme's page colour, for the browser's chrome and a window before it paints. */
@@ -822,7 +883,7 @@ const BRIGHT_PLUM: Record<Scheme, string> = { light: '#844a8c', dark: '#e3c2e8' 
  * brights a step further from the page, so bright never reads worse than plain.
  */
 export function ansiColours(scheme: Scheme, name: ThemeName = 'fjord'): AnsiColours {
-  const { roles: c, risk, kinds } = pagePalette(scheme, name);
+  const { roles: c, risk } = pagePalette(scheme, name);
   const shades = {
     black: scheme === 'dark' ? c.sel : c.ink,
     white: scheme === 'dark' ? c.muted : c.surface,
@@ -855,14 +916,14 @@ export function ansiColours(scheme: Scheme, name: ThemeName = 'fjord'): AnsiColo
     red: c.danger,
     green: c.ok,
     yellow: risk.write,
-    blue: kinds.search,
+    blue: risk.safe,
     magenta,
     cyan: risk.network,
     brightBlack: readable(mix(c.muted, c.code, 0.3), scheme, [[MARK, () => [c.code]]]),
     brightRed: bright(c.danger),
     brightGreen: bright(c.ok),
     brightYellow: bright(risk.write),
-    brightBlue: bright(kinds.search),
+    brightBlue: bright(risk.safe),
     brightMagenta: bright(magenta),
     brightCyan: bright(risk.network),
     brightWhite: scheme === 'dark' ? '#ffffff' : c.page,

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { contrast as ratioOf } from '../src/art/colour';
+import { apart, contrast as ratioOf } from '../src/art/colour';
 import {
   ansiColours,
   asThemeName,
@@ -12,7 +12,7 @@ import {
   readable,
   type ThemePair,
 } from '../src/art/pagethemes';
-import { palettesCss, paletteTokens } from '../src/art/palettecss';
+import { paletteMixtures, palettesCss, paletteTokens } from '../src/art/palettecss';
 import { SKY } from '../web/src/pixel/weatherscene';
 import {
   ASTRYX,
@@ -23,10 +23,10 @@ import {
   lightDark,
   paint,
   ROOT,
+  resolveVars,
   THEMES,
   themeValue,
   token,
-  toOklab,
   wearPalettes,
 } from './css';
 import { faintFocus, MARK, TEXT, unreadableText } from './csscontrast';
@@ -40,10 +40,15 @@ const SHEET = join(ROOT, 'web', 'src', 'palettes.css');
 // `npm run palettes` sets this to rewrite the stylesheet before the comparison.
 if (process.env.UPDATE_PALETTES === '1') writeFileSync(SHEET, palettesCss());
 
-/** How far apart two colours look: a distance in OKLab, × 100. */
-function apart(a: string, b: string): number {
-  const [x, y] = [toOklab(a), toOklab(b)];
-  return 100 * Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+/** The pairs of these tokens, each a [name, token], that look nearer than `least` in a theme worn. */
+function closePairs(tokens: string[][], theme: 'light' | 'dark', least: number): string[] {
+  const colours = tokens.map(([name, colour]) => [name, paint(`var(--${colour})`, theme, '#000000')]);
+  return colours.flatMap(([a, x], i) =>
+    colours.slice(i + 1).flatMap(([b, y]) => {
+      const distance = apart(x, y);
+      return distance < least ? [`${theme} ${a} and ${b}: ${distance.toFixed(1)}`] : [];
+    }),
+  );
 }
 
 /** Each light theme beside the dark one at its place in the list, so every theme is worn once. */
@@ -101,15 +106,39 @@ describe('the themes', () => {
   });
 });
 
+describe('a secondary line', () => {
+  it.each([
+    ...LIGHT_THEMES.map(({ name }) => ['light', name] as const),
+    ...DARK_THEMES.map(({ name }) => ['dark', name] as const),
+  ])('is seen to be one beside the ink, in %s %s', (scheme, name) => {
+    const { ink, muted } = pagePalette(scheme, name).roles;
+    expect(ratioOf(ink, muted)).toBeGreaterThanOrEqual(1.6);
+  });
+});
+
 describe('the stylesheet', () => {
   it('is what the themes generate (run npm run palettes after changing one)', () => {
     expect(readFileSync(SHEET, 'utf8')).toBe(palettesCss());
   });
 
+  it('leaves the colours Fjord had before there were themes: the Money page’s days and the weather’s headline', () => {
+    expect(themeValue('quail-strong-ink')).toBe(themeValue('color-text-primary'));
+    expect(declared('.money [data-step="5"]', 'background-color')).toBe('var(--quail-deepest-day)');
+    expect(themeValue('quail-deepest-day')).toBe(
+      'color-mix(in oklab, var(--quail-chart-1) 85%, var(--quail-strong-ink))',
+    );
+  });
+
   it('sets, for each theme, every colour astryx.css sets for Fjord, and names the same Fjord values', () => {
     const fjord = { light: paletteTokens(pagePalette('light')), dark: paletteTokens(pagePalette('dark')) };
     for (const [name, light] of Object.entries(fjord.light))
-      expect(lightDark(themeValue(name) ?? ''), `--${name}`).toEqual({ light, dark: fjord.dark[name] });
+      expect(lightDark(resolveVars(themeValue(name) ?? '')), `--${name}`).toEqual({ light, dark: fjord.dark[name] });
+    // A mixture is written only by a theme that changes it, and the half that stays is Fjord's own.
+    for (const scheme of THEMES) expect(paletteMixtures(pagePalette(scheme))).toEqual({});
+    for (const { light, dark } of PAIRS.slice(1))
+      for (const palette of [pagePalette('light', light), pagePalette('dark', dark)])
+        for (const [name, [, fjords]] of Object.entries(paletteMixtures(palette)))
+          expect(themeValue(name), `--${name}`).toBe(fjords);
     // What no theme changes: light and shade on glass, and a chart's eight series.
     const KEPT = /^quail-(sidebar-(sheen|edge)|toolbar-button-(fill|edge)|glass-rim|chart-\d)$/;
     const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
@@ -236,6 +265,25 @@ describe.each(PAIRS.slice(1))('$light and $dark', (pair) => {
         apart(token('color-text-accent')[theme], token('color-text-primary')[theme]),
         theme,
       ).toBeGreaterThanOrEqual(6.5);
+  });
+
+  it('gives each page of the sidebar a colour of its own', () => {
+    const PAGES = ['home', 'sessions', 'projects', 'money', 'assistant', 'pictures', 'extensions'];
+    for (const theme of THEMES)
+      expect(
+        closePairs(
+          PAGES.map((p) => [p, `quail-page-${p}`]),
+          theme,
+          6,
+        ),
+      ).toEqual([]);
+  });
+
+  it('tells the kinds of step apart, and each from a failure and a warning', () => {
+    const KINDS = ['read', 'search', 'run', 'edit', 'other'].map((k) => [k, `quail-kind-${k}`]);
+    const states = ['error', 'warning'].map((s) => [s, `color-text-${s}`]);
+    // Everforest's own green and yellow are 6.5 apart.
+    for (const theme of THEMES) expect(closePairs([...KINDS, ...states], theme, 6)).toEqual([]);
   });
 
   it('tells the four modes apart, and each from an error', () => {

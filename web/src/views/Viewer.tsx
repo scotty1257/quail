@@ -599,7 +599,8 @@ export function Viewer({
 /**
  * The theme's background and accent as '#rrggbb', read from the pane's own computed style (its background, and the
  * colour of its accent text class) and normalised through a canvas, which accepts any colour syntax the page uses.
- * `theme` and `name` are the ones the page is in: their own surface and accent stand in for a colour that can't be read.
+ * `theme` and `name` are the ones the page is in: their own surface and accent stand in for a colour that can't be
+ * read.
  */
 function themeColors(pane: HTMLElement, theme: Theme, name: ThemeName): ViewerColors {
   const { surface, accent: ownAccent } = pagePalette(theme, name).roles;

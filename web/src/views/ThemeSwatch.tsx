@@ -2,8 +2,8 @@ import type { ReactNode } from 'react';
 import { pagePalette, type Scheme, type ThemeName } from '../../../src/art/pagethemes';
 
 /**
- * A theme's colours at the size of an icon, beside its name in Settings: its page, with its ink, accent, green and
- * orange in quarters on it. Drawn with SVG fills, since the page's policy allows no style attribute in markup.
+ * A theme's colours at the size of an icon, beside its name in Settings: its page, with its ink, its accent, its green
+ * and the colour of code mode in quarters on it. Drawn with SVG fills, since the page's policy allows no style attribute in markup.
  */
 export function ThemeSwatch({ scheme, name }: { scheme: Scheme; name: ThemeName }): ReactNode {
   const { roles, modes } = pagePalette(scheme, name);

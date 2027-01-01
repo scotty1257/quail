@@ -29,20 +29,20 @@ export function storedTheme(saved: unknown): ThemeChoice {
   return asThemeChoice((saved as { theme?: unknown }).theme) ?? 'system';
 }
 
-/** A `{ light, dark }` of theme names; a name that is missing or unknown is `current`'s, as is a value of any other kind. */
+/** A `{ light, dark }` of theme names. A name that is missing or unknown is `current`'s, as is any other kind of value. */
 function asPair(value: unknown, current: ThemePair): ThemePair {
   if (typeof value !== 'object' || value === null) return current;
   const { light, dark } = value as { light?: unknown; dark?: unknown };
   return { light: asThemeName('light', light) ?? current.light, dark: asThemeName('dark', dark) ?? current.dark };
 }
 
-/** The themes to apply and store when a page reports `value` while `current` is in force, or undefined for no change. */
+/** The themes to apply and store when a page reports `value` while `current` is in force; undefined for no change. */
 export function pairStep(current: ThemePair, value: unknown): ThemePair | undefined {
   const pair = asPair(value, current);
   return pair.light === current.light && pair.dark === current.dark ? undefined : pair;
 }
 
-/** The themes theme.json holds beside the choice; Fjord for one that is missing, as in a file from before there were any. */
+/** The themes theme.json holds beside the choice; Fjord for one that is missing, as in an older file. */
 export const storedPair = (saved: unknown): ThemePair => asPair(saved, DEFAULT_PAIR);
 
 /**

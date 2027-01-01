@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DARK_THEMES, LIGHT_THEMES } from '../src/art/pagethemes';
 import type { Connection } from '../web/src/connection';
 import { contextMeter, formatTokens } from '../web/src/context';
 import {
@@ -20,11 +21,11 @@ import {
   tickCut,
   tickLine,
 } from '../web/src/contextring';
-import { cellColour, litCells, METER_CELLS, METER_PALETTE } from '../web/src/pixel/meter';
+import { cellColour, litCells, METER_CELLS, METER_PALETTE, meterPalette } from '../web/src/pixel/meter';
 import { applyFrame, Conversations, emptyConversation } from '../web/src/store';
 import { ContextMeter } from '../web/src/views/ContextMeter';
 import { Conversation } from '../web/src/views/Conversation';
-import { composerGrounds, contrast as contrastOf, declared, paint } from './css';
+import { composerGrounds, contrast as contrastOf, declared, paint, wearPalettes } from './css';
 
 type Theme = 'dark' | 'light';
 const THEMES: Theme[] = ['light', 'dark'];
@@ -150,6 +151,28 @@ describe("the meter's colours", () => {
       expect(contrastOf(ink, glass), `tick over ${name}`).toBeGreaterThanOrEqual(3);
     }
   });
+
+  describe.each(LIGHT_THEMES.map(({ name }, i) => ({ light: name, dark: DARK_THEMES[i].name })).slice(1))(
+    'in $light and $dark',
+    (pair) => {
+      beforeAll(() => wearPalettes(pair));
+      afterAll(() => wearPalettes());
+
+      it.each(THEMES)("stand 3:1 from that theme's own glass, still coloured and in order (%s)", (theme) => {
+        const steps = Array.from({ length: METER_CELLS }, (_, i) => cellColour(i, theme, pair[theme]));
+        for (const [name, ground] of Object.entries(composerGrounds(theme))) {
+          const glass = paint('var(--quail-composer-glass)', theme, ground);
+          for (const [i, colour] of steps.entries())
+            expect(contrastOf(colour, glass), `step ${i} ${colour} over ${name}`).toBeGreaterThanOrEqual(3);
+          const { track } = meterPalette(theme, pair[theme]);
+          expect(contrastOf(track, glass), `track over ${name}`).toBeGreaterThanOrEqual(3);
+        }
+        for (const [i, colour] of steps.entries())
+          expect(hueAndSaturation(colour).saturation, `step ${i} ${colour}`).toBeGreaterThanOrEqual(0.5);
+        expect(new Set(steps).size).toBe(METER_CELLS);
+      });
+    },
+  );
 
   it('are the same for a cell outside the bar as for its nearest end', () => {
     expect(cellColour(-3, 'dark')).toBe(cellColour(0, 'dark'));

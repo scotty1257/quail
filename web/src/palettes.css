@@ -1,6 +1,7 @@
 /*
  * The page's themes other than Fjord, generated from src/art/pagethemes.ts: change a colour there and run
- * `npm run palettes`. A theme is drawn while <html> carries its name in data-palette (web/theme.js, web/src/theme.ts).
+ * `npm run palettes`. A theme is drawn while <html> carries its name in data-palette (web/theme.js and
+ * web/src/theme.ts set it).
  */
 
 :root[data-palette="github-light"],
@@ -22,13 +23,13 @@
   --color-icon-primary: light-dark(#1f2328, #e0ecec);
   --color-text-gray: light-dark(#1f2328, #e0ecec);
   --color-syntax-variable: light-dark(#1f2328, #e0ecec);
-  --color-text-secondary: light-dark(#565d66, #93abab);
-  --color-icon-secondary: light-dark(#565d66, #93abab);
-  --color-icon-gray: light-dark(#565d66, #93abab);
-  --color-syntax-comment: light-dark(#565d66, #93abab);
-  --color-syntax-operator: light-dark(#565d66, #93abab);
-  --color-syntax-punctuation: light-dark(#565d66, #93abab);
-  --quail-switch-thumb-off: light-dark(#565d66, #93abab);
+  --color-text-secondary: light-dark(#5d646d, #93abab);
+  --color-icon-secondary: light-dark(#5d646d, #93abab);
+  --color-icon-gray: light-dark(#5d646d, #93abab);
+  --color-syntax-comment: light-dark(#5d646d, #93abab);
+  --color-syntax-operator: light-dark(#5d646d, #93abab);
+  --color-syntax-punctuation: light-dark(#5d646d, #93abab);
+  --quail-switch-thumb-off: light-dark(#5d646d, #93abab);
   --color-accent: light-dark(#005ece, #d3a6da);
   --color-text-accent: light-dark(#005ece, #d3a6da);
   --color-icon-accent: light-dark(#005ece, #d3a6da);
@@ -66,9 +67,12 @@
   --quail-mode-code: light-dark(#ae3f00, #dc8a48);
   --quail-mode-work: light-dark(#04742d, #9fd1ae);
   --quail-mode-ask: light-dark(#8a5800, #e3b46a);
-  --quail-page-sessions: light-dark(#7743d1, #9ab6e0);
+  --quail-page-sessions: light-dark(#2e3bb9, #9ab6e0);
+  --quail-page-projects: light-dark(#04742d, #9fd1ae);
   --quail-page-money: light-dark(#006f76, #7fc9cf);
+  --quail-page-assistant: light-dark(#ae3f00, #dc8a48);
   --quail-page-pictures: light-dark(#af297c, #d38d66);
+  --quail-page-extensions: light-dark(#8a5800, #e3b46a);
   --quail-kind-search: light-dark(#005ece, #9ab6e0);
   --quail-kind-edit: light-dark(#af297c, #dba3c6);
   --quail-tip-fill: light-dark(#f6f8fa, #2e3f3f);
@@ -86,6 +90,10 @@
   --quail-chart-rule: light-dark(#e3e8ec, #243434);
   --quail-chart-before: light-dark(#888f95, #6b8282);
   --quail-bubble-user: light-dark(#eaeef2, #223131);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 86%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent)
+  );
 }
 
 /* The page before Astryx draws. */
@@ -112,13 +120,13 @@
   --color-icon-primary: light-dark(#383a42, #e0ecec);
   --color-text-gray: light-dark(#383a42, #e0ecec);
   --color-syntax-variable: light-dark(#383a42, #e0ecec);
-  --color-text-secondary: light-dark(#585b66, #93abab);
-  --color-icon-secondary: light-dark(#585b66, #93abab);
-  --color-icon-gray: light-dark(#585b66, #93abab);
-  --color-syntax-comment: light-dark(#585b66, #93abab);
-  --color-syntax-operator: light-dark(#585b66, #93abab);
-  --color-syntax-punctuation: light-dark(#585b66, #93abab);
-  --quail-switch-thumb-off: light-dark(#585b66, #93abab);
+  --color-text-secondary: light-dark(#5f626d, #93abab);
+  --color-icon-secondary: light-dark(#5f626d, #93abab);
+  --color-icon-gray: light-dark(#5f626d, #93abab);
+  --color-syntax-comment: light-dark(#5f626d, #93abab);
+  --color-syntax-operator: light-dark(#5f626d, #93abab);
+  --color-syntax-punctuation: light-dark(#5f626d, #93abab);
+  --quail-switch-thumb-off: light-dark(#5f626d, #93abab);
   --color-accent: light-dark(#2155cc, #d3a6da);
   --color-text-accent: light-dark(#2155cc, #d3a6da);
   --color-icon-accent: light-dark(#2155cc, #d3a6da);
@@ -156,11 +164,14 @@
   --quail-mode-code: light-dark(#a11f9f, #dc8a48);
   --quail-mode-work: light-dark(#156d1a, #9fd1ae);
   --quail-mode-ask: light-dark(#8b5100, #e3b46a);
-  --quail-page-sessions: light-dark(#a11f9f, #9ab6e0);
+  --quail-page-sessions: light-dark(#093bb1, #9ab6e0);
+  --quail-page-projects: light-dark(#156d1a, #9fd1ae);
   --quail-page-money: light-dark(#00649a, #7fc9cf);
+  --quail-page-assistant: light-dark(#845500, #dc8a48);
   --quail-page-pictures: light-dark(#b80035, #d38d66);
+  --quail-page-extensions: light-dark(#723a00, #e3b46a);
   --quail-kind-search: light-dark(#2155cc, #9ab6e0);
-  --quail-kind-edit: light-dark(#b80035, #dba3c6);
+  --quail-kind-edit: light-dark(#b1106e, #dba3c6);
   --quail-tip-fill: light-dark(#ffffff, #2e3f3f);
   --quail-tip-ink: light-dark(#383a42, #e0ecec);
   --quail-tip-line: light-dark(#dbdbdc, #3d4e4e);
@@ -198,17 +209,17 @@
   --color-border-emphasized: light-dark(#d9dde1, #2b3c3c);
   --color-border-gray: light-dark(#d9dde1, #2b3c3c);
   --quail-composer-border: light-dark(#d9dde1, #2b3c3c);
-  --color-text-primary: light-dark(#505459, #e0ecec);
-  --color-icon-primary: light-dark(#505459, #e0ecec);
-  --color-text-gray: light-dark(#505459, #e0ecec);
-  --color-syntax-variable: light-dark(#505459, #e0ecec);
-  --color-text-secondary: light-dark(#5b5e63, #93abab);
-  --color-icon-secondary: light-dark(#5b5e63, #93abab);
-  --color-icon-gray: light-dark(#5b5e63, #93abab);
-  --color-syntax-comment: light-dark(#5b5e63, #93abab);
-  --color-syntax-operator: light-dark(#5b5e63, #93abab);
-  --color-syntax-punctuation: light-dark(#5b5e63, #93abab);
-  --quail-switch-thumb-off: light-dark(#5b5e63, #93abab);
+  --color-text-primary: light-dark(#44484d, #e0ecec);
+  --color-icon-primary: light-dark(#44484d, #e0ecec);
+  --color-text-gray: light-dark(#44484d, #e0ecec);
+  --color-syntax-variable: light-dark(#44484d, #e0ecec);
+  --color-text-secondary: light-dark(#64676c, #93abab);
+  --color-icon-secondary: light-dark(#64676c, #93abab);
+  --color-icon-gray: light-dark(#64676c, #93abab);
+  --color-syntax-comment: light-dark(#64676c, #93abab);
+  --color-syntax-operator: light-dark(#64676c, #93abab);
+  --color-syntax-punctuation: light-dark(#64676c, #93abab);
+  --quail-switch-thumb-off: light-dark(#64676c, #93abab);
   --color-accent: light-dark(#a64000, #d3a6da);
   --color-text-accent: light-dark(#a64000, #d3a6da);
   --color-icon-accent: light-dark(#a64000, #d3a6da);
@@ -219,7 +230,7 @@
   --color-accent-muted: light-dark(#a6400024, #d3a6da33);
   --color-on-accent: light-dark(#ffffff, #0f1717);
   --color-on-info: light-dark(#ffffff, #0f1717);
-  --color-overlay-pressed: light-dark(#dfe3e6, #283a3a);
+  --color-overlay-pressed: light-dark(#e4e8eb, #283a3a);
   --color-error: light-dark(#b9212c, #ef9c86);
   --color-text-error: light-dark(#b9212c, #ef9c86);
   --color-on-error: light-dark(#ffffff, #0f1717);
@@ -231,28 +242,31 @@
   --color-on-warning: light-dark(#ffffff, #0f1717);
   --color-syntax-keyword: light-dark(#ab4500, #d08a63);
   --color-syntax-string: light-dark(#497000, #9fd1ae);
-  --color-syntax-number: light-dark(#7c53a2, #d8bd8e);
-  --color-syntax-constant: light-dark(#7c53a2, #d8bd8e);
-  --color-syntax-attribute: light-dark(#7c53a2, #d8bd8e);
+  --color-syntax-number: light-dark(#7a52a0, #d8bd8e);
+  --color-syntax-constant: light-dark(#7a52a0, #d8bd8e);
+  --color-syntax-attribute: light-dark(#7a52a0, #d8bd8e);
   --color-syntax-function: light-dark(#955600, #d3a6da);
-  --color-syntax-type: light-dark(#0069ae, #9aaac0);
+  --color-syntax-type: light-dark(#0068ac, #9aaac0);
   --color-syntax-property: light-dark(#b3393f, #8ea3c2);
   --color-syntax-tag: light-dark(#006d8b, #ef9c86);
   --quail-sidebar-fill: light-dark(#f3f4f5, #151f1f);
   --quail-sidebar-glass: light-dark(#fcfcfcdb, #0d1a1ab5);
-  --quail-strong-ink: light-dark(#373b3f, #e0ecec);
-  --quail-composer-shadow-colour: light-dark(rgb(80 84 89 / 16%), rgb(0 0 0 / 45%));
+  --quail-strong-ink: light-dark(#373b40, #e0ecec);
+  --quail-composer-shadow-colour: light-dark(rgb(68 72 77 / 16%), rgb(0 0 0 / 45%));
   --quail-map-lit: light-dark(#a64000, #d08a63);
   --quail-mode-code: light-dark(#774f9d, #dc8a48);
   --quail-mode-work: light-dark(#466d00, #9fd1ae);
   --quail-mode-ask: light-dark(#0063a7, #e3b46a);
   --quail-page-sessions: light-dark(#0063a7, #9ab6e0);
-  --quail-page-money: light-dark(#00704f, #7fc9cf);
+  --quail-page-projects: light-dark(#466d00, #9fd1ae);
+  --quail-page-money: light-dark(#00593a, #7fc9cf);
+  --quail-page-assistant: light-dark(#8b2600, #dc8a48);
   --quail-page-pictures: light-dark(#774f9d, #d38d66);
+  --quail-page-extensions: light-dark(#594c00, #e3b46a);
   --quail-kind-search: light-dark(#0063a7, #9ab6e0);
   --quail-kind-edit: light-dark(#774f9d, #dba3c6);
   --quail-tip-fill: light-dark(#fcfcfc, #2e3f3f);
-  --quail-tip-ink: light-dark(#505459, #e0ecec);
+  --quail-tip-ink: light-dark(#44484d, #e0ecec);
   --quail-tip-line: light-dark(#d9dde1, #3d4e4e);
   --quail-temp-freezing: light-dark(#6a4fb0, #a99af0);
   --quail-temp-cold: light-dark(#2f68c0, #6ea6f2);
@@ -266,6 +280,10 @@
   --quail-chart-rule: light-dark(#ebedef, #243434);
   --quail-chart-before: light-dark(#8c9093, #6b8282);
   --quail-bubble-user: light-dark(#ebeef0, #223131);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 87%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent)
+  );
 }
 
 /* The page before Astryx draws. */
@@ -288,17 +306,17 @@
   --color-border-emphasized: light-dark(#ccd0da, #2b3c3c);
   --color-border-gray: light-dark(#ccd0da, #2b3c3c);
   --quail-composer-border: light-dark(#ccd0da, #2b3c3c);
-  --color-text-primary: light-dark(#4c4f69, #e0ecec);
-  --color-icon-primary: light-dark(#4c4f69, #e0ecec);
-  --color-text-gray: light-dark(#4c4f69, #e0ecec);
-  --color-syntax-variable: light-dark(#4c4f69, #e0ecec);
-  --color-text-secondary: light-dark(#4f5166, #93abab);
-  --color-icon-secondary: light-dark(#4f5166, #93abab);
-  --color-icon-gray: light-dark(#4f5166, #93abab);
-  --color-syntax-comment: light-dark(#4f5166, #93abab);
-  --color-syntax-operator: light-dark(#4f5166, #93abab);
-  --color-syntax-punctuation: light-dark(#4f5166, #93abab);
-  --quail-switch-thumb-off: light-dark(#4f5166, #93abab);
+  --color-text-primary: light-dark(#3a3c55, #e0ecec);
+  --color-icon-primary: light-dark(#3a3c55, #e0ecec);
+  --color-text-gray: light-dark(#3a3c55, #e0ecec);
+  --color-syntax-variable: light-dark(#3a3c55, #e0ecec);
+  --color-text-secondary: light-dark(#5a5c72, #93abab);
+  --color-icon-secondary: light-dark(#5a5c72, #93abab);
+  --color-icon-gray: light-dark(#5a5c72, #93abab);
+  --color-syntax-comment: light-dark(#5a5c72, #93abab);
+  --color-syntax-operator: light-dark(#5a5c72, #93abab);
+  --color-syntax-punctuation: light-dark(#5a5c72, #93abab);
+  --quail-switch-thumb-off: light-dark(#5a5c72, #93abab);
   --color-accent: light-dark(#771dda, #d3a6da);
   --color-text-accent: light-dark(#771dda, #d3a6da);
   --color-icon-accent: light-dark(#771dda, #d3a6da);
@@ -309,7 +327,7 @@
   --color-accent-muted: light-dark(#771dda24, #d3a6da33);
   --color-on-accent: light-dark(#ffffff, #0f1717);
   --color-on-info: light-dark(#ffffff, #0f1717);
-  --color-overlay-pressed: light-dark(#ccd0da, #283a3a);
+  --color-overlay-pressed: light-dark(#d5d9e2, #283a3a);
   --color-error: light-dark(#b1001f, #ef9c86);
   --color-text-error: light-dark(#b1001f, #ef9c86);
   --color-on-error: light-dark(#ffffff, #0f1717);
@@ -319,11 +337,11 @@
   --color-warning: light-dark(#904500, #e3b46a);
   --color-text-warning: light-dark(#904500, #e3b46a);
   --color-on-warning: light-dark(#ffffff, #0f1717);
-  --color-syntax-keyword: light-dark(#7b25df, #d08a63);
-  --color-syntax-string: light-dark(#006d00, #9fd1ae);
-  --color-syntax-number: light-dark(#b81900, #d8bd8e);
-  --color-syntax-constant: light-dark(#b81900, #d8bd8e);
-  --color-syntax-attribute: light-dark(#b81900, #d8bd8e);
+  --color-syntax-keyword: light-dark(#7a22dd, #d08a63);
+  --color-syntax-string: light-dark(#006c00, #9fd1ae);
+  --color-syntax-number: light-dark(#b61500, #d8bd8e);
+  --color-syntax-constant: light-dark(#b61500, #d8bd8e);
+  --color-syntax-attribute: light-dark(#b61500, #d8bd8e);
   --color-syntax-function: light-dark(#024edc, #d3a6da);
   --color-syntax-type: light-dark(#934800, #9aaac0);
   --color-syntax-property: light-dark(#00676e, #8ea3c2);
@@ -331,18 +349,21 @@
   --quail-sidebar-fill: light-dark(#e6e9ef, #151f1f);
   --quail-sidebar-glass: light-dark(#f7f8fadb, #0d1a1ab5);
   --quail-strong-ink: light-dark(#363851, #e0ecec);
-  --quail-composer-shadow-colour: light-dark(rgb(76 79 105 / 16%), rgb(0 0 0 / 45%));
+  --quail-composer-shadow-colour: light-dark(rgb(58 60 85 / 16%), rgb(0 0 0 / 45%));
   --quail-map-lit: light-dark(#b10a00, #d08a63);
   --quail-mode-code: light-dark(#9a2b81, #dc8a48);
   --quail-mode-work: light-dark(#006a00, #9fd1ae);
   --quail-mode-ask: light-dark(#904500, #e3b46a);
   --quail-page-sessions: light-dark(#004bd9, #9ab6e0);
+  --quail-page-projects: light-dark(#006a00, #9fd1ae);
   --quail-page-money: light-dark(#00656c, #7fc9cf);
+  --quail-page-assistant: light-dark(#b10a00, #dc8a48);
   --quail-page-pictures: light-dark(#9a2b81, #d38d66);
+  --quail-page-extensions: light-dark(#904500, #e3b46a);
   --quail-kind-search: light-dark(#004bd9, #9ab6e0);
   --quail-kind-edit: light-dark(#9a2b81, #dba3c6);
   --quail-tip-fill: light-dark(#f7f8fa, #2e3f3f);
-  --quail-tip-ink: light-dark(#4c4f69, #e0ecec);
+  --quail-tip-ink: light-dark(#3a3c55, #e0ecec);
   --quail-tip-line: light-dark(#ccd0da, #3d4e4e);
   --quail-temp-freezing: light-dark(#6a4fb0, #a99af0);
   --quail-temp-cold: light-dark(#2f68c0, #6ea6f2);
@@ -378,17 +399,17 @@
   --color-border-emphasized: light-dark(#ddd6c1, #2b3c3c);
   --color-border-gray: light-dark(#ddd6c1, #2b3c3c);
   --quail-composer-border: light-dark(#ddd6c1, #2b3c3c);
-  --color-text-primary: light-dark(#42575e, #e0ecec);
-  --color-icon-primary: light-dark(#42575e, #e0ecec);
-  --color-text-gray: light-dark(#42575e, #e0ecec);
-  --color-syntax-variable: light-dark(#42575e, #e0ecec);
-  --color-text-secondary: light-dark(#495e66, #93abab);
-  --color-icon-secondary: light-dark(#495e66, #93abab);
-  --color-icon-gray: light-dark(#495e66, #93abab);
-  --color-syntax-comment: light-dark(#495e66, #93abab);
-  --color-syntax-operator: light-dark(#495e66, #93abab);
-  --color-syntax-punctuation: light-dark(#495e66, #93abab);
-  --quail-switch-thumb-off: light-dark(#495e66, #93abab);
+  --color-text-primary: light-dark(#33484f, #e0ecec);
+  --color-icon-primary: light-dark(#33484f, #e0ecec);
+  --color-text-gray: light-dark(#33484f, #e0ecec);
+  --color-syntax-variable: light-dark(#33484f, #e0ecec);
+  --color-text-secondary: light-dark(#51676e, #93abab);
+  --color-icon-secondary: light-dark(#51676e, #93abab);
+  --color-icon-gray: light-dark(#51676e, #93abab);
+  --color-syntax-comment: light-dark(#51676e, #93abab);
+  --color-syntax-operator: light-dark(#51676e, #93abab);
+  --color-syntax-punctuation: light-dark(#51676e, #93abab);
+  --quail-switch-thumb-off: light-dark(#51676e, #93abab);
   --color-accent: light-dark(#0060a4, #d3a6da);
   --color-text-accent: light-dark(#0060a4, #d3a6da);
   --color-icon-accent: light-dark(#0060a4, #d3a6da);
@@ -399,7 +420,7 @@
   --color-accent-muted: light-dark(#0060a424, #d3a6da33);
   --color-on-accent: light-dark(#ffffff, #0f1717);
   --color-on-info: light-dark(#ffffff, #0f1717);
-  --color-overlay-pressed: light-dark(#e4ddc8, #283a3a);
+  --color-overlay-pressed: light-dark(#e9e2ce, #283a3a);
   --color-error: light-dark(#ba000b, #ef9c86);
   --color-text-error: light-dark(#ba000b, #ef9c86);
   --color-on-error: light-dark(#ffffff, #0f1717);
@@ -414,25 +435,28 @@
   --color-syntax-number: light-dark(#ba166e, #d8bd8e);
   --color-syntax-constant: light-dark(#ba166e, #d8bd8e);
   --color-syntax-attribute: light-dark(#ba166e, #d8bd8e);
-  --color-syntax-function: light-dark(#0065a9, #d3a6da);
+  --color-syntax-function: light-dark(#0063a7, #d3a6da);
   --color-syntax-type: light-dark(#835900, #9aaac0);
   --color-syntax-property: light-dark(#5659aa, #8ea3c2);
-  --color-syntax-tag: light-dark(#0065a9, #ef9c86);
+  --color-syntax-tag: light-dark(#0063a7, #ef9c86);
   --quail-sidebar-fill: light-dark(#f5efdc, #151f1f);
   --quail-sidebar-glass: light-dark(#fffbf0db, #0d1a1ab5);
   --quail-strong-ink: light-dark(#293d44, #e0ecec);
-  --quail-composer-shadow-colour: light-dark(rgb(66 87 94 / 16%), rgb(0 0 0 / 45%));
+  --quail-composer-shadow-colour: light-dark(rgb(51 72 79 / 16%), rgb(0 0 0 / 45%));
   --quail-map-lit: light-dark(#ae2e00, #d08a63);
   --quail-mode-code: light-dark(#b30768, #dc8a48);
   --quail-mode-work: light-dark(#006a63, #9fd1ae);
   --quail-mode-ask: light-dark(#805600, #e3b46a);
-  --quail-page-sessions: light-dark(#5356a7, #9ab6e0);
+  --quail-page-sessions: light-dark(#3e3f8d, #9ab6e0);
+  --quail-page-projects: light-dark(#556600, #9fd1ae);
   --quail-page-money: light-dark(#006a63, #7fc9cf);
+  --quail-page-assistant: light-dark(#ae2e00, #dc8a48);
   --quail-page-pictures: light-dark(#b30768, #d38d66);
+  --quail-page-extensions: light-dark(#805600, #e3b46a);
   --quail-kind-search: light-dark(#0060a4, #9ab6e0);
   --quail-kind-edit: light-dark(#b30768, #dba3c6);
   --quail-tip-fill: light-dark(#fffbf0, #2e3f3f);
-  --quail-tip-ink: light-dark(#42575e, #e0ecec);
+  --quail-tip-ink: light-dark(#33484f, #e0ecec);
   --quail-tip-line: light-dark(#ddd6c1, #3d4e4e);
   --quail-temp-freezing: light-dark(#6a4fb0, #a99af0);
   --quail-temp-cold: light-dark(#2f68c0, #6ea6f2);
@@ -446,6 +470,10 @@
   --quail-chart-rule: light-dark(#eee9d9, #243434);
   --quail-chart-before: light-dark(#938c79, #6b8282);
   --quail-bubble-user: light-dark(#eee8d5, #223131);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 85%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent)
+  );
 }
 
 /* The page before Astryx draws. */
@@ -472,13 +500,13 @@
   --color-icon-primary: light-dark(#3c3836, #e0ecec);
   --color-text-gray: light-dark(#3c3836, #e0ecec);
   --color-syntax-variable: light-dark(#3c3836, #e0ecec);
-  --color-text-secondary: light-dark(#5c5046, #93abab);
-  --color-icon-secondary: light-dark(#5c5046, #93abab);
-  --color-icon-gray: light-dark(#5c5046, #93abab);
-  --color-syntax-comment: light-dark(#5c5046, #93abab);
-  --color-syntax-operator: light-dark(#5c5046, #93abab);
-  --color-syntax-punctuation: light-dark(#5c5046, #93abab);
-  --quail-switch-thumb-off: light-dark(#5c5046, #93abab);
+  --color-text-secondary: light-dark(#63574c, #93abab);
+  --color-icon-secondary: light-dark(#63574c, #93abab);
+  --color-icon-gray: light-dark(#63574c, #93abab);
+  --color-syntax-comment: light-dark(#63574c, #93abab);
+  --color-syntax-operator: light-dark(#63574c, #93abab);
+  --color-syntax-punctuation: light-dark(#63574c, #93abab);
+  --quail-switch-thumb-off: light-dark(#63574c, #93abab);
   --color-accent: light-dark(#006072, #d3a6da);
   --color-text-accent: light-dark(#006072, #d3a6da);
   --color-icon-accent: light-dark(#006072, #d3a6da);
@@ -516,9 +544,12 @@
   --quail-mode-code: light-dark(#8c3c6e, #dc8a48);
   --quail-mode-work: light-dark(#2a6442, #9fd1ae);
   --quail-mode-ask: light-dark(#854a00, #e3b46a);
-  --quail-page-sessions: light-dark(#8c3c6e, #9ab6e0);
-  --quail-page-money: light-dark(#2a6442, #7fc9cf);
+  --quail-page-sessions: light-dark(#004d45, #9ab6e0);
+  --quail-page-projects: light-dark(#615b00, #9fd1ae);
+  --quail-page-money: light-dark(#334a00, #7fc9cf);
+  --quail-page-assistant: light-dark(#a32e00, #dc8a48);
   --quail-page-pictures: light-dark(#8a3f63, #d38d66);
+  --quail-page-extensions: light-dark(#6c3300, #e3b46a);
   --quail-kind-search: light-dark(#006072, #9ab6e0);
   --quail-kind-edit: light-dark(#8a3f63, #dba3c6);
   --quail-tip-fill: light-dark(#fdf7dd, #2e3f3f);
@@ -558,17 +589,17 @@
   --color-border-emphasized: light-dark(#dfdad9, #2b3c3c);
   --color-border-gray: light-dark(#dfdad9, #2b3c3c);
   --quail-composer-border: light-dark(#dfdad9, #2b3c3c);
-  --color-text-primary: light-dark(#534e75, #e0ecec);
-  --color-icon-primary: light-dark(#534e75, #e0ecec);
-  --color-text-gray: light-dark(#534e75, #e0ecec);
-  --color-syntax-variable: light-dark(#534e75, #e0ecec);
-  --color-text-secondary: light-dark(#5c5875, #93abab);
-  --color-icon-secondary: light-dark(#5c5875, #93abab);
-  --color-icon-gray: light-dark(#5c5875, #93abab);
-  --color-syntax-comment: light-dark(#5c5875, #93abab);
-  --color-syntax-operator: light-dark(#5c5875, #93abab);
-  --color-syntax-punctuation: light-dark(#5c5875, #93abab);
-  --quail-switch-thumb-off: light-dark(#5c5875, #93abab);
+  --color-text-primary: light-dark(#464066, #e0ecec);
+  --color-icon-primary: light-dark(#464066, #e0ecec);
+  --color-text-gray: light-dark(#464066, #e0ecec);
+  --color-syntax-variable: light-dark(#464066, #e0ecec);
+  --color-text-secondary: light-dark(#65617e, #93abab);
+  --color-icon-secondary: light-dark(#65617e, #93abab);
+  --color-icon-gray: light-dark(#65617e, #93abab);
+  --color-syntax-comment: light-dark(#65617e, #93abab);
+  --color-syntax-operator: light-dark(#65617e, #93abab);
+  --color-syntax-punctuation: light-dark(#65617e, #93abab);
+  --quail-switch-thumb-off: light-dark(#65617e, #93abab);
   --color-accent: light-dark(#23657e, #d3a6da);
   --color-text-accent: light-dark(#23657e, #d3a6da);
   --color-icon-accent: light-dark(#23657e, #d3a6da);
@@ -579,7 +610,7 @@
   --color-accent-muted: light-dark(#23657e24, #d3a6da33);
   --color-on-accent: light-dark(#ffffff, #0f1717);
   --color-on-info: light-dark(#ffffff, #0f1717);
-  --color-overlay-pressed: light-dark(#e6ddd8, #283a3a);
+  --color-overlay-pressed: light-dark(#ebe2dc, #283a3a);
   --color-error: light-dark(#93465d, #ef9c86);
   --color-text-error: light-dark(#93465d, #ef9c86);
   --color-on-error: light-dark(#ffffff, #0f1717);
@@ -600,19 +631,22 @@
   --color-syntax-tag: light-dark(#2c6c76, #ef9c86);
   --quail-sidebar-fill: light-dark(#f4ede8, #151f1f);
   --quail-sidebar-glass: light-dark(#fffaf3db, #0d1a1ab5);
-  --quail-strong-ink: light-dark(#3b365b, #e0ecec);
-  --quail-composer-shadow-colour: light-dark(rgb(83 78 117 / 16%), rgb(0 0 0 / 45%));
+  --quail-strong-ink: light-dark(#3c355b, #e0ecec);
+  --quail-composer-shadow-colour: light-dark(rgb(70 64 102 / 16%), rgb(0 0 0 / 45%));
   --quail-map-lit: light-dark(#954745, #d08a63);
   --quail-mode-code: light-dark(#914b00, #dc8a48);
   --quail-mode-work: light-dark(#6b5682, #9fd1ae);
   --quail-mode-ask: light-dark(#44645f, #e3b46a);
-  --quail-page-sessions: light-dark(#286772, #9ab6e0);
-  --quail-page-money: light-dark(#44645f, #7fc9cf);
-  --quail-page-pictures: light-dark(#6b5682, #d38d66);
-  --quail-kind-search: light-dark(#286772, #9ab6e0);
-  --quail-kind-edit: light-dark(#6b5682, #dba3c6);
+  --quail-page-sessions: light-dark(#655f39, #9ab6e0);
+  --quail-page-projects: light-dark(#1d5059, #9fd1ae);
+  --quail-page-money: light-dark(#6b5682, #7fc9cf);
+  --quail-page-assistant: light-dark(#954745, #dc8a48);
+  --quail-page-pictures: light-dark(#68395a, #d38d66);
+  --quail-page-extensions: light-dark(#7b3200, #e3b46a);
+  --quail-kind-search: light-dark(#1f5052, #9ab6e0);
+  --quail-kind-edit: light-dark(#655f39, #dba3c6);
   --quail-tip-fill: light-dark(#fffaf3, #2e3f3f);
-  --quail-tip-ink: light-dark(#534e75, #e0ecec);
+  --quail-tip-ink: light-dark(#464066, #e0ecec);
   --quail-tip-line: light-dark(#dfdad9, #3d4e4e);
   --quail-temp-freezing: light-dark(#6a4fb0, #a99af0);
   --quail-temp-cold: light-dark(#2f68c0, #6ea6f2);
@@ -626,6 +660,10 @@
   --quail-chart-rule: light-dark(#efeae6, #243434);
   --quail-chart-before: light-dark(#908b8b, #6b8282);
   --quail-bubble-user: light-dark(#f2e9e1, #223131);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 85%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent)
+  );
 }
 
 /* The page before Astryx draws. */
@@ -648,17 +686,17 @@
   --color-border-emphasized: light-dark(#d8d3bc, #2b3c3c);
   --color-border-gray: light-dark(#d8d3bc, #2b3c3c);
   --quail-composer-border: light-dark(#d8d3bc, #2b3c3c);
-  --color-text-primary: light-dark(#47555d, #e0ecec);
-  --color-icon-primary: light-dark(#47555d, #e0ecec);
-  --color-text-gray: light-dark(#47555d, #e0ecec);
-  --color-syntax-variable: light-dark(#47555d, #e0ecec);
-  --color-text-secondary: light-dark(#505e4f, #93abab);
-  --color-icon-secondary: light-dark(#505e4f, #93abab);
-  --color-icon-gray: light-dark(#505e4f, #93abab);
-  --color-syntax-comment: light-dark(#505e4f, #93abab);
-  --color-syntax-operator: light-dark(#505e4f, #93abab);
-  --color-syntax-punctuation: light-dark(#505e4f, #93abab);
-  --quail-switch-thumb-off: light-dark(#505e4f, #93abab);
+  --color-text-primary: light-dark(#3a474f, #e0ecec);
+  --color-icon-primary: light-dark(#3a474f, #e0ecec);
+  --color-text-gray: light-dark(#3a474f, #e0ecec);
+  --color-syntax-variable: light-dark(#3a474f, #e0ecec);
+  --color-text-secondary: light-dark(#5a6859, #93abab);
+  --color-icon-secondary: light-dark(#5a6859, #93abab);
+  --color-icon-gray: light-dark(#5a6859, #93abab);
+  --color-syntax-comment: light-dark(#5a6859, #93abab);
+  --color-syntax-operator: light-dark(#5a6859, #93abab);
+  --color-syntax-punctuation: light-dark(#5a6859, #93abab);
+  --quail-switch-thumb-off: light-dark(#5a6859, #93abab);
   --color-accent: light-dark(#566600, #d3a6da);
   --color-text-accent: light-dark(#566600, #d3a6da);
   --color-icon-accent: light-dark(#566600, #d3a6da);
@@ -669,7 +707,7 @@
   --color-accent-muted: light-dark(#56660024, #d3a6da33);
   --color-on-accent: light-dark(#ffffff, #0f1717);
   --color-on-info: light-dark(#ffffff, #0f1717);
-  --color-overlay-pressed: light-dark(#e0dcc7, #283a3a);
+  --color-overlay-pressed: light-dark(#e8e4cd, #283a3a);
   --color-error: light-dark(#b9031c, #ef9c86);
   --color-text-error: light-dark(#b9031c, #ef9c86);
   --color-on-error: light-dark(#ffffff, #0f1717);
@@ -679,30 +717,33 @@
   --color-warning: light-dark(#8b5100, #e3b46a);
   --color-text-warning: light-dark(#8b5100, #e3b46a);
   --color-on-warning: light-dark(#ffffff, #0f1717);
-  --color-syntax-keyword: light-dark(#c41b26, #d08a63);
+  --color-syntax-keyword: light-dark(#c21825, #d08a63);
   --color-syntax-string: light-dark(#00714a, #9fd1ae);
   --color-syntax-number: light-dark(#a73487, #d8bd8e);
   --color-syntax-constant: light-dark(#a73487, #d8bd8e);
   --color-syntax-attribute: light-dark(#a73487, #d8bd8e);
   --color-syntax-function: light-dark(#5a6a00, #d3a6da);
   --color-syntax-type: light-dark(#905500, #9aaac0);
-  --color-syntax-property: light-dark(#006a98, #8ea3c2);
-  --color-syntax-tag: light-dark(#b03d00, #ef9c86);
+  --color-syntax-property: light-dark(#006897, #8ea3c2);
+  --color-syntax-tag: light-dark(#ae3b00, #ef9c86);
   --quail-sidebar-fill: light-dark(#f4f0d9, #151f1f);
   --quail-sidebar-glass: light-dark(#fffbefdb, #0d1a1ab5);
-  --quail-strong-ink: light-dark(#2e3c43, #e0ecec);
-  --quail-composer-shadow-colour: light-dark(rgb(71 85 93 / 16%), rgb(0 0 0 / 45%));
+  --quail-strong-ink: light-dark(#303c44, #e0ecec);
+  --quail-composer-shadow-colour: light-dark(rgb(58 71 79 / 16%), rgb(0 0 0 / 45%));
   --quail-map-lit: light-dark(#a93600, #d08a63);
   --quail-mode-code: light-dark(#a93600, #dc8a48);
   --quail-mode-work: light-dark(#006594, #9fd1ae);
   --quail-mode-ask: light-dark(#8b5100, #e3b46a);
   --quail-page-sessions: light-dark(#006594, #9ab6e0);
-  --quail-page-money: light-dark(#006d46, #7fc9cf);
+  --quail-page-projects: light-dark(#414f00, #9fd1ae);
+  --quail-page-money: light-dark(#005256, #7fc9cf);
+  --quail-page-assistant: light-dark(#a93600, #dc8a48);
   --quail-page-pictures: light-dark(#a22f82, #d38d66);
+  --quail-page-extensions: light-dark(#723a00, #e3b46a);
   --quail-kind-search: light-dark(#006594, #9ab6e0);
   --quail-kind-edit: light-dark(#a22f82, #dba3c6);
   --quail-tip-fill: light-dark(#fffbef, #2e3f3f);
-  --quail-tip-ink: light-dark(#47555d, #e0ecec);
+  --quail-tip-ink: light-dark(#3a474f, #e0ecec);
   --quail-tip-line: light-dark(#d8d3bc, #3d4e4e);
   --quail-temp-freezing: light-dark(#6a4fb0, #a99af0);
   --quail-temp-cold: light-dark(#2f68c0, #6ea6f2);
@@ -716,6 +757,10 @@
   --quail-chart-rule: light-dark(#ece7d6, #243434);
   --quail-chart-before: light-dark(#938e78, #6b8282);
   --quail-bubble-user: light-dark(#efebd4, #223131);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 85%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent)
+  );
 }
 
 /* The page before Astryx draws. */
@@ -742,13 +787,13 @@
   --color-icon-primary: light-dark(#182424, #e6edf3);
   --color-text-gray: light-dark(#182424, #e6edf3);
   --color-syntax-variable: light-dark(#182424, #e6edf3);
-  --color-text-secondary: light-dark(#4c6060, #9da6b1);
-  --color-icon-secondary: light-dark(#4c6060, #9da6b1);
-  --color-icon-gray: light-dark(#4c6060, #9da6b1);
-  --color-syntax-comment: light-dark(#4c6060, #9da6b1);
-  --color-syntax-operator: light-dark(#4c6060, #9da6b1);
-  --color-syntax-punctuation: light-dark(#4c6060, #9da6b1);
-  --quail-switch-thumb-off: light-dark(#4c6060, #9da6b1);
+  --color-text-secondary: light-dark(#4c6060, #9099a3);
+  --color-icon-secondary: light-dark(#4c6060, #9099a3);
+  --color-icon-gray: light-dark(#4c6060, #9099a3);
+  --color-syntax-comment: light-dark(#4c6060, #9099a3);
+  --color-syntax-operator: light-dark(#4c6060, #9099a3);
+  --color-syntax-punctuation: light-dark(#4c6060, #9099a3);
+  --quail-switch-thumb-off: light-dark(#4c6060, #9099a3);
   --color-accent: light-dark(#6b3a72, #58a6ff);
   --color-text-accent: light-dark(#6b3a72, #58a6ff);
   --color-icon-accent: light-dark(#6b3a72, #58a6ff);
@@ -786,9 +831,12 @@
   --quail-mode-code: light-dark(#985200, #f0883e);
   --quail-mode-work: light-dark(#2f6f4a, #3fb950);
   --quail-mode-ask: light-dark(#69570b, #d29922);
-  --quail-page-sessions: light-dark(#2f5288, #bc8cff);
+  --quail-page-sessions: light-dark(#2f5288, #a2b3ff);
+  --quail-page-projects: light-dark(#2f6f4a, #3fb950);
   --quail-page-money: light-dark(#17646b, #39c5cf);
+  --quail-page-assistant: light-dark(#985200, #f0883e);
   --quail-page-pictures: light-dark(#9a4b2c, #f778ba);
+  --quail-page-extensions: light-dark(#69570b, #edb244);
   --quail-kind-search: light-dark(#2f5288, #58a6ff);
   --quail-kind-edit: light-dark(#8a3f6e, #f778ba);
   --quail-tip-fill: light-dark(#f4f8f8, #2a3038);
@@ -806,6 +854,10 @@
   --quail-chart-rule: light-dark(#dfe8e8, #232930);
   --quail-chart-before: light-dark(#7c9090, #626870);
   --quail-bubble-user: light-dark(#e3ecec, #21262d);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 84%, transparent)
+  );
 }
 
 /* The page before Astryx draws. */
@@ -828,17 +880,17 @@
   --color-border-emphasized: light-dark(#c3d3d3, #475258);
   --color-border-gray: light-dark(#c3d3d3, #475258);
   --quail-composer-border: light-dark(#c3d3d3, #475258);
-  --color-text-primary: light-dark(#182424, #daccb0);
-  --color-icon-primary: light-dark(#182424, #daccb0);
-  --color-text-gray: light-dark(#182424, #daccb0);
-  --color-syntax-variable: light-dark(#182424, #daccb0);
-  --color-text-secondary: light-dark(#4c6060, #bfccc3);
-  --color-icon-secondary: light-dark(#4c6060, #bfccc3);
-  --color-icon-gray: light-dark(#4c6060, #bfccc3);
-  --color-syntax-comment: light-dark(#4c6060, #bfccc3);
-  --color-syntax-operator: light-dark(#4c6060, #bfccc3);
-  --color-syntax-punctuation: light-dark(#4c6060, #bfccc3);
-  --quail-switch-thumb-off: light-dark(#4c6060, #bfccc3);
+  --color-text-primary: light-dark(#182424, #f6e8cb);
+  --color-icon-primary: light-dark(#182424, #f6e8cb);
+  --color-text-gray: light-dark(#182424, #f6e8cb);
+  --color-syntax-variable: light-dark(#182424, #f6e8cb);
+  --color-text-secondary: light-dark(#4c6060, #b0bcb3);
+  --color-icon-secondary: light-dark(#4c6060, #b0bcb3);
+  --color-icon-gray: light-dark(#4c6060, #b0bcb3);
+  --color-syntax-comment: light-dark(#4c6060, #b0bcb3);
+  --color-syntax-operator: light-dark(#4c6060, #b0bcb3);
+  --color-syntax-punctuation: light-dark(#4c6060, #b0bcb3);
+  --quail-switch-thumb-off: light-dark(#4c6060, #b0bcb3);
   --color-accent: light-dark(#6b3a72, #bed897);
   --color-text-accent: light-dark(#6b3a72, #bed897);
   --color-icon-accent: light-dark(#6b3a72, #bed897);
@@ -859,15 +911,15 @@
   --color-warning: light-dark(#8a5a12, #dbbc7f);
   --color-text-warning: light-dark(#8a5a12, #dbbc7f);
   --color-on-warning: light-dark(#ffffff, #2d353b);
-  --color-syntax-keyword: light-dark(#9a4b2c, #ffa4a5);
-  --color-syntax-string: light-dark(#2f6f4a, #8cca9b);
-  --color-syntax-number: light-dark(#7a5a1c, #eaacc9);
-  --color-syntax-constant: light-dark(#7a5a1c, #eaacc9);
-  --color-syntax-attribute: light-dark(#7a5a1c, #eaacc9);
-  --color-syntax-function: light-dark(#6b3a72, #acc585);
+  --color-syntax-keyword: light-dark(#9a4b2c, #ffa7a8);
+  --color-syntax-string: light-dark(#2f6f4a, #8fcd9e);
+  --color-syntax-number: light-dark(#7a5a1c, #ecadcb);
+  --color-syntax-constant: light-dark(#7a5a1c, #ecadcb);
+  --color-syntax-attribute: light-dark(#7a5a1c, #ecadcb);
+  --color-syntax-function: light-dark(#6b3a72, #afc888);
   --color-syntax-type: light-dark(#4d6380, #dbbc7f);
-  --color-syntax-property: light-dark(#4d6380, #8bc8c0);
-  --color-syntax-tag: light-dark(#9a2f22, #f9a986);
+  --color-syntax-property: light-dark(#4d6380, #8fcbc3);
+  --color-syntax-tag: light-dark(#9a2f22, #fcac89);
   --quail-sidebar-fill: light-dark(#f2f7f7, #2f383e);
   --quail-sidebar-glass: light-dark(#f7ffff9e, #2e373de6);
   --quail-strong-ink: light-dark(#182424, #fff2d5);
@@ -876,14 +928,17 @@
   --quail-mode-code: light-dark(#985200, #dbbc7f);
   --quail-mode-work: light-dark(#2f6f4a, #8fcbc3);
   --quail-mode-ask: light-dark(#69570b, #eaacc9);
-  --quail-page-sessions: light-dark(#2f5288, #8fcbc3);
-  --quail-page-money: light-dark(#17646b, #8fcd9e);
-  --quail-page-pictures: light-dark(#9a4b2c, #eaacc9);
-  --quail-kind-search: light-dark(#2f5288, #8fcbc3);
-  --quail-kind-edit: light-dark(#8a3f6e, #eaacc9);
+  --quail-page-sessions: light-dark(#2f5288, #bebdc8);
+  --quail-page-projects: light-dark(#2f6f4a, #8dcbaf);
+  --quail-page-money: light-dark(#17646b, #a8e5dd);
+  --quail-page-assistant: light-dark(#985200, #faab87);
+  --quail-page-pictures: light-dark(#9a4b2c, #ffc1cf);
+  --quail-page-extensions: light-dark(#69570b, #ffce9c);
+  --quail-kind-search: light-dark(#2f5288, #a6e5c8);
+  --quail-kind-edit: light-dark(#8a3f6e, #ffc6e3);
   --quail-tip-fill: light-dark(#f4f8f8, #414b50);
-  --quail-tip-ink: light-dark(#182424, #daccb0);
-  --quail-tip-line: light-dark(#c3d3d3, #50585a);
+  --quail-tip-ink: light-dark(#182424, #f6e8cb);
+  --quail-tip-line: light-dark(#c3d3d3, #535b5c);
   --quail-temp-freezing: light-dark(#6a4fb0, #a99af0);
   --quail-temp-cold: light-dark(#2f68c0, #6ea6f2);
   --quail-temp-cool: light-dark(#0f7f8c, #52c3cc);
@@ -896,6 +951,14 @@
   --quail-chart-rule: light-dark(#dfe8e8, #3d474d);
   --quail-chart-before: light-dark(#7c9090, #7b878e);
   --quail-bubble-user: light-dark(#e3ecec, #3a454a);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 91%, transparent)
+  );
+  --quail-deepest-day: light-dark(
+    color-mix(in oklab, var(--quail-chart-1) 85%, var(--quail-strong-ink)),
+    color-mix(in oklab, var(--quail-chart-1) 80%, var(--quail-strong-ink))
+  );
 }
 
 /* The page before Astryx draws. */
@@ -918,17 +981,17 @@
   --color-border-emphasized: light-dark(#c3d3d3, #3e4451);
   --color-border-gray: light-dark(#c3d3d3, #3e4451);
   --quail-composer-border: light-dark(#c3d3d3, #3e4451);
-  --color-text-primary: light-dark(#182424, #bbc2cf);
-  --color-icon-primary: light-dark(#182424, #bbc2cf);
-  --color-text-gray: light-dark(#182424, #bbc2cf);
-  --color-syntax-variable: light-dark(#182424, #bbc2cf);
-  --color-text-secondary: light-dark(#4c6060, #b3bac9);
-  --color-icon-secondary: light-dark(#4c6060, #b3bac9);
-  --color-icon-gray: light-dark(#4c6060, #b3bac9);
-  --color-syntax-comment: light-dark(#4c6060, #b3bac9);
-  --color-syntax-operator: light-dark(#4c6060, #b3bac9);
-  --color-syntax-punctuation: light-dark(#4c6060, #b3bac9);
-  --quail-switch-thumb-off: light-dark(#4c6060, #b3bac9);
+  --color-text-primary: light-dark(#182424, #d1d9e6);
+  --color-icon-primary: light-dark(#182424, #d1d9e6);
+  --color-text-gray: light-dark(#182424, #d1d9e6);
+  --color-syntax-variable: light-dark(#182424, #d1d9e6);
+  --color-text-secondary: light-dark(#4c6060, #a3abb9);
+  --color-icon-secondary: light-dark(#4c6060, #a3abb9);
+  --color-icon-gray: light-dark(#4c6060, #a3abb9);
+  --color-syntax-comment: light-dark(#4c6060, #a3abb9);
+  --color-syntax-operator: light-dark(#4c6060, #a3abb9);
+  --color-syntax-punctuation: light-dark(#4c6060, #a3abb9);
+  --quail-switch-thumb-off: light-dark(#4c6060, #a3abb9);
   --color-accent: light-dark(#6b3a72, #7bc9ff);
   --color-text-accent: light-dark(#6b3a72, #7bc9ff);
   --color-icon-accent: light-dark(#6b3a72, #7bc9ff);
@@ -949,31 +1012,34 @@
   --color-warning: light-dark(#8a5a12, #e5c07b);
   --color-text-warning: light-dark(#8a5a12, #e5c07b);
   --color-on-warning: light-dark(#ffffff, #282c34);
-  --color-syntax-keyword: light-dark(#9a4b2c, #dd8ef5);
+  --color-syntax-keyword: light-dark(#9a4b2c, #e091f8);
   --color-syntax-string: light-dark(#2f6f4a, #98c379);
-  --color-syntax-number: light-dark(#7a5a1c, #d9a26e);
-  --color-syntax-constant: light-dark(#7a5a1c, #d9a26e);
-  --color-syntax-attribute: light-dark(#7a5a1c, #d9a26e);
-  --color-syntax-function: light-dark(#6b3a72, #64b2f2);
+  --color-syntax-number: light-dark(#7a5a1c, #dba36f);
+  --color-syntax-constant: light-dark(#7a5a1c, #dba36f);
+  --color-syntax-attribute: light-dark(#7a5a1c, #dba36f);
+  --color-syntax-function: light-dark(#6b3a72, #67b5f6);
   --color-syntax-type: light-dark(#4d6380, #e5c07b);
-  --color-syntax-property: light-dark(#4d6380, #ff8a91);
-  --color-syntax-tag: light-dark(#9a2f22, #ff8a91);
+  --color-syntax-property: light-dark(#4d6380, #ff8d95);
+  --color-syntax-tag: light-dark(#9a2f22, #ff8d95);
   --quail-sidebar-fill: light-dark(#f2f7f7, #2a2e37);
   --quail-sidebar-glass: light-dark(#f7ffff9e, #292d36e6);
-  --quail-strong-ink: light-dark(#182424, #e7eefc);
+  --quail-strong-ink: light-dark(#182424, #e6eefc);
   --quail-composer-shadow-colour: light-dark(rgb(24 36 36 / 16%), rgb(0 0 0 / 45%));
   --quail-map-lit: light-dark(#9a4b2c, #dda571);
   --quail-mode-code: light-dark(#985200, #dda571);
   --quail-mode-work: light-dark(#2f6f4a, #98c379);
   --quail-mode-ask: light-dark(#69570b, #e5c07b);
-  --quail-page-sessions: light-dark(#2f5288, #e091f8);
-  --quail-page-money: light-dark(#17646b, #60c0cc);
+  --quail-page-sessions: light-dark(#2f5288, #60c0cc);
+  --quail-page-projects: light-dark(#2f6f4a, #98c379);
+  --quail-page-money: light-dark(#17646b, #92d9b9);
+  --quail-page-assistant: light-dark(#985200, #dda571);
   --quail-page-pictures: light-dark(#9a4b2c, #e091f8);
+  --quail-page-extensions: light-dark(#69570b, #f6c78a);
   --quail-kind-search: light-dark(#2f5288, #69b7f7);
   --quail-kind-edit: light-dark(#8a3f6e, #e091f8);
   --quail-tip-fill: light-dark(#f4f8f8, #3a3f4b);
-  --quail-tip-ink: light-dark(#182424, #bbc2cf);
-  --quail-tip-line: light-dark(#c3d3d3, #474c58);
+  --quail-tip-ink: light-dark(#182424, #d1d9e6);
+  --quail-tip-line: light-dark(#c3d3d3, #494e5b);
   --quail-temp-freezing: light-dark(#6a4fb0, #a99af0);
   --quail-temp-cold: light-dark(#2f68c0, #6ea6f2);
   --quail-temp-cool: light-dark(#0f7f8c, #52c3cc);
@@ -986,6 +1052,10 @@
   --quail-chart-rule: light-dark(#dfe8e8, #363b46);
   --quail-chart-before: light-dark(#7c9090, #757c8b);
   --quail-bubble-user: light-dark(#e3ecec, #333842);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 91%, transparent)
+  );
 }
 
 /* The page before Astryx draws. */
@@ -1008,17 +1078,17 @@
   --color-border-emphasized: light-dark(#c3d3d3, #45475a);
   --color-border-gray: light-dark(#c3d3d3, #45475a);
   --quail-composer-border: light-dark(#c3d3d3, #45475a);
-  --color-text-primary: light-dark(#182424, #cdd6f4);
-  --color-icon-primary: light-dark(#182424, #cdd6f4);
-  --color-text-gray: light-dark(#182424, #cdd6f4);
-  --color-syntax-variable: light-dark(#182424, #cdd6f4);
-  --color-text-secondary: light-dark(#4c6060, #acb3ce);
-  --color-icon-secondary: light-dark(#4c6060, #acb3ce);
-  --color-icon-gray: light-dark(#4c6060, #acb3ce);
-  --color-syntax-comment: light-dark(#4c6060, #acb3ce);
-  --color-syntax-operator: light-dark(#4c6060, #acb3ce);
-  --color-syntax-punctuation: light-dark(#4c6060, #acb3ce);
-  --quail-switch-thumb-off: light-dark(#4c6060, #acb3ce);
+  --color-text-primary: light-dark(#182424, #d2dbf9);
+  --color-icon-primary: light-dark(#182424, #d2dbf9);
+  --color-text-gray: light-dark(#182424, #d2dbf9);
+  --color-syntax-variable: light-dark(#182424, #d2dbf9);
+  --color-text-secondary: light-dark(#4c6060, #a6adc8);
+  --color-icon-secondary: light-dark(#4c6060, #a6adc8);
+  --color-icon-gray: light-dark(#4c6060, #a6adc8);
+  --color-syntax-comment: light-dark(#4c6060, #a6adc8);
+  --color-syntax-operator: light-dark(#4c6060, #a6adc8);
+  --color-syntax-punctuation: light-dark(#4c6060, #a6adc8);
+  --quail-switch-thumb-off: light-dark(#4c6060, #a6adc8);
   --color-accent: light-dark(#6b3a72, #cba6f7);
   --color-text-accent: light-dark(#6b3a72, #cba6f7);
   --color-icon-accent: light-dark(#6b3a72, #cba6f7);
@@ -1057,12 +1127,15 @@
   --quail-mode-work: light-dark(#2f6f4a, #a6e3a1);
   --quail-mode-ask: light-dark(#69570b, #f9e2af);
   --quail-page-sessions: light-dark(#2f5288, #89b4fa);
-  --quail-page-money: light-dark(#17646b, #94e2d5);
+  --quail-page-projects: light-dark(#2f6f4a, #a6e3a1);
+  --quail-page-money: light-dark(#17646b, #a8e5ff);
+  --quail-page-assistant: light-dark(#985200, #fab387);
   --quail-page-pictures: light-dark(#9a4b2c, #f5c2e7);
-  --quail-kind-search: light-dark(#2f5288, #89b4fa);
-  --quail-kind-edit: light-dark(#8a3f6e, #f5c2e7);
+  --quail-page-extensions: light-dark(#69570b, #f9e2af);
+  --quail-kind-search: light-dark(#2f5288, #8fcbe8);
+  --quail-kind-edit: light-dark(#8a3f6e, #ffc1e2);
   --quail-tip-fill: light-dark(#f4f8f8, #3a3b4f);
-  --quail-tip-ink: light-dark(#182424, #cdd6f4);
+  --quail-tip-ink: light-dark(#182424, #d2dbf9);
   --quail-tip-line: light-dark(#c3d3d3, #494b60);
   --quail-temp-freezing: light-dark(#6a4fb0, #a99af0);
   --quail-temp-cold: light-dark(#2f68c0, #6ea6f2);
@@ -1102,13 +1175,13 @@
   --color-icon-primary: light-dark(#182424, #f8f8f2);
   --color-text-gray: light-dark(#182424, #f8f8f2);
   --color-syntax-variable: light-dark(#182424, #f8f8f2);
-  --color-text-secondary: light-dark(#4c6060, #b7bfdd);
-  --color-icon-secondary: light-dark(#4c6060, #b7bfdd);
-  --color-icon-gray: light-dark(#4c6060, #b7bfdd);
-  --color-syntax-comment: light-dark(#4c6060, #b7bfdd);
-  --color-syntax-operator: light-dark(#4c6060, #b7bfdd);
-  --color-syntax-punctuation: light-dark(#4c6060, #b7bfdd);
-  --quail-switch-thumb-off: light-dark(#4c6060, #b7bfdd);
+  --color-text-secondary: light-dark(#4c6060, #a9b1ce);
+  --color-icon-secondary: light-dark(#4c6060, #a9b1ce);
+  --color-icon-gray: light-dark(#4c6060, #a9b1ce);
+  --color-syntax-comment: light-dark(#4c6060, #a9b1ce);
+  --color-syntax-operator: light-dark(#4c6060, #a9b1ce);
+  --color-syntax-punctuation: light-dark(#4c6060, #a9b1ce);
+  --quail-switch-thumb-off: light-dark(#4c6060, #a9b1ce);
   --color-accent: light-dark(#6b3a72, #dab0ff);
   --color-text-accent: light-dark(#6b3a72, #dab0ff);
   --color-icon-accent: light-dark(#6b3a72, #dab0ff);
@@ -1147,8 +1220,11 @@
   --quail-mode-work: light-dark(#2f6f4a, #50fa7b);
   --quail-mode-ask: light-dark(#69570b, #f1fa8c);
   --quail-page-sessions: light-dark(#2f5288, #8be9fd);
-  --quail-page-money: light-dark(#17646b, #8be9fd);
+  --quail-page-projects: light-dark(#2f6f4a, #50fa7b);
+  --quail-page-money: light-dark(#17646b, #8bffd6);
+  --quail-page-assistant: light-dark(#985200, #ffb86c);
   --quail-page-pictures: light-dark(#9a4b2c, #ff86d3);
+  --quail-page-extensions: light-dark(#69570b, #f1fa8c);
   --quail-kind-search: light-dark(#2f5288, #8be9fd);
   --quail-kind-edit: light-dark(#8a3f6e, #ff86d3);
   --quail-tip-fill: light-dark(#f4f8f8, #3f4255);
@@ -1166,6 +1242,10 @@
   --quail-chart-rule: light-dark(#dfe8e8, #3c3e4f);
   --quail-chart-before: light-dark(#7c9090, #787b91);
   --quail-bubble-user: light-dark(#e3ecec, #373949);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 88%, transparent)
+  );
 }
 
 /* The page before Astryx draws. */
@@ -1192,13 +1272,13 @@
   --color-icon-primary: light-dark(#182424, #e5e9f0);
   --color-text-gray: light-dark(#182424, #e5e9f0);
   --color-syntax-variable: light-dark(#182424, #e5e9f0);
-  --color-text-secondary: light-dark(#4c6060, #c1cbde);
-  --color-icon-secondary: light-dark(#4c6060, #c1cbde);
-  --color-icon-gray: light-dark(#4c6060, #c1cbde);
-  --color-syntax-comment: light-dark(#4c6060, #c1cbde);
-  --color-syntax-operator: light-dark(#4c6060, #c1cbde);
-  --color-syntax-punctuation: light-dark(#4c6060, #c1cbde);
-  --quail-switch-thumb-off: light-dark(#4c6060, #c1cbde);
+  --color-text-secondary: light-dark(#4c6060, #b0bacc);
+  --color-icon-secondary: light-dark(#4c6060, #b0bacc);
+  --color-icon-gray: light-dark(#4c6060, #b0bacc);
+  --color-syntax-comment: light-dark(#4c6060, #b0bacc);
+  --color-syntax-operator: light-dark(#4c6060, #b0bacc);
+  --color-syntax-punctuation: light-dark(#4c6060, #b0bacc);
+  --quail-switch-thumb-off: light-dark(#4c6060, #b0bacc);
   --color-accent: light-dark(#6b3a72, #b3d4f6);
   --color-text-accent: light-dark(#6b3a72, #b3d4f6);
   --color-icon-accent: light-dark(#6b3a72, #b3d4f6);
@@ -1237,10 +1317,13 @@
   --quail-mode-work: light-dark(#2f6f4a, #aec997);
   --quail-mode-ask: light-dark(#69570b, #dcb5d5);
   --quail-page-sessions: light-dark(#2f5288, #dcb5d5);
-  --quail-page-money: light-dark(#17646b, #9bc9c8);
-  --quail-page-pictures: light-dark(#9a4b2c, #dcb5d5);
-  --quail-kind-search: light-dark(#2f5288, #a3c4e5);
-  --quail-kind-edit: light-dark(#8a3f6e, #dcb5d5);
+  --quail-page-projects: light-dark(#2f6f4a, #aec997);
+  --quail-page-money: light-dark(#17646b, #bee4c9);
+  --quail-page-assistant: light-dark(#985200, #faae96);
+  --quail-page-pictures: light-dark(#9a4b2c, #f7cfef);
+  --quail-page-extensions: light-dark(#69570b, #ebcb8b);
+  --quail-kind-search: light-dark(#2f5288, #bee4c9);
+  --quail-kind-edit: light-dark(#8a3f6e, #ffc8dc);
   --quail-tip-fill: light-dark(#f4f8f8, #414a5b);
   --quail-tip-ink: light-dark(#182424, #e5e9f0);
   --quail-tip-line: light-dark(#c3d3d3, #515a6a);
@@ -1256,6 +1339,14 @@
   --quail-chart-rule: light-dark(#dfe8e8, #41495a);
   --quail-chart-before: light-dark(#7c9090, #7c879d);
   --quail-bubble-user: light-dark(#e3ecec, #3b4252);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 91%, transparent)
+  );
+  --quail-deepest-day: light-dark(
+    color-mix(in oklab, var(--quail-chart-1) 85%, var(--quail-strong-ink)),
+    color-mix(in oklab, var(--quail-chart-1) 80%, var(--quail-strong-ink))
+  );
 }
 
 /* The page before Astryx draws. */
@@ -1278,17 +1369,17 @@
   --color-border-emphasized: light-dark(#c3d3d3, #3b4261);
   --color-border-gray: light-dark(#c3d3d3, #3b4261);
   --quail-composer-border: light-dark(#c3d3d3, #3b4261);
-  --color-text-primary: light-dark(#182424, #c0caf5);
-  --color-icon-primary: light-dark(#182424, #c0caf5);
-  --color-text-gray: light-dark(#182424, #c0caf5);
-  --color-syntax-variable: light-dark(#182424, #c0caf5);
-  --color-text-secondary: light-dark(#4c6060, #a9b1d6);
-  --color-icon-secondary: light-dark(#4c6060, #a9b1d6);
-  --color-icon-gray: light-dark(#4c6060, #a9b1d6);
-  --color-syntax-comment: light-dark(#4c6060, #a9b1d6);
-  --color-syntax-operator: light-dark(#4c6060, #a9b1d6);
-  --color-syntax-punctuation: light-dark(#4c6060, #a9b1d6);
-  --quail-switch-thumb-off: light-dark(#4c6060, #a9b1d6);
+  --color-text-primary: light-dark(#182424, #c8d2fd);
+  --color-icon-primary: light-dark(#182424, #c8d2fd);
+  --color-text-gray: light-dark(#182424, #c8d2fd);
+  --color-syntax-variable: light-dark(#182424, #c8d2fd);
+  --color-text-secondary: light-dark(#4c6060, #9aa5ce);
+  --color-icon-secondary: light-dark(#4c6060, #9aa5ce);
+  --color-icon-gray: light-dark(#4c6060, #9aa5ce);
+  --color-syntax-comment: light-dark(#4c6060, #9aa5ce);
+  --color-syntax-operator: light-dark(#4c6060, #9aa5ce);
+  --color-syntax-punctuation: light-dark(#4c6060, #9aa5ce);
+  --quail-switch-thumb-off: light-dark(#4c6060, #9aa5ce);
   --color-accent: light-dark(#6b3a72, #8ab4ff);
   --color-text-accent: light-dark(#6b3a72, #8ab4ff);
   --color-icon-accent: light-dark(#6b3a72, #8ab4ff);
@@ -1317,7 +1408,7 @@
   --color-syntax-function: light-dark(#6b3a72, #7aa2f7);
   --color-syntax-type: light-dark(#4d6380, #e0af68);
   --color-syntax-property: light-dark(#4d6380, #73daca);
-  --color-syntax-tag: light-dark(#9a2f22, #fb7991);
+  --color-syntax-tag: light-dark(#9a2f22, #fc7b93);
   --quail-sidebar-fill: light-dark(#f2f7f7, #1e202e);
   --quail-sidebar-glass: light-dark(#f7ffff9e, #1c1e2ae6);
   --quail-strong-ink: light-dark(#182424, #dfe9ff);
@@ -1327,13 +1418,16 @@
   --quail-mode-work: light-dark(#2f6f4a, #9ece6a);
   --quail-mode-ask: light-dark(#69570b, #e0af68);
   --quail-page-sessions: light-dark(#2f5288, #bb9af7);
-  --quail-page-money: light-dark(#17646b, #7dcfff);
-  --quail-page-pictures: light-dark(#9a4b2c, #bb9af7);
-  --quail-kind-search: light-dark(#2f5288, #7ba4f9);
+  --quail-page-projects: light-dark(#2f6f4a, #9ece6a);
+  --quail-page-money: light-dark(#17646b, #95d3ff);
+  --quail-page-assistant: light-dark(#985200, #ff9e64);
+  --quail-page-pictures: light-dark(#9a4b2c, #db8ac5);
+  --quail-page-extensions: light-dark(#69570b, #ffc17f);
+  --quail-kind-search: light-dark(#2f5288, #93beff);
   --quail-kind-edit: light-dark(#8a3f6e, #bb9af7);
   --quail-tip-fill: light-dark(#f4f8f8, #30364e);
-  --quail-tip-ink: light-dark(#182424, #c0caf5);
-  --quail-tip-line: light-dark(#c3d3d3, #3e455f);
+  --quail-tip-ink: light-dark(#182424, #c8d2fd);
+  --quail-tip-line: light-dark(#c3d3d3, #3f4660);
   --quail-temp-freezing: light-dark(#6a4fb0, #a99af0);
   --quail-temp-cold: light-dark(#2f68c0, #6ea6f2);
   --quail-temp-cool: light-dark(#0f7f8c, #52c3cc);
@@ -1346,6 +1440,10 @@
   --quail-chart-rule: light-dark(#dfe8e8, #30354e);
   --quail-chart-before: light-dark(#7c9090, #697293);
   --quail-bubble-user: light-dark(#e3ecec, #292e42);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 87%, transparent)
+  );
 }
 
 /* The page before Astryx draws. */
@@ -1372,13 +1470,13 @@
   --color-icon-primary: light-dark(#182424, #ebdbb2);
   --color-text-gray: light-dark(#182424, #ebdbb2);
   --color-syntax-variable: light-dark(#182424, #ebdbb2);
-  --color-text-secondary: light-dark(#4c6060, #c8b8a3);
-  --color-icon-secondary: light-dark(#4c6060, #c8b8a3);
-  --color-icon-gray: light-dark(#4c6060, #c8b8a3);
-  --color-syntax-comment: light-dark(#4c6060, #c8b8a3);
-  --color-syntax-operator: light-dark(#4c6060, #c8b8a3);
-  --color-syntax-punctuation: light-dark(#4c6060, #c8b8a3);
-  --quail-switch-thumb-off: light-dark(#4c6060, #c8b8a3);
+  --color-text-secondary: light-dark(#4c6060, #bbac96);
+  --color-icon-secondary: light-dark(#4c6060, #bbac96);
+  --color-icon-gray: light-dark(#4c6060, #bbac96);
+  --color-syntax-comment: light-dark(#4c6060, #bbac96);
+  --color-syntax-operator: light-dark(#4c6060, #bbac96);
+  --color-syntax-punctuation: light-dark(#4c6060, #bbac96);
+  --quail-switch-thumb-off: light-dark(#4c6060, #bbac96);
   --color-accent: light-dark(#6b3a72, #a3c6b9);
   --color-text-accent: light-dark(#6b3a72, #a3c6b9);
   --color-icon-accent: light-dark(#6b3a72, #a3c6b9);
@@ -1416,10 +1514,13 @@
   --quail-mode-code: light-dark(#985200, #ff9235);
   --quail-mode-work: light-dark(#2f6f4a, #b8bb26);
   --quail-mode-ask: light-dark(#69570b, #fabd2f);
-  --quail-page-sessions: light-dark(#2f5288, #e798ae);
-  --quail-page-money: light-dark(#17646b, #8ec07c);
+  --quail-page-sessions: light-dark(#2f5288, #a7da95);
+  --quail-page-projects: light-dark(#2f6f4a, #b8bb26);
+  --quail-page-money: light-dark(#17646b, #fabd2f);
+  --quail-page-assistant: light-dark(#985200, #ff9235);
   --quail-page-pictures: light-dark(#9a4b2c, #e798ae);
-  --quail-kind-search: light-dark(#2f5288, #95b8ab);
+  --quail-page-extensions: light-dark(#69570b, #ffa88c);
+  --quail-kind-search: light-dark(#2f5288, #aed2c4);
   --quail-kind-edit: light-dark(#8a3f6e, #e798ae);
   --quail-tip-fill: light-dark(#f4f8f8, #45403d);
   --quail-tip-ink: light-dark(#182424, #ebdbb2);
@@ -1436,6 +1537,10 @@
   --quail-chart-rule: light-dark(#dfe8e8, #413d3a);
   --quail-chart-before: light-dark(#7c9090, #807974);
   --quail-bubble-user: light-dark(#e3ecec, #3c3836);
+  --quail-composer-glass: light-dark(
+    color-mix(in srgb, var(--quail-composer-fill) 83%, transparent),
+    color-mix(in srgb, var(--quail-composer-fill) 88%, transparent)
+  );
 }
 
 /* The page before Astryx draws. */
