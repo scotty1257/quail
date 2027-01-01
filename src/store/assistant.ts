@@ -88,14 +88,20 @@ FROM effects, bad WHERE kind = :kind AND scope = :scope AND state = 'done' AND d
 
 /**
  * What an earlier try of this run already proposed: the same call, the same key, or something sent to one of the same
- * people (the second try may add a Cc). The same call comes first.
+ * people (the second try may add a Cc). The same call comes first. An invitation is the same one for one of the same
+ * people and the same start (:when). One the owner changed counts as well, since it has another start by then perhaps:
+ * lastVersion() in src/autonomy/actions.ts finds what came of it.
  */
 export const EARLIER = `SELECT * FROM effects e WHERE e.cause = :cause AND (e.key = :key
   OR (e.state NOT IN ('failed', 'edited') AND (e.digest = :digest
     OR (e.kind IN ('mail.send', 'mail.sendFiles', 'message.send')
       AND :kind IN ('mail.send', 'mail.sendFiles', 'message.send')
       AND EXISTS (SELECT 1 FROM json_each(e.recipients) r
-        WHERE r.value IN (SELECT value FROM json_each(:recipients)))))))
+        WHERE r.value IN (SELECT value FROM json_each(:recipients))))))
+  OR (e.kind = 'event.invite' AND :kind = 'event.invite' AND e.state <> 'failed'
+    AND json_extract(e.args, '$.when') = :when
+    AND EXISTS (SELECT 1 FROM json_each(e.recipients) r
+      WHERE r.value IN (SELECT value FROM json_each(:recipients)))))
 ORDER BY e.digest = :digest DESC, e.id LIMIT 1`;
 
 /**

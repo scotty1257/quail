@@ -6,9 +6,11 @@ import {
   bringing,
   daysAsked,
   EVENTS_SHOWN,
+  eventFields,
   eventLabel,
   eventsTold,
   idOf,
+  invitationsTo,
   isNamed,
   lengthSaid,
   looksUp,
@@ -35,7 +37,7 @@ import { type Label, QUAIL_SAID } from '../../autonomy/label';
 import { dayName, eventLine, type Occurrence, stampOf } from '../../calendar';
 import { type Seen, see } from '../../store/assistant';
 import { firstLines } from '../../util/count';
-import { isBlank, nameInOneLine, plainLine } from '../../util/text';
+import { inOneLine, isBlank, nameInOneLine, plainLine } from '../../util/text';
 import { fileList } from '../expert';
 import { keepReason } from '../kept';
 import { tellable } from '../leftout';
@@ -186,15 +188,52 @@ function inviteDraft(a: WideArgs, ctx: ToolContext): EffectDraft | { problem: st
   const { scope, recipients } = mail;
   const { list: _, ...told } = event.args ?? {};
   const args = { ...told, invite: [...recipients] };
-  // No `asks`: nothing allows this kind, and that it goes to other people is the reason a chat gives (askForEffect).
-  return {
-    kind: 'event.invite',
-    scope,
-    recipients,
-    args,
-    shown: inviteShown(INVITE_ROW.parse(args)),
-    until: event.until,
-  };
+  const shown = inviteShown(INVITE_ROW.parse(args));
+  const before = invitedBefore(event.args?.title, recipients);
+  // A chat can have a stronger reason to ask, which takes the place of this one, so there the card has it too. A card
+  // that waits is made again before its yes counts, and one with this row in it would end when the news changes.
+  const rows = before && !ctx.background ? [...shown.rows, { label: INVITED_BEFORE, value: `${before}.` }] : shown.rows;
+  // Nothing allows this kind, so it asks anyway: without `asks`, because it goes to other people (askForEffect).
+  return { kind: 'event.invite', scope, recipients, args, shown: { ...shown, rows }, until: event.until, asks: before };
+}
+
+/** The row of a card that says who was invited before. It is for the owner alone: the mail doesn't have it. */
+export const INVITED_BEFORE = 'Invited before';
+
+/** The most earlier invitations that a card names: the newest. A reason is one line (inOrdinaryLine). */
+const BEFORE_SAID = 2;
+
+/**
+ * Why to look twice at an invitation: some of these people were invited to an event of its title before, and will have
+ * both in their calendars. Without a full stop, as every reason is. undefined when none was.
+ */
+function invitedBefore(title: unknown, people: readonly string[]): string | undefined {
+  if (typeof title !== 'string') return undefined;
+  const before = invitationsTo(title).flatMap((one) => {
+    const again = one.people.filter((address) => people.includes(address));
+    return again.length ? [{ ...one, again }] : [];
+  });
+  const said = before.slice(-BEFORE_SAID).map(({ again, when, isSure }) => {
+    const were = isSure ? `${again.length === 1 ? 'was' : 'were'} already invited` : 'may already have been invited';
+    return `${again.join(', ')} ${were} for ${startSaid(spanAsked({ when }))}.`;
+  });
+  if (!said.length) return undefined;
+  return plainLine([...said, said.length === 1 ? 'That invitation stays' : 'Those invitations stay'].join(' '));
+}
+
+/**
+ * Why an invitation from a conversation with money records asks: with all that it would tell, since the yes is to that
+ * text. keepReason speaks of text that is kept here, and this goes out.
+ */
+function inviteReason(a: WideArgs, ctx: ToolContext): string | undefined {
+  if (!ctx.holdsMoney) return undefined;
+  const text = [a.title, a.notes, a.place, a.when, ...namesInvited(a)].filter((one) => one?.trim()).join(', ');
+  const goes = [
+    `send “${inOneLine(text)}” from a conversation with your money records:`,
+    'the invitation goes to other people, and other chats can read of it, also ones on hosted models',
+  ].join(' ');
+  const asks = (inviteDraft(a, ctx) as EffectDraft | undefined)?.asks;
+  return asks ? `${goes}. ${asks}` : goes;
 }
 
 /** What a call would do (ToolDef.effect). A model that wants people told of a move hears that this doesn't do it. */
@@ -225,31 +264,33 @@ export const assistantRemindersTool = defineTool({
     'action=done ticks off a reminder (id).',
     'action=move_event moves an event to another time (id, when, optional minutes).',
   ].join(' '),
-  schema: z.object({
-    action: z.enum(['add', 'list', 'done', 'events', 'add_event', 'move_event']),
-    id: z
-      .number()
-      .int()
-      .min(1)
-      .optional()
-      .describe('For done and move_event: the number that list or events shows, such as 12'),
-    ...REMINDERS_FIELDS,
-    notes: z.string().optional().describe('For add and add_event: more text'),
-    place: z.string().optional().describe('For add_event: where it is'),
-    list: z.string().optional().describe('A Reminders list or a calendar, by name. Leave it out for the usual one'),
-    invite: z
-      .preprocess(fileList, z.array(z.string()))
-      .optional()
-      .describe('For add_event: whom to invite by mail: addresses, or names of people the owner writes to'),
-  }),
+  schema: eventFields(
+    {
+      action: z.enum(['add', 'list', 'done', 'events', 'add_event', 'move_event']),
+      id: z
+        .number()
+        .int()
+        .min(1)
+        .optional()
+        .describe('For done and move_event: the number that list or events shows, such as 12'),
+      ...REMINDERS_FIELDS,
+      notes: z.string().optional().describe('For add and add_event: more text'),
+      place: z.string().optional().describe('For add_event: where it is'),
+      list: z.string().optional().describe('A Reminders list or a calendar, by name. Leave it out for the usual one'),
+      invite: z
+        .preprocess(fileList, z.array(z.string()))
+        .optional()
+        .describe('For add_event: whom to invite by mail: addresses, or names of people the owner writes to'),
+    },
+    'people go in invite: a list of addresses, or of names of people the user writes to. Nothing was added.',
+  ),
   risk: (a) => (looksUp(a) ? 'safe' : 'write'),
   traits: traitsFor({ planMode: 'hidden', readsOnly: looksUp }),
   // An invitation leaves this machine once the owner says yes, as a mail does (src/tools/assistant/assistant.ts).
   sendsTo: (a) => (invitesSomebody(a) ? true : undefined),
   alwaysAsk(a, ctx) {
     if (looksUp(a)) return undefined;
-    const why = keepReason(ctx, a.title, a.notes, a.place, a.list, a.when, ...namesInvited(a));
-    return why && invitesSomebody(a) ? `${why}, and the invitation goes to other people` : why;
+    return invitesSomebody(a) ? inviteReason(a, ctx) : keepReason(ctx, a.title, a.notes, a.place, a.list, a.when);
   },
   // Whom the owner writes to is looked up for a name, as for a mail.
   brings: (a) => (invitesSomebody(a) ? MAIL_LOOKED_UP : appleBrings(a)),

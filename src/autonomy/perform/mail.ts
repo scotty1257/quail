@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { lengthSaid, startSaid } from '../../apple';
+import { hasAdded, lengthSaid, startSaid } from '../../apple';
 import { stampOf } from '../../calendar';
 import { readConfig } from '../../config';
 import { type MailAccount, mailAccount } from '../../mail/account';
@@ -20,7 +20,7 @@ import {
   planPutAway,
   whyPrivate,
 } from '../../tools/assistant/mail';
-import { INVITE_ROW, inviteMail, inviteShown, inviteTells } from '../../tools/assistant/reminders';
+import { INVITE_ROW, INVITED_BEFORE, inviteMail, inviteShown, inviteTells } from '../../tools/assistant/reminders';
 import { countOf } from '../../util/count';
 import { headText, inOneLine, plainLine } from '../../util/text';
 import { type EffectRow, NotDone, type Performer, type Receipt } from '../effect';
@@ -278,7 +278,10 @@ function invitationOf(e: EffectRow): { account: MailAccount; mail: OutgoingMail 
     JSON.stringify(row.invite) === JSON.stringify(to) &&
     JSON.stringify([...e.recipients].sort()) === JSON.stringify(to) &&
     e.shown.title === shown.title &&
-    sameRows(e.shown.rows, shown.rows) &&
+    sameRows(
+      e.shown.rows.filter(({ label }) => label !== INVITED_BEFORE),
+      shown.rows,
+    ) &&
     e.shown.body === shown.body;
   if (!isAsShown) throw new NotDone(NOT_AS_SHOWN);
   const id = messageIdOf(e.key, account.address);
@@ -287,7 +290,10 @@ function invitationOf(e: EffectRow): { account: MailAccount; mail: OutgoingMail 
   return { account, mail: { messageId: id, to, cc: [], subject, text, invite } };
 }
 
-/** The receipt of an invitation that went out. It says that the owner's calendar doesn't have the event: this adds none. */
+/**
+ * The receipt of an invitation that went out. It adds no event, and says so unless quail added that one by itself. Whether
+ * the owner did is for them to know.
+ */
 function invitedReceipt(
   e: EffectRow,
   messageId: string,
@@ -300,7 +306,7 @@ function invitedReceipt(
     `Invited ${got.join(', ')}: ${row.title}, ${startSaid(span)}, ${lengthSaid(span)}.`,
     refusal,
     ...more,
-    'It is not in your own calendar yet.',
+    hasAdded(row) === false ? 'Quail added nothing to your own calendar.' : undefined,
   ];
   return {
     text: said.filter(Boolean).join(' '),

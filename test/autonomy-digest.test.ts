@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { canonical, digestOf, keyAfter, keyOf, type Shown } from '../src/autonomy/digest';
+import { canonical, digestOf, keyAfter, keyOf, type Shown, startInvitedTo } from '../src/autonomy/digest';
 import type { EffectDraft } from '../src/autonomy/effect';
+import { KINDS } from '../src/autonomy/kinds';
 import { signedText } from '../src/doorbell/types';
 
 const ANA = 'ana@example.com';
@@ -125,6 +126,25 @@ describe('keyOf: a run that starts again finds its own rows, however it words th
     expect(key(mail('one'))).toBe(key(mail('two'), 3));
     expect(key(mail('one'))).not.toBe(key(mail('one'), 0, 'job:8'));
     expect(key(mail('one'))).not.toBe(key(mail('one', 'to:bob@example.com')));
+  });
+
+  it('names an invitation by the start of its event too, so one run can invite the same people to two', () => {
+    const invite = (args: Record<string, string | number>) => ({
+      ...shown('event.invite', '', { scope: `to:${ANA}`, recipients: [ANA] }),
+      args,
+    });
+    const lunch = key(invite({ title: 'Lunch', when: '2026-12-31 13:00' }));
+    expect(key(invite({ title: 'Lunch with Ana', when: '2026-12-31 13:00', minutes: 90 }), 2)).toBe(lunch);
+    expect(key(invite({ title: 'Lunch', when: '2026-12-31 14:00' }))).not.toBe(lunch);
+  });
+
+  it('reads a start from an invitation and from no other kind, whatever that has for when', () => {
+    const args = { when: '2026-12-31 13:00' };
+    expect(startInvitedTo({ kind: 'event.invite', args })).toBe('2026-12-31 13:00');
+    for (const kind of Object.keys(KINDS).filter((name) => name !== 'event.invite'))
+      expect(startInvitedTo({ kind, args }), kind).toBeUndefined();
+    for (const none of [undefined, null, 'x', [], { when: 5 }])
+      expect(startInvitedTo({ kind: 'event.invite', args: none })).toBeUndefined();
   });
 
   it('counts what adds a new thing, so two reminders of one run are two', () => {

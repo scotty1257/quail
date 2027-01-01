@@ -45,19 +45,28 @@ const filesAsText = (shown: EffectShown | undefined): string => canonical((shown
 
 /**
  * The effect's name, the same when the run that proposed it starts again after a crash and words it differently.
- * - What others will see: its cause and place. One cause reaches one place once.
+ * - What others will see: its cause and place. One cause reaches one place once. An invitation has the start of its event
+ *   as well: one run can invite the same people to lunch and to dinner.
  * - What adds a new thing (KindSpec.makes): its cause and `nth`, how many of the kind this try has proposed before it.
  *   The second try's first reminder is the first try's first reminder.
  * - The rest (tick off, move, write a file) comes to the same when it is done twice, so its content names it.
  */
 export function keyOf(
   cause: string,
-  e: Pick<Shown, 'kind' | 'scope' | 'recipients'>,
+  e: Pick<Shown, 'kind' | 'scope' | 'recipients'> & { readonly args?: Json },
   digest: string,
   nth: number,
 ): string {
+  const start = startInvitedTo(e);
+  if (start !== undefined) return sha([cause, e.kind, e.scope, start]);
   if (e.recipients.length) return sha([cause, e.kind, e.scope]);
   return sha(specOf(e.kind)?.makes ? [cause, e.kind, nth] : [cause, e.kind, e.scope, digest]);
+}
+
+/** When the event of an invitation starts, as its row keeps it; undefined for any other act. */
+export function startInvitedTo({ kind, args }: { kind: string; args?: Json }): string | undefined {
+  if (kind !== 'event.invite' || typeof args !== 'object' || args === null || !('when' in args)) return undefined;
+  return typeof args.when === 'string' ? args.when : undefined;
 }
 
 /** The name of a row the owner asked for in place of another: their own version of it, or one more try. */

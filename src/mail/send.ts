@@ -337,17 +337,17 @@ async function written(from: string, m: OutgoingMail): Promise<Buffer> {
       messageId: `<${m.messageId}>`,
       ...(m.inReplyTo ? { inReplyTo: `<${m.inReplyTo}>` } : {}),
       ...(m.references?.length ? { references: m.references.map((id) => `<${id}>`) } : {}),
-      alternatives: m.invite
-        ? [
-            {
-              // The method has to be here and in the text itself (RFC 6047), or there are no buttons.
-              contentType: 'text/calendar; charset=utf-8; method=REQUEST',
-              content: Buffer.from(inviteText(m.invite)),
-              // Its lines are 75 bytes of UTF-8 with a line end of their own: nothing on the way may touch those.
-              contentTransferEncoding: 'base64' as const,
-            },
-          ]
-        : [],
+      ...(m.invite && {
+        alternatives: [
+          {
+            // The method has to be here and in the text itself (RFC 6047), or there are no buttons.
+            contentType: 'text/calendar; charset=utf-8; method=REQUEST',
+            content: Buffer.from(inviteText(m.invite)),
+            // Its lines are 75 bytes of UTF-8 with a line end of their own: nothing on the way may touch those.
+            contentTransferEncoding: 'base64' as const,
+          },
+        ],
+      }),
       attachments: (m.files ?? []).map(({ name, bytes }) => ({
         filename: name,
         content: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length),

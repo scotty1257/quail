@@ -10,7 +10,7 @@ import { effectTool } from '../tools/assistant/effecttools';
 import { parseArgs, type ToolContext, type ToolDef } from '../tools/registry';
 import type { BackgroundHost } from './background';
 import { decide } from './decide';
-import { digestOf, type Json, keyAfter, keyOf } from './digest';
+import { digestOf, type Json, keyAfter, keyOf, startInvitedTo } from './digest';
 import type { EffectDraft, EffectRow, Origin } from './effect';
 import { checkEpochOnce } from './epoch';
 import { specOf } from './kinds';
@@ -220,12 +220,13 @@ class SourceActions implements Actions {
     const { cause } = this.source;
     // What others see has one place for each cause, however many the kind makes (keyOf).
     const isOneOfMany = specOf(p.kind)?.makes && !p.recipients.length;
+    const when = startInvitedTo(p) ?? null;
     const others: EffectRow[] = [];
     let failed: EffectRow | undefined;
     for (let nth = 0; ; nth++) {
       const key = keyOf(cause, p, digest, nth);
       const found =
-        rowFor(EARLIER, { cause, key, digest, kind: p.kind, recipients: JSON.stringify(p.recipients) }) ??
+        rowFor(EARLIER, { cause, key, digest, kind: p.kind, recipients: JSON.stringify(p.recipients), when }) ??
         rowFor(CARD_LIKE, { digest });
       if (!found) {
         if (failed) return { earlier: failed };

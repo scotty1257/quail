@@ -623,6 +623,34 @@ describe('what one cause already led to', () => {
     expect(same('n', [ANA, BOB])).toBe(no);
   });
 
+  it('invites one person once to what starts then, and apart from any mail', () => {
+    const invite = (when: string) => ({ kind: 'event.invite', args: JSON.stringify({ when }) });
+    const id = done({ cause: 'i', ...invite('2026-12-31 13:00') });
+    const asked = (to: string[], when: string, kind = 'event.invite') => same('i', to, { kind, when });
+    expect(asked([BOB, ANA], '2026-12-31 13:00')).toBe(id);
+    expect(asked([BOB], '2026-12-31 13:00')).toBeUndefined();
+    expect(asked([ANA], '2026-12-31 14:00')).toBeUndefined();
+    expect(asked([ANA], '2026-12-31 13:00', 'mail.send')).toBeUndefined();
+  });
+
+  it('answers as ever for a mail and an event, which have no start to go by', () => {
+    const args = JSON.stringify({ when: '2026-12-31 13:00' });
+    done({ cause: 'm', kind: 'event.invite', args });
+    const event = { kind: 'event.add', recipients: '[]', key: 'event', digest: 'lunch' };
+    // The invitation is no earlier one of either, though it has the same people, or the same start.
+    expect(same('m', [ANA], { when: null })).toBeUndefined();
+    expect(same('m', [], { ...event, when: null })).toBeUndefined();
+    const mail = done({ cause: 'm' });
+    const added = done({ cause: 'm', ...event, args });
+    for (const o of [{}, { when: null }] as Row[]) {
+      expect(same('m', [BOB, ANA], o)).toBe(mail);
+      expect(same('m', [BOB], o)).toBeUndefined();
+      expect(same('m', [], { kind: 'event.add', key: 'event', digest: 'dinner', ...o })).toBe(added);
+      expect(same('m', [], { kind: 'event.add', key: 'next', digest: 'lunch', ...o })).toBe(added);
+      expect(same('m', [], { kind: 'event.add', key: 'next', digest: 'dinner', ...o })).toBeUndefined();
+    }
+  });
+
   it('is tried again when it failed, and is nothing when the owner wrote their own version', () => {
     done({ cause: 'f', state: 'failed' });
     addEffect({ cause: 'e', state: 'edited' });

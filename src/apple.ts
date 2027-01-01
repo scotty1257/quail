@@ -879,16 +879,54 @@ export function moveAsked({ data }: SeenEvent, { when, minutes }: Pick<Reminders
 /** Whether a move makes the event longer or shorter. For days it never does. */
 export const changesLength = ({ from, to }: Move): boolean => !to.allDay && minutesOf(from) !== minutesOf(to);
 
-/** The people an invitation of quail's went to for this event. They were told of the time it has now. */
-function invitedByQuail(title: string, start: Date): readonly string[] {
-  const rows = getDb().prepare("SELECT * FROM effects WHERE kind = 'event.invite' AND state = 'done'").all();
-  const isOfThis = (args: EffectRow['args']) =>
-    typeof args.title === 'string' &&
-    typeof args.when === 'string' &&
-    plainLine(args.title) === title &&
-    startOf(args.when)?.getTime() === start.getTime();
-  const invited = rows.map(parseEffect).filter((row) => row && isOfThis(row.args));
-  return [...new Set(invited.flatMap((row) => row?.recipients ?? []))];
+/** An invitation of quail's that went out, or that nobody can tell about (`isSure` is false). */
+export interface Invited {
+  /** Who got it, without those the mail server turned away. */
+  people: readonly string[];
+  when: string;
+  start: Date;
+  isSure: boolean;
+}
+
+const TURNED_AWAY = z.object({ refused: z.array(z.string()) });
+
+/** The invitations to an event of this title, the oldest first. */
+export function invitationsTo(title: string): Invited[] {
+  const rows = getDb()
+    .prepare("SELECT * FROM effects WHERE kind = 'event.invite' AND state IN ('done', 'unknown') ORDER BY id")
+    .all();
+  return rows.flatMap((found) => {
+    const row = parseEffect(found);
+    const when = row && whenOfIts(row.args, title);
+    const start = when && startOf(when);
+    if (!start) return [];
+    const refused = TURNED_AWAY.safeParse(row.receipt?.ref).data?.refused ?? [];
+    const people = row.recipients.filter((address) => !refused.includes(address));
+    return [{ people, when, start, isSure: row.state === 'done' }];
+  });
+}
+
+/** When the event of a row is, for one that has this title. */
+const whenOfIts = ({ title, when }: EffectRow['args'], asked: string): string | undefined =>
+  typeof title === 'string' && typeof when === 'string' && plainLine(title) === asked ? when : undefined;
+
+/**
+ * Whether quail added an event of this title and start, which wasn't taken back. undefined when that can't be read: who
+ * asks has a mail out already, and is to say nothing rather than fail.
+ */
+export function hasAdded({ title, when }: EffectRow['args']): boolean | undefined {
+  if (typeof title !== 'string' || typeof when !== 'string') return undefined;
+  try {
+    const start = startOf(when)?.getTime();
+    const rows = getDb().prepare("SELECT * FROM effects WHERE kind = 'event.add' AND state = 'done'").all();
+    return rows.some((found) => {
+      const row = parseEffect(found);
+      const its = row && whenOfIts(row.args, plainLine(title));
+      return its !== undefined && startOf(its)?.getTime() === start;
+    });
+  } catch {
+    return undefined;
+  }
 }
 
 /** When an event for `when` starts: a date alone is the whole day. */
@@ -925,14 +963,22 @@ function moveEventDraft(a: RemindersArgs, ctx: ToolContext): EffectDraft {
     },
     until: untilOf(move.to, move.from),
     content: join(ctx.hasRead ?? UNLABELLED, found.label),
-    asks: notToldOf(invitedByQuail(title, move.from.start)) ?? (ctx.background ? undefined : CHANGES_WHAT_IS_THERE),
+    asks: notToldOf(title, move.from.start) ?? (ctx.background ? undefined : CHANGES_WHAT_IS_THERE),
   };
 }
 
-const notToldOf = (invited: readonly string[]): string | undefined =>
-  invited.length
-    ? `${invited.join(', ')} ${invited.length === 1 ? 'was' : 'were'} invited to this, and moving it here doesn't tell them`
-    : undefined;
+/** Why a move of this event asks: the people quail's invitations went to were told of the time it has now. */
+function notToldOf(title: string, start: Date): string | undefined {
+  const invited = invitationsTo(title).filter((one) => one.start.getTime() === start.getTime());
+  const peopleOf = (isSure: boolean) => invited.filter((one) => one.isSure === isSure).flatMap(({ people }) => people);
+  const sure = [...new Set(peopleOf(true))];
+  const perhaps = [...new Set(peopleOf(false))].filter((address) => !sure.includes(address));
+  const said = [
+    ...(sure.length ? [`${sure.join(', ')} ${sure.length === 1 ? 'was' : 'were'} invited to this`] : []),
+    ...(perhaps.length ? [`${perhaps.join(', ')} may have been invited to this`] : []),
+  ];
+  return said.length ? `${said.join(' and ')}, and moving it here doesn't tell them` : undefined;
+}
 
 /** What the call does, or undefined for one that only looks. Throws Unfit. */
 function draftFor(a: RemindersArgs, ctx: ToolContext): EffectDraft | undefined {
@@ -1109,11 +1155,46 @@ export function remindersLabel(a: RemindersArgs): string {
   return `events ${when || 'today'}${a.days && a.days > 1 ? `, ${a.days} days` : ''}`;
 }
 
+/** What models call the people of an event, without its case and its signs: `guest_list`, `attendeeEmails`, `cc`. */
+const PEOPLE_FIELD =
+  /^(?:(?:attendee|guest|invitee|invite|invited|invitation|participant|recipient)s?(?:list|emails?)?|people|persons?|to|b?cc|with)$/;
+
+/** Whether the value of such a field names anybody. `to` is also what a model calls the end of an event. */
+function namesAnybody(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(namesAnybody);
+  if (typeof value === 'string') return !isBlank(value) && (value.includes('@') || !/^\s*\d/.test(value));
+  return typeof value === 'object' && value !== null && Object.keys(value).length > 0;
+}
+
+/**
+ * The schema of a `reminders` tool. An argument it doesn't have is dropped, as with any tool, but for people named with
+ * an event: dropped without a word, the event is added and the model says that they were invited. `said`: what it hears
+ * in place of that. The model reads the same schema as without this.
+ */
+export function eventFields<S extends z.ZodRawShape>(shape: S, said: string): z.ZodObject<S> {
+  const isOther = (name: string) => !Object.hasOwn(shape, name);
+  const schema = z
+    .looseObject(shape)
+    .superRefine((args: Record<string, unknown>, problems) => {
+      if (args.action !== 'add_event') return;
+      for (const [name, value] of Object.entries(args))
+        if (isOther(name) && PEOPLE_FIELD.test(name.toLowerCase().replace(/[^a-z]/g, '')) && namesAnybody(value))
+          problems.addIssue({ code: 'custom', path: [name], message: said });
+    })
+    .overwrite((args) => Object.fromEntries(Object.entries(args).filter(([name]) => !isOther(name))) as typeof args);
+  return schema as unknown as z.ZodObject<S>;
+}
+
+const CANT_INVITE = [
+  "quail can't invite people while the assistant is off, and nothing was added.",
+  'To add the event alone, leave this out, and tell the user that nobody was invited.',
+].join(' ');
+
 /** The Calendar's events are here too, and not in a tool of their own: chat has as many as a small model can choose from. */
 export const remindersTool = defineTool({
   name: 'reminders',
   description: REMINDERS_DESCRIPTION.join(' '),
-  schema: z.object({ action: z.enum(['add', 'list', 'events', 'add_event']), ...REMINDERS_FIELDS }),
+  schema: eventFields({ action: z.enum(['add', 'list', 'events', 'add_event']), ...REMINDERS_FIELDS }, CANT_INVITE),
   risk: (a) => (looksUp(a) ? 'safe' : 'write'),
   alwaysAsk: (a, ctx) => (looksUp(a) ? undefined : keepReason(ctx, a.title, a.when)),
   // No publicResult: reminders are the user's, and an event can be anyone's words, since invitations land there too.

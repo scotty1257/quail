@@ -1,3 +1,4 @@
+import { hasAdded } from '../apple';
 import {
   CANT_TELL,
   goesOutAt,
@@ -66,12 +67,12 @@ const DONE: ReadonlyMap<string, string> = new Map([
 const doneSaid = (kind: string): string => DONE.get(kind.slice(kind.indexOf('.') + 1)) ?? 'done';
 
 /** An invitation is a mail and nothing else. The model alone is told how the event gets in the owner's calendar. */
-const ADD_IT_TOO = 'Add it there with add_event, without invite.';
+const ADD_IT_TOO = "If it isn't in the calendar yet, add it there with add_event, without invite.";
 
-/** What the model is told of a done row: what its receipt tells the owner, and for an invitation what is left to do. */
-function doneTold({ kind, receipt, shown }: EffectRow): string {
+/** What the model is told of a done row: its receipt, and for an invitation whose event quail hasn't added, how to. */
+function doneTold({ kind, args, receipt, shown }: EffectRow): string {
   const said = receipt?.text ?? shown.title;
-  return kind === 'event.invite' ? `${said} ${ADD_IT_TOO}` : said;
+  return kind === 'event.invite' && hasAdded(args) === false ? `${said} ${ADD_IT_TOO}` : said;
 }
 
 /** How a row stands, after "It". */
