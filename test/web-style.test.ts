@@ -1366,16 +1366,15 @@ describe('the browser stylesheet', () => {
       expect(lengthPx('var(--quail-bubble-radius)')).toBe(14);
     });
 
-    it("draws the owner's bubble as glass: a sheen fading down its fill and a rim of light inside its top edge", () => {
-      expect(declared('.user-bubble', 'background-image')).toBe(
-        'linear-gradient(var(--quail-glass-sheen), transparent)',
-      );
-      expect(declared('.user-bubble', 'box-shadow')).toBe('var(--quail-glass-rim-shadow)');
+    it("draws the owner's bubble flat: its fill, with no edge, sheen or rim of light", () => {
+      for (const property of ['border', 'background-image', 'box-shadow']) {
+        expect(declared('.user-bubble', property), property).toBeUndefined();
+      }
     });
 
-    it.each(THEMES)("keeps the text at 7:1 on the owner's bubble under the sheen at its strongest (%s)", (theme) => {
-      const lit = paint('var(--quail-glass-sheen)', theme, FJORD[theme].you);
-      expect(contrast(FJORD[theme].ink, lit)).toBeGreaterThanOrEqual(7);
+    it.each(THEMES)("shows the owner's bubble on the page by its fill alone (%s)", (theme) => {
+      const page = token('color-background-body')[theme];
+      expect(contrast(token('quail-bubble-user')[theme], page)).toBeGreaterThan(1.05);
     });
 
     it("pads the owner's bubble 8px by 12px, a step inside Astryx's 12px by 16px", () => {
@@ -2027,9 +2026,10 @@ describe('the surfaces and the one column', () => {
       ]);
       // The glass's rim is a line of light inside the top edge: no offset to the side, no blur, nothing cast outside.
       expect(tokenValue('quail-glass-rim-shadow')).toBe('inset 0 1px 0 var(--quail-glass-rim)');
-      expect(declared('.user-bubble', 'box-shadow')).toBe('var(--quail-glass-rim-shadow)');
       // At rest: a ring that marks a state (the bubble being edited) is not a shadow.
       for (const selector of [
+        '.user-bubble',
+        '.turn-band',
         '.suggestion-chips .astryx-button',
         '.assistant',
         '.code-block',
@@ -2091,11 +2091,10 @@ describe('the surfaces and the one column', () => {
       expect(declared('.astryx-tooltip', 'box-shadow')).toBe('var(--quail-tip-shadow)');
     });
 
-    it("edges the owner's bubble, code, home's tiles and what the rail opens with a hairline in the border colour", () => {
+    it("edges code, home's tiles and what the rail opens with a hairline in the border colour", () => {
       // A tile's fill (Astryx's secondary, --color-neutral: the muted fill) is barely off the light page (1.06:1): with
       // its shadow gone, the hairline is what draws its edge.
       for (const selector of [
-        '.user-bubble',
         '.code-block',
         '.md :not(pre) > code',
         '.suggestion-chips .astryx-button',
@@ -2107,12 +2106,7 @@ describe('the surfaces and the one column', () => {
       // The hairline shows against what it edges in both themes, as Fjord's borders do.
       for (const theme of THEMES) {
         const line = token('color-border')[theme];
-        for (const fill of [
-          'quail-bubble-user',
-          'quail-code-fill',
-          'color-background-muted',
-          'color-background-body',
-        ]) {
+        for (const fill of ['quail-code-fill', 'color-background-muted', 'color-background-body']) {
           expect(contrast(line, token(fill)[theme]), `${theme}: the border on --${fill}`).toBeGreaterThan(1.1);
         }
       }
@@ -2968,10 +2962,10 @@ describe("quail's turns and its answers", () => {
     expect(short).toEqual([]);
   });
 
-  it("draws quail's turn on one flat tint, with the bubbles' rim and hairline and no sheen", () => {
-    expect(declaredAtTop('.turn-band', 'background-image')).toBeUndefined();
-    expect(declaredAtTop('.turn-band', 'box-shadow')).toBe('var(--quail-glass-rim-shadow)');
-    expect(declaredAtTop('.turn-band', 'border')).toBe('1px solid var(--color-border)');
+  it("draws quail's turn on one flat tint, with no edge, sheen or rim of light", () => {
+    for (const property of ['border', 'background-image', 'box-shadow']) {
+      expect(declaredAtTop('.turn-band', property), property).toBeUndefined();
+    }
     // Nothing scrolls behind a turn, so a blur would only cost frames.
     expect(declaredAtTop('.turn-band', 'backdrop-filter')).toBeUndefined();
   });
@@ -2995,7 +2989,7 @@ describe("quail's turns and its answers", () => {
     const bubble =
       lengthPx('calc(var(--quail-message-size) * var(--quail-message-leading))') +
       2 * lengthPx(declared('.user-bubble', 'padding-block') ?? '');
-    // Both boxes have the same hairline, so it is left out of both heights.
+    // Neither box has an edge to add to its height.
     expect(declaredAtTop('.turn-band', 'border')).toBe(declared('.user-bubble', 'border'));
     // The busy line, the draft line or the hatch alone, and a folded activity line alone.
     for (const [band, line] of [

@@ -3954,8 +3954,8 @@ button.row-title:disabled {
  * transcript's gap between them. On a phone, where the shell draws no sidebar, the padding is a step less, so a
  * tool's row keeps its width before it cuts its label.
  *
- * It has the owner's bubble's rim of light inside the top edge and its hairline (--quail-glass-* in astryx.css), but
- * no sheen: the tint is one flat colour from top to foot.
+ * The tint is all that draws it, as the owner's bubble is only its fill: no edge, no rim and no sheen, so the words
+ * stand out and not the boxes.
  *
  * The tint darkens the light page a step, and the warning's words (a warning notice, a call that left a failed
  * check) had nothing to spare there: 4.66:1 on the page and 4.28:1 on the tint. Inside a turn the warning takes a
@@ -3966,10 +3966,8 @@ button.row-title:disabled {
 .turn-band {
   --quail-turn-warning: var(--color-text-warning);
   padding: var(--spacing-3);
-  border: 1px solid var(--color-border);
   border-radius: var(--radius-container);
   background-color: color-mix(in srgb, var(--color-text-primary) 4.5%, transparent);
-  box-shadow: var(--quail-glass-rim-shadow);
 }
 
 [role="main"]:is(.astryx-app-shell-sidenav ~ * *) .turn-band {
@@ -4005,9 +4003,9 @@ button.row-title:disabled {
 }
 
 /*
- * The transcript is two-sided: the owner's bubble on the right in the muted fill, glassy and edged in a hairline of
- * the border colour and round at every corner (see --quail-bubble-* in astryx.css), and quail's words on the left
- * in the turn's own box (see .turn-band and .assistant). The owner's text keeps its line breaks and breaks long words, and is set in the
+ * The transcript is two-sided: the owner's bubble on the right in the flat muted fill, with no edge, and round at
+ * every corner (see --quail-bubble-* in astryx.css), and quail's words on the left in the turn's own box (see
+ * .turn-band and .assistant). The owner's text keeps its line breaks and breaks long words, and is set in the
  * messages' type (--quail-message-*), so question and answer match.
  */
 .user-bubble {
@@ -4019,11 +4017,7 @@ button.row-title:disabled {
   font-size: var(--quail-message-size);
   font-weight: var(--quail-message-weight);
   line-height: var(--quail-message-leading);
-  border: 1px solid var(--color-border);
   background-color: var(--quail-bubble-user);
-  /* Glass, as the sidebar is: a sheen fading down the fill and a rim of light inside the top edge (astryx.css). */
-  background-image: linear-gradient(var(--quail-glass-sheen), transparent);
-  box-shadow: var(--quail-glass-rim-shadow);
   border-radius: var(--quail-bubble-radius);
   /* A step tighter than Astryx's balanced bubble (12px by 16px), so a short message reads as a label, not a card. */
   padding-block: var(--spacing-2);
