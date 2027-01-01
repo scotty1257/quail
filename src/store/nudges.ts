@@ -142,8 +142,8 @@ export const MET = `UPDATE wants SET state = 'met', changed = :now WHERE id = :w
 
 /**
  * Wishes whose day passed, and nothing was said of that yet: the mailbox was read after the day ended, and no mail from
- * before it still waits to be sorted or looked into. Whether one was found is for wants.ts, which knows the senders. A job that can't tell which mails it is about may have it. The
- * plus is there as in IN_PLAY.
+ * before it still waits to be sorted or looked into. Whether one was found is for wants.ts, which knows the senders. A
+ * job that can't tell which mails it is about may have it. The plus is there as in IN_PLAY.
  */
 export const MISSING = `SELECT w.* FROM wants w WHERE w.state = 'open' AND w.missing_by <= :now
   AND NOT EXISTS (SELECT 1 FROM nudges n WHERE n.key = 'want|' || w.id || '|missing')

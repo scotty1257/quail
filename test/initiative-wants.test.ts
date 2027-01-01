@@ -121,8 +121,38 @@ describe('what the words may ask for', () => {
     expect(want('the invoice över.pdf of 3.50 comes', { who: 'Ana' }).who).toBeUndefined();
   });
 
+  it('takes a day for no sender, and a second sender for one', () => {
+    for (const [words, by] of [
+      ['the invoice comes by 8.jan', '2027-01-08'],
+      ['the invoice comes by 8.Jan.2027', '2027-01-08'],
+      ['the invoice comes by 31.Dec', '2026-12-31'],
+      ['the invoice comes by 31.December', '2026-12-31'],
+    ]) {
+      expect(want(words, { by, who: '8.jan' }), words).toMatchObject({ missingBy: expect.any(Number) });
+      expect(want(words, { by, who: '8.jan' }).who, words).toBeUndefined();
+    }
+    expect(want('the invoice from vattenfall.se by 8.jan', { by: '2027-01-08' }).who).toBe('vattenfall.se');
+    for (const words of [
+      'ana@example.com or vattenfall.se',
+      'vattenfall.se, shop.example',
+      'vattenfall.se and bo@x.example',
+    ])
+      expect(problem(`mail from ${words}`), words).toMatch(/one address/);
+  });
+
   it('takes no domain where anybody can have an address', () => {
-    for (const who of ['gmail.com', 'icloud.com', 'fastmail.com', 'co.uk', 'com.au'])
+    for (const who of [
+      'gmail.com',
+      'icloud.com',
+      'fastmail.com',
+      'co.uk',
+      'com.au',
+      'hotmail.co.uk',
+      'live.se',
+      'proton.me',
+      'gmx.de',
+      'web.de',
+    ])
       expect(problem(`mail from ${who}, wake me`, { who, when: 'at_once' }), who).toBe(
         `Anybody can have an address at ${who}. Write the whole address, like ana@example.com.`,
       );
@@ -154,10 +184,46 @@ describe('what the words may ask for', () => {
       const u = made(words, { who, when: 'at_once' });
       if ('problem' in u) throw new Error(u.problem);
       expect(u.want.channel, words).toBe('break');
-      expect(u.lines, words).toContain('Quail tells you at the next pause in what you do. Not in your quiet hours.');
+      expect(u.lines.join(), words).toContain('at the next pause in what you do. Not in your quiet hours.');
     }
-    for (const words of ['mail from vattenfall.se at once, day or night', 'mail from vattenfall.se, even at night'])
+    for (const words of [
+      'mail from vattenfall.se at once, day or night',
+      'mail from vattenfall.se, even at night',
+      'mail from vattenfall.se, day and night, at once',
+      'wake me in the middle of the night when vattenfall.se writes',
+      'mail from vattenfall.se, wake me during the night too',
+      'mail from vattenfall.se, but tell me at once',
+    ])
       expect(want(words, { who, when: 'at_once' }).channel, words).toBe('now');
+  });
+
+  it('is not loud when the words limit when, and says how to ask for more', () => {
+    const who = 'vattenfall.se';
+    for (const limit of [
+      ...[', only during office hours', ', but only when I am awake', ', unless it is late', ' except after 22:00'],
+      ...[
+        ' between 9 and 5',
+        ', but let me rest',
+        ' until 22',
+        ' after breakfast',
+        ' before dinner',
+        ' during the day',
+      ],
+      ", but don't wake me in the middle of the night",
+    ]) {
+      const words = `mail from vattenfall.se, tell me at once${limit}`;
+      expect(want(words, { who, when: 'at_once' }).channel, limit).toBe('break');
+    }
+    expect(want('between 9 and 5, tell me at once of mail from vattenfall.se', { who, when: 'at_once' }).channel).toBe(
+      'break',
+    );
+    // No wish to be woken, though it names the night.
+    const hates = 'mail from vattenfall.se at once, I hate to wake up in the middle of the night';
+    expect(want(hates, { who, when: 'at_once' }).channel).toBe('break');
+    const u = made('mail from vattenfall.se at once, only when I am awake', { who, when: 'at_once' });
+    expect('lines' in u && u.lines).toContain(
+      'Quail tells you at the next pause in what you do. Not in your quiet hours. To be woken too, write "at once" and nothing that limits when.',
+    );
   });
 
   it('is for every time only when the words say so', () => {
@@ -178,6 +244,12 @@ describe('what the words may ask for', () => {
     expect(late.until).toBeGreaterThan(late.missingBy ?? 0);
   });
 
+  it('reads Christmas as a day', () => {
+    const now = new Date(2026, 11, 1, 10).getTime();
+    expect(want('it comes by Christmas', { by: '2026-12-25' }, now).missingBy).toBe(at(0, 0, 26));
+    expect(problem('it comes by Christmas', { by: '2026-12-31' }, now)).toBe(NOT_A_DAY);
+  });
+
   const NOT_A_DAY = "Quail didn't understand the day. Write it like 8 January, at most 90 days ahead.";
 
   it('refuses a day that is past, far off or none', () => {
@@ -194,6 +266,14 @@ describe('what the words may ask for', () => {
   it('takes no day from the model that the words don’t have', () => {
     for (const by of ['2027-01-20', '2026-12-27', 'soon'])
       expect(want('the invoice from vattenfall.se comes', { by }).missingBy, by).toBeUndefined();
+    // And says so, or they would wait for a word that never comes.
+    const none = "Quail read no day in it, so it won't tell you if it hasn't come. Write one like 8 January.";
+    const linesFor = (by: string) => {
+      const u = made('the invoice comes before Easter', { by });
+      return 'problem' in u ? [] : u.lines;
+    };
+    expect(linesFor('2027-03-27')).toContain(none);
+    for (const by of ['', 'none']) expect(linesFor(by)).not.toContain(none);
     expect(want('mail from shop@15th.example', { by: '2027-01-15' }).missingBy).toBeUndefined();
     expect(want('invoice 20 from shop20.example comes', { by: '2027-01-20' }).missingBy).toBeUndefined();
   });
@@ -223,6 +303,28 @@ describe('what the words may ask for', () => {
       ['next month', '2027-01-31', '2027-02-01'],
       ['in January', '2027-01-31', '2027-02-01'],
       ['the 5th invoice, by 8 January', '2027-01-08', '2027-01-05'],
+      ['by the end of the week', '2027-01-03', '2027-01-04'],
+      ['by end of week', '2027-01-01', '2026-12-29'],
+      ['by end of month', '2026-12-31', '2027-01-31'],
+      ['by month end', '2026-12-31', '2026-12-30'],
+      ['by the end of the day', '2026-12-28', '2026-12-29'],
+      ['within a month', '2027-01-28', '2027-02-28'],
+      ['in 2 months', '2027-02-28', '2027-01-28'],
+      ['within 48 hours', '2026-12-30', '2027-01-02'],
+      ['in a fortnight', '2027-01-11', '2027-01-04'],
+      ['within fourteen days', '2027-01-11', '2027-01-04'],
+      ['before this Friday', '2026-12-31', '2026-12-30'],
+      ['before next Friday', '2027-01-07', '2027-01-05'],
+      ['before my meeting on Friday the 8th', '2027-01-07', '2026-12-31'],
+      ['by Friday 8 January', '2027-01-08', '2027-01-01'],
+      ['by Friday, 29 January', '2027-01-29', '2027-01-01'],
+      ['by 28 March', '2027-03-28', '2027-01-28'],
+      // What follows "by" is the day, whatever else the words hold.
+      ['of 3.50 euros by Friday', '2027-01-01', '2027-03-05'],
+      ['of 12.5 euros on Friday', '2027-01-01', '2026-12-05'],
+      ['for the 1 December invoice by Friday', '2027-01-01', '2026-12-31'],
+      ['as invoice 11/12 by Friday', '2027-01-01', '2027-01-02'],
+      ['by Friday, as invoice 11/12', '2027-01-01', '2027-01-02'],
     ]) {
       const [year, month, day] = right.split('-').map(Number);
       expect(want(`it comes ${words}`, { by: right }).missingBy, words).toBe(
@@ -820,6 +922,7 @@ describe('what becomes of a wish', () => {
         told(mailFrom({ address: FRIEND, proven: false }), id, { body: 'It is 300 kr.' }),
         told(mailFrom({ address: FRIEND }), id),
         told(mailFrom({ address: long }), id),
+        told(mailFrom({ address: `x@vattenfall.se.${'a'.repeat(50)}.evil.example` }), id),
       ];
       seeToWishes(config, NOW);
       seeToWishes(config, NOW);
@@ -830,6 +933,8 @@ describe('what becomes of a wish', () => {
         ['The invoice', ''],
         // The domain is never what is cut.
         ['vattenfall.se-vattenfall.se-va…@evil.example says: The invoice', ''],
+        // Nor its end, which says whose it is.
+        [`x@…${'a'.repeat(26)}.evil.example says: The invoice`, ''],
       ]);
     });
 

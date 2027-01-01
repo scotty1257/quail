@@ -27,13 +27,13 @@ import {
   type Want,
 } from '../store/nudges';
 import { countOf } from '../util/count';
-import { headText, holdsUnseen, isBlank, plainLine } from '../util/text';
+import { headText, holdsUnseen, isBlank, plainLine, tailText } from '../util/text';
 import { isOwners, LOOK, NO_MODEL_READS } from './look';
 import { personOf, senderOf } from './sender';
 import { isKnown, LOOKS_PER_DAY } from './sort';
 import { type Tone, toneFor } from './weigh';
 import { fitOf, isTrusted, type Sender, type WishChannel, wish } from './whose';
-import { dayFits } from './wishday';
+import { dayFits, isDayWord } from './wishday';
 
 /**
  * `/tell-me-when …` (docs/superpowers/specs/2026-12-27-assistant/spec-initiative.md, 7): what the owner's words ask for,
@@ -109,13 +109,25 @@ function bare(word: string): string {
   return (/^(['`‘])(.+)['`’]$/.exec(text)?.[2] ?? text).replace(/['’]s$/i, '');
 }
 
-/** What stands in the words as an address or a domain, in lower case. `@vattenfall.se` is the domain. */
+/** What a word may be as an address or a domain. `@vattenfall.se` is the domain; "8.jan" is a day and neither. */
+function placeOf(word: string): string | undefined {
+  const text = bare(word).replace(/^@/, '').toLowerCase();
+  return !isDayWord(text) && (text.includes('@') || LIKE_A_PLACE.test(text)) ? text : undefined;
+}
+
+/** "ana@example.com or vattenfall.se": what stands there beside a sender is another one. */
+const AND = /^[\s,;&]*(?:(?:or|and|nor)\s+)?$/i;
+
+/** What stands in the words as an address or a domain, in lower case. */
 function placesIn(words: string): Place[] {
   const found = new Map<string, Place>();
+  let senderEnds = Number.NaN;
   for (const { 0: word, index } of words.matchAll(/\S+/g)) {
-    const text = bare(word).replace(/^@/, '').toLowerCase();
-    if (!text.includes('@') && !LIKE_A_PLACE.test(text)) continue;
-    const isSender = text.includes('@') || /\b(?:from|by)\s+$/i.test(words.slice(0, index));
+    const text = placeOf(word);
+    if (!text) continue;
+    const isBeside = index > senderEnds && AND.test(words.slice(senderEnds, index));
+    const isSender = text.includes('@') || isBeside || /\b(?:from|by)\s+$/i.test(words.slice(0, index));
+    if (isSender) senderEnds = index + word.length;
     found.set(text, { text, isSender: isSender || found.get(text)?.isSender === true, isPlain: isPlain(text) });
   }
   return [...found.values()];
@@ -123,9 +135,29 @@ function placesIn(words: string): Place[] {
 
 /** "co.uk": nobody's own. Only those of two parts that look like it, since quail has no list of them. */
 const SUFFIX = /^(?:ac|co|com|edu|go|gob|gov|gv|mil|ne|net|nom|or|org)\.[a-z]{2}$/;
-const PROVIDED: ReadonlySet<string> = new Set([...PINS_FROM, ...PROVIDERS.flatMap(({ domains }) => domains)]);
+/**
+ * Some more where anybody can have one. Not in PINS_FROM, which is a promise about whom a proven domain proves that
+ * nobody has checked for these.
+ */
+const MORE_PROVIDERS = [
+  'proton.me',
+  'protonmail.com',
+  'pm.me',
+  'web.de',
+  'aol.com',
+  'mail.com',
+  'tuta.com',
+  'zoho.com',
+];
+/** Those with a domain for each country: hotmail.co.uk, gmx.de. */
+const PROVIDED_ABROAD = /^(?:gmx|hotmail|live|outlook|yahoo|ymail)(?:\.[a-z]{2,3}){1,2}$/;
+const PROVIDED: ReadonlySet<string> = new Set([
+  ...[...PINS_FROM, ...MORE_PROVIDERS],
+  ...PROVIDERS.flatMap(({ domains }) => domains),
+]);
 /** Whether anybody can have an address there, so that the domain says nothing of who writes. */
-const isAnybodys = (domain: string): boolean => PROVIDED.has(domain) || SUFFIX.test(domain);
+const isAnybodys = (domain: string): boolean =>
+  PROVIDED.has(domain) || PROVIDED_ABROAD.test(domain) || SUFFIX.test(domain);
 
 /**
  * Whom it has to be from: a place that stands in the words, never one the model made up, widened (`example.com` for
@@ -144,25 +176,34 @@ function senderIn(typed: string, who: string): { who?: string } | Refused {
   return isAnybodys(sender.text) ? { problem: anybodys(sender.text) } : { who: sender.text };
 }
 
+/** "Wake me in the middle of the night" asks for the night; "the middle of the night" alone may be a complaint. */
 const LOUD =
-  /\b(?:at once|immediately|right away|straight away|instantly|urgent|urgently|asap|wake me|at night|day or night)\b/gi;
+  /\b(?:at once|immediately|right away|straight away|instantly|urgent|urgently|asap|wake me(?: up)?(?: (?:in|during|at)(?: the middle of)?(?: the)? night)?|at night|day (?:or|and) night)\b/gi;
 const NO = "\\b(?:not|never|no|nor|nothing|without|except|unless|cannot|dont|[a-z]+n['’]t)\\b";
 /** Up to the word it is about. A comma ends it, but not for the night: "never, ever at night". */
 const NO_BEFORE = new RegExp(`${NO}[^.;,]*$`, 'i');
 const NO_BEFORE_NIGHT = new RegExp(`${NO}[^.;]*$`, 'i');
 /** Words for the hours they sleep that don't ask to be woken in them. */
-const RESTS = /\b(?:nights?|sleep|asleep|sleeping|quiet hours|morning|day ?time|during the day)\b/i;
+const RESTS =
+  /\b(?:nights?|sleep|asleep|sleeping|awake|between|during|(?:quiet|office|working|business) hours|morning|day ?time)\b/i;
+/** Said after the loud word it takes some of it back: "at once, but only when I am up", "at once until 22:00". */
+const LIMITS = /\b(?:only|but|except|unless|between|during|after|until|till|before)\b/i;
 
 /**
  * Whether the owner's own words ask to be told at once, at night too. One word against it is enough: "at once but don't
- * wake me" and "never at night" are not loud, and neither is anything else they say of the night.
+ * wake me" and "never at night" are not loud, and neither is what they limit, or anything else they say of the night.
  */
 function isLoud(words: string): boolean {
   const found = [...words.matchAll(LOUD)];
   const isMeant = ({ 0: word, index }: RegExpMatchArray) =>
     !(/night|wake/i.test(word) ? NO_BEFORE_NIGHT : NO_BEFORE).test(words.slice(0, index));
-  return found.length > 0 && found.every(isMeant) && !RESTS.test(words.replace(LOUD, ' '));
+  const [first] = found;
+  if (!first || !found.every(isMeant)) return false;
+  return !RESTS.test(words.replace(LOUD, ' ')) && !LIMITS.test(words.slice(first.index).replace(LOUD, ' '));
 }
+
+/** Whether they may have wanted to be woken, and code only couldn't tell: no word of theirs says no. */
+const maybeLoud = (words: string): boolean => !new RegExp(NO, 'i').test(words);
 
 const EVERY = /\b(?:every|each|whenever|always|all|any ?time)\b/i;
 
@@ -182,21 +223,28 @@ const lastDaySaid = (missingBy: number): string => dateSaid(missingBy - 1);
 interface CardFacts {
   /** They asked to be told at once. */
   isAsked: boolean;
+  /** It may be that they did, and code can't tell. */
+  isMaybeAsked: boolean;
+  /** A model read a day in it, and code found none. */
+  isDayLost: boolean;
   /** Whom the words name without an address. */
   name: string;
   hasSummaries: boolean;
   canProve: boolean;
 }
 
+const HOW_LOUD = ' To be woken too, write "at once" and nothing that limits when.';
+const NO_DAY = "Quail read no day in it, so it won't tell you if it hasn't come. Write one like 8 January.";
+
 /** What the card says of how loud it is. */
-function howSaid(channel: WishChannel, { isAsked, name, hasSummaries, canProve }: CardFacts): string {
+function howSaid(channel: WishChannel, { isAsked, isMaybeAsked, name, hasSummaries, canProve }: CardFacts): string {
   const unproven = "quail can't prove who a mail is from on this account";
   if (!canProve && !hasSummaries) return `It is on the Assistant page alone: ${unproven}.`;
   if (!canProve) return `It is in the next summary, without a notification: ${unproven}.`;
   if (channel === 'digest') return 'It is in the next summary, without a notification.';
   if (channel === 'now') return 'Quail tells you at once. Also at night.';
   const pause = 'Quail tells you at the next pause in what you do.';
-  if (!isAsked) return `${pause} Not in your quiet hours.`;
+  if (!isAsked) return `${pause} Not in your quiet hours.${isMaybeAsked ? HOW_LOUD : ''}`;
   const why = name ? `anyone can call themselves ${name}` : 'anyone could write such a mail';
   return `${pause} Not at night: ${why}. Name an address or a domain, such as vattenfall.se, if it may wake you.`;
 }
@@ -237,7 +285,9 @@ function linesOf(w: NewWant, facts: CardFacts): string[] {
     ...strangersSaid(w, facts),
     untilSaid(w, facts.canProve),
     ...(w.missingBy === undefined
-      ? []
+      ? facts.isDayLost
+        ? [NO_DAY]
+        : []
       : [`If it hasn't come by the end of ${lastDaySaid(w.missingBy)}, quail tells you that.`]),
     `Quail watches your mail for it until ${dateSaid(w.until)}.`,
   ];
@@ -246,9 +296,8 @@ function linesOf(w: NewWant, facts: CardFacts): string[] {
 /** The words without addresses and domains: a number in one is no day. */
 const withoutPlaces = (words: string): string =>
   words.replace(/\S+/g, (word) => {
-    const text = bare(word).replace(/^@/, '');
-    // "8.jan" looks like a domain too.
-    return isPlain(text) && !/^\d{1,2}\.[a-z]+$/i.test(text) ? ' ' : word;
+    const place = placeOf(word);
+    return place && isPlain(place) ? ' ' : word;
   });
 
 /**
@@ -286,7 +335,12 @@ export function understood(
     until: Math.max(o.now + DAYS * DAY, (missingBy ?? 0) + 7 * DAY),
   };
   const name = !from.who && said.who.trim() && words.includes(said.who.trim()) ? said.who.trim() : '';
-  return { want, lines: linesOf(want, { isAsked, name, hasSummaries: o.hasSummaries, canProve: o.canProve }) };
+  const facts: CardFacts = {
+    ...{ isAsked, name, hasSummaries: o.hasSummaries, canProve: o.canProve },
+    isMaybeAsked: said.when === 'at_once' && maybeLoud(words),
+    isDayLost: fits === 'none' && /\d/.test(said.by),
+  };
+  return { want, lines: linesOf(want, facts) };
 }
 
 /** The days ahead by name: a small model can't count them. */
@@ -469,11 +523,12 @@ const stands = (want: Want, id: number, tones: readonly Tone[]): boolean =>
 const readWant = (id: number): Want | undefined =>
   parseWant(getDb().prepare('SELECT * FROM wants WHERE id = ?').get(id));
 
-/** An address as a line names it. Its domain says who it is, so it is the name before it that is cut. */
+/** An address as a line names it. The end of its domain says whose it is, so that is never what is cut. */
 function addressSaid(address: string): string {
   const at = address.lastIndexOf('@');
-  const name = address.slice(0, at);
-  return plainLine(`${name.length > 30 ? `${headText(name, 30)}…` : name}${address.slice(at)}`);
+  const [name, domain] = [address.slice(0, at), address.slice(at + 1)];
+  const nameSaid = name.length > 30 ? `${headText(name, 30)}…` : name;
+  return plainLine(`${nameSaid}@${domain.length > 40 ? `…${tailText(domain, 39)}` : domain}`);
 }
 
 const UNCHECKED = "Quail couldn't check who it comes from.";
