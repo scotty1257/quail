@@ -10,11 +10,13 @@ import {
   eventsTold,
   idOf,
   isNamed,
+  lengthSaid,
   looksUp,
   lookUpProblem,
   type OpenReminder,
   openReminders,
   PERMISSION_TIMEOUT_MS,
+  placeShown,
   REMINDERS_DESCRIPTION,
   REMINDERS_FIELDS,
   REMINDERS_SHOWN,
@@ -24,16 +26,22 @@ import {
   reminderLabel,
   reminderLine,
   remindersLabel,
+  spanAsked,
+  startSaid,
   throughItsRow,
 } from '../../apple';
+import type { Span } from '../../autonomy/chance';
+import type { EffectDraft } from '../../autonomy/effect';
 import { type Label, QUAIL_SAID } from '../../autonomy/label';
 import { dayName, eventLine, type Occurrence, stampOf } from '../../calendar';
 import { type Seen, see } from '../../store/assistant';
 import { firstLines } from '../../util/count';
 import { isBlank, nameInOneLine, plainLine } from '../../util/text';
+import { fileList } from '../expert';
 import { keepReason } from '../kept';
 import { tellable } from '../leftout';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from '../registry';
+import { filesNamed, MAIL_LOOKED_UP, mailDraft } from './mail';
 
 /**
  * Reminders and Calendar for a session of the assistant's: it can also tick off, move, and name a list. What it shows
@@ -105,9 +113,88 @@ async function eventsAnswer({ when, days, list }: RemindersArgs, ctx: ToolContex
   return eventsTold(agenda, asked.which, ctx, numbered);
 }
 
+/** The arguments of this tool: those of the narrow one's drafts, and whom an event is for. */
+type WideArgs = RemindersArgs & { invite?: string[] };
+
+/** Whom a call invites, as it names them. A small model gives [] or [""] for nobody, and a blank entry is none. */
+const namesInvited = ({ invite }: { invite?: unknown }): string[] => filesNamed(invite);
+
+const invitesSomebody = (a: { action?: unknown; invite?: unknown }): boolean =>
+  a.action === 'add_event' && namesInvited(a).length > 0;
+
+/** The arguments of an invitation as its row keeps them: what inviteDraft() made of a call. */
+export const INVITE_ROW = z.object({
+  title: z.string().min(1),
+  when: z.string(),
+  minutes: z.number().optional(),
+  place: z.string().optional(),
+  notes: z.string().optional(),
+  list: z.string().min(1).optional(),
+  /** Addresses, each once, in lower case and in order. */
+  invite: z.array(z.string()).min(1),
+});
+type InviteRow = z.infer<typeof INVITE_ROW>;
+
+/** What an invitation tells the people it goes to, in rows of its card. Its mail has the same ones and no others. */
+export function inviteTells({ when, minutes, place }: InviteRow): { span: Span; rows: EffectDraft['shown']['rows'] } {
+  const span = spanAsked({ when, minutes });
+  // Who gets it may live by another clock. A day is the same one on each.
+  const zone = span.allDay ? '' : ` (${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
+  const rows = [
+    { label: 'When', value: `${startSaid(span)}${zone}` },
+    { label: 'How long', value: lengthSaid(span) },
+    ...(place ? [{ label: 'Where', value: place }] : []),
+  ];
+  return { span, rows };
+}
+
+/**
+ * The card of an invitation: who gets it, all that it tells them, and the calendar the event goes in, which they aren't
+ * told. The performer makes it again from the row before anything leaves (src/autonomy/perform/mail.ts).
+ */
+export function inviteShown(row: InviteRow): EffectDraft['shown'] {
+  const { invite, title, notes, list } = row;
+  return {
+    title: `Invite ${invite.join(', ')}: ${title}`,
+    rows: [
+      { label: 'To', value: invite.join(', ') },
+      ...inviteTells(row).rows,
+      { label: 'Your calendar', value: list ? placeShown(list) : 'the first one that can be changed' },
+    ],
+    ...(notes && { body: notes }),
+  };
+}
+
+/**
+ * What a call that invites people would do: the event as add_event has it, and a mail to people as the mail tool has
+ * them. So both have the checks they have by themselves, and a name is one of the owner's correspondents.
+ */
+function inviteDraft(a: WideArgs, ctx: ToolContext): EffectDraft | { problem: string } | undefined {
+  const event = appleDraft(a, ctx);
+  if (!event || 'problem' in event) return event;
+  const words = { subject: 'Invitation', text: 'Invitation' }; // only who gets it is asked here
+  const mail = mailDraft({ action: 'send', to: namesInvited(a).join(', '), ...words }, ctx);
+  if (!mail || 'problem' in mail) return mail;
+  const { scope, recipients } = mail;
+  const args = { ...event.args, invite: [...recipients] };
+  // No `asks`: nothing allows this kind, and that it goes to other people is the reason a chat gives (askForEffect).
+  return {
+    ...{ kind: 'event.invite', scope, recipients, args, shown: inviteShown(INVITE_ROW.parse(args)) },
+    ...{ until: event.until, content: event.content },
+  };
+}
+
+/** What a call would do (ToolDef.effect). A model that wants people told of a move hears that this doesn't do it. */
+function draftOf(a: WideArgs, ctx: ToolContext): EffectDraft | { problem: string } | undefined {
+  if (invitesSomebody(a)) return inviteDraft(a, ctx);
+  if (!looksUp(a) && namesInvited(a).length)
+    return { problem: 'invite is for action=add_event: a new event. Leave it out here.' };
+  return appleDraft(a, ctx);
+}
+
 /** What the owner is asked about, whole: which thing it is stands on no other line of the question. */
-function cardText(a: RemindersArgs, ctx: ToolContext): string | undefined {
-  const draft = appleDraft(a, ctx);
+function cardText(a: WideArgs, ctx: ToolContext): string | undefined {
+  const draft = draftOf(a, ctx);
   if (!draft || 'problem' in draft) return;
   const { title, rows, body } = draft.shown;
   const lines = [title, ...rows.map(({ label, value }) => `${label}: ${value}`)];
@@ -137,13 +224,24 @@ export const assistantRemindersTool = defineTool({
     notes: z.string().optional().describe('For add and add_event: more text'),
     place: z.string().optional().describe('For add_event: where it is'),
     list: z.string().optional().describe('A Reminders list or a calendar, by name. Leave it out for the usual one'),
+    invite: z
+      .preprocess(fileList, z.array(z.string()))
+      .optional()
+      .describe('For add_event: whom to invite by mail: addresses, or names of people the owner writes to'),
   }),
   risk: (a) => (looksUp(a) ? 'safe' : 'write'),
   traits: traitsFor({ planMode: 'hidden', readsOnly: looksUp }),
-  alwaysAsk: (a, ctx) => (looksUp(a) ? undefined : keepReason(ctx, a.title, a.notes, a.place, a.list, a.when)),
-  brings: appleBrings,
-  label: remindersLabel,
-  effect: appleDraft,
+  // An invitation leaves this machine once the owner says yes, as a mail does (src/tools/assistant/assistant.ts).
+  sendsTo: (a) => (invitesSomebody(a) ? true : undefined),
+  alwaysAsk(a, ctx) {
+    if (looksUp(a)) return undefined;
+    const why = keepReason(ctx, a.title, a.notes, a.place, a.list, a.when, ...namesInvited(a));
+    return why && invitesSomebody(a) ? `${why}, and the invitation goes to other people` : why;
+  },
+  // Whom the owner writes to is looked up for a name, as for a mail.
+  brings: (a) => (invitesSomebody(a) ? MAIL_LOOKED_UP : appleBrings(a)),
+  label: (a) => (invitesSomebody(a) ? `invite to ${remindersLabel(a)}` : remindersLabel(a)),
+  effect: draftOf,
   refusal: appleRefusal,
   preview: async (a, ctx) => cardText(a, ctx),
   async run(a, ctx) {

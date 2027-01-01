@@ -963,9 +963,10 @@ describe('who does what', () => {
     const kinds = Object.keys(KINDS) as Kind[];
     expect(kinds.filter((kind) => performerOf(kind).inside).sort()).toEqual(own);
     // Done in Reminders, Calendar and Notes, in a shell and in the owner's mail: test/perform-apple.test.ts,
-    // test/perform-command.test.ts, test/perform-mail.test.ts, test/mail-files.test.ts and test/mail-put-away.test.ts.
+    // test/perform-command.test.ts, test/perform-mail.test.ts, test/mail-files.test.ts, test/mail-put-away.test.ts
+    // and test/mail-invite.test.ts.
     const apps = ['event.add', 'event.move', 'note.add', 'reminder.add', 'reminder.done'];
-    const mails = ['mail.send', 'mail.sendFiles', 'mail.draft', 'mail.file', 'mail.label'];
+    const mails = ['mail.send', 'mail.sendFiles', 'mail.draft', 'mail.file', 'mail.label', 'event.invite'];
     const made = [...own, ...apps, 'command.run', ...mails];
     for (const kind of kinds.filter((name) => !made.includes(name)))
       await expect(performerOf(kind).act({} as EffectRow, {} as never), kind).rejects.toThrow(

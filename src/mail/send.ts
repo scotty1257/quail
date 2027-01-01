@@ -5,7 +5,7 @@ import type SMTPConnection from 'nodemailer/lib/smtp-connection';
 import type { SentMessageInfo } from 'nodemailer/lib/smtp-connection';
 import { NotDone } from '../autonomy/effect';
 import { hasHidden } from '../autonomy/said';
-import { displayText, headText } from '../util/text';
+import { displayText, headText, holdsUnseen } from '../util/text';
 import {
   connectionOptions,
   isGmail,
@@ -21,6 +21,7 @@ import {
 } from './account';
 import { isMailAddress } from './address';
 import { looksEncoded, MOST_BYTES, MOST_FILES } from './files';
+import { type Invitation, inviteText } from './invite';
 
 /*
  * Both packages are loaded where they are used. quail is one bundle, so an import up here would load them each time it
@@ -40,6 +41,8 @@ export interface OutgoingMail {
   references?: readonly string[];
   /** What goes along, as the bytes that were checked against the card (src/mail/files.ts): never a path to read. */
   files?: readonly { name: string; bytes: Uint8Array }[];
+  /** Makes the mail an invitation: mail programs show it with buttons to accept. `text` says the same in words. */
+  invite?: Invitation;
 }
 
 /**
@@ -291,6 +294,19 @@ function filesProblem(files: NonNullable<OutgoingMail['files']>): string | undef
   return undefined;
 }
 
+/**
+ * Why this invitation can't go with this mail, or undefined. It invites those who get the mail, in the name of who sends
+ * it, and nobody else: each address of it was asked about already, as one of the mail's.
+ */
+function inviteProblem(from: string, { to, cc, invite, messageId }: OutgoingMail): string | undefined {
+  if (!invite) return undefined;
+  const isToThem = JSON.stringify(invite.to) === JSON.stringify(to) && !cc.length && invite.from === from;
+  if (!isToThem || invite.uid !== messageId) return "This invitation isn't for the people its mail goes to.";
+  if ([invite.title, invite.place ?? '', invite.notes ?? ''].some(holdsUnseen))
+    return 'This invitation holds characters that nobody can see. Nothing was sent.';
+  return invite.start < invite.end ? undefined : 'This invitation ends before it starts. Nothing was sent.';
+}
+
 /** What is wrong with a mail that no server should see, or undefined. */
 function problemOf(m: OutgoingMail): string | undefined {
   const people = [...m.to, ...m.cc];
@@ -306,7 +322,7 @@ function problemOf(m: OutgoingMail): string | undefined {
 
 /** The bytes of a mail. Throws NotDone for one that can't be written. */
 async function written(from: string, m: OutgoingMail): Promise<Buffer> {
-  const problem = problemOf(m);
+  const problem = problemOf(m) ?? inviteProblem(from, m);
   if (problem) throw new NotDone(problem);
   // An object, since a string would be read for names and further addresses.
   const person = (address: string) => ({ name: '', address });
@@ -321,6 +337,17 @@ async function written(from: string, m: OutgoingMail): Promise<Buffer> {
       messageId: `<${m.messageId}>`,
       ...(m.inReplyTo ? { inReplyTo: `<${m.inReplyTo}>` } : {}),
       ...(m.references?.length ? { references: m.references.map((id) => `<${id}>`) } : {}),
+      alternatives: m.invite
+        ? [
+            {
+              // The method has to be here and in the text itself (RFC 6047), or there are no buttons.
+              contentType: 'text/calendar; charset=utf-8; method=REQUEST',
+              content: Buffer.from(inviteText(m.invite)),
+              // Its lines are 75 bytes of UTF-8 with a line end of their own: nothing on the way may touch those.
+              contentTransferEncoding: 'base64' as const,
+            },
+          ]
+        : [],
       attachments: (m.files ?? []).map(({ name, bytes }) => ({
         filename: name,
         content: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length),

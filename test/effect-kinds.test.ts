@@ -253,6 +253,24 @@ const CASES: Case[] = [
     inChat: { scope: 'calendar:Home', asks: 'other people may see the calendar "Home"' },
   },
   {
+    ...{ kind: 'event.invite', tool: 'reminders', scope: 'to:ana@example.com', title: 'Invite ana@example.com: Lunch' },
+    args: {
+      ...{ action: 'add_event', title: 'Lunch', when: '2026-12-31', place: 'Kungsgatan 12', notes: 'Bring Bo.' },
+      ...{ list: 'Home', invite: ['ana@example.com'] },
+    },
+    ...{ recipients: ['ana@example.com'], silent: ['action', 'title'] },
+    said: { when: THURSDAY },
+    rows: [
+      ['To', 'ana@example.com'],
+      ['When', THURSDAY],
+      ['How long', 'all day'],
+      ['Where', 'Kungsgatan 12'],
+      ['Your calendar', '"Home"'],
+    ],
+    body: 'Bring Bo.',
+    inChat: { scope: 'to:ana@example.com' },
+  },
+  {
     ...{ kind: 'event.move', tool: 'reminders', scope: 'calendar:Home', title: 'Move an event: Dentist' },
     args: { action: 'move_event', id: 1, when: '2027-01-01 10:00', minutes: 60 },
     silent: ['action'],

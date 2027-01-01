@@ -22,7 +22,6 @@ const PERFORMERS: Record<Kind, Performer> = {
   ...APPLE,
   ...COMMANDS,
   ...MAIL,
-  'event.invite': notYet,
   'message.send': notYet,
   'file.write': notYet,
   'file.move': notYet,
