@@ -100,10 +100,10 @@ const ARITY: Record<string, [number, number]> = {
 const arityOf = (name: string): [number, number] => ARITY[name] ?? [1, 1];
 const CONSTS: Record<string, number> = { pi: Math.PI, e: Math.E, tau: Math.PI * 2 };
 /**
- * Every name evaluate() knows. calcTex (src/interaction/calctex.ts) restates the grammar for the page, and its test
- * walks these so that a name added here cannot be missed there.
+ * Every name evaluate() knows. parseFormula (src/interaction/formula.ts) restates the grammar for the page, and the
+ * tests of what reads it (calcTex, compileFormula) walk these so that a name added here cannot be missed there.
  */
-export const CALC_FUNCTIONS: readonly string[] = Object.keys(FUNCS);
+export const CALC_FUNCTIONS: readonly string[] = [...Object.keys(FUNCS), ...Object.keys(EXACT_FUNCS), 'pow'];
 export const CALC_CONSTANTS: readonly string[] = Object.keys(CONSTS);
 
 /**
