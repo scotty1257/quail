@@ -448,6 +448,7 @@ What a tool brings back is often easier to see than to read, so quail draws thes
 | --- | --- |
 | Rows from an MCP tool | A table. In the page, press a column's name to sort by it |
 | A calculation | The sum typeset, with fractions and roots, beside its result |
+| Formulas you ask a chat to graph | The curves on one pair of axes (see [Graphs](#graphs-of-formulas)) |
 | A page `fetch_url` read | Its title and description, the site, its date and how long it takes to read |
 | Todos, notes and memories | The list. In the page you can tick a todo off, or untick it, on the card |
 | The time in another place | Both clocks and how far apart they are. Ask "what time is it in Tokyo?" |
@@ -458,6 +459,21 @@ What a tool brings back is often easier to see than to read, so quail draws thes
 A card about the code or a command sits inside its tool row. In the terminal, press `ctrl+o` to see it. In the page, open the row; **Show output** switches to the text behind the card, except in a reopened conversation, which no longer has that text on the page. In the page, a file this turn changed is a link to its changes.
 
 A card shows only what quail can read with certainty: when a command failed for a reason that can't be placed in a file, you get its plain output instead. A long list says how much was left out, and a search that stopped early says "200+ matches", not a total. The model still works from the text; the card is for you. A reopened conversation shows each card as it was, so a todo you ticked since shows open there.
+
+### Graphs of formulas
+
+In a chat, ask for a graph: "graph sin(x) and x^2/4 from -5 to 5". Up to four formulas of the form `y = f(x)` share one graph, and x runs from -10 to 10 unless you say otherwise. Formulas are written as for the calculator (`sqrt(x)`, `ln(x)`, `2^x`), and `2x` and `(x+1)(x-1)` work too. `1/2x` means half of x. A circle is two halves: `sqrt(4-x^2)` and `-sqrt(4-x^2)`.
+
+In the page (quail web and the desktop app):
+
+| To | Mouse | Touch | Keyboard |
+| --- | --- | --- | --- |
+| Move | Drag | Two fingers | Arrow keys |
+| Zoom | ⌘ or Ctrl and scroll, or the buttons | Pinch | `+` and `-` |
+| Read the values | Point | Tap, or slide sideways | Shift and ← or → |
+| Go back to the start | The reset button | The reset button | `0` |
+
+The terminal draws the same graph in dots, and it stays as it was drawn. quail can't graph equations such as `x^2 + y^2 = 1`, surfaces or data from a file.
 
 ### Markets: quotes and companies
 

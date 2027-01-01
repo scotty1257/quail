@@ -649,6 +649,15 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   3. [ ] Later, if wanted: Show output in a reopened conversation (the engine would replay the saved text); the
      viewer's time zone on quail web, whose server keeps its own; a size limit on location replies.
 
+- [ ] **Graphs of formulas** (2027-01-01, owner request, outside the 1.0 list below). A `graph` tool in chat, and a ninth
+  card kind that carries the formulas and ranges; the terminal and the page each work out the points. Spec and plan:
+  docs/superpowers/specs/2027-01-01-graph-card-design.md, docs/superpowers/plans/2027-01-01-graph-card.md.
+  1. [x] The maths, the tool, the terminal's card and the page's card.
+  2. [x] Tried for real with `quail chat -p` on Ornith-9B (2027-01-01). It changed the tool's text: the model drew one
+     graph four times, got the sides of a pole wrong and could not write a circle. Now it does all three right, though
+     it still drew one of five graphs twice.
+  3. [ ] Ornith-35B and Qwen4-35B; the card in the terminal app, quail web and Quail.app with a model driving.
+
 - [ ] **An iPhone app** (2026-12-23, owner request, outside the 1.0 list below). A SwiftUI shell in `ios/` around quail
   web's page, installed from Xcode with a free Apple account: the browser client's third home, not a fourth front end.
   Sign-in goes through Safari's sheet and a one-time code, because a free account can't give a web view passkeys.

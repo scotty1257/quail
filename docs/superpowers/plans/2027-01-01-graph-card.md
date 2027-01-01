@@ -28,7 +28,7 @@ terminal and the page each sample it for their own size.
 
 ## Tasks
 
-- [ ] **1. The maths.** Create `src/interaction/graphmath.ts`; test `test/graph-math.test.ts`.
+- [x] **1. The maths.** Create `src/interaction/graphmath.ts`; test `test/graph-math.test.ts`.
   - `GRAPH_MAX_CURVES = 4`, `GRAPH_MAX_FORMULA = 200`, `GRAPH_MAX_X = 1e6`; `type Span = [number, number]`.
   - `compileFormula(text: string): { text: string; tex: string; at: (x: number) => number }`; throws a plain sentence.
     `text` has any `y =` or `f(x) =` taken off. The calculator's grammar, functions, constants and precedence
@@ -48,7 +48,7 @@ terminal and the page each sample it for their own size.
     touch (`x^2` at 0) is one zero.
   - `niceTicks(span: Span, about: number): number[]` at steps of 1, 2 or 5 times a power of ten, and
     `tickLabel(value, step): string`.
-- [ ] **2. Card, tool and terminal.** Follow how `calc` and `clock` are wired.
+- [x] **2. Card, tool and terminal.** Follow how `calc` and `clock` are wired.
   - `GraphCard { kind: 'graph'; formulas: string[]; x: Span; y: Span }` in `src/interaction/card.ts` with its reader,
     `buildGraphCard` and `ANSWER_KINDS`; zod in `src/engine/protocol/events.ts`; the protocol minor and
     docs/desktop/helper.md; `macos/QuailProtocol` `CardShapes.swift` and its test; frame fixtures.
@@ -59,7 +59,7 @@ terminal and the page each sample it for their own size.
     line that the user sees the graph, so don't draw or describe it point by point.
   - Terminal card in `src/ui/graphlines.ts`, drawn by `cardlines.ts`: braille with axes, tick labels and a legend, a
     colour a curve, and sentences in place of the drawing for a screen reader. Exact lines at widths 60 and 100.
-- [ ] **3. The page.** `web/src/graph.ts` (pure: view after a pan or zoom, paths, nearest point, words) and
+- [x] **3. The page.** `web/src/graph.ts` (pure: view after a pan or zoom, paths, nearest point, words) and
   `web/src/views/GraphCardView.tsx`, drawn as SVG from `CardView.tsx`, also in Quail.app.
   - Grid, axes, ticks, legend by `MathView`. Curves are clipped to the plot and resampled for its width on each view.
   - Hover gives a crosshair with each curve's value. Drag pans; the wheel zooms about the pointer as in
