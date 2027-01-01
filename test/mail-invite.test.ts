@@ -434,15 +434,19 @@ describe('the card of an invitation', () => {
     ...['attendees', 'guests', 'invitees', 'participants', 'people', 'invites', 'to', 'cc', 'with', 'Invite'],
     ...['guest_list', 'INVITED', 'attendeeEmails', 'recipients'],
   ];
+  const TO_INVITE =
+    'Nothing was added. To invite people by mail, put them in invite: addresses, or names of people the user writes to. Otherwise leave this out.';
+  const WHILE_OFF =
+    "Nothing was added. Quail can't invite people while the assistant is off. To add the event alone, leave this out, and say that nobody was invited.";
   const parsing = (tool: ToolDef, args: Record<string, unknown>) => parseArgs(tool, args);
   const { invite: _invite, ...EVENT } = LUNCH;
 
   it.each(ELSEWHERE)('refuses an event with people in %s, and names the field for them', (field) => {
     for (const people of [[ANA], ANA, [{ email: ANA }], { email: ANA }]) {
       const wide = parsing(assistantRemindersTool, { ...EVENT, [field]: people });
-      expect(wide).toMatchObject({ ok: false, error: expect.stringContaining(`- ${field}: people go in invite`) });
+      expect(wide).toMatchObject({ ok: false, error: expect.stringContaining(`- ${field}: ${TO_INVITE}`) });
       const narrow = parsing(remindersTool, { ...EVENT, [field]: people });
-      const off = `- ${field}: quail can't invite people while the assistant is off`;
+      const off = `- ${field}: ${WHILE_OFF}`;
       expect(narrow).toMatchObject({ ok: false, error: expect.stringContaining(off) });
     }
   });
@@ -451,9 +455,41 @@ describe('the card of an invitation', () => {
     const args = { ...EVENT, invite: [ANA] };
     expect(parsing(remindersTool, args)).toMatchObject({
       ok: false,
-      error: expect.stringContaining('- invite: quail'),
+      error: expect.stringContaining(`- invite: ${WHILE_OFF}`),
     });
     expect(parsing(assistantRemindersTool, { ...EVENT, minutes: '30', guests: [ANA] })).toMatchObject({ ok: false });
+  });
+
+  it.each<[string, unknown]>([
+    ...['none', 'None', 'null', 'N/A', 'n/a', '[]', '""', 'me', '["me"]', 'me, none', 'the owner', 'nobody'].map(
+      (said): [string, unknown] => ['attendees', said],
+    ),
+    ['attendees', ['me']],
+    ['guests', ['none', '']],
+    ['participants', { name: 'me' }],
+    ['with', 'Ana'],
+    ['to', 'Home'],
+    ['to', 'noon'],
+    ['to', 'Friday 14:00'],
+    ['cc', 'Ana'],
+    ['with', ['me']],
+  ])('adds the event as before with %s: %j', (field, value) => {
+    for (const tool of [assistantRemindersTool, remindersTool])
+      expect(parsing(tool, { ...EVENT, [field]: value })).toEqual({ ok: true, args: EVENT });
+  });
+
+  it.each<[string, unknown]>([
+    ['attendees', 'Ana'],
+    ['attendees', ['me', 'Ana']],
+    ['guests', 'me and Ana'],
+    ['people', [{ name: 'Ana' }]],
+    ['to', `Ana <${ANA}>`],
+    ['with', ['Ana']],
+    ['cc', ['me', 'Bo']],
+    ['with', { email: ANA }],
+  ])('refuses it with %s: %j', (field, value) => {
+    for (const tool of [assistantRemindersTool, remindersTool])
+      expect(parsing(tool, { ...EVENT, [field]: value })).toMatchObject({ ok: false });
   });
 
   it('takes every other call as before, and drops what it has no field for', () => {
@@ -482,6 +518,20 @@ describe('the card of an invitation', () => {
     expect(asks({ invite: ['dana@example.com'] })).toBeUndefined();
     getDb().exec("UPDATE effects SET state = 'undone' WHERE id = 1");
     expect(asks({})).toBeUndefined();
+  });
+
+  it.each<[string, string, boolean]>([
+    ['some hours later', '2026-12-31 19:00', true],
+    ['on the day after', '2027-01-01 13:00', true],
+    ['two days sooner', '2026-12-29 13:00', true],
+    ['all that day', '2026-12-31', true],
+    ['after a weekend', '2027-01-04 13:00', true],
+    ['a week later', '2027-01-07 13:00', false],
+    ['a week later, a day sooner', '2027-01-06 13:00', false],
+    ['a month later', '2027-01-31 13:00', false],
+  ])('speaks of it for an event %s: %s, %s', async (_, when, warns) => {
+    await act(LUNCH);
+    expect(card({ ...LUNCH, when }).asks !== undefined).toBe(warns);
   });
 
   it('says so of one nobody can tell about, and leaves out who was turned away', async () => {

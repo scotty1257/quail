@@ -188,8 +188,9 @@ function inviteDraft(a: WideArgs, ctx: ToolContext): EffectDraft | { problem: st
   const { scope, recipients } = mail;
   const { list: _, ...told } = event.args ?? {};
   const args = { ...told, invite: [...recipients] };
-  const shown = inviteShown(INVITE_ROW.parse(args));
-  const before = invitedBefore(event.args?.title, recipients);
+  const row = INVITE_ROW.parse(args);
+  const shown = inviteShown(row);
+  const before = invitedBefore(row, recipients);
   // A chat can have a stronger reason to ask, which takes the place of this one, so there the card has it too. A card
   // that waits is made again before its yes counts, and one with this row in it would end when the news changes.
   const rows = before && !ctx.background ? [...shown.rows, { label: INVITED_BEFORE, value: `${before}.` }] : shown.rows;
@@ -204,18 +205,27 @@ export const INVITED_BEFORE = 'Invited before';
 const BEFORE_SAID = 2;
 
 /**
- * Why to look twice at an invitation: some of these people were invited to an event of its title before, and will have
- * both in their calendars. Without a full stop, as every reason is. undefined when none was.
+ * How far apart two events of one title start when they are taken for one that was moved. Under a week, since what comes
+ * each week is another event, and a warning on every card stops being read. A day less than that, for a week's one that
+ * is a day early. Only the two events count and not today, so a card asks the same whenever it is looked at.
  */
-function invitedBefore(title: unknown, people: readonly string[]): string | undefined {
-  if (typeof title !== 'string') return undefined;
-  const before = invitationsTo(title).flatMap((one) => {
+const MOVED_WITHIN_MS = 6 * 24 * 3_600_000;
+
+/**
+ * Why to look twice at an invitation: some of these people were invited to an event of its title before, close to when
+ * this one is (MOVED_WITHIN_MS), and will have both in their calendars. Without a full stop, as every reason is.
+ * undefined when none was.
+ */
+function invitedBefore({ title, when }: InviteRow, people: readonly string[]): string | undefined {
+  const start = spanAsked({ when }).start.getTime();
+  const close = invitationsTo(title).filter((one) => Math.abs(one.start.getTime() - start) < MOVED_WITHIN_MS);
+  const before = close.flatMap((one) => {
     const again = one.people.filter((address) => people.includes(address));
     return again.length ? [{ ...one, again }] : [];
   });
-  const said = before.slice(-BEFORE_SAID).map(({ again, when, isSure }) => {
+  const said = before.slice(-BEFORE_SAID).map(({ again, when: then, isSure }) => {
     const were = isSure ? `${again.length === 1 ? 'was' : 'were'} already invited` : 'may already have been invited';
-    return `${again.join(', ')} ${were} for ${startSaid(spanAsked({ when }))}.`;
+    return `${again.join(', ')} ${were} for ${startSaid(spanAsked({ when: then }))}.`;
   });
   if (!said.length) return undefined;
   return plainLine([...said, said.length === 1 ? 'That invitation stays' : 'Those invitations stay'].join(' '));
@@ -257,6 +267,12 @@ function cardText(a: WideArgs, ctx: ToolContext): string | undefined {
  * It has the name of the narrow one, so that prompts and saved calls go on working. What a rule for that name covers
  * doesn't grow with it: EffectDraft.asks.
  */
+/** What a model hears that named people in a field this tool hasn't got. */
+const INVITE_INSTEAD = [
+  'Nothing was added. To invite people by mail, put them in invite: addresses, or names of people the user writes to.',
+  'Otherwise leave this out.',
+].join(' ');
+
 export const assistantRemindersTool = defineTool({
   name: 'reminders',
   description: [
@@ -282,7 +298,7 @@ export const assistantRemindersTool = defineTool({
         .optional()
         .describe('For add_event: whom to invite by mail: addresses, or names of people the owner writes to'),
     },
-    'people go in invite: a list of addresses, or of names of people the user writes to. Nothing was added.',
+    INVITE_INSTEAD,
   ),
   risk: (a) => (looksUp(a) ? 'safe' : 'write'),
   traits: traitsFor({ planMode: 'hidden', readsOnly: looksUp }),

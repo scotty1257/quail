@@ -1159,11 +1159,28 @@ export function remindersLabel(a: RemindersArgs): string {
 const PEOPLE_FIELD =
   /^(?:(?:attendee|guest|invitee|invite|invited|invitation|participant|recipient)s?(?:list|emails?)?|people|persons?|to|b?cc|with)$/;
 
-/** Whether the value of such a field names anybody. `to` is also what a model calls the end of an event. */
+/** Those of them that are ordinary words of an event as well: "to 14:00", "to Home", "with Ana". */
+const MAY_BE_ANOTHER = ['to', 'with', 'cc'];
+
+/** What models write for no people, or for the owner, who is no guest at their own event. */
+const NOBODY =
+  /^(?:|none|null|undefined|n\/a|no ?body|no one|(?:just |only )?me|myself|i|you|(?:the )?(?:owner|user|organi[sz]er))$/;
+
+/** Whether the value of such a field names anybody but the owner. A text can be a list too, also one written as JSON. */
 function namesAnybody(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(namesAnybody);
-  if (typeof value === 'string') return !isBlank(value) && (value.includes('@') || !/^\s*\d/.test(value));
-  return typeof value === 'object' && value !== null && Object.keys(value).length > 0;
+  if (typeof value === 'object' && value !== null) return Object.values(value).some(namesAnybody);
+  if (typeof value !== 'string') return false;
+  const names = value.split(/[,;\n]/).map((name) => name.replace(/["'[\]{}]/g, '').trim());
+  return names.some((name) => !NOBODY.test(name.toLowerCase()) && (name.includes('@') || !/^\d/.test(name)));
+}
+
+const holdsAddress = (value: unknown): boolean => (JSON.stringify(value) ?? '').includes('@');
+
+/** Whether an argument that the tool hasn't got has people to invite. */
+function bringsPeople(name: string, value: unknown): boolean {
+  const field = name.toLowerCase().replace(/[^a-z]/g, '');
+  if (!PEOPLE_FIELD.test(field) || !namesAnybody(value)) return false;
+  return !MAY_BE_ANOTHER.includes(field) || Array.isArray(value) || holdsAddress(value);
 }
 
 /**
@@ -1178,7 +1195,7 @@ export function eventFields<S extends z.ZodRawShape>(shape: S, said: string): z.
     .superRefine((args: Record<string, unknown>, problems) => {
       if (args.action !== 'add_event') return;
       for (const [name, value] of Object.entries(args))
-        if (isOther(name) && PEOPLE_FIELD.test(name.toLowerCase().replace(/[^a-z]/g, '')) && namesAnybody(value))
+        if (isOther(name) && bringsPeople(name, value))
           problems.addIssue({ code: 'custom', path: [name], message: said });
     })
     .overwrite((args) => Object.fromEntries(Object.entries(args).filter(([name]) => !isOther(name))) as typeof args);
@@ -1186,8 +1203,8 @@ export function eventFields<S extends z.ZodRawShape>(shape: S, said: string): z.
 }
 
 const CANT_INVITE = [
-  "quail can't invite people while the assistant is off, and nothing was added.",
-  'To add the event alone, leave this out, and tell the user that nobody was invited.',
+  "Nothing was added. Quail can't invite people while the assistant is off.",
+  'To add the event alone, leave this out, and say that nobody was invited.',
 ].join(' ');
 
 /** The Calendar's events are here too, and not in a tool of their own: chat has as many as a small model can choose from. */

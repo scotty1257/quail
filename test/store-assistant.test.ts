@@ -631,6 +631,9 @@ describe('what one cause already led to', () => {
     expect(asked([BOB], '2026-12-31 13:00')).toBeUndefined();
     expect(asked([ANA], '2026-12-31 14:00')).toBeUndefined();
     expect(asked([ANA], '2026-12-31 13:00', 'mail.send')).toBeUndefined();
+    // One that failed certainly didn't go out, so it may be asked for with one more of them.
+    done({ cause: 'i', state: 'failed', ...invite('2026-12-31 15:00') });
+    expect(asked([BOB, ANA], '2026-12-31 15:00')).toBeUndefined();
   });
 
   it('answers as ever for a mail and an event, which have no start to go by', () => {
