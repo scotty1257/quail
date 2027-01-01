@@ -15,11 +15,12 @@ import {
   suggestionReport,
   suggestModels,
   summarize,
+  type TaskResult,
 } from '../eval';
 import { missingTools, unpulledModels } from '../eval/preflight';
 import { SUITE_NAMES, SUITES } from '../eval/suites';
 import { listModels } from '../llm/client';
-import { isRemote } from '../llm/providers';
+import { isHosted, isRemote } from '../llm/providers';
 import { theme } from '../style';
 import { wholeNumber } from '../util/number';
 import type { CliArgs } from './args';
@@ -27,7 +28,7 @@ import { fail } from './fail';
 import { say } from './print';
 
 /** Every name `--suite` takes: eval's own suites, the live coding tasks, and the diff-scored suites. */
-const EVAL_SUITES = ['code', 'assistant', 'ask', 'live', ...SUITE_NAMES];
+const EVAL_SUITES = ['code', 'assistant', 'ask', 'live', ...SUITE_NAMES, 'initiative'];
 
 /** `quail eval compare [--metric clean] <a.json> <b.json>`: did b's task success (or clean pass@1) move beyond noise? */
 function compareCommand(files: string[], metric = 'pass') {
@@ -43,6 +44,66 @@ function compareCommand(files: string[], metric = 'pass') {
   const what = metric === 'clean' ? ' · clean pass@1' : '';
   say(`\n${chalk.hex(theme.accent).bold('  Compare')} ${chalk.hex(theme.faint)(`${names.a} → ${names.b}${what}`)}\n`);
   say(`${comparisonReport(compareRuns(a, b, metric as Metric), names)}\n`);
+}
+
+/** The models `--models` names; undefined when it isn't given. */
+function modelsNamed(typed: string | undefined): string[] | undefined {
+  if (typed === undefined) return undefined;
+  const models = typed
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
+  if (!models.length) fail(`--models takes model names separated by commas (got "${typed}")`);
+  return models;
+}
+
+async function needInstalled(config: Config, models: string[]) {
+  const missing = await unpulledModels(models, isRemote, async () =>
+    (await listModels(config.host)).map((m) => m.name),
+  ).catch((e: Error) => fail(e.message));
+  if (missing.length) fail(`Not installed: ${missing.join(', ')}`);
+}
+
+/** Isolated database: evals never touch your real memories, todos or mail. */
+async function openScratchDb() {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  process.env.QUAIL_DB = join(mkdtempSync(join(tmpdir(), 'quail-evaldb-')), 'eval.db');
+}
+
+/**
+ * `quail eval --suite initiative`: how well a model sorts mail and reads wishes. Apart from the other suites, since it
+ * has no tasks for an agent: the mails go to the model together, as the assistant sends them, and at temperature 0, so
+ * picking some of them or running them again would measure something else.
+ */
+async function initiativeCommand(config: Config, suites: string[], values: CliArgs['values']) {
+  if (suites.length > 1) fail('The suite initiative runs by itself: leave out the other suites.');
+  if (values.tasks !== undefined || values.runs !== undefined)
+    fail('The suite initiative runs all its mails once, as the assistant sorts them: leave out --tasks and --runs.');
+  const { initiativeReport } = await import('../eval/initiativescore');
+  const { modelsFor, recordRun, resultsOf, runInitiative } = await import('../eval/initiative');
+  const named = modelsNamed(values.models);
+  const picks = named ? named.map((m) => modelsFor(config, m)) : [modelsFor(config)];
+  const all = [...new Set(picks.flatMap(({ sorts, reads }) => [sorts, reads]))];
+  const hosted = named ? undefined : all.find(isHosted);
+  if (hosted)
+    fail(`${hosted} doesn't run on this Mac. To have it measured, name it: quail eval --suite initiative --models …`);
+  await needInstalled(config, all);
+  await openScratchDb();
+  const results: TaskResult[] = [];
+  for (const models of picks) {
+    const { sorts, reads } = models;
+    const who = sorts === reads ? sorts : `${sorts} sorts mail, ${reads} reads sentences`;
+    say(`\n  ${chalk.hex(theme.accent).bold(who)}`);
+    const run = await runInitiative(config, models, (line) => say(chalk.hex(theme.faint)(line))).catch((e: Error) =>
+      fail(e.message),
+    );
+    say(`\n${initiativeReport(run)}`);
+    if (values.record) say(chalk.hex(theme.faint)(`\n  every answer: ${recordRun(values.record, run)}`));
+    results.push(...resultsOf(run));
+  }
+  say(chalk.hex(theme.faint)(`\n  saved ${saveResults(results)}`));
 }
 
 /**
@@ -77,6 +138,7 @@ export async function evalCommand(config: Config, { rest, values }: CliArgs) {
   const suites = values.suite?.split(',').map((s) => s.trim());
   const noSuite = suites?.find((s) => !EVAL_SUITES.includes(s));
   if (noSuite !== undefined) fail(`No suite "${noSuite}": use ${EVAL_SUITES.join(', ')}`);
+  if (suites?.includes('initiative')) return initiativeCommand(config, suites, values);
   const inSuites = selectTasks(suites, { live: LIVE_TASKS, ...SUITES });
   const { tasks, unknown } = namedTasks(inSuites, values.tasks);
   if (unknown.length) {
@@ -85,22 +147,11 @@ export async function evalCommand(config: Config, { rest, values }: CliArgs) {
   }
   const needed = missingTools(tasks);
   if (needed.length) fail(needed.join('\n  '));
-  const models = values.models
-    ? values.models
-        .split(',')
-        .map((m) => m.trim())
-        .filter(Boolean)
-    : [...new Set([config.models.ask, config.models.chat, config.models.code])];
-  if (!models.length) fail(`--models takes model names separated by commas (got "${values.models}")`);
-  const missing = await unpulledModels(models, isRemote, async () =>
-    (await listModels(config.host)).map((m) => m.name),
-  ).catch((e: Error) => fail(e.message));
-  if (missing.length) fail(`Not installed: ${missing.join(', ')}`);
-  // Isolated database: evals never touch your real memories or todos.
-  const { mkdtempSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  process.env.QUAIL_DB = join(mkdtempSync(join(tmpdir(), 'quail-evaldb-')), 'eval.db');
+  const models = modelsNamed(values.models) ?? [
+    ...new Set([config.models.ask, config.models.chat, config.models.code]),
+  ];
+  await needInstalled(config, models);
+  await openScratchDb();
   const repeats = runs > 1 ? ` · ${runs} runs each (seeds 0–${runs - 1})` : '';
   say(
     chalk.hex(theme.faint)(

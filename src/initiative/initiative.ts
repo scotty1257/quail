@@ -45,7 +45,7 @@ export const RETRY_MS = 10 * MINUTE;
 /** How long the page says that the model didn't answer, when nothing has tried since. */
 const TROUBLE_SHOWN_MS = 2 * 60 * MINUTE;
 /** A new mail as sorting reads it: its row, what it says of itself, and what code can stand behind. */
-interface Came {
+export interface Came {
   item: InboxItem;
   data: MailIn;
   facts: MailFacts;
@@ -54,7 +54,7 @@ interface Came {
 }
 
 /** A mail that waits for sorting, or undefined: none whose data can't be read, a mission's, or one sorted already. */
-function cameOf(item: InboxItem, tones: readonly Tone[]): Came | undefined {
+export function cameOf(item: InboxItem, tones: readonly Tone[]): Came | undefined {
   const data = mailIn.safeParse(item.data).data;
   if (!isNewMail(item) || !data || data.sorted !== undefined || ofLiveMission(item.id)) return undefined;
   const sender = senderOf(item, tones) ?? { address: '', proven: false, known: false };

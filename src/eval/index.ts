@@ -231,18 +231,22 @@ function isScratchDb(path: string): boolean {
 }
 
 /**
- * Empty the memories, todos and notes tables before an eval or bench task, so one task's rows can't help the next.
- * `quail eval` and `quail bench` point QUAIL_DB at a temp file first; if that ever didn't happen, this would wipe the
- * user's real memories, so it throws and deletes nothing unless the database is in memory or under the temp folder.
+ * Throws unless quail's database is a temporary one. `quail eval` and `quail bench` point QUAIL_DB at a temp file first;
+ * if that ever didn't happen, what they delete and make up would go into the user's real records.
  */
-export function clearScratchTables(): void {
+export function needScratchDb(): void {
   const refuse = (path: string) =>
     new Error(`refusing to clear ${path}: eval and bench only clear a temporary database (set QUAIL_DB)`);
   if (!isScratchDb(dbPath())) throw refuse(dbPath());
   // getDb keeps the first handle it opened, which may predate QUAIL_DB: check the file it really has open.
-  const db = store.getDb();
-  const open = db.location() ?? ':memory:';
+  const open = store.getDb().location() ?? ':memory:';
   if (!isScratchDb(open)) throw refuse(open);
+}
+
+/** Empty the memories, todos and notes tables before an eval or bench task, so one task's rows can't help the next. */
+export function clearScratchTables(): void {
+  needScratchDb();
+  const db = store.getDb();
   db.exec('DELETE FROM memories; DELETE FROM todos; DELETE FROM notes;');
   // After the todos: deleting one leaves its id here, and the ids must start at 1 again.
   db.exec('DELETE FROM deleted_todos;');

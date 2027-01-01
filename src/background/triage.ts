@@ -206,25 +206,30 @@ async function askedOnce(
 }
 
 /**
- * Sorts what came in, as far as a model could: what it said of each item it was asked about (one it left out is
- * `digest`), and why the others weren't asked about. An old one (isOld) is never `now`, whatever the model said: a day
- * or more after it happened, it is no news. A stop throws.
+ * What the fast model said of each item, before code decides anything: one it left out, or said in words that aren't its
+ * own, has no entry. `quail eval --suite initiative` tells the model's part from code's by this. A stop throws.
  */
-export async function triaged(
+export async function answersFor(
   config: Config,
   items: readonly InboxItem[],
   wants: readonly { id: number; words: string }[],
   signal: AbortSignal,
 ): Promise<Triaged> {
   if (!items.length) return { said: new Map(), left: new Map() };
-  let found: Triaged;
   try {
-    found = await asked(config, items, wants, fastModel(config), signal);
+    return await asked(config, items, wants, fastModel(config), signal);
   } catch (e) {
     // Only finding out where the model runs is left to fail here: each request catches its own.
     if (signal.aborted) throw e;
-    found = { said: new Map(), left: new Map(items.map(({ id }) => [id, 'down'])) };
+    return { said: new Map(), left: new Map(items.map(({ id }) => [id, 'down'])) };
   }
+}
+
+/**
+ * What code takes of those answers: one the model left out is `digest`, and an old one (isOld) is never `now`, whatever
+ * the model said: a day or more after it happened, it is no news.
+ */
+export function takenOf(items: readonly InboxItem[], found: Triaged): Triaged {
   const said = new Map<number, Sorted>();
   for (const item of items) {
     if (found.left.has(item.id)) continue;
@@ -233,6 +238,17 @@ export async function triaged(
   }
   return { said, left: found.left };
 }
+
+/**
+ * Sorts what came in, as far as a model could: what code takes of what it said of each item it was asked about, and why
+ * the others weren't asked about. A stop throws.
+ */
+export const triaged = async (
+  config: Config,
+  items: readonly InboxItem[],
+  wants: readonly { id: number; words: string }[],
+  signal: AbortSignal,
+): Promise<Triaged> => takenOf(items, await answersFor(config, items, wants, signal));
 
 /**
  * Sorts what came in: one entry for each item, in their order. An item that wasn't sorted is `digest`, as is an old one

@@ -69,7 +69,9 @@ const NOT_ONE_LINE = 'Nothing was asked: type what to tell you about in one line
 const TOO_LONG = `Nothing was asked: say it in at most ${LONGEST} characters, in your own words.`;
 const UNSEEN =
   'Nothing was asked: there are characters in it that nobody can see. Type it yourself instead of pasting it.';
-const ONLY_MAIL = 'Quail can only watch your mail for now. For a day or a time, ask for a reminder or a schedule.';
+/** What the owner reads when they ask for something that doesn't come by mail. */
+export const ONLY_MAIL =
+  'Quail can only watch your mail for now. For a day or a time, ask for a reminder or a schedule.';
 const NOT_A_DAY = "Quail didn't understand the day. Write it like 8 January, at most 90 days ahead.";
 const ONE_SENDER = 'Name one address or domain at a time, and type /tell-me-when once for each.';
 const NOT_AN_ADDRESS =
@@ -367,9 +369,29 @@ const linesFor = (now: number): string[] => [
 const MAX_TOKENS = 300;
 
 /**
- * Asks the assistant's model what the words ask for. The request holds the words, and no conversation: what a page or a
- * mail said in the chat they were typed in can't reach it. Stores nothing.
+ * What the assistant's model makes of the words, before code checks it. The request holds the words, and no
+ * conversation: what a page or a mail said in the chat they were typed in can't reach it.
  */
+export const askWish = (config: Config, words: string, o: { now: () => number; signal: AbortSignal }) =>
+  askJson(config, {
+    ...{ what: 'read', run: `${randomUUID()}:wish`, role: 'assistant', lines: linesFor(o.now()) },
+    pieces: [{ heading: 'Their words', text: words, label: OWNER_SAID }],
+    ...{ schema: wish, maxTokens: MAX_TOKENS, signal: o.signal },
+  });
+
+/** What code takes of it (understood), by what this Mac's settings allow. */
+export function wishFrom(
+  config: Config,
+  words: string,
+  answer: { got: Said; label: Label },
+  now: number,
+): Understood | Refused {
+  const hasSummaries = digestTimes(config).length > 0;
+  const canProve = config.mail.trust.trim() !== '';
+  return understood(words, answer.got, { now, hasSummaries, canProve, label: answer.label });
+}
+
+/** Asks the assistant's model what the words ask for, and has code check what it said. Stores nothing. */
 export async function readWish(
   config: Config,
   typed: string,
@@ -378,15 +400,8 @@ export async function readWish(
   const words = typed.trim();
   const why = unfit(words);
   if (why) return { problem: why };
-  const answer = await askJson(config, {
-    ...{ what: 'read', run: `${randomUUID()}:wish`, role: 'assistant', lines: linesFor(o.now()) },
-    pieces: [{ heading: 'Their words', text: words, label: OWNER_SAID }],
-    ...{ schema: wish, maxTokens: MAX_TOKENS, signal: o.signal },
-  });
-  if ('problem' in answer) return { problem: answer.text };
-  const hasSummaries = digestTimes(config).length > 0;
-  const canProve = config.mail.trust.trim() !== '';
-  return understood(words, answer.got, { now: o.now(), hasSummaries, canProve, label: answer.label });
+  const answer = await askWish(config, words, o);
+  return 'problem' in answer ? { problem: answer.text } : wishFrom(config, words, answer, o.now());
 }
 
 // --- What becomes of it -------------------------------------------------------------------------------------------
