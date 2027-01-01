@@ -1,3 +1,4 @@
+import type { ThemeName } from '../../src/art/pagethemes';
 import { cellColour, litCells } from './pixel/meter';
 import type { Theme } from './theme';
 
@@ -97,6 +98,6 @@ const round = (n: number): number => Math.round(n * 100) / 100 + 0;
  * The fill's colour, in steps from green through amber to red: the colour of the cell of a ten-cell bar the fill
  * reaches (cellColour), so the colour, as well as the length, says how near the limit the count is.
  */
-export function ringColour(used: number, limit: number, theme: Theme): string {
-  return cellColour(Math.max(0, litCells(used, limit) - 1), theme);
+export function ringColour(used: number, limit: number, theme: Theme, name?: ThemeName): string {
+  return cellColour(Math.max(0, litCells(used, limit) - 1), theme, name);
 }

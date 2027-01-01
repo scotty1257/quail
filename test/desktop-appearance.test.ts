@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { asThemeChoice, storedTheme, themeStep, windowBackground } from '../electron/appearance';
+import {
+  asThemeChoice,
+  glassTints,
+  pairStep,
+  storedPair,
+  storedTheme,
+  themeStep,
+  windowBackground,
+} from '../electron/appearance';
+import { DEFAULT_PAIR, pagePalette } from '../src/art/pagethemes';
 import { THEME_COLOR } from '../web/src/theme';
 
 describe('asThemeChoice', () => {
@@ -42,5 +51,39 @@ describe('windowBackground', () => {
   it("is the page's own background in the scheme macOS draws, so a window doesn't flash the other colour", () => {
     expect(windowBackground(true)).toBe(THEME_COLOR.dark);
     expect(windowBackground(false)).toBe(THEME_COLOR.light);
+    const pair = { light: 'solarized-light', dark: 'nord' } as const;
+    expect([windowBackground(true, pair), windowBackground(false, pair)]).toEqual(['#2e3440', '#fdf6e3']);
+  });
+});
+
+describe('the light and dark themes', () => {
+  it('come from theme.json, each Fjord where it is missing, unknown or in an older file', () => {
+    expect(storedPair({ theme: 'dark', light: 'one-light', dark: 'nord' })).toEqual({
+      light: 'one-light',
+      dark: 'nord',
+    });
+    expect(storedPair({ theme: 'dark' })).toEqual(DEFAULT_PAIR);
+    expect(storedPair({ light: 'nord', dark: 3 })).toEqual(DEFAULT_PAIR);
+    for (const value of [undefined, null, 'nord', []]) expect(storedPair(value)).toEqual(DEFAULT_PAIR);
+  });
+
+  it('change when a page reports another known name, and for nothing else it could send', () => {
+    const now = { light: 'one-light', dark: 'nord' } as const;
+    expect(pairStep(now, { light: 'one-light', dark: 'dracula' })).toEqual({ light: 'one-light', dark: 'dracula' });
+    expect(pairStep(now, { light: 'fjord' })).toEqual({ light: 'fjord', dark: 'nord' });
+    for (const value of [now, undefined, null, 'dracula', {}, { light: 'dracula', dark: '__proto__' }, ['dracula']])
+      expect(pairStep(now, value)).toBeUndefined();
+  });
+
+  it("tint the glass as the page's own sidebar glass is", () => {
+    const { tintDark } = glassTints({ light: 'fjord', dark: 'nord' });
+    const hex = tintDark
+      .map((c) =>
+        Math.round(c * 255)
+          .toString(16)
+          .padStart(2, '0'),
+      )
+      .join('');
+    expect(`#${hex}`).toBe(pagePalette('dark', 'nord').glass);
   });
 });

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { mix } from '../src/art/colour';
+import { pagePalette } from '../src/art/pagethemes';
 import { FJORD } from '../src/art/palette';
 import {
   artLayout,
@@ -91,6 +93,14 @@ describe('the meadow scene', () => {
     // Birds that overlap or have flown off the edge count short, never long, so the most seen is how many there are.
     const seen = Array.from({ length: 400 }, (_, i) => groups(of(rects({ time: i * 0.37 }), 'bird')));
     expect(Math.max(...seen)).toBe(15);
+  });
+
+  it('grows out of the page it is drawn on, whatever the theme', () => {
+    const { page, ink } = pagePalette('light', 'solarized-light').roles;
+    const solarized = rects({ name: 'solarized-light' });
+    expect(new Set(of(solarized, 'bird').map((r) => r.color))).toEqual(new Set([ink]));
+    expect(of(solarized, 'grass')[0].color).toBe(mix(page, '#5f8a72', 0.3));
+    expect(of(rects(), 'grass')[0].color).toBe(mix(FJORD.light.page, '#5f8a72', 0.3));
   });
 
   it('draws birds near black by day, and by night darker over the moon than off it', () => {

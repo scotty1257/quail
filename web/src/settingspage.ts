@@ -16,6 +16,8 @@ export interface Searchable {
   label: string;
   key: string;
   help: string;
+  /** Other words a search finds it by: what its choices are called. */
+  keywords?: string;
   editable?: boolean;
 }
 
@@ -55,7 +57,9 @@ const hasWords = (text: string, words: string[]): boolean => {
 
 /** Everything a search reads of a setting: its section's name, its own name, key and description, and its badge. */
 const settingText = (section: string, item: Searchable): string =>
-  [section, item.label, item.key, item.help, item.editable === false ? READ_ONLY_TEXT : ''].join(' ');
+  [section, item.label, item.key, item.help, item.keywords ?? '', item.editable === false ? READ_ONLY_TEXT : ''].join(
+    ' ',
+  );
 
 const NONE: ReadonlySet<string> = new Set();
 

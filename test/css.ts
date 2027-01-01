@@ -9,6 +9,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
+import { DEFAULT_PAIR, pagePalette, type ThemePair } from '../src/art/pagethemes';
+import { paletteMixtures, paletteTokens } from '../src/art/palettecss';
 
 export const ROOT = join(__dirname, '..');
 export const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -315,8 +317,40 @@ export function cascaded(path: PathElement[], property: string, pseudo = '', css
   return { value: winner.value, selector: winner.selector, bySpecificity };
 }
 
+/** The tokens of the themes worn (wearPalettes), over astryx.css's: none for Fjord. */
+let worn: Record<string, string> = {};
+
+/**
+ * Reads the page in a pair of its themes (src/art/pagethemes.ts) from here on, as web/src/palettes.css draws it, so
+ * the same contrast tests measure every theme. With no pair, Fjord again.
+ */
+export function wearPalettes(pair: ThemePair = DEFAULT_PAIR): void {
+  const light = paletteTokens(pagePalette('light', pair.light));
+  const dark = paletteTokens(pagePalette('dark', pair.dark));
+  const isFjord = pair.light === 'fjord' && pair.dark === 'fjord';
+  worn = isFjord
+    ? {}
+    : {
+        ...Object.fromEntries(Object.keys(light).map((name) => [name, `light-dark(${light[name]}, ${dark[name]})`])),
+        ...wornMixtures(pair),
+      };
+}
+
+/** The mixtures a pair sets, each half Fjord's where that half's theme leaves it alone. */
+function wornMixtures(pair: ThemePair): Record<string, string> {
+  const light = paletteMixtures(pagePalette('light', pair.light));
+  const dark = paletteMixtures(pagePalette('dark', pair.dark));
+  return Object.fromEntries(
+    [...new Set([...Object.keys(light), ...Object.keys(dark)])].map((name) => [
+      name,
+      `light-dark(${light[name]?.[0] ?? dark[name]?.[1]}, ${dark[name]?.[0] ?? light[name]?.[1]})`,
+    ]),
+  );
+}
+
 /** A token as astryx.css writes it in the `[data-astryx-theme]` block, its whitespace collapsed. */
 export function themeValue(name: string): string | undefined {
+  if (worn[name]) return worn[name];
   const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
   const value = block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1];
   return value === undefined ? undefined : normalized(value);

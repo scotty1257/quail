@@ -6,6 +6,7 @@ import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { glassTints } from '../electron/appearance';
 import { SIDEBAR_GLASS } from '../electron/glass';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
@@ -1766,7 +1767,7 @@ describe('the surfaces and the one column', () => {
             .padStart(2, '0'),
         )
         .join('')}`;
-    expect({ light: hex(SIDEBAR_GLASS.tintLight), dark: hex(SIDEBAR_GLASS.tintDark) }).toEqual(
+    expect({ light: hex(glassTints().tintLight), dark: hex(glassTints().tintDark) }).toEqual(
       token('quail-sidebar-glass'),
     );
   });

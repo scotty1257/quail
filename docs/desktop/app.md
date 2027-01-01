@@ -147,6 +147,8 @@ dialogs, the sidebar's glass and the menu-bar icon's menu follow a forced Light 
 Every open window changes with it, whichever one you chose it in.
 The app remembers the choice in `theme.json`, so the next launch opens its windows in it, and a new window shows the
 page's own colour before it draws, with no flash of the other scheme.
+The Light theme and Dark theme chosen there are remembered in the same file, and tint the sidebar's glass and the new
+window's first colour.
 
 **Pasting images and screenshots.** Pasting in the message box attaches an image as it does in a browser, and the
 app also reads what a browser can't: image files copied in Finder (PNG, JPEG, GIF, WebP, HEIC and TIFF; up to eight

@@ -75,7 +75,7 @@ const bridge: DesktopBridge = {
   titleBarHidden: process.argv.includes(HIDDEN_TITLE_BAR_ARG),
   liquidGlass: process.argv.includes(LIQUID_GLASS_ARG),
   glass: (width) => ipcRenderer.send(IPC.glass, width),
-  theme: (choice) => ipcRenderer.send(IPC.theme, choice),
+  theme: (choice, pair) => ipcRenderer.send(IPC.theme, choice, pair),
   onAssistive: (fn) => {
     const listener = (_event: IpcRendererEvent, isOn: unknown) => fn(isOn);
     ipcRenderer.on(IPC.assistive, listener);

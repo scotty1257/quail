@@ -4,16 +4,23 @@ import { runInNewContext } from 'node:vm';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DARK_THEMES, DEFAULT_PAIR, LIGHT_THEMES, pageColour, type ThemePair } from '../src/art/pagethemes';
+import { sectionsToShow } from '../web/src/settingspage';
 import {
   applyTheme,
   DARK_QUERY,
   getTheme,
   getThemeChoice,
+  getThemeName,
+  getThemePair,
   type MatchMedia,
   otherTheme,
+  PAIR_KEYS,
+  readPair,
   readTheme,
   resolveTheme,
   setTheme,
+  setThemeName,
   startTheme,
   subscribeTheme,
   systemTheme,
@@ -22,7 +29,16 @@ import {
   type ThemeChoice,
   watchSystemTheme,
 } from '../web/src/theme';
-import { chooseTheme, SettingsPage, THEME_OPTIONS, ThemeSelector, themeSetting } from '../web/src/views/Settings';
+import {
+  chooseTheme,
+  chooseThemeName,
+  SettingsPage,
+  THEME_OPTIONS,
+  ThemeNameSelector,
+  ThemeSelector,
+  themeNameSetting,
+  themeSetting,
+} from '../web/src/views/Settings';
 import { ThemeButton, toggleTheme } from '../web/src/views/ThemeButton';
 
 const storing = (value: string | null) => ({ getItem: () => value });
@@ -163,11 +179,11 @@ describe('the desktop app hears the choice', () => {
     vi.stubGlobal('quailDesktop', { theme });
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
     setTheme('dark');
-    expect(theme).toHaveBeenLastCalledWith('dark');
+    expect(theme).toHaveBeenLastCalledWith('dark', DEFAULT_PAIR);
     startTheme()();
-    expect(theme).toHaveBeenLastCalledWith('dark');
+    expect(theme).toHaveBeenLastCalledWith('dark', DEFAULT_PAIR);
     setTheme('system');
-    expect(theme.mock.calls).toEqual([['dark'], ['dark'], ['system']]);
+    expect(theme.mock.calls).toEqual(['dark', 'dark', 'system'].map((choice) => [choice, DEFAULT_PAIR]));
   });
 
   it('tells nothing to an app that predates the call, nor in a browser', () => {
@@ -230,6 +246,57 @@ describe('watchSystemTheme', () => {
   });
 });
 
+describe('the light and the dark theme chosen', () => {
+  const store = (values: Record<string, string>) => ({
+    getItem: (key: string) => values[key] ?? null,
+    setItem: (key: string, value: string) => void (values[key] = value),
+  });
+  afterEach(() => {
+    setThemeName('light', 'fjord');
+    setThemeName('dark', 'fjord');
+    setTheme('system');
+  });
+
+  it('are the stored names, each Fjord when missing, unknown, for the other scheme or blocked', () => {
+    expect(readPair(store({ 'quail.theme.light': 'ayu-light', 'quail.theme.dark': 'one-dark' }))).toEqual({
+      light: 'ayu-light',
+      dark: 'one-dark',
+    });
+    expect(readPair(store({ 'quail.theme.light': 'one-dark', 'quail.theme.dark': 'sepia' }))).toEqual(DEFAULT_PAIR);
+    expect(readPair({ getItem: throwing })).toEqual(DEFAULT_PAIR);
+    expect(readPair(undefined)).toEqual(DEFAULT_PAIR);
+  });
+
+  it('are stored apart, and the page carries the name of the one drawn, as the device and the choice change', () => {
+    const { doc, meta, dataset } = fakeDocument();
+    const values: Record<string, string> = {};
+    const theme = vi.fn();
+    const media = fakeMedia(false);
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('localStorage', store(values));
+    vi.stubGlobal('matchMedia', media.matchMedia);
+    vi.stubGlobal('quailDesktop', { theme });
+    setTheme('system');
+    const stop = watchSystemTheme(media.matchMedia);
+    setThemeName('dark', 'nord');
+    expect(dataset).toEqual({});
+    setThemeName('light', 'github-light');
+    expect(values).toMatchObject({ [PAIR_KEYS.light]: 'github-light', [PAIR_KEYS.dark]: 'nord' });
+    expect(dataset).toEqual({ palette: 'github-light' });
+    expect(meta.content).toBe('#ffffff');
+    media.set(true);
+    expect(dataset).toEqual({ palette: 'nord' });
+    expect(getThemeName()).toBe('nord');
+    expect(meta.content).toBe('#2e3440');
+    setTheme('light');
+    expect(dataset).toEqual({ theme: 'light', palette: 'github-light' });
+    expect(theme).toHaveBeenLastCalledWith('light', { light: 'github-light', dark: 'nord' });
+    setThemeName('light', 'fjord');
+    expect(dataset).toEqual({ theme: 'light' });
+    stop();
+  });
+});
+
 describe('the choice made in another window or tab', () => {
   /** This page, started on a stored choice, with a second page that shares its storage. */
   function twoPages(first: ThemeChoice) {
@@ -273,6 +340,25 @@ describe('the choice made in another window or tab', () => {
     off();
   });
 
+  it('is followed for a theme of either scheme too', () => {
+    const { doc, dataset } = fakeDocument();
+    const events = new EventTarget();
+    const values: Record<string, string> = { [THEME_KEY]: 'dark' };
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('localStorage', { getItem: (key: string) => values[key] ?? null, setItem: () => {} });
+    vi.stubGlobal('addEventListener', events.addEventListener.bind(events));
+    vi.stubGlobal('removeEventListener', events.removeEventListener.bind(events));
+    setTheme('dark');
+    const stop = startTheme();
+    values[PAIR_KEYS.dark] = 'dracula';
+    events.dispatchEvent(Object.assign(new Event('storage'), { key: PAIR_KEYS.dark }));
+    expect(getThemePair()).toEqual({ light: 'fjord', dark: 'dracula' });
+    expect(dataset.palette).toBe('dracula');
+    stop();
+    setThemeName('dark', 'fjord');
+    setTheme('system');
+  });
+
   it('is System again when the storage is cleared, and other keys change nothing', () => {
     const page = twoPages('dark');
     page.storedElsewhere('x', 'quail.other');
@@ -309,6 +395,33 @@ describe('web/theme.js, the script that runs before the first paint', () => {
     runInNewContext(source, globals);
     expect({ ...page.dataset }).toEqual({ ...expected.dataset });
     expect(page.meta.content).toBe(expected.meta.content);
+  });
+
+  const names = [
+    ...[...LIGHT_THEMES, ...DARK_THEMES].map((t) => t.name as string),
+    'sepia',
+    '__proto__',
+    'hasOwnProperty',
+    null,
+  ];
+  it.each(names)('agrees with theme.ts for the theme %s stored for both schemes', (name) => {
+    for (const scheme of ['light', 'dark'] as const) {
+      const values: Record<string, string | null> = {
+        [THEME_KEY]: scheme,
+        [PAIR_KEYS.light]: name,
+        [PAIR_KEYS.dark]: name,
+      };
+      const storage = { getItem: (key: string) => values[key] ?? null };
+      const pair: ThemePair = readPair(storage);
+      const expected = fakeDocument();
+      applyTheme(scheme, scheme, expected.doc, pair[scheme]);
+      const page = fakeDocument();
+      // One left by an earlier page must not survive a stored Fjord.
+      page.dataset.palette = 'nord';
+      runInNewContext(source, { document: page.doc, localStorage: storage });
+      expect({ ...page.dataset }).toEqual({ ...expected.dataset });
+      expect(page.meta.content).toBe(pageColour(scheme, pair[scheme]));
+    }
   });
 
   it('reads the key theme.ts writes, and touches nothing but the theme', () => {
@@ -351,6 +464,30 @@ describe('the settings page', () => {
     expect(getThemeChoice()).toBe('light');
     chooseTheme('system');
     expect(getThemeChoice()).toBe('system');
+  });
+});
+
+describe('the theme selectors', () => {
+  it('list each scheme’s themes with a swatch, showing the one chosen, and a search finds them by name', () => {
+    const html = renderToStaticMarkup(createElement(ThemeNameSelector, { scheme: 'dark', name: 'everforest-dark' }));
+    expect(html).toContain('Dark theme');
+    expect(html).toContain('Everforest Dark');
+    expect(html).toContain('class="theme-swatch"');
+    expect(html).not.toContain('style=');
+    const page = renderToStaticMarkup(createElement(SettingsPage, { request: (() => new Promise(() => {})) as never }));
+    expect(page).toContain('Light theme');
+    expect(page).toContain('Dark theme');
+    const sections = [{ title: 'Appearance', items: [themeNameSetting('light'), themeNameSetting('dark')] }];
+    expect(sectionsToShow(sections, 'nord')[0].items.map((i) => i.label)).toEqual(['Dark theme']);
+  });
+
+  it('store a choice of their own scheme, and nothing else', () => {
+    chooseThemeName('light', 'gruvbox-light');
+    chooseThemeName('dark', 'gruvbox-light');
+    chooseThemeName('light', 'sepia');
+    chooseThemeName('light', null);
+    expect(getThemePair()).toEqual({ light: 'gruvbox-light', dark: 'fjord' });
+    chooseThemeName('light', 'fjord');
   });
 });
 

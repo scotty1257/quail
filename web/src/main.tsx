@@ -7,6 +7,7 @@ import { Announcer } from './announcer';
 import { allowFromMenu, allowHeld, keepHeldAllowFromMenu, subscribeAllowHeld } from './approval';
 import { challengeFrom } from './appsignin';
 import './astryx.css';
+import './palettes.css';
 import './app.css';
 import { watchAttention } from './attention';
 import { composerAsks } from './composerask';

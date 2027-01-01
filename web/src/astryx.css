@@ -39,6 +39,8 @@
   --color-icon-primary: light-dark(#182424, #e0ecec);
   --color-icon-gray: light-dark(#4c6060, #93abab);
   --color-text-gray: light-dark(#182424, #e0ecec);
+  /* Words on a sky or a chart's fill: the ink, or a stronger one in a theme whose ink is too soft there. */
+  --quail-strong-ink: light-dark(#182424, #e0ecec);
   /*
    * Disabled text and icons are muted at 75%: 3.1:1 or more on the page, the surface, code and the muted fill in both
    * themes (at 70% the light page fell to 2.9:1). On the light sel they read 2.9:1, but nothing disabled sits on it: a
@@ -475,6 +477,8 @@
   --quail-down: var(--color-text-error);
   --quail-compare-1: var(--color-accent);
   --quail-compare-2: light-dark(#2f68c0, #2f8fd0);
+  /* The Money page's deepest day. A theme whose strong ink leaves the number on it short of 4.5:1 mixes in more. */
+  --quail-deepest-day: color-mix(in oklab, var(--quail-chart-1) 85%, var(--quail-strong-ink));
   --quail-compare-3: var(--quail-mode-code);
   --quail-compare-4: var(--color-text-primary);
   /*

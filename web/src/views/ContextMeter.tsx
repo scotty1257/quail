@@ -14,8 +14,8 @@ import {
   tickCut,
   tickLine,
 } from '../contextring';
-import { METER_PALETTE } from '../pixel/meter';
-import { useTheme } from '../theme';
+import { meterPalette } from '../pixel/meter';
+import { useTheme, useThemeName } from '../theme';
 
 /**
  * How full the context is, in the composer's footer just before Send: a small ring that fills clockwise from the top
@@ -94,6 +94,7 @@ function ContextRing({
   tick?: number;
 }): ReactNode {
   const theme = useTheme();
+  const name = useThemeName();
   // An id a url() reference can name as written: React's ids carry characters a fragment would need escaped.
   const cutId = `context-ring-cut-${useId().replace(/[^\w-]/g, '')}`;
   const middle = RING_BOX / 2;
@@ -109,11 +110,11 @@ function ContextRing({
         </mask>
       )}
       <g mask={cut && `url(#${cutId})`}>
-        <circle {...circle} stroke={METER_PALETTE[theme].track} strokeWidth={RING_TRACK_WIDTH} />
+        <circle {...circle} stroke={meterPalette(theme, name).track} strokeWidth={RING_TRACK_WIDTH} />
         <circle
           {...circle}
           strokeWidth={RING_WIDTH}
-          stroke={ringColour(used, limit, theme)}
+          stroke={ringColour(used, limit, theme, name)}
           pathLength={100}
           strokeDasharray={`${(fill * 100).toFixed(2)} 100`}
           transform={`rotate(-90 ${middle} ${middle})`}

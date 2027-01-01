@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { glassTints } from '../electron/appearance';
 import { type GlassAddon, glassPanel, loadGlass, SIDEBAR_GLASS } from '../electron/glass';
 
 describe('glassPanel', () => {
@@ -7,9 +8,10 @@ describe('glassPanel', () => {
       width: 240,
       inset: SIDEBAR_GLASS.inset,
       radius: SIDEBAR_GLASS.radius,
-      tintLight: [...SIDEBAR_GLASS.tintLight],
-      tintDark: [...SIDEBAR_GLASS.tintDark],
+      ...glassTints(),
     });
+    const nord = glassTints({ light: 'fjord', dark: 'nord' });
+    expect(glassPanel(240, 1100, 1, nord)).toMatchObject(nord);
   });
 
   it("scales the width, inset and radius by the page's zoom, so the panel meets the margin the page draws", () => {
@@ -32,7 +34,7 @@ describe('glassPanel', () => {
   });
 
   it('tints in sRGB components between 0 and 1', () => {
-    for (const tint of [SIDEBAR_GLASS.tintLight, SIDEBAR_GLASS.tintDark]) {
+    for (const tint of Object.values(glassTints({ light: 'github-light', dark: 'nord' }))) {
       expect(tint).toHaveLength(4);
       for (const c of tint) expect(c >= 0 && c <= 1, String(c)).toBe(true);
     }

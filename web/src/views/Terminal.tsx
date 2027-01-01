@@ -31,7 +31,7 @@ import {
   windowFull,
 } from '../terminal/pane';
 import { TERMINAL_FONT, TERMINAL_FONT_SIZE, type TerminalColors, terminalColors } from '../terminal/theme';
-import { useTheme } from '../theme';
+import { useTheme, useThemeName } from '../theme';
 
 /**
  * The emulator's module, fetched on first use from its own file (TERMINAL_MODULE): a path rather than a specifier,
@@ -223,8 +223,9 @@ export function TerminalPane({
   // Each Restart is a new run: a new emulator and a new shell.
   const [run, setRun] = useState(0);
   const theme = useTheme();
-  const themeNow = useRef(theme);
-  themeNow.current = theme;
+  const themeName = useThemeName();
+  const colorsNow = useRef(terminalColors(theme, themeName));
+  colorsNow.current = terminalColors(theme, themeName);
   const cwdNow = useRef(cwd);
   cwdNow.current = cwd;
   const beforeNow = useRef(before);
@@ -247,7 +248,7 @@ export function TerminalPane({
   useEffect(() => {
     const el = host.current;
     if (!el) return;
-    const colors = () => terminalColors(themeNow.current);
+    const colors = () => colorsNow.current;
     const nameOf = (other: string) =>
       other === HOME_TERMINAL ? 'Home' : quoted({ title: titleNow.current(other) ?? null });
     const others = () => shellsElsewhere(owner).map(nameOf);
@@ -266,7 +267,7 @@ export function TerminalPane({
     };
   }, [terminal, owner, run]);
 
-  useEffect(() => live?.emulator()?.setColors(terminalColors(theme)), [theme, live]);
+  useEffect(() => live?.emulator()?.setColors(terminalColors(theme, themeName)), [theme, themeName, live]);
 
   const shellShown = phase.kind === 'running' || phase.kind === 'exited';
   const restart = (

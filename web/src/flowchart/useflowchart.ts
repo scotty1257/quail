@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useTheme } from '../theme';
+import { useTheme, useThemeName } from '../theme';
 import { type FlowchartImage, flowchartImage, flowchartKept } from './load';
 
 /**
@@ -9,18 +9,19 @@ import { type FlowchartImage, flowchartImage, flowchartKept } from './load';
  */
 export function useFlowchart(source: string | undefined): FlowchartImage | undefined {
   const theme = useTheme();
+  const name = useThemeName();
   const [drawn, setDrawn] = useState<{ source: string; image: FlowchartImage | undefined }>();
-  const kept = source === undefined ? undefined : flowchartKept(source, theme);
+  const kept = source === undefined ? undefined : flowchartKept(source, theme, name);
   useEffect(() => {
     if (source === undefined) return;
     let gone = false;
-    void flowchartImage(source, theme).then((image) => {
+    void flowchartImage(source, theme, name).then((image) => {
       if (!gone) setDrawn({ source, image });
     });
     return () => {
       gone = true;
     };
-  }, [source, theme]);
+  }, [source, theme, name]);
   if (source === undefined) return undefined;
   return kept ?? (drawn?.source === source ? drawn.image : undefined);
 }

@@ -2319,6 +2319,11 @@ button.row-title:disabled {
   max-width: 100%;
 }
 
+/* The theme's colours beside its name: never squeezed by a long name. */
+.theme-swatch {
+  flex: none;
+}
+
 /* A text field for a short value (a name, a colour) is one middle width; a path or an address keeps
    the row (web/src/settingspage.ts textFieldWidth). */
 .field-text {
@@ -6720,7 +6725,7 @@ button.row-title:disabled {
   display: flex;
   flex-direction: column;
   margin: 0;
-  color: var(--color-text-primary);
+  color: var(--quail-strong-ink);
   font-size: var(--quail-message-size);
   line-height: 1.4;
 }
@@ -8130,14 +8135,16 @@ button.row-title:disabled {
 
 .money [data-step="3"] {
   background-color: color-mix(in oklab, var(--quail-chart-1) 44%, var(--color-background-surface));
+  color: var(--quail-strong-ink);
 }
 
 .money [data-step="4"] {
   background-color: color-mix(in oklab, var(--quail-chart-1) 60%, var(--color-background-surface));
+  color: var(--quail-strong-ink);
 }
 
 .money [data-step="5"] {
-  background-color: color-mix(in oklab, var(--quail-chart-1) 85%, var(--color-text-primary));
+  background-color: var(--quail-deepest-day);
   color: var(--color-on-accent);
 }
 

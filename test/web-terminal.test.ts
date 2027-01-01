@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pagePalette } from '../src/art/pagethemes';
 import { COVEY, FJORD } from '../src/art/palette';
 import type { Connection } from '../web/src/connection';
 import {
@@ -233,6 +234,15 @@ describe("the terminal pane's logic", () => {
     }
     expect(terminalColors('dark').background).toBe('#142020');
     expect(terminalColors('light').background).toBe('#e6eeee');
+  });
+
+  it('draws in the theme chosen for the scheme', () => {
+    const { roles } = pagePalette('dark', 'nord');
+    expect(terminalColors('dark', 'nord')).toMatchObject({
+      background: roles.code,
+      foreground: roles.ink,
+      red: roles.danger,
+    });
   });
 
   it('loads the emulator by path, from its own build entry', () => {

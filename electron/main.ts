@@ -48,6 +48,7 @@ import {
   type WebContents,
 } from 'electron';
 import { asEggLook } from '../src/art/egglook';
+import { DEFAULT_PAIR, type ThemePair } from '../src/art/pagethemes';
 import { Attention } from '../src/interaction/attention';
 import { configPath } from '../src/paths';
 import { appBundleOf, setOpenAtLogin } from '../src/util/openatlogin';
@@ -56,7 +57,7 @@ import { QUAIL_VERSION, REPOSITORY_URL } from '../src/version';
 import { TileSource } from '../src/web/tiles';
 import type { DesktopCommand, EngineInfo, KeySaved, TerminalOpened, WindowState } from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
-import { storedTheme, themeStep, windowBackground } from './appearance';
+import { glassTints, pairStep, storedPair, storedTheme, themeStep, windowBackground } from './appearance';
 import { AssistiveWatch, LOOK_MS } from './assistive';
 import {
   closeQuestion,
@@ -158,6 +159,12 @@ const STATIC_DIR = join(DIST, 'web');
 
 /** The sidebar's Liquid Glass (electron/glass.ts): undefined when the add-on is missing or the Mac predates macOS 26. */
 const GLASS = loadGlass(join(DIST, 'desktop-glass.node'));
+
+/** The light and the dark theme chosen, for what the Mac's side draws in their colours. */
+let themes: ThemePair = DEFAULT_PAIR;
+
+/** The sidebar width each window's page last reported, so its glass can be drawn again in another theme. */
+const glassWidths = new WeakMap<BrowserWindow, unknown>();
 
 /** How long window moves and navigations settle before windows.json is written. */
 const SAVE_WINDOWS_DELAY_MS = 500;
@@ -594,7 +601,7 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
     minHeight: 320,
     // The page's colour until it paints. An app window's title bar options replace it with a clear background, which
     // the vibrancy and the sidebar's glass draw through; an opaque one would hide them.
-    backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
+    backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors, themes),
     ...titleBar.window,
     title: 'Quail',
     show: false,
@@ -960,11 +967,11 @@ function listenToPages(): void {
   });
   listen(IPC.glass, (event, width) => {
     const win = BrowserWindow.fromWebContents(event.sender);
-    if (!win || !GLASS) return;
-    const panel = glassPanel(width, win.getContentBounds().width, event.sender.getZoomFactor());
-    GLASS.setGlass(win.getNativeWindowHandle(), panel);
+    if (!win) return;
+    glassWidths.set(win, width);
+    drawGlass(win);
   });
-  listen(IPC.theme, (_event, choice) => setTheme(choice));
+  listen(IPC.theme, (_event, choice, pair) => setTheme(choice, pair));
   listen(IPC.assistive, (event) => event.sender.send(IPC.assistive, assistive.answer()));
   answer(IPC.engineInfo, (): EngineInfo => ({ appVersion: QUAIL_VERSION, configPath: configPath(), ...engine.info() }));
   answer(IPC.keys, () => storedKeys.statuses(engineEnv));
@@ -1333,18 +1340,34 @@ function watchAssistive(): void {
 
 /** The theme theme.json remembers, in force before the first window opens. */
 function applyStoredTheme(): void {
-  nativeTheme.themeSource = storedTheme(readJson(themeFile()));
+  const saved = readJson(themeFile());
+  nativeTheme.themeSource = storedTheme(saved);
+  themes = storedPair(saved);
+}
+
+/** Puts the glass on a window's sidebar column, at the width its page reported and in the themes chosen. */
+function drawGlass(win: BrowserWindow): void {
+  if (!GLASS || !glassWidths.has(win)) return;
+  const zoom = win.webContents.getZoomFactor();
+  const panel = glassPanel(glassWidths.get(win), win.getContentBounds().width, zoom, glassTints(themes));
+  GLASS.setGlass(win.getNativeWindowHandle(), panel);
 }
 
 /**
  * A page's theme choice (Settings): macOS draws title bars, menus, dialogs, the glass and the menu-bar icon's menu in
- * it, and theme.json remembers it. Anything but system, light or dark is ignored.
+ * it, and theme.json remembers it, with the light and the dark theme chosen, which the glass and new windows take.
+ * Anything but system, light or dark is ignored, and so is a theme this app doesn't know.
  */
-function setTheme(value: unknown): void {
+function setTheme(value: unknown, pairValue?: unknown): void {
   const choice = themeStep(nativeTheme.themeSource, value);
-  if (!choice) return;
-  nativeTheme.themeSource = choice;
-  writeJson(themeFile(), { theme: choice });
+  const pair = pairStep(themes, pairValue);
+  if (!choice && !pair) return;
+  if (choice) nativeTheme.themeSource = choice;
+  if (pair) {
+    themes = pair;
+    for (const win of BrowserWindow.getAllWindows()) drawGlass(win);
+  }
+  writeJson(themeFile(), { theme: nativeTheme.themeSource, ...themes });
 }
 
 /**

@@ -13,6 +13,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { asThemeName, DARK_THEMES, LIGHT_THEMES, type Scheme, type ThemeName } from '../../../src/art/pagethemes';
 import type { FieldWithValue } from '../../../src/engine/protocol/results';
 import type { Connection } from '../connection';
 import type { DesktopBridge, EngineInfo, KeySaved, KeySource, KeyStatus } from '../desktop';
@@ -45,7 +46,7 @@ import {
   unfoldSection,
 } from '../settingspage';
 import { disclosure, useCollapsible } from '../sidebar';
-import { setTheme, type ThemeChoice, useThemeChoice } from '../theme';
+import { setTheme, setThemeName, type ThemeChoice, useThemeChoice, useThemePair } from '../theme';
 import { setReadAloud, useReadAloud } from '../voice/readaloud';
 import { type LoadedModels, ModelPicker, useModels } from './ModelPicker';
 import {
@@ -65,6 +66,7 @@ import {
   useTypedSince,
 } from './page';
 import { schedulesPageSection } from './Schedules';
+import { ThemeSwatch } from './ThemeSwatch';
 
 export type { FieldWithValue };
 
@@ -918,6 +920,47 @@ export function ThemeSelector({ theme, setting }: { theme: ThemeChoice; setting:
   );
 }
 
+/** The selector of the theme drawn in light, and the one in dark: a name, and a swatch of its colours. */
+const THEME_NAME_OPTIONS = { light: themeOptions('light', LIGHT_THEMES), dark: themeOptions('dark', DARK_THEMES) };
+
+function themeOptions(scheme: Scheme, themes: readonly { name: ThemeName; label: string }[]) {
+  return themes.map(({ name, label }) => ({
+    value: name as string,
+    label,
+    icon: <ThemeSwatch scheme={scheme} name={name} />,
+  }));
+}
+
+/** Applies a choice of the light or the dark theme; null or a name that is not one of its themes changes nothing. */
+export function chooseThemeName(scheme: Scheme, value: string | null): void {
+  const name = asThemeName(scheme, value);
+  if (name) setThemeName(scheme, name);
+}
+
+/** What a search reads of the two theme selectors, their themes' names among it. */
+export const themeNameSetting = (scheme: Scheme): Searchable => ({
+  label: scheme === 'light' ? 'Light theme' : 'Dark theme',
+  key: '',
+  help: `The colours used when Quail is ${scheme}.`,
+  keywords: [...THEME_NAME_OPTIONS[scheme].map((o) => o.label), 'colours colors'].join(' '),
+});
+
+/** The light or the dark theme's selector, showing the one chosen; a choice is stored by the page. */
+export function ThemeNameSelector({ scheme, name }: { scheme: Scheme; name: ThemeName }): ReactNode {
+  const { label, help } = themeNameSetting(scheme);
+  return (
+    <Selector
+      label={label}
+      description={help}
+      options={THEME_NAME_OPTIONS[scheme]}
+      variant="secondary"
+      controlClassName="field-select"
+      value={name}
+      onChange={(value: string | null) => chooseThemeName(scheme, value)}
+    />
+  );
+}
+
 /** What a search reads of the Home background switch. It has no config key: the page keeps the choice, as the theme. */
 export const homeBackgroundSetting = (inApp: boolean): Searchable => ({
   label: 'Home background',
@@ -1375,6 +1418,7 @@ export function SettingsPage({
 }): ReactNode {
   const [error, setError] = useState<string>();
   const theme = useThemeChoice();
+  const themes = useThemePair();
   const homeBackground = useHomeBackground();
   const readAloud = useReadAloud();
   const fields = useLoad(async () => (await request('config.fields', {})).fields, []);
@@ -1412,15 +1456,22 @@ export function SettingsPage({
     );
   const inApp = desktop !== undefined;
   const themeItem = themeSetting(inApp);
+  const [lightItem, darkItem] = [themeNameSetting('light'), themeNameSetting('dark')];
   const homeBackgroundItem = homeBackgroundSetting(inApp);
   const readAloudItem = readAloudSetting(inApp);
   const appearance: PageSection = {
     title: 'Appearance',
-    items: [themeItem, homeBackgroundItem],
+    items: [themeItem, lightItem, darkItem, homeBackgroundItem],
     body: (matches) => (
       <>
         <div className="field-row field-block" hidden={!matches(themeItem)}>
           <ThemeSelector theme={theme} setting={themeItem} />
+        </div>
+        <div className="field-row field-block" hidden={!matches(lightItem)}>
+          <ThemeNameSelector scheme="light" name={themes.light} />
+        </div>
+        <div className="field-row field-block" hidden={!matches(darkItem)}>
+          <ThemeNameSelector scheme="dark" name={themes.dark} />
         </div>
         <div className="field-row field-block" hidden={!matches(homeBackgroundItem)}>
           <HomeBackgroundSwitch on={homeBackground} setting={homeBackgroundItem} />

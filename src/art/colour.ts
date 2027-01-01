@@ -43,3 +43,60 @@ export function colorAt(stops: string[], t: number, cyclic = false): string {
 export function bands(stops: string[], n: number, cyclic = true): string[] {
   return Array.from({ length: n }, (_, i) => colorAt(stops, i / n, cyclic));
 }
+
+/** WCAG's relative luminance of a colour: 0 for black, 1 for white. */
+function luminance(hex: string): number {
+  const [r, g, b] = toRgb(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG's contrast between two colours, from 1 to 21. */
+export function contrast(a: string, b: string): number {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const fromLinear = (v: number) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
+
+/** A colour as OKLab's three cone responses, its step before lightness, a and b. */
+function toLms(hex: string): RGB {
+  const [r, g, b] = toRgb(hex).map((v) => toLinear(v / 255));
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [l, m, s];
+}
+
+/**
+ * `hex` with `by` added to its OKLab lightness (0 to 1) and its hue and strength kept, as far as sRGB holds them: a
+ * mix toward white or black would wash a colour out on the way.
+ */
+export function lighten(hex: string, by: number): string {
+  const [l, m, s] = toLms(hex);
+  // OKLab's lightness adds to each cone response alike, so the shift needs no trip through its a and b.
+  const [x, y, z] = [l, m, s].map((v) => Math.max(0, v + by) ** 3);
+  return toHex([
+    fromLinear(Math.max(0, 4.0767416621 * x - 3.3077115913 * y + 0.2309699292 * z)) * 255,
+    fromLinear(Math.max(0, -1.2684380046 * x + 2.6097574011 * y - 0.3413193965 * z)) * 255,
+    fromLinear(Math.max(0, -0.0041960863 * x - 0.7034186147 * y + 1.707614701 * z)) * 255,
+  ]);
+}
+
+/** How far apart two colours look: their distance in OKLab, × 100. About 2 is the least an eye sees. */
+export function apart(a: string, b: string): number {
+  const [x, y] = [toOklab(a), toOklab(b)];
+  return 100 * Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+
+function toOklab(hex: string): RGB {
+  const [l, m, s] = toLms(hex);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
