@@ -847,6 +847,14 @@ is. A standing yes for one sender is the starter "Archive mail from one sender" 
 still asks for more than five mails at once, for someone you write to, and for mail that looked urgent or wasn't
 sorted.
 
+At the times in `assistant.digests` (`"8:00, 18:00"`; empty means none) quail makes a summary: what the day holds
+(from 14:00 on, what tomorrow holds), what needs an answer, what is still open, what quail did by itself, what it held
+back, what it gave up and what it couldn't read. It needs no model. One that was missed while the Mac slept comes once
+when you are back, and it waits for quiet hours and meetings to end, so a time inside your quiet hours never comes. The
+first summary also says how many people wait for an answer from the two weeks before you set up mail, at most ten. For
+now you get the notification, with the number of things in it; the screen that shows the whole summary is still being
+built.
+
 On your phone, quail web's Assistant page shows what the Mac waits on, whole, and when the Mac was last heard. Add it to
 the Home Screen on the iPhone, open it from there and press **Allow notifications** so quail rings the phone when it
 needs you; the push only opens the page. **Yes** asks for your passkey; **No**, **Stop** and **Pause** don't. The cards
@@ -888,6 +896,13 @@ from the mails in your Inbox, never from what the model wrote: a new mail goes t
 written with by name, at most 10. quail looks in Sent before it sends, so a mail goes out once even when the connection
 breaks; if it can't look, it sends nothing. An account with no Sent folder keeps no copy, and then quail can't tell
 afterwards whether a mail went out. A draft that quail leaves can be taken back.
+
+A mail or a draft can take files along ("send Dana the contract, it's in Documents"): up to 10, and 18 MB together. The
+card shows each one's name, size and folder, and quail always asks, whatever else you allowed. When a file has changed
+since your yes, nothing is sent. quail refuses files in private places, files named like logins (`.env`,
+`credentials.json`), folders, files with a second hard link, and names with characters that don't show or with `=?` in
+them. A rule that denies reading a file keeps it from being mailed too, and so does one such as
+`mail(~/Private/**)` under `deny`.
 
 The account goes to `[mail]` in config.toml, and the password to `~/.config/quail/mail-password`, which only you can
 read. quail signs in over an encrypted connection or not at all, except to a server on this Mac. The password is only for

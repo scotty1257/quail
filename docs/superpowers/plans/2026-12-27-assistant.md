@@ -3436,6 +3436,19 @@ ref `gaveup:<job>` of nudgesRunner
 
 ### Wave 13: The summary
 
+**Landed** 2027-01-01: A9b and IJ. Decided: an edit never changes a card's files, in a chat or at the desk
+(`hasSameFiles` in `src/autonomy/digest.ts`), and deny rules are judged on the card's real paths too; a file with a second
+hard link or `=?` in its name is refused; files go as `application/octet-stream`. A line is put off by an open look for
+one summary at most; it counts as answered only when the owner's mail went to that person; "Still open" alone makes no
+notification; the notice carries its `day`; a late summary is skipped when the next is under an hour away and nearer.
+`didLines()` is in `src/autonomy/words.ts`. For IK1 and IK2, since no surface shows the whole summary yet: `digestWords`
+turns a body into text, `DigestBody` also has `unread`, `failed` and `moreReminders`, `did` ids may have been undone
+since, and Later on a line of a summary comes back at the next one. Open: with no `digests` lines stay `ready` for ever and
+mission notices marked `summary` are never told (`wayOf` shouldn't answer `summary` then); `quail doctor` could say that
+a time lies in the quiet hours; "you took back 3 of the last 10" (spec-autonomy 6.2) has no place yet. Still to try:
+mailing a file through a real provider, a file iCloud hasn't downloaded, the new `files` argument on Ornith (core 16.6),
+and a real morning and evening.
+
 Ends with: At 8:00 and 18:00 one notification with the day, what changed and what quail did. A mail can take files along.
 
 #### A9b. A mail with a file
