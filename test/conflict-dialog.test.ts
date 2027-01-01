@@ -1,15 +1,19 @@
 import { stripVTControlCharacters } from 'node:util';
-import { renderToString } from 'ink';
+import { render, renderToString } from 'ink';
 import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { Conflict } from '../src/git/fileside';
 import { conflictEffects } from '../src/interaction/conflictpatch';
+import { LET_GO_MS } from '../src/interaction/heldkey';
 import type { CommandHost } from '../src/interaction/slash';
 import { type ConflictPrompt, conflictKey, conflictOptions, conflictPatch, renderConflicts } from '../src/ui/conflict';
 import { ConflictDialog } from '../src/ui/conflictdialog';
+import { inkOptions } from '../src/ui/inkoptions';
+import { startKeyReports } from '../src/ui/keyreports';
 import { commandHostFor } from '../src/ui/slash';
 import type { SlashContext } from '../src/ui/slash/context';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
+import { ENTER, KittyTerminal } from './kitty-terminal';
 
 const file = (s: string) => ({ kind: 'file' as const, bytes: Buffer.from(s) });
 const plain = (s: string) => stripVTControlCharacters(s);
@@ -201,5 +205,40 @@ describe('what a command asks in the box', () => {
     const { prompt, answer } = ask({ body: 'x', choices });
     prompt.onChoose(prompt.options[1].value);
     expect(await answer).toBe('always');
+  });
+});
+
+describe('a second box in the place of the first', () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const boxOf = (title: string): ConflictPrompt => ({
+    ...{ title, preview: title, onChoose: () => {} },
+    options: [
+      { label: 'Cancel', value: 'cancel' },
+      { label: 'Watch for it', value: 'watch' },
+    ],
+  });
+
+  it('starts on its first choice, and no key pressed for the first answers it', async () => {
+    const t = new KittyTerminal();
+    const got: string[] = [];
+    const box = (prompt: ConflictPrompt) =>
+      createElement(ConflictDialog, { prompt, onChoose: (c) => void got.push(`${prompt.title}: ${c}`) });
+    const options = inkOptions(false, await startKeyReports(t.stdin, t.stdout));
+    const io = { stdin: t.stdin, stdout: t.stdout, patchConsole: false, interactive: true };
+    const [first, second] = [boxOf('first'), boxOf('second')];
+    const app = render(box(first), { ...options, ...io });
+    await wait(APPROVAL_GRACE_MS * 2);
+    t.stdin.push('\x1b[B');
+    await wait(50);
+    app.rerender(box(second));
+    await wait(20);
+    // Meant for the first: it comes too soon after the second was drawn.
+    t.tap(ENTER);
+    await wait(LET_GO_MS + 100);
+    expect(got).toEqual([]);
+    t.tap(ENTER);
+    await wait(100);
+    expect(got).toEqual(['second: cancel']);
+    app.unmount();
   });
 });

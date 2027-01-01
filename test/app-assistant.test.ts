@@ -9,6 +9,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { LET_GO_MS } from '../src/interaction/heldkey';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/assistant';
+import { openWants } from '../src/store/nudges';
 import { App } from '../src/ui/app';
 import { stoodStill } from '../src/ui/awake';
 import { FakeOllama, type FakeRequest, type Reply } from './fake-ollama';
@@ -56,7 +57,7 @@ async function until(check: () => boolean, what: string, ms = 10_000) {
 }
 
 /** The app in a chat, on a terminal of 40 rows whose keys the test presses. */
-function open() {
+function open(change: (config: Config) => void = () => {}) {
   const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
   Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
   const stdout = Object.assign(new PassThrough(), { columns: 120, rows: 40 }) as unknown as NodeJS.WriteStream;
@@ -69,6 +70,7 @@ function open() {
     models: { ...DEFAULTS.models, chat: 'small', fast: 'small', heavy: 'small' },
     assistant: { ...DEFAULTS.assistant, on: true },
   };
+  change(config);
   const cwd = mkdtempSync(join(tmpdir(), 'quail-app-assistant-'));
   const session = createSession({ config, mode: 'chat', cwd, model: 'small' });
   const app = render(createElement(App, { session, version: 'test', showBanner: false }), {
@@ -203,6 +205,55 @@ describe('/assistant while a turn runs', { timeout: 30_000 }, () => {
     }
     expect(stateOf(card.id)).toBe('waiting');
     expect(sent.asked).toEqual([]);
+    app.unmount();
+  });
+});
+
+describe('two boxes at a time', { timeout: 30_000 }, () => {
+  it('the second /tell-me-when asks once the first is answered, and a yes to one is no yes to the other', async () => {
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let end = () => {};
+    const turn = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    fake.responder = (req: FakeRequest): Reply => {
+      const text = JSON.stringify(req.messages);
+      if (!text.includes('Their words')) return { until: turn, content: 'Hello.' } as Reply;
+      const form = { about: 'mail', who: '', when: 'soon', every: false, by: '' };
+      return { until: asked, content: JSON.stringify(form) } as Reply;
+    };
+    const { app, stdin, last, type } = open((config) => {
+      config.assistant.initiative = true;
+      config.sources.mail = true;
+      config.mail.address = 'me@example.com';
+    });
+    await type('hello');
+    await until(() => fake.requests.length > 0, 'the turn');
+    await type('/tell-me-when the first invoice comes');
+    await type('/tell-me-when the second invoice comes');
+    await until(
+      () => fake.requests.filter((r) => JSON.stringify(r).includes('Their words')).length === 2,
+      'both asked',
+    );
+    answer();
+    await until(() => last().includes('Your words:'), 'the first box');
+    await wait(300);
+    const one = /the (first|second) invoice comes"/.exec(last())?.[1];
+    const other = one === 'first' ? 'second' : 'first';
+    await letGo();
+    stdin.write('\x1b[B');
+    await wait(50);
+    stdin.write('\r');
+    await until(() => last().includes(`Your words: "the ${other} invoice comes"`), 'the other box');
+    expect(openWants().map(({ words }) => words)).toEqual([`the ${one} invoice comes`]);
+    await letGo();
+    stdin.write('\r');
+    await until(() => last().includes('Quail watches for nothing new.'), 'the word about the second');
+    expect(openWants()).toHaveLength(1);
+    end();
     app.unmount();
   });
 });

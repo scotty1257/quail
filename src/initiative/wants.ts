@@ -7,7 +7,9 @@ import { askJson } from '../background/ask';
 import { dayName } from '../calendar';
 import { type Config, digestTimes } from '../config';
 import type { InboxItem } from '../keeper/types';
+import { isMailAddress, PINS_FROM } from '../mail/address';
 import { mailIn } from '../mail/data';
+import { PROVIDERS } from '../mail/providers';
 import { parseInbox, wake } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
 import {
@@ -30,7 +32,8 @@ import { isOwners, LOOK, NO_MODEL_READS } from './look';
 import { personOf, senderOf } from './sender';
 import { isKnown, LOOKS_PER_DAY } from './sort';
 import { type Tone, toneFor } from './weigh';
-import { fitOf, type Sender, type WishChannel, wish } from './whose';
+import { fitOf, isTrusted, type Sender, type WishChannel, wish } from './whose';
+import { dayFits } from './wishday';
 
 /**
  * `/tell-me-when …` (docs/superpowers/specs/2026-12-27-assistant/spec-initiative.md, 7): what the owner's words ask for,
@@ -71,6 +74,10 @@ const NOT_A_DAY = "Quail didn't understand the day. Write it like 8 January, at 
 const ONE_SENDER = 'Name one address or domain at a time, and type /tell-me-when once for each.';
 const NOT_AN_ADDRESS =
   "Quail can't read the address in it. Write it like ana@example.com, or vattenfall.se for a domain.";
+const anybodys = (domain: string) =>
+  `Anybody can have an address at ${domain}. Write the whole address, like ana@example.com.`;
+const UNPROVABLE = (who: string) =>
+  `Quail can't prove who a mail is from on this account, so it would never know one from ${who}. Run quail mail setup to see why, or leave the address out.`;
 const NO_SUMMARIES =
   'There is no summary it could be in: assistant.digests is empty. Set it in /settings, or leave "summary" out.';
 
@@ -82,53 +89,79 @@ export function unfit(words: string): string | undefined {
   return holdsUnseen(words) ? UNSEEN : undefined;
 }
 
-/** An address or a domain that stands by itself: never the end of a longer one, or of one with a letter like ü in it. */
-const PLACE =
-  /(?<![\p{L}\p{N}@._%+-])(?:[a-z0-9._%+-]+@)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?![\p{L}\p{N}@-]|\.[\p{L}\p{N}])/giu;
+/** An address or a domain as fitOf() compares one: in ASCII, and it ends in letters. */
+const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
+const isPlain = (text: string): boolean => DOMAIN.test(text) || (isMailAddress(text) && /\.[a-z]{2,}$/i.test(text));
+/** Something with a dot inside that may be meant as a domain: "müller.de", "vattenfall.se_evil.example". */
+const LIKE_A_PLACE = /[^\s.\u2024\u3002\uff0e\uff61][.\u2024\u3002\uff0e\uff61][\p{L}\p{M}]{2}/u;
 
 interface Place {
   text: string;
   /** "from vattenfall.se": it can only be a sender. */
   isSender: boolean;
+  /** Whole and plain. Anything else is refused and never cut down to what is: that may be somebody else's address. */
+  isPlain: boolean;
 }
 
-/** The addresses and domains in the words, whole and in lower case. `@vattenfall.se` is the domain. */
-function placesIn(words: string): Place[] {
-  const text = words.replace(/(^|\s)@(?=\S)/g, '$1');
-  const found = new Map<string, boolean>();
-  for (const { 0: place, index } of text.matchAll(PLACE)) {
-    const isSender = /\b(?:from|by)\s+$/i.test(text.slice(0, index)) || place.includes('@');
-    const name = place.toLowerCase();
-    found.set(name, isSender || found.get(name) === true);
-  }
-  return [...found].map(([text, isSender]) => ({ text, isSender }));
+/** A word without what a sentence puts around it. None of it can begin or end an address, but for a pair of quotes. */
+function bare(word: string): string {
+  const text = word.replace(/^["“”„«‹<([{]+/, '').replace(/["”“»›>)\]}.,;:!?…]+$/, '');
+  return (/^(['`‘])(.+)['`’]$/.exec(text)?.[2] ?? text).replace(/['’]s$/i, '');
 }
+
+/** What stands in the words as an address or a domain, in lower case. `@vattenfall.se` is the domain. */
+function placesIn(words: string): Place[] {
+  const found = new Map<string, Place>();
+  for (const { 0: word, index } of words.matchAll(/\S+/g)) {
+    const text = bare(word).replace(/^@/, '').toLowerCase();
+    if (!text.includes('@') && !LIKE_A_PLACE.test(text)) continue;
+    const isSender = text.includes('@') || /\b(?:from|by)\s+$/i.test(words.slice(0, index));
+    found.set(text, { text, isSender: isSender || found.get(text)?.isSender === true, isPlain: isPlain(text) });
+  }
+  return [...found.values()];
+}
+
+/** "co.uk": nobody's own. Only those of two parts that look like it, since quail has no list of them. */
+const SUFFIX = /^(?:ac|co|com|edu|go|gob|gov|gv|mil|ne|net|nom|or|org)\.[a-z]{2}$/;
+const PROVIDED: ReadonlySet<string> = new Set([...PINS_FROM, ...PROVIDERS.flatMap(({ domains }) => domains)]);
+/** Whether anybody can have an address there, so that the domain says nothing of who writes. */
+const isAnybodys = (domain: string): boolean => PROVIDED.has(domain) || SUFFIX.test(domain);
 
 /**
  * Whom it has to be from: a place that stands in the words, never one the model made up, widened (`example.com` for
- * `ana@example.com`) or chose among several.
+ * `ana@example.com`) or chose among several. An accent can be typed as a sign of its own, so they are read composed.
  */
-function senderIn(words: string, who: string): { who?: string } | Refused {
-  const places = placesIn(words);
-  const asked = who.trim().toLowerCase().replace(/^@/, '');
-  const addresses = places.filter(({ text }) => text.includes('@')).length;
-  if ((words.match(/[^\s@]@[^\s@]/g) ?? []).length > addresses) return { problem: NOT_AN_ADDRESS };
+function senderIn(typed: string, who: string): { who?: string } | Refused {
+  const asked = who.normalize('NFC').trim().toLowerCase().replace(/^@/, '');
   // The model's word only says whether a name such as report.pdf is meant as a sender.
-  const meant = places.filter(
+  const meant = placesIn(typed.normalize('NFC')).filter(
     ({ text, isSender }) => isSender || (asked && (text.includes(asked) || asked.includes(text))),
   );
+  if (meant.some((place) => !place.isPlain)) return { problem: NOT_AN_ADDRESS };
   if (meant.length > 1) return { problem: ONE_SENDER };
-  return meant[0] ? { who: meant[0].text } : {};
+  const [sender] = meant;
+  if (!sender) return {};
+  return isAnybodys(sender.text) ? { problem: anybodys(sender.text) } : { who: sender.text };
 }
 
 const LOUD =
-  /\b(?:at once|immediately|right away|straight away|instantly|urgent|urgently|asap|wake me|at night|day or night)\b/i;
-const NOT_LOUD = /\b(?:not|never|no|without|don't|dont|don’t)\b[^.;,]*$/i;
+  /\b(?:at once|immediately|right away|straight away|instantly|urgent|urgently|asap|wake me|at night|day or night)\b/gi;
+const NO = "\\b(?:not|never|no|nor|nothing|without|except|unless|cannot|dont|[a-z]+n['’]t)\\b";
+/** Up to the word it is about. A comma ends it, but not for the night: "never, ever at night". */
+const NO_BEFORE = new RegExp(`${NO}[^.;,]*$`, 'i');
+const NO_BEFORE_NIGHT = new RegExp(`${NO}[^.;]*$`, 'i');
+/** Words for the hours they sleep that don't ask to be woken in them. */
+const RESTS = /\b(?:nights?|sleep|asleep|sleeping|quiet hours|morning|day ?time|during the day)\b/i;
 
-/** Whether the owner's own words ask to be told at once. "Don't wake me" doesn't. */
+/**
+ * Whether the owner's own words ask to be told at once, at night too. One word against it is enough: "at once but don't
+ * wake me" and "never at night" are not loud, and neither is anything else they say of the night.
+ */
 function isLoud(words: string): boolean {
-  const found = LOUD.exec(words);
-  return found !== null && !NOT_LOUD.test(words.slice(0, found.index));
+  const found = [...words.matchAll(LOUD)];
+  const isMeant = ({ 0: word, index }: RegExpMatchArray) =>
+    !(/night|wake/i.test(word) ? NO_BEFORE_NIGHT : NO_BEFORE).test(words.slice(0, index));
+  return found.length > 0 && found.every(isMeant) && !RESTS.test(words.replace(LOUD, ' '));
 }
 
 const EVERY = /\b(?:every|each|whenever|always|all|any ?time)\b/i;
@@ -145,8 +178,21 @@ function endOf(by: string): number {
 const dateSaid = (at: number): string => whenSaid(dayName(new Date(at))) ?? '';
 const lastDaySaid = (missingBy: number): string => dateSaid(missingBy - 1);
 
+/** What the card needs to know beside the row. */
+interface CardFacts {
+  /** They asked to be told at once. */
+  isAsked: boolean;
+  /** Whom the words name without an address. */
+  name: string;
+  hasSummaries: boolean;
+  canProve: boolean;
+}
+
 /** What the card says of how loud it is. */
-function howSaid(channel: WishChannel, isAsked: boolean, name: string): string {
+function howSaid(channel: WishChannel, { isAsked, name, hasSummaries, canProve }: CardFacts): string {
+  const unproven = "quail can't prove who a mail is from on this account";
+  if (!canProve && !hasSummaries) return `It is on the Assistant page alone: ${unproven}.`;
+  if (!canProve) return `It is in the next summary, without a notification: ${unproven}.`;
   if (channel === 'digest') return 'It is in the next summary, without a notification.';
   if (channel === 'now') return 'Quail tells you at once. Also at night.';
   const pause = 'Quail tells you at the next pause in what you do.';
@@ -158,24 +204,52 @@ function howSaid(channel: WishChannel, isAsked: boolean, name: string): string {
 /** From whom it has to be, as the card says it. */
 function whoSaid(who: string | undefined, name: string): string {
   if (who?.includes('@')) return `Only mail that is proven to come from ${who} counts.`;
-  if (who) return `Mail from anyone at ${who} counts, when it is proven to come from there.`;
-  const because = name ? `Quail can't check who calls themselves ${name}, so mail` : 'Mail';
-  return `${because} from anybody counts, when a model finds that it is what you mean.`;
+  if (who)
+    return `Mail from anyone at ${who} counts, and at names under it such as mail.${who}, when it is proven to come from there.`;
+  const because = name ? `Quail can't check who calls themselves ${name}, so it` : 'Quail';
+  return `${because} tells you of mail from anybody, when a model finds that it is what you mean.`;
 }
 
-/** What is stored, in sentences made from it. `name`: whom the words name without an address. */
-function linesOf(w: NewWant, isAsked: boolean, name: string): string[] {
+/** What becomes of mail from people they don't know, for a wish that names no address (wishMay). */
+function strangersSaid(w: NewWant, { hasSummaries, canProve }: CardFacts): string[] {
+  if (w.who || !canProve || w.channel === 'digest') return [];
+  const rest = hasSummaries ? 'in the summary' : 'on the Assistant page';
+  return [
+    `Of strangers' mail you get at most one notification a day. The rest is ${rest}, and so is mail whose sender quail can't prove.`,
+  ];
+}
+
+/** What ends it. */
+function untilSaid(w: NewWant, canProve: boolean): string {
+  if (w.again) return 'Every time such a mail comes.';
+  if (w.who) return 'Once: after that quail stops watching for it.';
+  return canProve
+    ? 'Until it comes from somebody you know, or the time is up.'
+    : "Until the time is up: quail can't tell for sure that it came.";
+}
+
+/** What is stored, in sentences made from it. */
+function linesOf(w: NewWant, facts: CardFacts): string[] {
   return [
     `Your words: "${w.words}".`,
-    whoSaid(w.who, name),
-    howSaid(w.channel, isAsked, name),
-    w.again ? 'Every time such a mail comes.' : 'Once: after that quail stops watching for it.',
+    whoSaid(w.who, facts.name),
+    howSaid(w.channel, facts),
+    ...strangersSaid(w, facts),
+    untilSaid(w, facts.canProve),
     ...(w.missingBy === undefined
       ? []
       : [`If it hasn't come by the end of ${lastDaySaid(w.missingBy)}, quail tells you that.`]),
     `Quail watches your mail for it until ${dateSaid(w.until)}.`,
   ];
 }
+
+/** The words without addresses and domains: a number in one is no day. */
+const withoutPlaces = (words: string): string =>
+  words.replace(/\S+/g, (word) => {
+    const text = bare(word).replace(/^@/, '');
+    // "8.jan" looks like a domain too.
+    return isPlain(text) && !/^\d{1,2}\.[a-z]+$/i.test(text) ? ' ' : word;
+  });
 
 /**
  * Pure: what the yes would store for these words, by what a model made of them. Code has the last word on each field,
@@ -184,7 +258,7 @@ function linesOf(w: NewWant, isAsked: boolean, name: string): string[] {
 export function understood(
   typed: string,
   said: Said,
-  o: { now: number; hasSummaries: boolean; label?: Label },
+  o: { now: number; hasSummaries: boolean; canProve: boolean; label?: Label },
 ): Understood | Refused {
   const words = typed.trim();
   const why = unfit(words);
@@ -192,10 +266,14 @@ export function understood(
   if (said.about === 'other') return { problem: ONLY_MAIL };
   const from = senderIn(words, said.who);
   if ('problem' in from) return from;
+  if (from.who && !o.canProve) return { problem: UNPROVABLE(from.who) };
   const isAsked = said.when === 'at_once' && isLoud(words);
   if (said.when === 'summary' && !o.hasSummaries) return { problem: NO_SUMMARIES };
   const channel = said.when === 'summary' ? 'digest' : isAsked && from.who ? 'now' : 'break';
-  const by = said.by.trim();
+  const fits = said.by.trim() ? dayFits(withoutPlaces(words), said.by.trim(), o.now) : 'none';
+  if (fits === 'other') return { problem: NOT_A_DAY };
+  // A day the words don't have is the model's own.
+  const by = fits === 'none' ? '' : said.by.trim();
   if (by && !isDay(by)) return { problem: NOT_A_DAY };
   const missingBy = by ? endOf(by) : undefined;
   if (missingBy !== undefined && (missingBy <= o.now || missingBy > o.now + (DAYS + 1) * DAY))
@@ -208,7 +286,7 @@ export function understood(
     until: Math.max(o.now + DAYS * DAY, (missingBy ?? 0) + 7 * DAY),
   };
   const name = !from.who && said.who.trim() && words.includes(said.who.trim()) ? said.who.trim() : '';
-  return { want, lines: linesOf(want, isAsked, name) };
+  return { want, lines: linesOf(want, { isAsked, name, hasSummaries: o.hasSummaries, canProve: o.canProve }) };
 }
 
 /** The days ahead by name: a small model can't count them. */
@@ -253,7 +331,8 @@ export async function readWish(
   });
   if ('problem' in answer) return { problem: answer.text };
   const hasSummaries = digestTimes(config).length > 0;
-  return understood(words, answer.got, { now: o.now(), hasSummaries, label: answer.label });
+  const canProve = config.mail.trust.trim() !== '';
+  return understood(words, answer.got, { now: o.now(), hasSummaries, canProve, label: answer.label });
 }
 
 // --- What becomes of it -------------------------------------------------------------------------------------------
@@ -270,15 +349,22 @@ const byRule = (n: string) => `(json_valid(${n}.said) AND json_extract(${n}.said
 const wokeIn = (t: string) => `json_each(CASE WHEN json_valid(${t}.woke) THEN ${t}.woke ELSE '[]' END)`;
 
 /**
- * Wishes to be met once that the owner heard of: in a summary, by a notification macOS didn't refuse, or they pressed
- * something on it. Of several that went up as one only the first counts (showTogether), so its row speaks for those of
- * the same moment. A line by code for a mail nobody could read is no proof that it came.
+ * Its notification went up and macOS didn't refuse it. Of several that went up as one only the first counts
+ * (showTogether), so its row speaks for those of the same moment.
  */
-const HEARD = `SELECT DISTINCT w.id FROM wants w JOIN nudges n ON n.want = w.id
-WHERE w.state = 'open' AND w.again = 0 AND NOT ${byRule('n')} AND (n.digest IS NOT NULL OR n.reaction IS NOT NULL
-  OR EXISTS (SELECT 1 FROM notices o WHERE o.name = 'nudge:' || n.id AND o.went <= :now - ${ANSWER_MS}
-    AND (o.counts = 1 OR EXISTS (SELECT 1 FROM notices f WHERE f.counts = 1 AND f.went = o.went
-      AND f.name LIKE 'nudge:%'))))`;
+const wentUp = (n: string) => `EXISTS (SELECT 1 FROM notices o WHERE o.name = 'nudge:' || ${n}.id
+  AND (o.counts = 1 OR EXISTS (SELECT 1 FROM notices f WHERE f.counts = 1 AND f.went = o.went
+    AND f.name LIKE 'nudge:%')))`;
+/** The owner had it in a summary, or pressed something on it. */
+const sawIt = (n: string) => `(${n}.digest IS NOT NULL OR ${n}.reaction IS NOT NULL)`;
+
+/**
+ * Lines the owner heard of for a wish that is to be met once. The app may still say that macOS refused a notification
+ * that is new. A line by code for a mail nobody could read is no proof that it came.
+ */
+const HEARD = `SELECT n.* FROM wants w JOIN nudges n ON n.want = w.id
+WHERE w.state = 'open' AND w.again = 0 AND NOT ${byRule('n')}
+  AND (${sawIt('n')} OR (n.shown <= :now - ${ANSWER_MS} AND ${wentUp('n')}))`;
 
 /** Found, and taken back by a later look before the owner heard of it: then it was not found, and may be missing. */
 const TAKEN_BACK = `n.want IS NOT NULL AND n.state = 'ended' AND n.ended_why = 'withdrawn' AND n.shown IS NULL
@@ -287,7 +373,7 @@ const TAKEN_BACK = `n.want IS NOT NULL AND n.state = 'ended' AND n.ended_why = '
 
 /** The day passed a day ago and the mailbox was not read since, so nobody can say whether it came. */
 const BLIND = `SELECT w.* FROM wants w WHERE w.state = 'open' AND w.missing_by <= :now - ${DAY}
-  AND NOT EXISTS (SELECT 1 FROM nudges n WHERE n.want = w.id)
+  AND NOT EXISTS (SELECT 1 FROM nudges n WHERE n.key = 'want|' || w.id || '|missing')
   AND NOT EXISTS (SELECT 1 FROM sources s WHERE s.name = 'mail' AND s.looked > w.missing_by)`;
 
 const OVER = "SELECT id FROM wants WHERE state = 'open' AND until <= :now";
@@ -306,18 +392,6 @@ const idsIn = (sql: string, now: number): number[] =>
     .all({ now })
     .map(({ id }) => Number(id));
 
-/** Whether there is something to do about a wish: one was heard of, its day passed, or its time is up. */
-export function wishesDue(now: number): boolean {
-  const db = getDb();
-  if (!db.prepare("SELECT 1 FROM wants WHERE state = 'open' LIMIT 1").get()) return false;
-  return (
-    idsIn(HEARD, now).length > 0 ||
-    db.prepare(`SELECT 1 FROM nudges n WHERE ${TAKEN_BACK} LIMIT 1`).get() !== undefined ||
-    [MISSING, BLIND, ENDING].some((sql) => wantsIn(sql, now).length > 0) ||
-    idsIn(OVER, now).length > 0
-  );
-}
-
 /** The mails behind a line, newest last. */
 const mailsOf = (n: Nudge): InboxItem[] =>
   getDb()
@@ -325,33 +399,115 @@ const mailsOf = (n: Nudge): InboxItem[] =>
     .all(JSON.stringify(n.woke))
     .flatMap((row) => parseInbox(row) ?? []);
 
-const freshNudges = (): Nudge[] =>
+const nudgesIn = (sql: string, values: Record<string, number | string> = {}): Nudge[] =>
   getDb()
-    .prepare("SELECT * FROM nudges WHERE state = 'new' ORDER BY id")
-    .all()
+    .prepare(sql)
+    .all(values)
     .flatMap((row) => parseNudge(row) ?? []);
 
-/** Another line already stands for the wish: one the owner heard of or is about to, or an older one that is as new. */
-const STANDS = `SELECT 1 FROM nudges n WHERE n.want = :want AND n.id <> :id AND NOT ${byRule('n')}
-  AND (n.shown IS NOT NULL OR n.state = 'ready' OR (n.state = 'new' AND n.id < :id)) LIMIT 1`;
+const freshNudges = (): Nudge[] => nudgesIn("SELECT * FROM nudges WHERE state = 'new' ORDER BY id");
 
-const stands = (want: number, id: number): boolean => getDb().prepare(STANDS).get({ want, id }) !== undefined;
+const senderOfLine = (n: Nudge, tones: readonly Tone[]): Sender | undefined => {
+  const newest = mailsOf(n).at(-1);
+  return newest && senderOf(newest, tones);
+};
+
+/**
+ * Whether what a line says settles the wish: its mail is proven to be from somebody the owner knows, or from the very
+ * one the wish names. Without this anybody could use up a wish that names nobody, and the real mail would come quietly.
+ */
+function settles(n: Nudge, want: Want, tones: readonly Tone[]): boolean {
+  const sender = senderOfLine(n, tones);
+  return sender !== undefined && isTrusted(fitOf(want.who ?? '', sender), sender);
+}
+
+/** The wishes that are met now. */
+function metNow(now: number, tones: readonly Tone[]): number[] {
+  const heard = nudgesIn(HEARD, { now }).filter((n) => {
+    const want = n.want === undefined ? undefined : readWant(n.want);
+    return want !== undefined && settles(n, want, tones);
+  });
+  return [...new Set(heard.flatMap(({ want }) => want ?? []))];
+}
+
+const FOR_WISH = 'SELECT * FROM nudges WHERE want = :want ORDER BY id';
+/** The wishes of `sql` whose day passed without anything that settles them. */
+const unmet = (sql: string, now: number, tones: readonly Tone[]): Want[] =>
+  wantsIn(sql, now).filter((w) => !nudgesIn(FOR_WISH, { want: w.id }).some((n) => settles(n, w, tones)));
+
+/** Whether there is something to do about a wish: one was heard of, its day passed, or its time is up. */
+export function wishesDue(now: number): boolean {
+  const db = getDb();
+  if (!db.prepare("SELECT 1 FROM wants WHERE state = 'open' LIMIT 1").get()) return false;
+  const tones = liveTones();
+  return (
+    metNow(now, tones).length > 0 ||
+    db.prepare(`SELECT 1 FROM nudges n WHERE ${TAKEN_BACK} LIMIT 1`).get() !== undefined ||
+    [MISSING, BLIND].some((sql) => unmet(sql, now, tones).length > 0) ||
+    wantsIn(ENDING, now).length > 0 ||
+    idsIn(OVER, now).length > 0
+  );
+}
+
+const isLookedAt = (n: string) => `EXISTS (SELECT 1 FROM jobs j WHERE +j.runner = 'initiative' AND j.ref = ${n}.topic
+  AND j.state IN ('waiting', 'running'))`;
+
+/**
+ * Other lines that stand for the wish: one the owner heard of or is about to, or an older one that is as new. One that
+ * macOS refused told them nothing, and one whose look goes on may yet be taken back, so neither takes the wish from a
+ * line that is finished.
+ */
+const STANDS = `SELECT n.* FROM nudges n JOIN nudges m ON m.id = :id
+WHERE n.want = :want AND n.id <> m.id AND NOT ${byRule('n')}
+  AND (${sawIt('n')} OR (n.shown IS NOT NULL AND ${wentUp('n')})
+  OR ((n.state = 'ready' OR (n.state = 'new' AND n.id < m.id)) AND (NOT ${isLookedAt('n')} OR ${isLookedAt('m')}))
+  OR (n.state = 'new' AND NOT ${isLookedAt('n')} AND ${isLookedAt('m')}))`;
+
+const stands = (want: Want, id: number, tones: readonly Tone[]): boolean =>
+  nudgesIn(STANDS, { want: want.id, id }).some((n) => settles(n, want, tones));
 
 const readWant = (id: number): Want | undefined =>
   parseWant(getDb().prepare('SELECT * FROM wants WHERE id = ?').get(id));
+
+/** An address as a line names it. Its domain says who it is, so it is the name before it that is cut. */
+function addressSaid(address: string): string {
+  const at = address.lastIndexOf('@');
+  const name = address.slice(0, at);
+  return plainLine(`${name.length > 30 ? `${headText(name, 30)}…` : name}${address.slice(at)}`);
+}
+
+const UNCHECKED = "Quail couldn't check who it comes from.";
+
+/**
+ * Has a line that a model wrote for a wish say whose mail it is, unless the wish trusts them. "The invoice from
+ * Vattenfall has come" is what the mail says of itself. It is in the row, so every place that shows one has it, and it
+ * is held back where the rest of the line is (noticeSaid). Written again it changes nothing.
+ */
+function nameSender(n: Nudge, sender: Sender | undefined, now: number): void {
+  const says = sender ? `${addressSaid(sender.address)} says: ` : '';
+  const title = n.title.startsWith(says) ? n.title : `${says}${n.title}`;
+  const body = n.body ?? '';
+  const isUnchecked = !sender?.proven && !body.startsWith(UNCHECKED);
+  getDb()
+    .prepare("UPDATE nudges SET title = :title, body = :body, changed = :now WHERE id = :id AND state = 'new'")
+    .run({ id: n.id, title, body: isUnchecked ? `${UNCHECKED} ${body}`.trim() : body, now });
+}
 
 /**
  * Takes the wish off a fresh line that doesn't meet it: it is over or already found, or the mail was here before the
  * wish was made. The line is then told as what it is, no louder than any other. Of a mail that was sent before and came
  * after, the owner asked to hear.
  */
-function keepToOneWish(n: Nudge, now: number): void {
+function keepToOneWish(n: Nudge, tones: readonly Tone[], now: number): void {
   const want = n.want === undefined ? undefined : readWant(n.want);
   const newest = mailsOf(n).at(-1);
+  const sender = newest && senderOf(newest, tones);
+  const isSettled = sender !== undefined && isTrusted(fitOf(want?.who ?? '', sender), sender);
+  if (!isSettled) nameSender(n, sender, now);
   const meets =
     want?.state === 'open' &&
     (newest === undefined || newest.got >= want.made) &&
-    (want.again || !stands(want.id, n.id));
+    (want.again || !stands(want, n.id, tones));
   if (!meets) {
     getDb()
       .prepare(
@@ -361,15 +517,19 @@ function keepToOneWish(n: Nudge, now: number): void {
       .run({ id: n.id, now });
     return;
   }
-  // What was said of the wish until now: that it hasn't come, or that nobody could read this very mail.
+  // What was said of the wish until now: that nobody could read this very mail, or that it hasn't come. A stranger's
+  // mail takes only the first back.
   const before = getDb()
     .prepare(
       `SELECT n.id FROM nudges n WHERE n.want = :want AND ${byRule('n')} AND n.state IN ('new', 'ready', 'shown')
-       AND (n.key = :missing OR (n.topic = :topic AND n.shown IS NULL))`,
+       AND ((:settled = 1 AND n.key = :missing) OR (n.topic = :topic AND n.shown IS NULL))`,
     )
-    .all({ want: want.id, missing: `want|${want.id}|missing`, topic: n.topic });
+    .all({ want: want.id, settled: Number(isSettled), missing: `want|${want.id}|missing`, topic: n.topic });
   for (const { id } of before) dropNudge(Number(id), IS_OVER, now);
 }
+
+/** Looks a day that only mail from a sender a wish names gets, so strangers can't use up all of them. */
+const WISH_LOOKS = 10;
 
 const LOOKS = `SELECT j.state FROM jobs j, ${wokeIn('j')} w WHERE +j.runner = 'initiative' AND j.ref = :ref
   AND w.value = :inbox`;
@@ -404,10 +564,10 @@ function meetByAddress(n: Nudge, wishes: readonly Want[], tones: readonly Tone[]
   const sender = newest && senderOf(newest, tones);
   if (!newest || !sender) return;
   const want = wishes.find((w) => w.who && newest.got >= w.made && fitOf(w.who, sender) === 'sure');
-  if (!want || (!want.again && stands(want.id, n.id)) || isUnwanted(newest, sender, tones)) return;
+  if (!want || (!want.again && stands(want, n.id, tones)) || isUnwanted(newest, sender, tones)) return;
   const looks = getDb().prepare(LOOKS).all({ ref: n.topic, inbox: newest.id });
   if (looks.some(({ state }) => state === 'waiting' || state === 'running')) return;
-  if (!looks.length && lookedToday(now) < LOOKS_PER_DAY) {
+  if (!looks.length && lookedToday(now) < LOOKS_PER_DAY + WISH_LOOKS) {
     const who = isKnown(sender) ? { who: 'person' as const } : {};
     wake('initiative', n.topic, { due: now, ...who, inbox: newest.id }, now);
     return;
@@ -426,8 +586,11 @@ function meetByAddress(n: Nudge, wishes: readonly Want[], tones: readonly Tone[]
   );
 }
 
-/** Mails that came while the wish waited for its day, and how many of them no model could read. */
-function mailsFor(w: Want, missingBy: number): { from: number; unread: number } {
+/**
+ * Mails that came while the wish waited for its day: from whom it names, those no model could read, and those that only
+ * say they are from there.
+ */
+function mailsFor(w: Want, missingBy: number): { from: number; unread: number; claimed: number } {
   const rows = getDb()
     .prepare(
       `SELECT i.*, (json_extract(i.data, '$.sorted') IS NULL AND NOT EXISTS (SELECT 1 FROM jobs j, ${wokeIn('j')} k
@@ -440,11 +603,20 @@ function mailsFor(w: Want, missingBy: number): { from: number; unread: number } 
   const mails = rows.flatMap(({ unread, ...row }) => {
     const item = parseInbox(row);
     const sender = item && senderOf(item, []);
-    const isFrom = !w.who || (sender !== undefined && fitOf(w.who, sender) === 'sure');
-    return isFrom ? [{ isUnread: Number(unread) === 1 }] : [];
+    const fit = !w.who ? 'sure' : sender ? fitOf(w.who, sender) : 'no';
+    return fit === 'no' ? [] : [{ isUnread: Number(unread) === 1, isSure: fit === 'sure' }];
   });
-  return { from: w.who ? mails.length : 0, unread: mails.filter(({ isUnread }) => isUnread).length };
+  const sure = mails.filter(({ isSure }) => isSure);
+  return {
+    from: w.who ? sure.length : 0,
+    unread: sure.filter(({ isUnread }) => isUnread).length,
+    claimed: mails.length - sure.length,
+  };
 }
+
+/** Whether a line told of mail that may be it. None of those that count: then nobody asks (unmet). */
+const isMaybeHere = (w: Want): boolean =>
+  nudgesIn(FOR_WISH, { want: w.id }).some((n) => n.said.by !== 'rule' && n.endedWhy !== 'withdrawn');
 
 /** What is said of a wish whose day passed. It says that nothing came only when quail could tell. */
 function missingWords(w: Want, missingBy: number, isBlind: boolean): { title: string; body: string } {
@@ -454,9 +626,19 @@ function missingWords(w: Want, missingBy: number, isBlind: boolean): { title: st
     return { title: title("Quail can't use this wish any more"), body: 'Write it again with /tell-me-when.' };
   const unsure = title("Quail can't say whether it came");
   if (isBlind) return { title: unsure, body: `${asked} It couldn't read your mail since then. Look there yourself.` };
-  const { from, unread } = mailsFor(w, missingBy);
+  const { from, unread, claimed } = mailsFor(w, missingBy);
   if (unread)
     return { title: unsure, body: `${asked} It couldn't read ${countOf(unread, 'mail')}. Look there yourself.` };
+  if (claimed)
+    return {
+      title: unsure,
+      body: `${asked} Mail came that says it is from ${w.who}, but quail couldn't check that. Look there yourself.`,
+    };
+  if (isMaybeHere(w))
+    return {
+      title: unsure,
+      body: `${asked} Mail that may be it came, but not from anybody quail can be sure of. Look there yourself.`,
+    };
   const but = from ? ` Mail came from ${w.who}, but quail didn't find it in there.` : '';
   return { title: title("It hasn't come"), body: `${asked}${but} Quail goes on watching until ${dateSaid(w.until)}.` };
 }
@@ -515,25 +697,24 @@ export function seeToWishes(config: Config, now: number): string {
       }
   };
   const db = getDb();
-  const met = idsIn(HEARD, now);
+  const tones = liveTones();
+  const met = metNow(now, tones);
   for (const want of met) db.prepare(MET).run({ now, want });
   const fresh = freshNudges();
   each(
     fresh.filter((n) => n.want !== undefined && n.said.by !== 'rule'),
-    (n) => keepToOneWish(n, now),
+    (n) => keepToOneWish(n, tones, now),
   );
   const wishes = openWants().filter((w) => w.who && isOwners(w));
-  if (wishes.length) {
-    const tones = liveTones();
+  if (wishes.length)
     each(
       fresh.filter((n) => n.want === undefined && n.said.by === 'sort' && n.key.startsWith('sort|')),
       (n) => meetByAddress(n, wishes, tones, now),
     );
-  }
   db.prepare(`UPDATE nudges AS n SET want = NULL WHERE ${TAKEN_BACK}`).run();
-  const missing = wantsIn(MISSING, now);
+  const missing = unmet(MISSING, now, tones);
   each(missing, (w) => sayMissing(w, false, config, now));
-  each(wantsIn(BLIND, now), (w) => sayMissing(w, true, config, now));
+  each(unmet(BLIND, now, tones), (w) => sayMissing(w, true, config, now));
   each(wantsIn(ENDING, now), (w) => sayEnding(w, now));
   for (const id of idsIn(OVER, now)) endWant(id, 'lapsed', now);
   const said = `Wishes: ${met.length} met, ${missing.length} whose day passed.`;

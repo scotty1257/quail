@@ -62,6 +62,12 @@ export function fitOf(who: string, s: Sender): Fit {
 export type WishChannel = 'digest' | 'break' | 'now';
 
 /**
+ * Whether a mail that fits a wish like this settles it: the sender is proven, and somebody the owner knows or the very
+ * one the wish names. Anybody else's is told, but is no proof that what they wait for came.
+ */
+export const isTrusted = (fit: Fit, s: Sender): boolean => s.proven && (s.known || fit === 'sure');
+
+/**
  * How loud a met wish may be, and whether it may wake the owner. `told`: a stranger met it already today. `woken`: how
  * many wishes already spoke in these quiet hours.
  */
@@ -71,8 +77,7 @@ export function wishMay(
   s: Sender,
   o: { told: boolean; woken: number },
 ): { most: WishChannel; pressing: boolean } {
-  const trusted = s.proven && (s.known || fit === 'sure');
-  if (trusted) return { most: channel, pressing: channel === 'now' && o.woken < 3 };
+  if (isTrusted(fit, s)) return { most: channel, pressing: channel === 'now' && o.woken < 3 };
   if (!s.proven || o.told || channel === 'digest') return { most: 'digest', pressing: false };
   return { most: 'break', pressing: false };
 }

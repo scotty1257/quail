@@ -11,6 +11,7 @@ import { theme } from './theme';
 import { listFit, PANEL_EDGE, textRows } from './viewport';
 
 const LEGEND = 'Red lines are on disk now and would be lost; green lines are what would be written.';
+const START: ConflictState = { sel: 0, offset: 0 };
 const KEYS = '↑↓ select · enter confirm · esc cancel';
 
 /**
@@ -32,7 +33,10 @@ export function ConflictDialog({
   /** The rows it may take: the preview scrolls in what the title, the options and the keys leave. */
   maxRows?: number;
 }) {
-  const [state, now, setState] = useKeyState<ConflictState>({ sel: 0, offset: 0 });
+  const [kept, keptNow, setKept] = useKeyState({ prompt, state: START });
+  // Another prompt in its place starts anew: what was chosen for the one before would be a yes nobody gave.
+  const stateOf = (k: typeof kept): ConflictState => (k.prompt === prompt ? k.state : START);
+  const state = stateOf(kept);
   // Keys typed ahead of this prompt must not answer it.
   const shownFor = useShownFor(prompt);
   useAnswerKeys();
@@ -61,14 +65,14 @@ export function ConflictDialog({
   const shownRows = scrolls ? rows.slice(first, first + fit - 1) : rows;
 
   useKeyInput((input, key) => {
-    const r = conflictKey(now(), input, key, {
+    const r = conflictKey(stateOf(keptNow()), input, key, {
       options: prompt.options.length,
       rows: rows.length,
       fit,
       ms: shownFor(),
     });
     if ('choose' in r) onChoose(prompt.options[r.choose].value);
-    else setState(r.state);
+    else setKept({ prompt, state: r.state });
   });
 
   return (

@@ -138,12 +138,13 @@ function acceptedOf(n: Nudge, tones: readonly Tone[]): boolean | undefined {
 /**
  * The wish a nudge meets, as wishMay() reads it. `told`: another nudge of this wish was shown in the last day. `woken`:
  * how many nudges of wishes were shown in quiet hours in the last day. Both count what may have been, so that a wish
- * that can't be told apart is quieter, never louder.
+ * that can't be told apart is quieter, never louder. One that is over by the time the owner first hears of it has no
+ * say any more.
  */
 function wishOf(n: Nudge, config: Config, now: number): Facts['wish'] {
   if (n.want === undefined) return undefined;
   const want = parseWant(getDb().prepare('SELECT * FROM wants WHERE id = ?').get(n.want));
-  if (!want) return undefined;
+  if (!want || (n.shown === undefined && want.state !== 'open')) return undefined;
   const shown = getDb()
     .prepare('SELECT id, want, shown FROM nudges WHERE want IS NOT NULL AND id <> ? AND shown > ?')
     .all(n.id, now - DAY_MS);

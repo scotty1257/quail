@@ -22,7 +22,7 @@ const NO_MAIL =
 const TOO_MANY = (most: number) =>
   `Quail watches for ${most} things already, which is the most it can. Try again once one of them has come.`;
 const MONEY =
-  'Nothing was asked: this conversation has your money records in it, so what you type in it stays on this Mac. Type /tell-me-when in a new conversation.';
+  'Nothing was asked: this conversation has your money records in it, and quail keeps the words of a wish and shows them to the models that sort your mail. Type /tell-me-when in a new chat.';
 const STOPPED = 'Stopped, so quail watches for nothing new.';
 const TOOK_TOO_LONG = 'The model took too long, so quail watches for nothing new. Try again once it is less busy.';
 const NOT_KEPT = 'Quail watches for nothing new.';
@@ -53,14 +53,6 @@ async function unwatched(config: Config): Promise<string | undefined> {
   return openWants().length >= MOST_WISHES ? TOO_MANY(MOST_WISHES) : undefined;
 }
 
-/** Whether what is typed here may go to the model that reads it: with money records, only to one on this Mac. */
-async function mayAsk(host: CommandHost): Promise<boolean> {
-  const { config, holdsMoney } = host.session();
-  if (!holdsMoney) return true;
-  const [{ runsOnThisMac }, { routeModel }] = await Promise.all([import('../../llm/client'), import('../../config')]);
-  return runsOnThisMac(config.host, routeModel(config, config.models.assistant || config.models.chat));
-}
-
 /**
  * What the words ask for. With nothing running, the front end shows that quail works, and Esc or Stop ends it. While a
  * turn runs those are the turn's, so there is a limit instead. Undefined when it was stopped.
@@ -89,10 +81,11 @@ export async function cmdTellMeWhen({ host, arg }: CommandContext): Promise<void
   if (surface() === 'web') return refuse(host, ON_THE_MAC);
   if (host.tty !== undefined && process.stdin.isTTY !== true) return refuse(host, NOBODY_TO_ASK);
   const { unfit } = await import('../../initiative/wants');
-  const { config } = host.session();
+  const { config, holdsMoney } = host.session();
   const why = unfit(arg) ?? (await unwatched(config));
   if (why) return refuse(host, why);
-  if (!(await mayAsk(host))) return refuse(host, MONEY);
+  // Whatever the model is here: the words are kept, and go to the one that sorts mail later.
+  if (holdsMoney) return refuse(host, MONEY);
   const answer = await read(host, arg);
   if (!answer) return host.notice(STOPPED);
   if ('problem' in answer) return host.notice(answer.problem, 'warn');

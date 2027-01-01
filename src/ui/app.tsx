@@ -143,11 +143,13 @@ export function App({
   const [browser, setBrowser] = useState<ModelBrowser | null>(null);
   // /context: where the context goes, as it was when the panel opened.
   const [context, setContext] = useState<ContextBreakdown | null>(null);
-  // /undo or /rewind found changes made outside quail and asks before overwriting them.
-  const [conflict, setConflict] = useState<ConflictPrompt | null>(null);
+  // /undo or /rewind found changes made outside quail and asks before overwriting them; /assistant and /tell-me-when ask
+  // in the same box. One that comes while another is open waits behind it: each has somebody waiting for its answer.
+  const [conflicts, setConflicts] = useState<readonly ConflictPrompt[]>([]);
+  const conflict = conflicts.at(0);
   /** Close the conflict dialog, then act on the choice (a rewind replays the transcript, so the dialog goes first). */
   const answerConflict = (c: ConflictPrompt, choice: ConflictChoice) => {
-    setConflict(null);
+    setConflicts((open) => open.filter((other) => other !== c));
     c.onChoose(choice);
   };
   // The prompt box is lent out: to a sent message that is changed (/edit), or for the words an action needs.
@@ -476,7 +478,7 @@ export function App({
       setBrowser(null);
       setTune(t);
     },
-    setConflict: inPlaceOfLists(setConflict),
+    setConflict: inPlaceOfLists((c) => setConflicts((open) => [...open, c])),
     setConnect: inPlaceOfLists(setConnect),
     openSettings: inPlaceOfLists(() => setSettings(true)),
     requestExit,

@@ -829,7 +829,9 @@ describe('a wish', () => {
     job('mail:t1', 'waiting', [1], 'missions');
     expect(missing()).toEqual([want]);
     add({ want, kind: 'want' });
-    expect(missing()).toEqual([]); // found, not told yet
+    expect(missing()).toEqual([want]); // found: whether its sender counts is for wants.ts to say
+    add({ want, kind: 'want', key: `want|${want}|missing` });
+    expect(missing()).toEqual([]); // said already
     exec('DELETE FROM nudges');
     looked(MIDNIGHT); // the mailbox wasn't read since
     expect(missing()).toEqual([]);

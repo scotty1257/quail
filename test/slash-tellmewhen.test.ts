@@ -61,7 +61,7 @@ beforeEach(() => {
   config = backgroundConfigFor(near);
   config.assistant = { ...config.assistant, initiative: true };
   config.sources = { ...config.sources, mail: true };
-  config.mail = { ...config.mail, address: 'me@example.com' };
+  config.mail = { ...config.mail, address: 'me@example.com', trust: 'mx.example.com' };
 });
 afterEach(() => {
   closeDb();
@@ -312,14 +312,39 @@ describe('/tell-me-when', () => {
     expect(openWants()).toEqual([]);
   });
 
-  it('keeps what is typed beside money records on this Mac', async () => {
+  it('takes no words typed beside money records, whatever the model', async () => {
     toFake(far);
-    config.models.assistant = HOSTED;
-    const t = terminal('watch', {}, { holdsMoney: true });
+    for (const model of [config.models.assistant, HOSTED]) {
+      config.models.assistant = model;
+      const t = terminal('watch', {}, { holdsMoney: true });
+      await t.type(WORDS);
+      expect(t.notices).toEqual([
+        'Nothing was asked: this conversation has your money records in it, and quail keeps the words of a wish and shows them to the models that sort your mail. Type /tell-me-when in a new chat.',
+      ]);
+      expect(t.boxes).toEqual([]);
+    }
+    expect([...far.requests, ...near.requests]).toEqual([]);
+    expect(openWants()).toEqual([]);
+  });
+
+  it('opens no box once the front end is closing', async () => {
+    near.script = [form()];
+    const t = terminal('watch', { closing: () => true });
     await t.type(WORDS);
-    expect(t.notices.join()).toMatch(/money records/);
-    expect(far.requests).toEqual([]);
-    expect(near.requests).toEqual([]);
+    expect(near.requests).toHaveLength(1);
+    expect(t.boxes).toEqual([]);
+    expect(openWants()).toEqual([]);
+  });
+
+  it('says that quail can’t prove senders on this account when the words name one', async () => {
+    config.mail.trust = '';
+    near.script = [form(), form({ who: 'Vattenfall' })];
+    const t = terminal('watch');
+    await t.type(WORDS);
+    expect(t.notices.join()).toMatch(/can't prove who a mail is from on this account.*quail mail setup/);
+    expect(t.boxes).toEqual([]);
+    await t.type('the invoice from Vattenfall comes');
+    expect(t.boxes[0].body).toContain("quail can't prove who a mail is from on this account");
   });
 
   it('stops when the owner presses Esc, and keeps nothing', async () => {
