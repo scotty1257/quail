@@ -39,6 +39,13 @@ enum MoneyShapes {
     ])
     static let statement = [upload, req("accountId", .sequence), opt("mapping", mapping)]
 
+    private static let fee: Rule = .text(min: 0, max: 20)
+    /// What an investment without a ticker follows.
+    static let fund: Rule = .strict([
+        req("name", .text(min: 0, max: 100)), req("balanceCents", cents), req("on", day), req("fee", fee),
+        req("followedFee", fee),
+    ])
+
     /// The ids of DEFAULT_LAYOUT.
     static let widgetIds = [
         "networth", "in", "out", "left", "rate", "cashflow", "pace", "categories", "budgets", "upcoming", "calendar",

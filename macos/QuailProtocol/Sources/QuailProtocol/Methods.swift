@@ -182,7 +182,8 @@ enum Methods {
         ],
         "money.holding.save": [
             opt("id", .sequence), req("accountId", .sequence), req("symbol", .text(min: 0, max: 100)),
-            req("units", .text(min: 0, max: 40)), req("costCents", MoneyShapes.centsFromZero),
+            opt("units", .text(min: 0, max: 40)), req("costCents", MoneyShapes.centsFromZero),
+            opt("fund", MoneyShapes.fund),
         ],
         "money.holding.remove": [req("id", .sequence)],
         "money.rules": [],

@@ -186,6 +186,8 @@ public enum FrameDecoder {
         }
         // An image is named by its path or by the id it was sent under, never both: zod's union of the two.
         if method == "image.read", (params["path"] != nil) == (params["sent"] != nil) { return mismatch }
+        // A holding has so many units, or follows a fund (1.37).
+        if method == "money.holding.save", (params["units"] != nil) == (params["fund"] != nil) { return mismatch }
         if !isOneOfTwo(method, params) { return mismatch }
         return .success(.request(requestId: object.text("requestId"), method: method, params: params))
     }
