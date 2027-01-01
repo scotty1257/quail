@@ -860,9 +860,11 @@ quail keeps up to 30 wishes, for about 90 days each. Days and "at once" are read
 assistant why 31` says why it told you, and why then. `done 31` clears it, `later 31` brings it back, and `draft 31` has
 quail write an answer that waits for your yes. `quiet 31` keeps mail like it from that person for the summary; add
 `--anyone` for that kind from everyone, or `--never` to not hear of it at all. Each tells you the number to undo it
-with: `loud 4`. `unread ana@example.com` (or `@example.com`) stops quail reading that mail and deletes the text it kept.
-`watch "…"` is `/tell-me-when` from a shell. All of these work after `/assistant` too. `draft`, `watch` and taking back
-a `quiet` need you at a terminal on your Mac, not a script.
+with, `loud 4`, and then what held before holds again. `unread ana@example.com` stops quail reading that person's mail
+and deletes the text it kept of it; taking that back doesn't bring the text back. `unread @example.com` does it for a
+whole domain, after asking, and not for one where anybody can have an address, such as gmail.com. An answer to them that
+you had planned waits for your yes again. `watch "…"` is `/tell-me-when` from a shell. All of these work after
+`/assistant` too. `draft`, `watch` and taking back a `quiet` need you at a terminal on your Mac, not a script.
 
 At the times in `assistant.digests` (`"8:00, 18:00"`; empty means none) quail makes a summary: what the day holds
 (from 14:00 on, what tomorrow holds), what needs an answer, what is still open, what quail did by itself, what it held

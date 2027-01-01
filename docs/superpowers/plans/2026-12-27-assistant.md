@@ -3770,6 +3770,17 @@ ref `missing` of nudgesRunner
 
 ### Wave 15: What it said, and why
 
+**Landed** 2027-01-01: IK1 and IL, with protocol 1.40. Measured: Qwen4-35B, the owner's model, meets the bar; Ornith
+misses it by one mail wrongly `now` (docs/performance.md). Code now reads the day after `/tell-me-when` from the words
+(`sureDay`), and "whenever". Decided: louder, a wish, a draft and ending a quieting word need the owner at the Mac;
+ending a word brings back the one it replaced (`tones.replaced`); `unread` deletes the text it kept
+(`src/initiative/unread.ts`, `forget.ts`), refuses the owner's own domain and those that are anybody's, and asks before
+a whole domain, in the terminal only; the frame leaves `told` out when it is 0. For IK2: **Tell me sooner** has the
+method and no word in the terminal; a page can't confirm a whole domain. Open: a mail being fetched at the moment of
+`unread` may still be stored; a Draft press that leads to nothing isn't told. **The owner stopped the work here on
+2027-01-01**: wave 16 (A11 and the page's **For you**) is not started. Still to try: `told`, `why`, `quiet` and
+`summary` with a real mailbox.
+
 Ends with: `quail assistant told`, `why`, `quiet` and the rest. The lead has the numbers that say whether sorting is good enough on Ornith.
 
 #### IK1. Its methods and its words in the terminal
