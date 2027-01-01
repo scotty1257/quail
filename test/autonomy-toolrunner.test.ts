@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ToolCall } from 'ollama';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,7 +19,7 @@ import { ToolRunner, type ToolRunnerHost } from '../src/agent/toolrunner';
 import { TurnState } from '../src/agent/turnstate';
 import { createActions } from '../src/autonomy/actions';
 import type { BackgroundHost, BackgroundRun } from '../src/autonomy/background';
-import type { EffectDraft, EffectRow } from '../src/autonomy/effect';
+import type { EffectDraft, EffectRow, FileShown } from '../src/autonomy/effect';
 import type { Kind } from '../src/autonomy/kinds';
 import { type Label, OWNER_SAID, QUAIL_SAID, type Writer } from '../src/autonomy/label';
 import { type Config, DEFAULTS } from '../src/config';
@@ -400,6 +400,58 @@ describe('an act in a chat', () => {
     ]);
   });
 
+  it('is not done after a change when its files are others by then, which were on no card', async () => {
+    const act = standIn('mail.send');
+    const file = (name: string, over: Partial<FileShown> = {}): FileShown => ({
+      ...{ name, path: `/files/${name}`, size: 1, sha256: name, start: 'x' },
+      ...over,
+    });
+    const [a, b] = [file('a.pdf'), file('b.pdf')];
+    /** What comes of a changed text when the tool finds `before` for the card, and `after` once the owner answered. */
+    const changed = (before: FileShown[] | undefined, after: FileShown[] | undefined) => {
+      let files = before;
+      const { tool } = acting(({ text }) =>
+        draftFor('mail.send', {
+          shown: { title: 'Send a mail to Ana', rows: [], body: text, ...(files && { files }) },
+        }),
+      );
+      const approve = () => {
+        files = after;
+        return { edit: { text: 'Yes, at ten.' } };
+      };
+      return harness([tool], { approve }).run({ text: 'Yes.' });
+    };
+    const others: [FileShown[] | undefined, FileShown[] | undefined][] = [
+      ...(
+        [
+          [[a], [b]],
+          [[a], undefined],
+          [undefined, [a]],
+          [[a], [a, b]],
+          [[a, b], [a]],
+          [
+            [a, b],
+            [b, a],
+          ],
+        ] as const
+      ).map(([x, y]): [FileShown[] | undefined, FileShown[] | undefined] => [x && [...x], y && [...y]]),
+      ...[{ sha256: 'z' }, { size: 2 }, { path: '/else/a.pdf' }, { start: 'y' }].map(
+        (over): [FileShown[], FileShown[]] => [[a], [file('a.pdf', over)]],
+      ),
+    ];
+    for (const [before, after] of others) {
+      const r = await changed(before, after);
+      expect(r).toMatchObject({ isError: true, summary: "can't run as you changed it" });
+      expect(r.stored).toContain("its files aren't the ones on the card any more");
+      expect(r.stored).toContain("go on with the task without what isn't allowed");
+    }
+    expect(act.asked).toEqual([]);
+    expect(rows()).toEqual([]);
+
+    expect(await changed([a, b], [{ ...a }, { ...b }])).toMatchObject({ summary: 'sent' });
+    expect(act.did.map((e) => [e.shown.body, e.shown.files])).toEqual([['Yes, at ten.', [a, b]]]);
+  });
+
   it('writes no change down when the owner changed nothing', async () => {
     standIn('mail.send');
     await harness([mail().tool], { approve: () => ({ edit: { text: 'Yes.' } }) }).run({ text: 'Yes.' });
@@ -511,6 +563,52 @@ describe('an act in a chat', () => {
     const r = await h.run({ text: 'Lunch', path: 'a.txt' });
     expect(r.stored).toContain('deny rule');
     expect(r.stored).not.toContain('Divorce lawyer');
+  });
+
+  it('is denied by the files on its card too, when a link it names leads elsewhere by the time the rules look', async () => {
+    const act = standIn('mail.send');
+    for (const name of ['private', 'open']) {
+      mkdirSync(join(cwd, name));
+      writeFileSync(join(cwd, name, 'a.txt'), name);
+    }
+    const link = join(cwd, 'link.txt');
+    const leadTo = (folder: string) => {
+      rmSync(link, { force: true });
+      symlinkSync(join(cwd, folder, 'a.txt'), link);
+    };
+    /** A tool that finds the file where the link leads to `from`. The link leads to `to` right after that. */
+    const sending = (from: string, to: string) =>
+      acting(() => ({ problem: 'unused' }), {
+        traits: traitsFor({ underReadRules: true, readsFiles: (a) => a.files as string[] }),
+        schema: z.object({ files: z.array(z.string()) }),
+        effect: ({ files }: { files: string[] }) => {
+          leadTo(from);
+          const shown = files.map((file) => ({
+            name: 'a.txt',
+            path: realpathSync(join(cwd, file)),
+            size: 1,
+            sha256: '',
+          }));
+          leadTo(to);
+          return draftFor('mail.send', { shown: { title: 'Send a mail to Ana', rows: [], files: shown } });
+        },
+      } as object).tool;
+    const deny = ['post(private/**)'];
+    for (const o of [{}, { background: {} }] as Setting[])
+      for (const [from, to] of [
+        ['private', 'open'],
+        ['open', 'private'],
+      ]) {
+        const h = harness([sending(from, to)], { ...o, rules: { deny, allow: ['post'] } });
+        const r = await h.run({ files: ['link.txt'] });
+        expect(r, `${from} ${to}`).toMatchObject({ isError: true, summary: 'blocked by permissions' });
+        expect(h.asked).toEqual([]);
+      }
+    expect(rows()).toEqual([]);
+    const h = harness([sending('open', 'open')], { rules: { deny } });
+    expect(await h.run({ files: ['link.txt'] })).toMatchObject({ summary: 'sent' });
+    expect(h.asked).toHaveLength(1);
+    expect(act.did).toHaveLength(1);
   });
 
   it('goes no further when the tool can’t say what it would do', async () => {

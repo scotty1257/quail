@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { EffectShown } from './effect';
 import { specOf } from './kinds';
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
@@ -32,6 +33,15 @@ export interface Shown {
 
 /** What a yes is a yes to. Any change needs a new one. */
 export const digestOf = (e: Shown): string => sha([e.tool, e.args, e.kind, e.scope, [...e.recipients].sort(), e.shown]);
+
+/**
+ * Whether a call that was changed on its card still has the files of that card, all of them. A tool reads them again for
+ * the changed call, and no change is one to the files: one swapped in meanwhile is on no card the owner has seen.
+ */
+export const hasSameFiles = (a: EffectShown | undefined, b: EffectShown | undefined): boolean =>
+  filesAsText(a) === filesAsText(b);
+
+const filesAsText = (shown: EffectShown | undefined): string => canonical((shown?.files ?? null) as unknown as Json);
 
 /**
  * The effect's name, the same when the run that proposed it starts again after a crash and words it differently.

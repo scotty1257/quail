@@ -134,6 +134,9 @@ function shownFrom(real: string, most: number): FileShown {
   };
 }
 
+/** Whether a mail program may take a file's name for an encoded one (RFC 2047), and show what that stands for instead. */
+export const looksEncoded = (name: string): boolean => name.includes('=?');
+
 /** Why the file that a call named `asked` can't go with a mail, for the model. */
 function problemOf({ why, message }: Unfit, asked: string): string {
   const named = `"${headText(inOneLine(asked), 300)}"`;
@@ -152,6 +155,9 @@ function problemOf({ why, message }: Unfit, asked: string): string {
       return `There is no file ${named} that quail can read. Give its whole path.`;
   }
 }
+
+const namedAsEncoded = (name: string): string =>
+  `"${headText(name, 300)}" has "=?" in its name, which some mail programs would show as another name. Rename it first.`;
 
 /** The real path of a whole one, or of one that starts at `~`. Throws Unfit. */
 function realPathOf(asked: string): string {
@@ -177,6 +183,7 @@ export function filesFor(
       const real = realPathOf(asked);
       if (files.some(({ path }) => path === real)) continue;
       if (hasHidden(real)) return { problem: 'A file has characters in its name that do not show.' };
+      if (looksEncoded(basename(real))) return { problem: namedAsEncoded(basename(real)) };
       const why = secret(real);
       if (why) return { problem: `${inOneLine(why)}, so quail doesn't send it.` };
       const file = shownFrom(real, left);

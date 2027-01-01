@@ -348,8 +348,8 @@ function uncountedServerRead(messages: readonly Message[], tools: ReadonlyMap<st
 const dependsOnServers = (t: ToolDef) => !builtinTool(t.name) || t.name === LIST_RESOURCES;
 
 /** What a call that takes several files read of them (ToolTraits.readsFiles): the first that must not leave counts. */
-function filesTaint(files: string[], { cwd, scratch, owns }: TaintContext): string | undefined {
-  const read = (file: string) => readTaintReason(resolvePath(cwd, file), cwd, { scratch, owns });
+function filesTaint(files: string[], { cwd, scratch, owns, secretsOnly }: TaintContext): string | undefined {
+  const read = (file: string) => readTaintReason(resolvePath(cwd, file), cwd, { scratch, owns, secretsOnly });
   const found = files.map(read).find((reason) => reason !== undefined);
   return found && `read ${found}`;
 }

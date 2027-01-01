@@ -295,6 +295,20 @@ describe('network calls after a secret read', () => {
     expect(netAsks(asked)[0].reason).toMatch(/~\/\.zshrc/);
   });
 
+  it('run without asking in a chat reopened after a no to a mail with an ordinary file', async () => {
+    const files = ['~/notes.txt'];
+    const mail = call('mail', { action: 'send', to: 'dana@example.com', text: 'Here.', files }) as Message;
+    const no = 'The user declined this mail call. Do not retry it unchanged.';
+    const messages: Message[] = [
+      { role: 'user', content: 'go' },
+      { ...mail, role: 'assistant', content: '' },
+      { role: 'tool', tool_name: 'mail', content: no },
+    ];
+    const resumed = await session({}, messages, '');
+    expect(netAsks(await turn(resumed, [send, send]))).toEqual([]);
+    expect(sent).toBe(2);
+  });
+
   it('ask in a resumed conversation that read the secret', async () => {
     const first = await session();
     await turn(first, [call('read_file', { path: '~/.zshrc' })]);

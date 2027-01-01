@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ToolCall } from 'ollama';
 import type { Actions, Answered, Proposed } from '../autonomy/actions';
 import type { BackgroundHost } from '../autonomy/background';
+import { hasSameFiles } from '../autonomy/digest';
 import type { EffectShown } from '../autonomy/effect';
 import { join as joined, type Label, UNLABELLED } from '../autonomy/label';
 import { type Config, type HookEvent, type Mode, sharedKinds } from '../config';
@@ -339,7 +340,7 @@ export class ToolRunner {
       );
       return;
     }
-    let need = judged.need;
+    let need = this.deniedByFiles(tool, args, proposed, judged) ?? judged.need;
     const outside = risk === 'exec' && this.runsOutsideSandbox(name, args);
     // An unsandboxed command has the network: after a secret it asks, as any exec call does where nothing cuts it off.
     const isSent = egress && (!egress.thisCall || sendsOut(tool, args, risk));
@@ -422,7 +423,7 @@ export class ToolRunner {
       }
       ({ askedAbout, approvedFiles, shownSend } = asked);
       if (asked.edit) {
-        const edited = yield* this.judgeEdit(tool, args, asked.edit, opts);
+        const edited = yield* this.judgeEdit(tool, args, asked.edit, proposed, opts);
         // Esc while the hooks judged it.
         if (opts.signal.aborted) {
           yield refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
@@ -785,6 +786,22 @@ export class ToolRunner {
     });
   }
 
+  /**
+   * The refusal by a deny rule on a file that the card has, by its real path. The rules judge a call as it is spelled,
+   * after the tool found its files: a link it names may lead to another file by then. Undefined when none denies.
+   */
+  private deniedByFiles(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    proposed: Proposed | undefined,
+    { risk, egress, need }: Judged,
+  ): Approval | undefined {
+    const files = proposed?.shown.files?.map(({ path }) => path);
+    if (!files?.length || need.deny) return undefined;
+    const byFiles = this.host.approval(tool, { ...args, files }, risk, egress, false);
+    return byFiles.deny ? byFiles : undefined;
+  }
+
   private riskOf(tool: ToolDef, args: Record<string, unknown>, signal: AbortSignal): Risk {
     return typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(signal)) : tool.risk;
   }
@@ -920,6 +937,8 @@ export class ToolRunner {
     tool: ToolDef,
     args: Record<string, unknown>,
     edit: Record<string, unknown>,
+    /** What the card showed. */
+    before: Proposed | undefined,
     opts: CallOptions,
   ): AsyncGenerator<
     AgentEvent,
@@ -941,6 +960,7 @@ export class ToolRunner {
       // Why there can't be such an act is said from what the tool looked up.
       return { ...proposed, leftOut: await this.leftOutOf(tool.brings?.(edited.args as never), opts.signal) };
     }
+    if (!hasSameFiles(before?.shown, proposed?.shown)) return { problem: OTHER_FILES, stopped: true };
     const pre = await this.host.runHook('PreToolUse', opts.signal, { tool: tool.name, args: edited.args });
     for (const text of pre?.warnings ?? []) yield { type: 'notice', text };
     if (pre?.block) return { problem: hookedEdit(pre.block), stopped: true };
@@ -1167,6 +1187,9 @@ async function refusalOf(
 
 /** The summary of a call whose result the model may not have. */
 const LEFT_OUT = 'left out';
+
+/** Why a call the owner changed can't run when the tool found other files for it than it had for the card. */
+const OTHER_FILES = "its files aren't the ones on the card any more";
 
 /**
  * A result that the model may not have, with `leftOut` in its place. Built up from what tells of the call and not of its

@@ -68,6 +68,40 @@ const saved = (name: string, args: Record<string, unknown>) => ({
   tool_calls: [{ function: { name, arguments: args } }],
 });
 
+describe('the files of a call that takes several', () => {
+  const CALLS: [string, (files: string[]) => Record<string, unknown>][] = [
+    ['mail', (files) => ({ action: 'send', to: 'dana@example.com', text: 'Here.', files })],
+    ['assistant', (files) => ({ action: 'mail', to: 'dana@example.com', text: 'Here.', files })],
+    ['ask_expert', (files) => ({ question: 'Well?', files })],
+  ];
+
+  it.each(CALLS)('are an ordinary file or a secret, as by any other call: %s', (name, args) => {
+    const reads = (...files: string[]) => callReads(name, args(files), { cwd: project });
+    const notes = '~/notes.txt';
+    expect(reads(notes)).toEqual({ outside: 'read ~/notes.txt (a file outside the project)' });
+    expect(reads('~/.zshrc')).toEqual({ secret: 'read ~/.zshrc (a secret file)' });
+    expect(reads(notes, '.env')).toEqual({ secret: 'read .env (an environment file)' });
+    expect(reads('src/a.ts')).toEqual({ outside: undefined });
+  });
+
+  it.each(CALLS)('are no secret of a chat reopened after a no, unless they hold one: %s', (name, args) => {
+    const no = {
+      role: 'tool',
+      tool_name: name,
+      content: `The user declined this ${name} call. Do not retry it unchanged.`,
+    };
+    for (const before of ['', null]) {
+      const reopened = (file: string) => {
+        const g = new EgressGuard();
+        g.resume([saved(name, args([file])), no], { cwd: project, tools: [], saved: before });
+        return g;
+      };
+      expect(reopened('~/notes.txt').taint).toBeUndefined();
+      expect(reopened('~/.zshrc').taint).toBe('read ~/.zshrc (a secret file)');
+    }
+  });
+});
+
 describe('callTaint: what a call read that should not leave the machine', () => {
   it('a secret file (a shell startup file)', () => {
     expect(taintOf('read_file', { path: '~/.zshrc' })).toBe('read ~/.zshrc (a secret file)');

@@ -20,7 +20,7 @@ import {
   whole,
 } from './account';
 import { isMailAddress } from './address';
-import { MOST_BYTES, MOST_FILES } from './files';
+import { looksEncoded, MOST_BYTES, MOST_FILES } from './files';
 
 /*
  * Both packages are loaded where they are used. quail is one bundle, so an import up here would load them each time it
@@ -286,7 +286,7 @@ function filesProblem(files: NonNullable<OutgoingMail['files']>): string | undef
   if (files.length > MOST_FILES) return 'This mail has too many files. Nothing was sent.';
   if (files.reduce((sum, { bytes }) => sum + bytes.length, 0) > MOST_BYTES)
     return 'The files of this mail are too large. Nothing was sent.';
-  if (files.some(({ name }) => !name || name.includes('/') || hasHidden(name)))
+  if (files.some(({ name }) => !name || name.includes('/') || hasHidden(name) || looksEncoded(name)))
     return "A file of this mail has a name that can't be sent. Nothing was sent.";
   return undefined;
 }

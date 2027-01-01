@@ -213,6 +213,11 @@ describe('a file quail does not send', () => {
     ['a name of two lines', () => [put('a.pdf\nBcc: eve@evil.example', 'x')], HIDDEN],
     ['a name with a character nobody sees', () => [put('a\u200b.pdf', 'x')], HIDDEN],
     ['a folder with such a name', () => [put('x\u202ey/a.pdf', 'x')], HIDDEN],
+    [
+      'a name that a mail program may read as another',
+      () => [put('=?utf-8?B?YS5leGU=?=.pdf', 'x')],
+      /^".*=\?utf-8.*" has "=\?" in its name, which some mail programs would show as another name\. Rename it first\.$/,
+    ],
   ])('refuses %s', (_, paths, said) => {
     expect(problemOf(...paths())).toEqual(typeof said === 'string' ? said : expect.stringMatching(said));
   });
@@ -642,6 +647,21 @@ describe('a mail with a file', () => {
     expect(server.box.sent).toHaveLength(0);
   });
 
+  it('sends nothing from a private place, also when the card has that very file on it', async () => {
+    const key = join(home, '.ssh', 'id_test');
+    mkdirSync(dirname(key), { recursive: true });
+    writeFileSync(key, 'not a key');
+    for (const path of [key, put('.env', 'TOKEN=x')]) {
+      const { args, shown } = draftOf(asked());
+      const row = saidYes(asked(), { args: { ...args, files: [path] }, shown: { ...shown, files: shownOf(path) } });
+      expect(await run(row)).toMatchObject({
+        state: 'failed',
+        why: expect.stringMatching(/, so quail doesn't send it\. Nothing was sent\.$/),
+      });
+    }
+    expect(server.box.sent).toHaveLength(0);
+  });
+
   it('finds one that went out before by its id, though its file has changed since, and sends no second', async () => {
     const row = saidYes(asked());
     const id = `${row.key.slice(0, 32)}@example.com`;
@@ -710,7 +730,7 @@ describe('a mail with a file', () => {
     const bytes = Buffer.from('x');
     const named = (name: string) => [{ name, bytes }];
     const wrong: OutgoingMail['files'][] = [
-      ...['a\r\nBcc: eve@evil.example', 'a\u202eb', '../a', ''].map(named),
+      ...['a\r\nBcc: eve@evil.example', 'a\u202eb', '../a', '', '=?utf-8?Q?a.exe?='].map(named),
       Array.from({ length: MOST_FILES + 1 }, () => ({ name: 'a', bytes })),
       [{ name: 'a', bytes: Buffer.alloc(MOST_BYTES + 1) }],
     ];
