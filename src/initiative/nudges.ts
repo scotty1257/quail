@@ -3,9 +3,11 @@ import type { Config } from '../config';
 import type { InboxItem, Job, KeeperParts, Runner, Wake } from '../keeper/types';
 import { ofLiveMission } from '../store/assistant';
 import { deliver, deliverDue, seen } from './deliver';
+import { DIGEST, digestDue, tellDigest } from './digest';
 import { AGENDA, agendaJob, bounceJob, followJob, refFor, sentJob, wayJob, waysDue } from './jobs';
 import { gaveUpLook, LOOK } from './look';
 import { anyToTell, type GateAt, meetingsAt, tellNotices } from './notices';
+import { isFromBefore, OLD, oldDue, oldJob } from './old';
 
 /**
  * The runner `nudges` (docs/superpowers/specs/2026-12-27-assistant/spec-initiative.md, 10): code alone, so it waits
@@ -22,7 +24,7 @@ export const DELIVER = 'deliver';
 export const SEEN = 'seen';
 /** A look into a conversation that the keeper gave up: `gaveup:<job>`. */
 export const GAVE_UP = 'gaveup:';
-export { AGENDA };
+export { AGENDA, DIGEST, OLD };
 
 /** What a job of this runner has to work with. */
 interface Work {
@@ -43,6 +45,8 @@ const JOBS: ReadonlyMap<string, (w: Work) => string | Promise<string>> = new Map
 >([
   [NOTICES, ({ gate }: Work) => tellNotices(gate)],
   [DELIVER, ({ gate }: Work) => deliver(gate)],
+  [DIGEST, ({ gate }: Work) => tellDigest(gate)],
+  [OLD, ({ gate }: Work) => oldJob(gate.at())],
   [SEEN, ({ config, now }: Work) => seen(config, now)],
   [AGENDA, ({ job, now }: Work) => agendaJob(job, now)],
   ['way', ({ config, job, now, signal }: Work) => wayJob(config, job.ref, now, signal)],
@@ -61,6 +65,18 @@ function deliverIsDue(at: GateAt): boolean {
     return deliverDue(at);
   } catch {
     return true;
+  }
+}
+
+/**
+ * Whether a summary is due, and whether the look back at the mail of before setup is. When that can't be read it is
+ * asked at a later pass: neither holds up the gate's job, or a reminder to leave.
+ */
+function isDue(ask: () => boolean): boolean {
+  try {
+    return ask();
+  } catch {
+    return false;
   }
 }
 
@@ -92,6 +108,7 @@ function gaveUpOn({ source, kind, external, data }: InboxItem): string | undefin
 /** The job a row wakes, if any. A mission's rows are the mission's. */
 function refOf(item: InboxItem): string | undefined {
   if (ofLiveMission(item.id)) return undefined;
+  if (isFromBefore(item)) return OLD;
   return isSeenElsewhere(item) ? SEEN : (gaveUpOn(item) ?? refFor(item));
 }
 
@@ -107,7 +124,8 @@ export function nudgesRunner(config: Config, parts: Pick<KeeperParts, 'now' | 'p
       if (!initiative()) return;
       for (const item of items) {
         const ref = refOf(item);
-        if (ref) wake({ ref, inbox: item.id });
+        // The look back reads the whole of that mail, so its job needn't name each one.
+        if (ref) wake(ref === OLD ? { ref } : { ref, inbox: item.id });
       }
     },
     // The notices never wait: a held act is told of in the pass that held it. Delivering does, while the sources catch
@@ -115,6 +133,10 @@ export function nudgesRunner(config: Config, parts: Pick<KeeperParts, 'now' | 'p
     // working out when to leave: the calendar may bring a change to the event first.
     due: (now, { catchingUp } = { catchingUp: false }) => [
       ...(anyToTell(at(now)) ? [NOTICES] : []),
+      // Before `deliver`: what waits for a pause is in the summary, not in a notification beside it. The look back goes
+      // first, so that the first summary has what it found.
+      ...(initiative() && !catchingUp && isDue(() => oldDue(config)) ? [OLD] : []),
+      ...(initiative() && !catchingUp && isDue(() => digestDue(at(now))) ? [DIGEST] : []),
       ...(initiative() && !catchingUp && deliverIsDue(at(now)) ? [DELIVER] : []),
       ...(initiative() && !catchingUp ? waysAreDue(config, now) : []),
     ],

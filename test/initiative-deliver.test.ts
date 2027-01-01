@@ -20,6 +20,7 @@ import { closeDb, getDb } from '../src/store/db';
 import {
   addNudge,
   chooseChannel,
+  digestBefore,
   liveTones,
   type NewNudge,
   noteWritten,
@@ -298,7 +299,7 @@ describe('the Monday of 1.1', () => {
     ]);
   });
 
-  it('says nothing of the mail Jonas wrote at 16:40 that the owner read on the phone at 16:42', async () => {
+  it('keeps the mail Jonas wrote at 16:40 that the owner read on the phone at 16:42 for the summary', async () => {
     const k = keeper();
     k.now = at(16, 40);
     k.where = typing(at(16));
@@ -310,9 +311,14 @@ describe('the Monday of 1.1', () => {
     );
     await k.until(at(16, 42), () => typing(at(16)));
     elsewhere(mail, 'read', at(16, 42));
-    await k.until(at(18), cameBack);
+    await k.until(at(17, 59), cameBack);
     expect(k.shown).toEqual([]);
     expect(readNudge(id)).toMatchObject({ state: 'ready', channel: 'digest' });
+    await k.until(at(18), cameBack);
+    const summary = digestBefore();
+    expect(k.shown.map((s) => s.notice)).toEqual([{ what: 'digest', digest: summary?.id, count: 1, events: false }]);
+    expect(summary?.body).toMatchObject({ parts: [{ heading: 'Needs an answer', nudges: [id], more: 0 }] });
+    expect(readNudge(id)).toMatchObject({ state: 'shown', digest: summary?.id });
   });
 
   it('keeps one that waited for a pause for the summary once the owner read the mail elsewhere', async () => {
@@ -562,9 +568,15 @@ describe('what the owner presses on a notification', () => {
     expect(nextDigestAt(k.config, k.now)).toBe(at(18));
     expect(getDb().prepare('SELECT after FROM nudges WHERE id = ?').get(id)).toEqual({ after: at(18) });
     // The summary has it, so no notification comes beside it.
+    await k.until(at(18), cameBack);
+    const summary = digestBefore();
+    expect(k.shown.slice(1).map((s) => s.notice)).toEqual([
+      { what: 'digest', digest: summary?.id, count: 1, events: false },
+    ]);
+    expect(summary?.body).toMatchObject({ parts: [{ heading: 'Needs an answer', nudges: [id], more: 0 }] });
+    expect(readNudge(id)).toMatchObject({ state: 'shown', digest: summary?.id });
     await k.until(at(19), cameBack);
-    expect(k.shown).toHaveLength(1);
-    expect(readNudge(id)).toMatchObject({ state: 'ready', channel: 'digest' });
+    expect(k.shown).toHaveLength(2);
   });
 
   it('ends it and its card with Not this kind, and keeps the next of its kind from Ana for the summary', async () => {
