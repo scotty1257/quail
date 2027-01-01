@@ -104,6 +104,25 @@ describe('moving a graph', () => {
   });
 });
 
+describe('zooming out near the furthest x', () => {
+  it.each<[Span]>([[[0, GRAPH_MAX_X]], [[GRAPH_MAX_X - 1000, GRAPH_MAX_X]], [[-600_000, 600_000]]])(
+    'moves or trims the view from %j, and stops when all of it is shown',
+    (x) => {
+      let view: GraphView = { x, y: [-2, 2] };
+      for (let presses = 0; presses < 40; presses++) {
+        const wider = GRAPH_MOVES.press(view, -1, SIZE);
+        if (!wider) break;
+        expect(isSpan(wider.x, GRAPH_MAX_X)).toBe(true);
+        expect(wider.x[1] - wider.x[0]).toBeGreaterThan(view.x[1] - view.x[0]);
+        view = wider;
+      }
+      expect(view.x).toEqual([-GRAPH_MAX_X, GRAPH_MAX_X]);
+      expect(GRAPH_MOVES.press(view, -1, SIZE)).toBeUndefined();
+      expect(GRAPH_MOVES.press(view, 1, SIZE)).toBeDefined();
+    },
+  );
+});
+
 describe('a curve on the page', () => {
   it('goes through its points and covers the width', () => {
     const d = curvePath(at('x/5*2'), VIEW, SIZE);
@@ -251,6 +270,16 @@ describe('reading a graph', () => {
     expect(readingBeside(1.58, -1, VIEW, SIZE)).toBe(1.5);
     expect(readingBeside(5, 1, VIEW, SIZE)).toBe(5);
     expect(readingBeside(-5, -1, VIEW, SIZE)).toBe(-5);
+  });
+
+  it('reads a round x at the very edges of a view that was moved', () => {
+    const size = { width: 720, height: 360 };
+    const moved: GraphView = { x: [-8.222222222222221, 11.777777777777779], y: [-2, 2] };
+    expect(readingAt(0, moved, size)).toBe(-8.22);
+    expect(readingAt(720, moved, size)).toBe(11.77);
+    let x: number | undefined;
+    for (let i = 0; i < 300; i++) x = readingBeside(x, -1, moved, size);
+    expect(x).toBe(-8.2);
   });
 
   it('writes a value short, and says where there is none', () => {

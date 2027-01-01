@@ -69,11 +69,26 @@ const zoomed = ({ x, y }: GraphView, levels: number, at: Pixel, size: Size): Gra
   y: scaled(y, 2 ** -levels, 1 - at.y / size.height),
 });
 
+/** A span moved to lie within `most` of 0, and cut to that when it is wider. */
+function keptWithin([lo, hi]: Span, most: number): Span {
+  const width = Math.min(hi - lo, 2 * most);
+  const from = clamp(lo, -most, most - width);
+  return [from, Math.min(from + width, most)];
+}
+
+/** A zoom as far as the limits let it go; undefined for one out that would show no more x. */
+function zoomedWithin(view: GraphView, levels: number, at: Pixel, size: Size): GraphView | undefined {
+  const { x, y } = zoomed(view, levels, at, size);
+  const kept: GraphView = { x: keptWithin(x, GRAPH_MAX_X), y: keptWithin(y, GRAPH_MAX_Y) };
+  const isWider = kept.x[1] - kept.x[0] > view.x[1] - view.x[0];
+  return levels >= 0 || isWider ? drawable(kept) : undefined;
+}
+
 /** How a graph moves, both axes alike. A move to a view that can't be drawn is none. */
 export const GRAPH_MOVES: Moves<GraphView> = {
   pan: (view, dx, dy, size) => drawable(panned(view, dx, dy, size)),
-  zoom: (view, levels, at, size) => drawable(zoomed(view, levels, at, size)),
-  press: (view, levels, size) => drawable(zoomed(view, levels, { x: size.width / 2, y: size.height / 2 }, size)),
+  zoom: (view, levels, at, size) => zoomedWithin(view, levels, at, size),
+  press: (view, levels, size) => zoomedWithin(view, levels, { x: size.width / 2, y: size.height / 2 }, size),
   pinch: (view, from: Pinch, to: Pinch, size) => {
     const levels = from.distance > 0 && to.distance > 0 ? Math.log2(to.distance / from.distance) : 0;
     const near = zoomed(view, levels, from.centre, size);
@@ -246,10 +261,18 @@ export function graphAxes(view: GraphView, size: Size): GraphAxes {
 /** The decimals it takes to tell two numbers `step` apart. */
 const placesFor = (step: number) => clamp(Math.ceil(-Math.log10(step) - 1e-9), 0, 100);
 
+/** A round number `of` steps, or the nearest one inside the view: its very edge can have sixteen digits. */
+function roundWithin(of: number, step: number, [lo, hi]: Span): number {
+  const places = placesFor(step);
+  const slack = 1e-6;
+  const inView = clamp(Math.round(of), Math.ceil(lo / step - slack), Math.floor(hi / step + slack));
+  return Number((inView * step).toFixed(places)) + 0;
+}
+
 /** The x under a pixel, rounded as far as a pixel goes: what the crosshair reads there. */
 export function readingAt(px: number, view: GraphView, size: Size): number {
-  const places = placesFor((view.x[1] - view.x[0]) / size.width);
-  return clamp(Number(xAt(px, view, size).toFixed(places)), ...view.x) + 0;
+  const step = 10 ** -placesFor((view.x[1] - view.x[0]) / size.width);
+  return roundWithin(xAt(px, view, size) / step, step, view.x);
 }
 
 /** The next x to read to the left (-1) or right (1) of one: a tenth of the grid's step on, and first the middle. */
@@ -260,7 +283,7 @@ export function readingBeside(from: number | undefined, way: 1 | -1, view: Graph
   const steps = (from ?? (view.x[0] + view.x[1]) / 2) / step;
   const next =
     from === undefined ? Math.round(steps) : way > 0 ? Math.floor(steps + slack) + 1 : Math.ceil(steps - slack) - 1;
-  return clamp(Number((next * step).toFixed(placesFor(step))), ...view.x) + 0;
+  return roundWithin(next, step, view.x);
 }
 
 /** A curve's value in a few digits, with as many more as it takes to tell two in view apart: "0.333333", "1.2e8". */

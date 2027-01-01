@@ -99,7 +99,7 @@ describe('a graph on the page', () => {
   });
 
   it('stops offering a zoom that can go no further', async () => {
-    await show({ ...GRAPH, x: [-9e5, 9e5] });
+    await show({ ...GRAPH, x: [-1e6, 1e6] });
     const out = page.controls('Zoom out')[0];
     expect(out.hasAttribute('disabled') || out.getAttribute('aria-disabled') === 'true').toBe(true);
   });
