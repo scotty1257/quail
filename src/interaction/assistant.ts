@@ -219,7 +219,11 @@ const NOT_SENT = ["Something you planned wasn't sent", "Quail didn't send what y
 function failedWords({ effect, how }: NoticeOf<'failed'>): { titles: readonly [string, string]; body: string } {
   switch (how) {
     case 'again':
-      return { titles: NOT_SENT, body: 'It needs your answer again. Open the Assistant page to read why.' };
+      // A pause asks about it again before its time, so this may not sound as if that had passed.
+      return {
+        titles: ['Something you planned needs your answer again', 'What you planned needs your answer again'],
+        body: "It hasn't been sent. Open the Assistant page to read why.",
+      };
     case 'late':
       return {
         titles: ['Something you planned is late', 'Quail is late with what you planned'],

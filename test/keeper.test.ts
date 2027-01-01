@@ -1440,6 +1440,53 @@ describe('a planned act that was not done', () => {
     expect(parts.notices).toEqual([]);
   });
 
+  it('is not told of when it was ended on purpose while a card just like it waits', async () => {
+    resume();
+    standIn('mail.send');
+    const parts = fakeParts({ start: NOW });
+    const waits = card({ notBefore: at });
+    await keep(parts);
+    const alike = store.proposeRow(
+      { ...MAIL, notBefore: at },
+      {
+        ...{ tool: 'mail', args: waits.args, key: 'alike', cause: 'job:alike', control: OWNER_SAID },
+        ...{ content: OWNER_SAID, model: 'ornith', origin: 'mission', state: 'held', due: at, by: 'owner' },
+      } as store.NewEffect,
+      NOW,
+    );
+    expect(alike.digest).toBe(waits.digest);
+    store.withdraw(alike.id, 'You answered it yourself.', NOW);
+    await parts.clock.advance(MINUTE);
+    expect(parts.notices).toEqual([]);
+  });
+
+  it('is not told of when the owner never said yes to it, and its time passed on the card', async () => {
+    resume();
+    const { id } = card({ notBefore: at });
+    const parts = fakeParts({ start: NOW });
+    await keep(parts);
+    store.withdraw(id, 'Its time had passed, so nothing was done.', NOW);
+    await parts.clock.advance(MINUTE);
+    expect(parts.notices).toEqual([]);
+  });
+
+  it('is not told of a second time once it is known that what nobody could tell of was not done', async () => {
+    resume();
+    Object.assign(standIn('mail.send'), { acting: 'breaks after', seeing: 'unsure' });
+    const { id } = planned();
+    const parts = fakeParts({ start: NOW });
+    await keep(parts);
+    await parts.clock.advance(5 * MINUTE);
+    const unsure = [{ what: 'unknown', effect: id, title: 'Send a mail to Ana' }];
+    expect(parts.notices).toEqual(unsure);
+    getDb()
+      .prepare(store.END)
+      .run({ id, state: 'failed', receipt: null, why: 'You looked, and it was not done.', now: parts.now() });
+    store.noteEffect(id, parts.now());
+    await parts.clock.advance(MINUTE);
+    expect(parts.notices).toEqual(unsure);
+  });
+
   it('is told of by the next keeper when this one ended before it could', async () => {
     resume();
     Object.assign(standIn('mail.send'), { acting: 'refuses' });

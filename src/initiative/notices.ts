@@ -1,3 +1,4 @@
+import { isReplaced } from '../autonomy/allowable';
 import { NUMBERS } from '../autonomy/numbers';
 import { quietEnds } from '../autonomy/quiet';
 import { type Config, quietAt } from '../config';
@@ -68,7 +69,9 @@ const STATE_FOR = { again: 'waiting', late: 'held', over: 'expired', replaced: '
 function isStillSo({ effect, how }: Extract<AssistantNotice, { what: 'failed' }>): boolean {
   const row = readEffect(effect);
   if (how === 'unreadable') return !row;
-  return row?.state === (how ? STATE_FOR[how] : 'failed');
+  if (row?.state !== (how ? STATE_FOR[how] : 'failed')) return false;
+  // Asked for again, it has a row of its own, and may be sent by now: "ask for it again" would send it twice.
+  return how === 'again' || how === 'late' || !isReplaced(effect);
 }
 
 /**

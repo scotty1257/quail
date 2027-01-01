@@ -669,6 +669,26 @@ describe('a yes the desk does not take', () => {
     expect(rowNow(card).state).toBe('held');
   });
 
+  it('while the assistant is off leaves a card too that is for too many days ahead by now', async () => {
+    const card = propose();
+    setClock(AT - 61 * DAY); // the clock was set back
+    settings({ on: false });
+    expect(await yes(card)).toMatchObject({ ok: false, text: expect.stringContaining('Turn it on first.') });
+    expect(rowNow(card).state).toBe('waiting');
+  });
+
+  it('while the assistant is off leaves a card too whose time is over, and sends it once it is on', async () => {
+    const card = propose();
+    setClock(AT + MINUTE);
+    expect(await yes(card)).toEqual({ ok: false, text: IS_OVER });
+    settings({ on: false });
+    expect(await yes(card)).toMatchObject({ ok: false, text: expect.stringContaining('Turn it on first.') });
+    expect(rowNow(card).state).toBe('waiting');
+    settings();
+    expect(await yes(card)).toMatchObject({ ok: true });
+    expect(sent()).toBe(1);
+  });
+
   it('after its time has every reason on the card first, also one that came after the card said it goes now', async () => {
     const act = standIn('mail.send');
     const card = propose();

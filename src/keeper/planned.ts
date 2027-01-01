@@ -1,3 +1,4 @@
+import { WAITS_ALREADY } from '../autonomy/askagain';
 import { DONE_OR_NOT } from '../autonomy/epoch';
 import { TOO_LATE, waitsForLook } from '../autonomy/run';
 import { readEffect } from '../store/assistant';
@@ -65,6 +66,7 @@ function noticeOfEnd({ id, state, why, digest }: Record<string, unknown>): Faile
   if (state === 'failed') return noticeOf(effect);
   if (why === TOO_LATE) return noticeOf(effect, 'over');
   if (why === DONE_OR_NOT) return noticeOf(effect, 'replaced');
+  if (why !== WAITS_ALREADY) return undefined;
   // It gave way to a card just like it, which is the one to answer now.
   const like = getDb().prepare(CARD_LIKE).get(String(digest));
   return like && noticeOf(Number(like.id), 'again');

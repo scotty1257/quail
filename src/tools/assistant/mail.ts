@@ -222,6 +222,13 @@ export const ASSISTANT_OFF = 'the assistant is off';
 
 /** Why a mail can't wait for this time, by the clock and the settings as they are now. */
 function planProblem({ ms, said }: SetTime, now: number): { output: string; summary?: string } | undefined {
+  // Only the keeper sends it then, and there is none while the assistant is off. Before the rest: nothing is sent then
+  // whatever the time is, and this alone leaves the owner's card as it is.
+  if (!readConfig(configPath()).assistant.on)
+    return {
+      output: 'Quail can only send later while the assistant is on. Turn it on first.',
+      summary: ASSISTANT_OFF,
+    };
   if (ms <= now)
     return {
       output: `${said} has passed, so nothing was planned. It is now ${clockSaid(now, now)}. Give a later time.`,
@@ -229,12 +236,6 @@ function planProblem({ ms, said }: SetTime, now: number): { output: string; summ
     };
   if (ms > now + MOST_DAYS_AHEAD * DAY_MS)
     return { output: `Quail can plan a mail for at most ${MOST_DAYS_AHEAD} days ahead. Give an earlier time.` };
-  // Only the keeper sends it then, and there is none while the assistant is off.
-  if (!readConfig(configPath()).assistant.on)
-    return {
-      output: 'Quail can only send later while the assistant is on. Turn it on first.',
-      summary: ASSISTANT_OFF,
-    };
   return undefined;
 }
 

@@ -49,7 +49,7 @@ describe('a notification', () => {
     ],
     [
       { what: 'failed', effect: 4, how: 'again', title: TITLE },
-      "Something you planned wasn't sent / It needs your answer again. Open the Assistant page to read why.",
+      "Something you planned needs your answer again / It hasn't been sent. Open the Assistant page to read why.",
     ],
     [
       { what: 'failed', effect: 4, how: 'late', title: TITLE },
@@ -107,7 +107,7 @@ describe('a notification', () => {
     ],
     [
       { what: 'failed', effect: 4, how: 'again', title: TITLE },
-      "Quail didn't send what you planned / Send a mail to ana@example.com. It needs your answer again. Open the Assistant page to read why.",
+      "What you planned needs your answer again / Send a mail to ana@example.com. It hasn't been sent. Open the Assistant page to read why.",
     ],
     [{ what: 'nudge', nudge: 1, kind: 'reply', title: 'Ana asks', text: 'Lunch?' }, 'Ana asks / Lunch?'],
     [

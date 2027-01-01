@@ -503,6 +503,28 @@ describe('the gate', () => {
     }
   });
 
+  it.each([
+    [undefined, 'failed'],
+    ['over', 'expired'],
+    ['replaced', 'expired'],
+  ] as const)('says nothing of something planned (%s) once the owner has asked for it again', async (how, state) => {
+    const g = gate();
+    const { effect } = heldAct() as Extract<AssistantNotice, { what: 'held' }>;
+    if (state === 'failed') getDb().prepare("UPDATE effects SET state = 'sending' WHERE id = ?").run(effect);
+    getDb().prepare('UPDATE effects SET state = ? WHERE id = ?').run(state, effect);
+    store.proposeRow(
+      MAIL,
+      {
+        ...{ tool: 'mail', args: {}, key: `again ${effect}`, cause: 'job:again', after: effect, control: OWNER_SAID },
+        ...{ content: OWNER_SAID, model: 'ornith', origin: 'mission', state: 'waiting' },
+      } as store.NewEffect,
+      NOW,
+    );
+    g.ask({ what: 'failed', effect, ...(how && { how }) });
+    await g.pass();
+    expect(g.said()).toEqual([]);
+  });
+
   it('tells of something planned that can’t be read only while that is so', async () => {
     const g = gate();
     const [{ effect }, other] = [heldAct(), heldAct()] as Extract<AssistantNotice, { what: 'held' }>[];

@@ -1,7 +1,8 @@
 import { withdraw } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
 
-const WAITS_ALREADY = 'The same is waiting for you already.';
+/** The keeper tells of a planned act by it (keeper/planned.ts). */
+export const WAITS_ALREADY = 'The same is waiting for you already.';
 
 const ASK_AGAIN = `UPDATE effects SET state = 'waiting', why = :why, due = NULL, decided = NULL, decided_by = NULL,
   decided_on = NULL, grant_id = NULL, changed = :now

@@ -613,6 +613,13 @@ describe('the cards of a look', () => {
   const old = (now = NOW) => all(store.OLD_CARDS, { now, most: 5 }).map((r) => r.id);
   const settle = () => changes(store.SETTLED, { now: NOW + 2 });
 
+  it('that came back after a yes are not too old, and leave the five places to the others', () => {
+    const others = Array.from({ length: 5 }, () => card('c1', { origin: 'initiative' }));
+    const back = Array.from({ length: 5 }, () => card('c1', { origin: 'initiative' }));
+    expect(all(store.OLD_CARDS, { now: NOW, most: 5, back: '[]' }).map((r) => r.id)).toEqual(others);
+    expect(all(store.OLD_CARDS, { now: NOW, most: 5, back: JSON.stringify(back) })).toEqual([]);
+  });
+
   it('end the line once they are answered after it was said, and none is open', () => {
     const id = add();
     card('c1', { state: 'done', changed: NOW - 1 }); // a reminder it made by itself, before it said anything
