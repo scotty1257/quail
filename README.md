@@ -66,7 +66,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail doctor` | Check the local server (or Ollama), your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions (prune keeps pinned ones); the list and the `/sessions` picker show one sentence about each, and typing in the picker matches it |
 
-**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/fork [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/unload`, `/image`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/schedule`, `/assistant`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
+**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/connect`, `/heavy [on|off]`, `/think [on|off|low|medium|high]`, `/auto [on|off]`, `/plan [on|off|show|clear]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/fork [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/tune`, `/unload`, `/image`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/output`, `/export [html] [path]`, `/view3d <path>`, `/mockup`, `/memory`, `/todos`, `/schedule`, `/assistant`, `/tell-me-when <what>`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, `/exit`, plus your own commands.
 
 `/export [path]` saves the conversation as Markdown; `/export html [path]` saves it as one self-contained web page you can send to someone (no scripts, nothing loaded from the network; tool calls are one line each, tool output and thinking are left out). `/copy html` copies the last answer as such a page. In quail web and the desktop app, every message has a small Copy button under it, with the time it was said, every answer has a Share menu beside that, and the conversation has one in the chat area's top corner (Copy as Markdown, Download Markdown, Download HTML, and Share… where the system can take a file); the desktop app's File menu has Export as Markdown… and Export as HTML…. Sharing a whole conversation waits for a running answer to finish, and a conversation whose page passes 1 MB can't be sent to the page whole: share one answer, or use `/export html <path>` in the terminal. A small ring beside the message box's Send button fills as the model's context does, green through amber to red, and its tip gives the tokens the last request used out of the window (`[context]` for the conversation's model); a tick marks where quail starts summarising, and it appears after a conversation's first reply.
 
@@ -847,6 +847,15 @@ is. A standing yes for one sender is the starter "Archive mail from one sender" 
 still asks for more than five mails at once, for someone you write to, and for mail that looked urgent or wasn't
 sorted.
 
+`/tell-me-when the invoice from vattenfall.se comes, by 8 January` has quail watch for one mail. A box shows what it
+understood (from whom, how loud, until when), and it keeps nothing until you say yes. It tells you when the mail comes,
+or that it hasn't by the end of that day. Name an address or a domain when you can: then only mail proven to come from
+there counts, and only then can "at once" wake you at night. Without one, a model decides which mail you mean, and the
+wish stays open until the mail comes from somebody you know or its time is up. It needs the assistant,
+`assistant.initiative` and your mail, and works in the terminal and the Quail app, not in quail web from a browser.
+quail keeps up to 30 wishes, for about 90 days each. Days and "at once" are read in English only, and the screen that
+lists the wishes and ends one is still being built.
+
 At the times in `assistant.digests` (`"8:00, 18:00"`; empty means none) quail makes a summary: what the day holds
 (from 14:00 on, what tomorrow holds), what needs an answer, what is still open, what quail did by itself, what it held
 back, what it gave up and what it couldn't read. It needs no model. One that was missed while the Mac slept comes once
@@ -903,6 +912,19 @@ since your yes, nothing is sent. quail refuses files in private places, files na
 `credentials.json`), folders, files with a second hard link, and names with characters that don't show or with `=?` in
 them. A rule that denies reading a file keeps it from being mailed too, and so does one such as
 `mail(~/Private/**)` under `deny`.
+
+A mail can go out later: say "send it tomorrow at eight". The card shows the time with the time zone, at most 60 days
+ahead. Until then it stands under **Going out** on the Assistant page, with Stop. It goes only while the assistant is on
+and the Quail app or `quail keep` is open; when the Mac slept, it goes about two minutes after it wakes, and when it is
+over 4 hours late quail asks you again. An answer first waits until quail has looked for new mail, and asks again when
+the other person has written since. When a planned mail doesn't go out at its time, a notification says so.
+
+The assistant can also invite people to an event: "Invite Ana for Thursday at one". The card shows who gets it (at most
+10, by address, or by name for people you have written with) and everything it tells them, and quail always asks. They
+get a mail that their mail program shows as an invitation, and their answers come to you as ordinary mails. It can't be
+undone, and moving the event later tells nobody. quail adds nothing to your own calendar with it: that is a separate
+step, with its own Undo. When somebody was already invited to an event of the same title less than six days away, the
+card says that the earlier invitation stays. With the assistant off, quail can't invite people and says so.
 
 The account goes to `[mail]` in config.toml, and the password to `~/.config/quail/mail-password`, which only you can
 read. quail signs in over an encrypted connection or not at all, except to a server on this Mac. The password is only for

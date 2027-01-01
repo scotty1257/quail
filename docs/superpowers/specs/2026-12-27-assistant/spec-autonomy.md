@@ -287,7 +287,7 @@ Web forms have no kind here: a click has no address, no undo and no way to look 
 |---|---|---|
 | a chat | `reminder.add`, `event.add` with a `list` other than Quail | `other people may see the list Groceries` |
 | a chat | `reminder.done`, `event.move` | `it changes something that is there already` |
-| both | `event.move` of an event quail sent an invitation for (a done `event.invite` with its title and start) | `ana@example.com was invited to this, and moving it here doesn't tell them` |
+| both | `event.move` of an event quail sent an invitation for (a done `event.invite` with its title and start) | `ana@example.com was invited to this, and moving it here doesn't tell them`; for an `unknown` one `may have been invited` |
 | background | `mail.draft`, but for a `draft` left as `draft_reply` wrote it | `it isn't a plain answer in a mail thread` |
 | background | `mail.draft` whose row's label holds a kind that one of its addressees has not seen (`unseenBy(label, addressees)`) | `it may hold your mail, which bob@example.com has not seen` |
 | background | `mail.file`, `mail.label`: 3.6 | |
@@ -540,8 +540,9 @@ table above. So nobody has to find out what Calendar does when a guest is added 
   (Europe/Zurich)`), How long, Where; body the notes. The mail's subject is `Invitation: Lunch, Thursday 31 December
   2026, 13:00`, its text says the same in words. `refusal` and `until` as for `event.add`.
 - It writes to people and to nothing else. The receipt says `Invited ana@example.com: Lunch, Thursday 31 December 2026,
-  13:00, 1 hour. It is not in your own calendar yet.`, and the tool's answer adds for the model `Add it there with
-  add_event, without invite.` That is an effect of its own, with its own Undo.
+  13:00, 1 hour. Quail added nothing to your own calendar.`, and the tool's answer adds for the model `If it isn't in the
+  calendar yet, add it there with add_event, without invite.` Both are left out when a done `event.add` has the same title
+  and start. That is an effect of its own, with its own Undo.
 - Answers come as mail. Taking an invitation back is a mail the owner writes; a cancellation in the calendar's own form
   is later.
 
