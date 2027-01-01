@@ -16,7 +16,6 @@ import {
   type OpenReminder,
   openReminders,
   PERMISSION_TIMEOUT_MS,
-  placeShown,
   REMINDERS_DESCRIPTION,
   REMINDERS_FIELDS,
   REMINDERS_SHOWN,
@@ -116,8 +115,12 @@ async function eventsAnswer({ when, days, list }: RemindersArgs, ctx: ToolContex
 /** The arguments of this tool: those of the narrow one's drafts, and whom an event is for. */
 type WideArgs = RemindersArgs & { invite?: string[] };
 
-/** Whom a call invites, as it names them. A small model gives [] or [""] for nobody, and a blank entry is none. */
-const namesInvited = ({ invite }: { invite?: unknown }): string[] => filesNamed(invite);
+/**
+ * Whom a call invites, as it names them: one to an entry, or several with commas. A small model gives [] or [""] for
+ * nobody, and a blank entry is none.
+ */
+const namesInvited = ({ invite }: { invite?: unknown }): string[] =>
+  filesNamed(filesNamed(invite).flatMap((entry) => entry.split(/[,;\n]/)));
 
 const invitesSomebody = (a: { action?: unknown; invite?: unknown }): boolean =>
   a.action === 'add_event' && namesInvited(a).length > 0;
@@ -129,7 +132,6 @@ export const INVITE_ROW = z.object({
   minutes: z.number().optional(),
   place: z.string().optional(),
   notes: z.string().optional(),
-  list: z.string().min(1).optional(),
   /** Addresses, each once, in lower case and in order. */
   invite: z.array(z.string()).min(1),
 });
@@ -149,38 +151,49 @@ export function inviteTells({ when, minutes, place }: InviteRow): { span: Span; 
 }
 
 /**
- * The card of an invitation: who gets it, all that it tells them, and the calendar the event goes in, which they aren't
- * told. The performer makes it again from the row before anything leaves (src/autonomy/perform/mail.ts).
+ * The card of an invitation: who gets it, and all that it tells them. The performer makes it again from the row before
+ * anything leaves (src/autonomy/perform/mail.ts).
  */
 export function inviteShown(row: InviteRow): EffectDraft['shown'] {
-  const { invite, title, notes, list } = row;
+  const { invite, title, notes } = row;
   return {
     title: `Invite ${invite.join(', ')}: ${title}`,
-    rows: [
-      { label: 'To', value: invite.join(', ') },
-      ...inviteTells(row).rows,
-      { label: 'Your calendar', value: list ? placeShown(list) : 'the first one that can be changed' },
-    ],
+    rows: [{ label: 'To', value: invite.join(', ') }, ...inviteTells(row).rows],
     ...(notes && { body: notes }),
   };
 }
 
 /**
- * What a call that invites people would do: the event as add_event has it, and a mail to people as the mail tool has
- * them. So both have the checks they have by themselves, and a name is one of the owner's correspondents.
+ * A mail to these people, for the mail tool's rules on who may get one. Its words are fixed and never sent: with the
+ * invitation's own, a rule on the subject or the text of a mail could answer, and this tool has neither.
+ */
+export const inviteMail = (invite: readonly string[]) =>
+  ({ action: 'send', to: invite.join(', '), subject: 'Invitation', text: 'Invitation' }) as const;
+
+/**
+ * What a call that invites people would do: a mail, to people as the mail tool has them, about an event as add_event has
+ * it. It goes in no calendar: that is an add_event of its own, so a `list` isn't kept.
  */
 function inviteDraft(a: WideArgs, ctx: ToolContext): EffectDraft | { problem: string } | undefined {
-  const event = appleDraft(a, ctx);
+  const event = appleDraft({ ...a, list: undefined }, ctx);
   if (!event || 'problem' in event) return event;
-  const words = { subject: 'Invitation', text: 'Invitation' }; // only who gets it is asked here
-  const mail = mailDraft({ action: 'send', to: namesInvited(a).join(', '), ...words }, ctx);
+  const names = namesInvited(a);
+  // Said here, since the mail tool's own answer speaks of its cc.
+  if (names.some((name) => name.toLowerCase() === 'all'))
+    return { problem: 'invite takes each person by name or address, not "all".' };
+  const mail = mailDraft(inviteMail(names), ctx);
   if (!mail || 'problem' in mail) return mail;
   const { scope, recipients } = mail;
-  const args = { ...event.args, invite: [...recipients] };
+  const { list: _, ...told } = event.args ?? {};
+  const args = { ...told, invite: [...recipients] };
   // No `asks`: nothing allows this kind, and that it goes to other people is the reason a chat gives (askForEffect).
   return {
-    ...{ kind: 'event.invite', scope, recipients, args, shown: inviteShown(INVITE_ROW.parse(args)) },
-    ...{ until: event.until, content: event.content },
+    kind: 'event.invite',
+    scope,
+    recipients,
+    args,
+    shown: inviteShown(INVITE_ROW.parse(args)),
+    until: event.until,
   };
 }
 

@@ -32,8 +32,8 @@ import { realTempDir, stubHome, toolCtx } from './helpers';
 
 /**
  * An invitation (event.invite): its text in the calendar's own form, its card, and what goes out after the yes, to a mail
- * server on this Mac and to test/fakes/osascript.mjs in Calendar's place. People get one invitation or none, and the
- * owner hears how it stands with both.
+ * server on this Mac. People get one invitation or none. The event in the owner's own calendar is an act of its own, which
+ * test/fakes/osascript.mjs does in Calendar's place.
  */
 
 vi.mock('node:child_process', async (original) => {
@@ -216,10 +216,7 @@ interface FakeEvent {
 }
 interface FakeMac {
   calendars: { name: string; writable: boolean; events: FakeEvent[] }[];
-  mode?: string;
-  only?: string;
   asked?: string[];
-  hangs?: number;
 }
 
 let server: Awaited<ReturnType<typeof startMailServer>>;
@@ -303,6 +300,9 @@ const problem = (args: Args) => (draftOf(args) as { problem?: string }).problem;
 const actionsFrom = (cause: string) =>
   createActions({ origin: () => 'chat', cause, model: () => 'ornith', session: () => 'talk' });
 const proposed = (args: Args) => proposalOf(assistantRemindersTool, args, card(args), OWNER_SAID);
+/** What a run in the background has, again for each try of it. */
+const ofAJob = () =>
+  createActions({ origin: () => 'initiative', cause: 'job:1', model: () => 'ornith', session: () => null });
 let calls = 0;
 /** Does a call as a chat does after the owner's yes, and gives its row afterwards. */
 async function act(args: Args, callId = `call-${++calls}`, cause = 'chat:talk'): Promise<EffectRow> {
@@ -354,16 +354,19 @@ describe('the card of an invitation', () => {
         { label: 'When', value: 'Thursday 31 December 2026, 13:00 (Europe/Zurich)' },
         { label: 'How long', value: '1 hour 30 minutes' },
         { label: 'Where', value: 'Kungsgatan 12' },
-        { label: 'Your calendar', value: '"Home"' },
       ],
       body: 'Bring Bo.\nAnd photos.',
     });
+    // It goes in no calendar, so one that is named is neither kept nor shown.
+    expect(card({ ...LUNCH, list: 'Ho\u200bme' })).toEqual(card(LUNCH));
+    expect(draft).toEqual(card({ ...LUNCH, minutes: 90, place: 'Kungsgatan 12', notes: 'Bring Bo.\nAnd photos.' }));
     expect(draft.until).toBe(new Date(2026, 11, 31, 13, 1).getTime());
   });
 
   it('is a plain event when nobody is named', () => {
     const { invite: _, ...event } = LUNCH;
-    for (const invite of [[], [''], [' ']]) expect(draftOf({ ...LUNCH, invite })).toEqual(draftOf(event));
+    for (const invite of [[], [''], [' '], [','], [';\n']])
+      expect(draftOf({ ...LUNCH, invite })).toEqual(draftOf(event));
     expect(card(event).kind).toBe('event.add');
   });
 
@@ -392,7 +395,8 @@ describe('the card of an invitation', () => {
     ['an address that looks like another', ['аna@example.com'], /^Quail can't send to an address with letters/],
     ['a name with its address', [`Ana <${ANA}>`], /is not a mail address quail can send to/],
     ['a group', [`Team: ${ANA}`], /is not a mail address quail can send to/],
-    ['everybody', ['all'], /"all" is for a reply/],
+    ['everybody', ['all'], 'invite takes each person by name or address, not "all".'],
+    ['everybody among others', [`${ANA}, ALL`], 'invite takes each person by name or address, not "all".'],
     ['an address of two lines', [`${ANA}\r\nBcc: eve@evil.example`], /is not a mail address|Quail can't send/],
     ['somebody unknown', ['Zoe'], 'Quail knows no address for Zoe. Ask for it.'],
     [
@@ -414,6 +418,16 @@ describe('the card of an invitation', () => {
     expect(problem(LUNCH)).toBe("Your mail isn't set up. Run quail mail setup.");
   });
 
+  it('speaks of nothing that this tool has no field for', () => {
+    const wrong = [[OWN], ['all'], ['Zoe'], ['subject'], ['a b@c'], ['x@'], [',;'], ['no-reply@shop.example']];
+    const long = { title: 'x'.repeat(200), place: 'y'.repeat(200), notes: 'z'.repeat(1000) };
+    for (const invite of wrong)
+      for (const words of [{}, long]) {
+        const said = problem({ ...LUNCH, ...words, invite }) ?? '';
+        expect(said).not.toMatch(/subject (?:is|holds)|\btext\b|\bcc\b|\bto is\b|new mail/);
+      }
+  });
+
   it('says that only a new event invites people', () => {
     const only = 'invite is for action=add_event: a new event. Leave it out here.';
     for (const action of ['add', 'done', 'move_event'])
@@ -430,7 +444,8 @@ describe('the card of an invitation', () => {
       model: () => 'ornith',
       session: () => null,
     }).propose(...([p, undefined, new AbortController().signal] as const));
-    expect(readEffect(1)).toMatchObject({ state: 'waiting', kind: 'event.invite', args: { list: 'Quail' } });
+    expect(readEffect(1)).toMatchObject({ state: 'waiting', kind: 'event.invite', args: { invite: [ANA] } });
+    expect(readEffect(1)?.args).not.toHaveProperty('list');
     expect(server.box.sent).toEqual([]);
 
     // On the card the owner may change what it says, and never who gets it.
@@ -452,9 +467,21 @@ describe('the card of an invitation', () => {
 describe('in a chat', () => {
   onTheMac();
 
-  /** One turn in which the model makes this call, and what the owner was asked before it. */
-  async function calling(s: Session, args: Args, answer: 'yes' | 'no'): Promise<ApprovalRequest[]> {
-    fake.script = [{ tool_calls: [{ function: { name: 'reminders', arguments: args } }] }, { content: 'done' }];
+  function chat(): Session {
+    const own = config();
+    return createSession({
+      config: {
+        ...{ ...own, host: fake.host, grounding: 'off', checkpoints: false },
+        models: { ...own.models, chat: 'small', heavy: 'big', fast: 'small' },
+      },
+      ...{ mode: 'chat', cwd: realTempDir('invite-chat'), model: 'small' },
+    });
+  }
+
+  /** One turn in which the model makes these calls, and what the owner was asked before them. */
+  async function calling(s: Session, args: Args | Args[], answer: 'yes' | 'no'): Promise<ApprovalRequest[]> {
+    const calls = [args].flat().map((one) => ({ function: { name: 'reminders', arguments: one } }));
+    fake.script = [{ tool_calls: calls }, { content: 'done' }];
     const asked: ApprovalRequest[] = [];
     const approve = async (r: ApprovalRequest) => {
       asked.push(r);
@@ -469,14 +496,7 @@ describe('in a chat', () => {
     ['"don’t ask again"', (s) => void s.allowed.add('reminders')],
     ['auto mode', (s) => void (s.auto = true)],
   ])('goes out only after a yes to its card, with %s', async (_, allow) => {
-    const own = config();
-    const s = createSession({
-      config: {
-        ...{ ...own, host: fake.host, grounding: 'off', checkpoints: false },
-        models: { ...own.models, chat: 'small', heavy: 'big', fast: 'small' },
-      },
-      ...{ mode: 'chat', cwd: realTempDir('invite-chat'), model: 'small' },
-    });
+    const s = chat();
     allow(s);
     const [request] = await calling(s, LUNCH, 'no');
     expect(request).toMatchObject({
@@ -488,6 +508,129 @@ describe('in a chat', () => {
     expect(await calling(s, LUNCH, 'yes')).toHaveLength(1);
     expect(server.box.sent).toHaveLength(1);
   });
+
+  const { invite: _, ...EVENT } = LUNCH;
+  const rowsNow = () => [1, 2, 3].flatMap((id) => readEffect(id) ?? []);
+
+  it.each<[string, (s: Session) => Promise<ApprovalRequest[]>]>([
+    ['in one turn', (s) => calling(s, [LUNCH, EVENT], 'yes')],
+    ['in two turns', async (s) => [...(await calling(s, LUNCH, 'yes')), ...(await calling(s, EVENT, 'yes'))]],
+  ])('adds the event as an act of its own behind the invitation, %s', async (_, both) => {
+    const asked = await both(chat());
+    expect(asked.map(({ shown }) => shown?.title)).toEqual([`Invite ${ANA}: Lunch`, 'Add an event: Lunch']);
+    const [invited, added, ...more] = rowsNow();
+    expect([invited, added]).toMatchObject([
+      { kind: 'event.invite', state: 'done' },
+      { kind: 'event.add', state: 'done', recipients: [] },
+    ]);
+    expect(more).toEqual([]);
+    expect(added.key).not.toBe(invited.key);
+    expect(added.cause).not.toBe(invited.cause);
+    expect([server.box.sent.length, events().length]).toEqual([1, 1]);
+
+    // The event is taken back by itself, and the invitation stays what it is.
+    const desk = createDesk(config());
+    expect(await desk.takeBack(invited.id, 'desktop')).toMatchObject({ ok: false });
+    expect(events()).toHaveLength(1);
+    expect(await desk.takeBack(added.id, 'desktop')).toMatchObject({ ok: true });
+    expect(events()).toEqual([]);
+    expect(rowsNow().map(({ state }) => state)).toEqual(['done', 'undone']);
+    expect(server.box.sent).toHaveLength(1);
+  });
+
+  it('asks before it moves an event people were invited to, by the title and time the event has now', async () => {
+    const s = chat();
+    await calling(s, [{ ...LUNCH, invite: [ANA, BO] }, EVENT], 'yes');
+    /** Looks the events up again, and gives why quail asks before it moves the one. */
+    const asksToMove = async () => {
+      await calling(s, { action: 'events', when: '2026-12-31' }, 'yes');
+      const id = Number(getDb().prepare("SELECT max(id) AS id FROM seen WHERE what = 'event'").get()?.id);
+      return (await calling(s, { action: 'move_event', id, when: '2026-12-31 15:00' }, 'no'))[0]?.reason;
+    };
+    const changed = (over: Partial<FakeEvent>) => {
+      const now = theMac();
+      Object.assign(now.calendars[0].events[0], over);
+      change(now);
+    };
+    const why = `${ANA}, ${BO} were invited to this, and moving it here doesn't tell them`;
+    expect(await asksToMove()).toContain(why);
+    changed({ title: 'Lunch\u200b' });
+    expect(await asksToMove()).toContain(why);
+    changed({ title: 'Haircut' });
+    expect(await asksToMove()).toContain('it changes something that is there already');
+    changed({ title: 'Lunch', start: '2026,12,31,45000' });
+    expect(await asksToMove()).toContain('it changes something that is there already');
+  });
+});
+
+describe('in the background', () => {
+  onTheMac();
+
+  it('takes the event of a run for no second try of its invitation', async () => {
+    const actions = ofAJob();
+    const { invite: _, ...event } = LUNCH;
+    const told: string[] = [];
+    for (const args of [LUNCH, event, LUNCH]) {
+      const p = proposalOf(assistantRemindersTool, args, card(args, ctx({ background })), OWNER_SAID);
+      told.push((await actions.propose(p, undefined, new AbortController().signal)).output);
+    }
+    const rows = [1, 2, 3].flatMap((id) => readEffect(id) ?? []);
+    expect(rows.map(({ kind, state }) => [kind, state])).toEqual([
+      ['event.invite', 'waiting'],
+      ['event.add', 'waiting'],
+    ]);
+    expect(rows[0].key).not.toBe(rows[1].key);
+    expect(told[2]).toContain('This was already proposed');
+  });
+});
+
+describe('what the model is told of an invitation', () => {
+  onTheMac();
+  const NEXT = 'Add it there with add_event, without invite.';
+  const SAID = `Invited ${ANA}: Lunch, Thursday 31 December 2026, 13:00, 1 hour. It is not in your own calendar yet.`;
+  const actNow = (args: Args, callId = 'call-told') =>
+    actionsFrom('chat:talk').actNow(proposed(args), 'owner', callId, new AbortController().signal);
+
+  it('has how to add the event, which the owner isn’t told', async () => {
+    const { output, effect } = await actNow(LUNCH);
+    expect(output).toBe(`${SAID} ${NEXT}`);
+    const desk = createDesk(config());
+    expect(readEffect(effect!)?.receipt?.text).toBe(SAID);
+    expect(JSON.stringify([readEffect(effect!), desk.view(), desk.receipts({})])).not.toContain('without invite');
+  });
+
+  it('has it when the line was lost and the mail is found in Sent at once, and not when nothing shows it', async () => {
+    server.box.dropAfterData = true;
+    const unsure = await actNow(LUNCH, 'call-unsure');
+    expect(readEffect(unsure.effect!)?.state).toBe('unknown');
+    expect(unsure.output).not.toContain(NEXT);
+    server.box.asGmail();
+    const found = await actNow(LUNCH, 'call-found');
+    expect(readEffect(found.effect!)).toMatchObject({ state: 'done', receipt: { text: SAID } });
+    expect(found.output).toBe(`${SAID} ${NEXT}`);
+  });
+
+  it('doesn’t have it when the mail was found after a crash: the next try hears only that it was done', async () => {
+    const p = proposalOf(assistantRemindersTool, LUNCH, card(LUNCH, ctx({ background })), OWNER_SAID);
+    const again = () => ofAJob().propose(p, undefined, new AbortController().signal);
+    const { effect } = await again();
+    const set = getDb().prepare('UPDATE effects SET state = ?, due = ?, decided = ?, decided_by = ? WHERE id = ?');
+    set.run('held', NOW, NOW, 'owner', effect!);
+    set.run('sending', NOW, NOW, 'owner', effect!);
+    await performerOf('event.invite').act(readEffect(effect!)!, { signal: new AbortController().signal, now: NOW });
+    await settleUnfinished(Date.now() + 86_400_000);
+    expect(readEffect(effect!)).toMatchObject({ state: 'done', receipt: { text: SAID } });
+    const { output } = await again();
+    expect(output).toMatch(/^This was already proposed at .* It was done at .* Do not make the call again\.$/);
+    expect(server.box.sent).toHaveLength(1);
+  });
+
+  it('has it for no event, and for no invitation that failed', async () => {
+    const { invite: _, ...event } = LUNCH;
+    expect((await actNow(event)).output).not.toContain(NEXT);
+    server.box.refuses.add(ANA);
+    expect((await actNow(LUNCH, 'call-refused')).output).not.toContain(NEXT);
+  });
 });
 
 describe('inviting', () => {
@@ -495,12 +638,12 @@ describe('inviting', () => {
   const performer = performerOf('event.invite');
   const ID = /^[0-9a-f]{32}@example\.com$/;
 
-  it('sends one mail with the invitation in it, and puts the event in the owner’s calendar', async () => {
+  it('sends one mail with the invitation in it, and writes to nothing else', async () => {
     const row = await act({ ...LUNCH, place: 'Café Å', notes: 'Bring Bo.', invite: [ANA, BO] });
     expect(row).toMatchObject({ state: 'done', decidedBy: 'owner' });
     expect(row.receipt).toEqual({
-      text: `Invited ${ANA}, ${BO}. Added to the calendar "Home": Lunch, Thursday 31 December 2026, 13:00, 1 hour.`,
-      ref: { messageId: expect.stringMatching(ID), event: expect.objectContaining({ title: 'Lunch' }) },
+      text: `Invited ${ANA}, ${BO}: Lunch, Thursday 31 December 2026, 13:00, 1 hour. It is not in your own calendar yet.`,
+      ref: { messageId: expect.stringMatching(ID) },
     });
     expect(server.box.sent).toHaveLength(1);
     const [{ from, to, raw }] = server.box.sent;
@@ -528,11 +671,9 @@ describe('inviting', () => {
     expect(row.receipt?.ref).toMatchObject({ messageId: only(event, 'UID').value });
     expect(only(event, 'DTSTART').value).toBe('20261231T120000Z');
     expect(only(event, 'DTEND').value).toBe('20261231T130000Z');
-    // Which calendar the owner keeps it in, and quail's mark in it, are nobody else's.
-    for (const { text } of [...parts, { text: raw }]) expect(text).not.toMatch(/Home|quail:\/\//);
-    expect(events()).toMatchObject([
-      { title: 'Lunch', place: 'Café Å', notes: 'Bring Bo.', start: '2026,12,31,46800' },
-    ]);
+    for (const { text } of [...parts, { text: raw }]) expect(text).not.toMatch(/quail:\/\//);
+    // Calendar was not even asked.
+    expect([events(), theMac().asked]).toEqual([[], undefined]);
     expect(server.box.box('Sent')?.ids()).toHaveLength(1);
   });
 
@@ -553,7 +694,7 @@ describe('inviting', () => {
     expect(event.filter(({ name }) => name === 'ATTENDEE').map(({ value }) => value)).toEqual([`mailto:${ANA}`]);
   });
 
-  it('puts nothing in the calendar when the mail did not go', async () => {
+  it('has failed when the mail did not go', async () => {
     server.box.refuses.add(ANA);
     expect(await act(LUNCH)).toMatchObject({ state: 'failed', why: expect.stringContaining(`refused ${ANA}`) });
     expect(events()).toEqual([]);
@@ -563,57 +704,20 @@ describe('inviting', () => {
     server.box.refuses.add(BO);
     const { state, receipt } = await act({ ...LUNCH, invite: [ANA, BO] });
     expect(state).toBe('done');
-    expect(receipt?.text).toMatch(new RegExp(`^Invited ${ANA}\\. The mail server refused ${BO}\\. Added to`));
+    expect(receipt?.text).toMatch(
+      new RegExp(
+        `^Invited ${ANA}: Lunch, .* 1 hour\\. The mail server refused ${BO}\\. It is not in your own calendar yet\\.$`,
+      ),
+    );
   });
 
-  it.each<[string, () => void, string]>([
-    [
-      'has no calendar that can be changed',
-      () => change({ calendars: [] }),
-      "It isn't in your own calendar. The Calendar app has no calendar that can be changed.",
-    ],
-    [
-      'doesn’t let quail in',
-      () => change({ mode: 'not allowed' }),
-      "It isn't in your own calendar. Quail isn't allowed to use Calendar. Turn it on in System Settings, Privacy & Security, Automation, and under Calendars there too.",
-    ],
-  ])('is done when Calendar %s, and says so', async (_, breakIt, said) => {
-    breakIt();
-    const row = await act(LUNCH);
-    expect(row).toMatchObject({ state: 'done' });
-    expect(row.receipt).toEqual({
-      text: `Invited ${ANA}: Lunch, Thursday 31 December 2026, 13:00, 1 hour. ${said}`,
-      ref: { messageId: expect.stringMatching(ID) },
-    });
+  it('takes the longest words that a card takes', async () => {
+    const long = { title: 'x'.repeat(200), place: 'y'.repeat(200), notes: 'z'.repeat(1000) };
+    expect(await act({ ...LUNCH, ...long })).toMatchObject({ state: 'done' });
     expect(server.box.sent).toHaveLength(1);
   });
 
-  it('looks for the event when Calendar did it and then failed', async () => {
-    change({ mode: 'breaks after', only: 'event.add' });
-    expect((await act(LUNCH)).receipt?.text).toMatch(/Added to the calendar "Home"/);
-    expect(events()).toHaveLength(1);
-  });
-
-  it('can’t tell when Calendar fails at the look as well', async () => {
-    change({ mode: 'breaks after' });
-    const row = await act(LUNCH);
-    expect(row.state).toBe('done');
-    expect(row.receipt?.text).toMatch(/Quail can't tell whether it is in your own calendar\. Look there\.$/);
-  });
-
-  it('is done at once when it is stopped while Calendar doesn’t answer, since the mail is out', async () => {
-    change({ mode: 'hangs after', only: 'event.add' });
-    const stop = new AbortController();
-    const looking = setInterval(() => theMac().hangs && stop.abort(), 10);
-    const { effect } = await actionsFrom('chat:talk').actNow(proposed(LUNCH), 'owner', 'call-stopped', stop.signal);
-    clearInterval(looking);
-    expect(readEffect(effect!)).toMatchObject({
-      state: 'done',
-      receipt: { text: expect.stringMatching(/^Invited .*Quail can't tell whether it is in your own calendar/) },
-    });
-  });
-
-  it('is unknown, without an event, when the line is lost after the text, and never goes out again', async () => {
+  it('is unknown when the line is lost after the text, and never goes out again', async () => {
     server.box.dropAfterData = true;
     const row = await act(LUNCH);
     expect(row).toMatchObject({ state: 'unknown', why: expect.stringContaining("can't tell") });
@@ -624,65 +728,38 @@ describe('inviting', () => {
     expect(server.box.sent).toHaveLength(1);
     // The owner looked, and says that it went.
     expect(createDesk(config()).settle(row.id, true, 'desktop')).toMatchObject({ ok: true });
-    expect(readEffect(row.id)?.receipt?.text).toBe(
-      `Invite ${ANA}: Lunch: sent, you said. Look whether it is in your own calendar.`,
-    );
+    expect(readEffect(row.id)?.receipt?.text).toBe(`Invite ${ANA}: Lunch: done, you said.`);
   });
 
-  /** A row that a quail began and never ended: it died `before` this. */
-  async function died(before: 'the mail' | 'the event' | 'the end'): Promise<EffectRow> {
+  it.each([0, 1])('only looks in Sent after quail died, with %i mail sent by then', async (sent) => {
     const p = proposed(LUNCH);
     const { id } = proposeRow(p, {
       ...{ tool: p.tool, args: p.args, control: OWNER_SAID, content: OWNER_SAID, model: 'ornith', origin: 'chat' },
       ...{ cause: 'chat:talk', key: 'c'.repeat(64), state: 'held', due: NOW, by: 'owner' },
     });
     getDb().prepare("UPDATE effects SET state = 'sending' WHERE id = ?").run(id);
-    if (before === 'the event') change({ mode: 'not allowed' });
-    if (before !== 'the mail') await performer.act(readEffect(id)!, { signal: new AbortController().signal, now: NOW });
-    change({ mode: undefined });
+    if (sent) await performer.act(readEffect(id)!, { signal: new AbortController().signal, now: NOW });
     await settleUnfinished(Date.now() + 86_400_000);
-    return readEffect(id)!;
-  }
-
-  it.each<['the mail' | 'the event' | 'the end', object, number, number]>([
-    ['the mail', { state: 'unknown', why: expect.stringContaining('Look there, then say.') }, 0, 0],
-    [
-      'the event',
-      {
-        state: 'done',
-        receipt: {
-          text: `Invited ${ANA}: Lunch, Thursday 31 December 2026, 13:00, 1 hour. It isn't in your own calendar. Add it there.`,
-        },
-      },
-      ...([1, 0] as const),
-    ],
-    [
-      'the end',
-      {
-        state: 'done',
-        receipt: {
-          text: `Invited ${ANA}. Added to the calendar "Home": Lunch, Thursday 31 December 2026, 13:00, 1 hour.`,
-        },
-      },
-      ...([1, 1] as const),
-    ],
-  ])('only looks after quail died before %s, and says how it stands', async (before, row, mails, inCalendar) => {
-    expect(await died(before)).toMatchObject(row);
-    expect([server.box.sent.length, events().length]).toEqual([mails, inCalendar]);
+    const text = `Invited ${ANA}: Lunch, Thursday 31 December 2026, 13:00, 1 hour. It is not in your own calendar yet.`;
+    expect(readEffect(id)).toMatchObject(
+      sent
+        ? { state: 'done', receipt: { text } }
+        : { state: 'unknown', why: expect.stringContaining('Look there, then say.') },
+    );
+    expect([server.box.sent.length, events()]).toEqual([sent, []]);
   });
 
-  it.each([1, 0])('sends no second one from a database that was put back, with %i event there', async (left) => {
+  it('sends no second one from a database that was put back', async () => {
     const first = await act(LUNCH, 'call-same');
-    if (!left) change({ calendars: [{ name: 'Home', writable: true, events: [] }] });
     closeDb();
     vi.stubEnv('QUAIL_DB', join(realTempDir('invite-copy'), 'quail.db'));
     startRunning(Date.now());
     const again = await act(LUNCH, 'call-same');
     expect(again.key).toBe(first.key);
     expect(again.receipt?.text).toMatch(
-      /It was in Sent already, so quail didn't send it again\. Added to the calendar/,
+      / 1 hour\. It was in Sent already, so quail didn't send it again\. It is not in your own calendar yet\.$/,
     );
-    expect([server.box.sent.length, events().length]).toEqual([1, 1]);
+    expect([server.box.sent.length, events()]).toEqual([1, []]);
   });
 
   it('sends nothing when the Mac goes by another clock since the yes', async () => {
@@ -714,15 +791,14 @@ describe('inviting', () => {
     expect(server.box.sent).toHaveLength(1);
   });
 
-  it('can’t be undone, and leaves the event where it is', async () => {
+  it('can’t be undone', async () => {
     const row = await act(LUNCH);
     expect(await createDesk(config()).takeBack(row.id, 'desktop')).toEqual({
       ok: false,
       text: "This can't be undone.",
     });
     expect(readEffect(row.id)?.state).toBe('done');
-    expect(events()).toHaveLength(1);
-    expect(performer.takes?.(row).ms).toBeGreaterThan(200_000);
+    expect(performer.takes?.(row).ms).toBe(performerOf('mail.send').takes?.(row).ms);
   });
 });
 

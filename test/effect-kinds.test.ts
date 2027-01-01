@@ -256,7 +256,7 @@ const CASES: Case[] = [
     ...{ kind: 'event.invite', tool: 'reminders', scope: 'to:ana@example.com', title: 'Invite ana@example.com: Lunch' },
     args: {
       ...{ action: 'add_event', title: 'Lunch', when: '2026-12-31', place: 'Kungsgatan 12', notes: 'Bring Bo.' },
-      ...{ list: 'Home', invite: ['ana@example.com'] },
+      invite: ['ana@example.com'],
     },
     ...{ recipients: ['ana@example.com'], silent: ['action', 'title'] },
     said: { when: THURSDAY },
@@ -265,7 +265,6 @@ const CASES: Case[] = [
       ['When', THURSDAY],
       ['How long', 'all day'],
       ['Where', 'Kungsgatan 12'],
-      ['Your calendar', '"Home"'],
     ],
     body: 'Bring Bo.',
     inChat: { scope: 'to:ana@example.com' },

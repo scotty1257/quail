@@ -20,13 +20,11 @@ import {
   planPutAway,
   whyPrivate,
 } from '../../tools/assistant/mail';
-import { INVITE_ROW, inviteShown, inviteTells } from '../../tools/assistant/reminders';
+import { INVITE_ROW, inviteMail, inviteShown, inviteTells } from '../../tools/assistant/reminders';
 import { countOf } from '../../util/count';
 import { headText, inOneLine, plainLine } from '../../util/text';
-import { within } from '../../util/within';
 import { type EffectRow, NotDone, type Performer, type Receipt } from '../effect';
 import { whenSaid } from '../said';
-import { APPLE } from './apple';
 import { argsOf, refOf } from './quail';
 
 /**
@@ -42,8 +40,8 @@ import { argsOf, refOf } from './quail';
  * Nothing is ever deleted: a mail goes between the Inbox and the archive or a folder, or a flag or a label goes on or
  * off. The receipt keeps which mails were changed now, so an Undo leaves alone what the owner had done before.
  *
- * And it invites people to an event (event.invite): the mail first, then the event in the owner's own calendar. What
- * can't be called back decides what the row says, and the receipt says how it stands with the other.
+ * And it invites people to an event (event.invite), which is a mail and nothing else: the event in the owner's own
+ * calendar is an event.add of its own, with its own yes and its own Undo.
  */
 
 /** How long one act may take: signing in to read, looking in Sent, signing in to send, sending, and keeping a copy. */
@@ -260,7 +258,7 @@ async function send(e: EffectRow, { signal }: { signal: AbortSignal }): Promise<
 function invitationIn(e: EffectRow) {
   const row = argsOf(INVITE_ROW, e);
   const { span, rows } = inviteTells(row);
-  return { row, span, rows, what: `${row.title}, ${startSaid(span)}, ${lengthSaid(span)}.` };
+  return { row, span, rows };
 }
 
 /**
@@ -273,9 +271,7 @@ function invitationOf(e: EffectRow): { account: MailAccount; mail: OutgoingMail 
   const subject = `Invitation: ${row.title}, ${startSaid(span)}`;
   const lines = [`You are invited to: ${row.title}`, '', ...rows.map(({ label, value }) => `${label}: ${value}`)];
   const text = [...lines, ...(row.notes ? ['', row.notes] : []), ''].join('\n');
-  const to = everyoneIn(
-    planMail({ action: 'send', to: row.invite.join(', '), subject: 'Invitation', text }, account.address),
-  );
+  const to = everyoneIn(planMail(inviteMail(row.invite), account.address));
   const shown = inviteShown(row);
   const isAsShown =
     e.scope === `to:${to.join(',')}` &&
@@ -291,65 +287,24 @@ function invitationOf(e: EffectRow): { account: MailAccount; mail: OutgoingMail 
   return { account, mail: { messageId: id, to, cc: [], subject, text, invite } };
 }
 
-/** How the event of an invitation that went out stands in the owner's own calendar. */
-type InCalendar = { receipt: Receipt } | { said: string };
-
-const CANT_TELL_CALENDAR: InCalendar = { said: "Quail can't tell whether it is in your own calendar. Look there." };
-const notInCalendar = (why: string): InCalendar => ({ said: `It isn't in your own calendar. ${why}`.trim() });
-
-/** How long the look for the event may take. run.ts gives the look for the mail and this one 30 seconds together. */
-const CALENDAR_LOOK_MS = 10_000;
-
-/** Looks for the event by the mark it has from the row's key. Never throws: what it finds changes nothing of the mail. */
-async function lookInCalendar(e: EffectRow, signal?: AbortSignal): Promise<Receipt | 'no' | 'unsure'> {
-  try {
-    return (await within(CALENDAR_LOOK_MS, APPLE['event.add'].look(e), signal)) ?? 'unsure';
-  } catch {
-    return 'unsure';
-  }
-}
-
-/**
- * Puts the event of an invitation that is out in the owner's own calendar, as event.add does. Never throws: the mail has
- * gone, so whatever goes wrong here is for the receipt to say. `isAgain`: the mail was out before, so the event may be
- * there already.
- */
-async function putInCalendar(e: EffectRow, o: { signal: AbortSignal; now: number }, isAgain: boolean) {
-  const before = isAgain ? await lookInCalendar(e, o.signal) : 'no';
-  if (before === 'unsure') return CANT_TELL_CALENDAR;
-  if (before !== 'no') return { receipt: before };
-  if (o.signal.aborted) return notInCalendar('Quail was stopped before it could add it.');
-  try {
-    return { receipt: await APPLE['event.add'].act(e, o) };
-  } catch (error) {
-    // Its words are for a row that failed, which has a button to ask again. This one is done.
-    if (error instanceof NotDone) return notInCalendar(error.message.replace(', then press Ask again.', '.'));
-    const found = await lookInCalendar(e, o.signal);
-    if (found === 'unsure') return CANT_TELL_CALENDAR;
-    return found === 'no' ? notInCalendar("Calendar didn't add it.") : { receipt: found };
-  }
-}
-
-/** The receipt of an invitation that went out, and of the event in the owner's calendar. */
+/** The receipt of an invitation that went out. It says that the owner's calendar doesn't have the event: this adds none. */
 function invitedReceipt(
   e: EffectRow,
   messageId: string,
   refused: readonly string[],
   more: (string | undefined)[],
-  calendar: InCalendar,
 ): Receipt {
   const { got, turnedAway, refusal } = outcomeFor(e.recipients, refused);
-  const isThere = 'receipt' in calendar;
-  // The event's own receipt says what and when, so it is said once.
-  const invited = `Invited ${got.join(', ')}${isThere ? '.' : `: ${invitationIn(e).what}`}`;
-  const said = [invited, refusal, ...more, isThere ? calendar.receipt.text : calendar.said];
+  const { row, span } = invitationIn(e);
+  const said = [
+    `Invited ${got.join(', ')}: ${row.title}, ${startSaid(span)}, ${lengthSaid(span)}.`,
+    refusal,
+    ...more,
+    'It is not in your own calendar yet.',
+  ];
   return {
     text: said.filter(Boolean).join(' '),
-    ref: {
-      messageId,
-      ...(turnedAway.length && { refused: turnedAway }),
-      ...(isThere && calendar.receipt.ref !== undefined && { event: calendar.receipt.ref }),
-    },
+    ref: { messageId, ...(turnedAway.length && { refused: turnedAway }) },
   };
 }
 
@@ -363,37 +318,23 @@ function readyToInvite(e: EffectRow): ReturnType<typeof invitationOf> {
   }
 }
 
-/**
- * Invites: the mail, and then the event. In this order nothing is in the calendar that nobody was invited to, and a mail
- * that may be out is the only thing a row can be `unknown` for.
- */
-async function invite(e: EffectRow, o: { signal: AbortSignal; now: number }): Promise<Receipt> {
+async function invite(e: EffectRow, { signal }: { signal: AbortSignal }): Promise<Receipt> {
   const { account, mail } = readyToInvite(e);
-  const outbox = await outboxFor(account, o.signal);
-  const before = await wasSent(outbox, mail.messageId, o.signal);
-  if (before === 'yes') return invitedReceipt(e, mail.messageId, [], [SENT_ALREADY], await putInCalendar(e, o, true));
-  goOn(o.signal);
-  const { refused, copy } = await sendIt(outbox, mail, before, o.signal);
-  return invitedReceipt(e, mail.messageId, refused, [copy], await putInCalendar(e, o, false));
+  const outbox = await outboxFor(account, signal);
+  const before = await wasSent(outbox, mail.messageId, signal);
+  if (before === 'yes') return invitedReceipt(e, mail.messageId, [], [SENT_ALREADY]);
+  goOn(signal);
+  const { refused, copy } = await sendIt(outbox, mail, before, signal);
+  return invitedReceipt(e, mail.messageId, refused, [copy]);
 }
 
-/**
- * Looks for the invitation in Sent, and only says how it stands with the event: one that quail didn't get to add isn't
- * added now, since looking changes nothing.
- */
+/** Looks for the invitation in Sent. */
 async function lookForInvitation(e: EffectRow): Promise<Receipt | 'unsure'> {
   const account = accountNow();
   if (!account) return 'unsure';
   const id = messageIdOf(e.key, account.address);
-  if (!(await isInSent(await openOutbox(account), id))) return 'unsure';
-  const found = await lookInCalendar(e);
-  if (found === 'unsure') return invitedReceipt(e, id, [], [], CANT_TELL_CALENDAR);
-  return invitedReceipt(e, id, [], [], found === 'no' ? notInCalendar('Add it there.') : { receipt: found });
+  return (await isInSent(await openOutbox(account), id)) ? invitedReceipt(e, id, [], []) : 'unsure';
 }
-
-/** The owner says that the invitation went out. Quail may have died before it added the event, or after. */
-const settledInvitation = (e: EffectRow, happened: boolean): Receipt | undefined =>
-  happened ? { text: `${e.shown.title}: sent, you said. Look whether it is in your own calendar.` } : undefined;
 
 /** Whether the draft is there already. A look that fails leaves nothing, and says why where it can. */
 async function isInDrafts(outbox: Outbox, id: string, signal: AbortSignal): Promise<boolean> {
@@ -748,16 +689,8 @@ const PUTS_AWAY: Performer = {
   settled: settledPutAway,
 };
 
-/**
- * Has no undo: what the people got can't be taken back, and a row that says `undone` would say that it was. Taking the
- * event out of the calendar alone would leave them invited to nothing, so that is for the owner to do and to tell them.
- */
-const INVITES: Performer = {
-  takes: (e) => ({ ms: ACT_MS + (APPLE['event.add'].takes?.(e).ms ?? 0) + CALENDAR_LOOK_MS }),
-  act: invite,
-  look: lookForInvitation,
-  settled: settledInvitation,
-};
+/** Has no undo: what the people got can't be taken back, and a row that says `undone` would say that it was. */
+const INVITES: Performer = { takes, act: invite, look: lookForInvitation };
 
 /** The kinds that write the owner's mail, or put it away. */
 export const MAIL = {
