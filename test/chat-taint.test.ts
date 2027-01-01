@@ -868,7 +868,7 @@ describe('what a conversation has read', () => {
     for (const name of ['places', 'route']) expect(brings(name), name).toEqual(fromSite('openstreetmap.org'));
     for (const name of ['quote', 'company']) expect(brings(name), name).toEqual(fromSite('finance.yahoo.com'));
     for (const name of ['read_file', 'list_dir', 'grep']) expect(brings(name), name).toEqual(FILE_TEXT);
-    expect(brings('calculate')).toEqual(QUAIL_SAID);
+    for (const name of ['calculate', 'graph']) expect(brings(name), name).toEqual(QUAIL_SAID);
   });
 
   it('leaves room for a second look-up after a search and a page, by the rule for the background too', async () => {

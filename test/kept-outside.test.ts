@@ -50,7 +50,7 @@ const KEEPS: Record<string, Record<string, unknown>[]> = {
  * and is refused otherwise.
  */
 const KEEPS_NOTHING = new Set(
-  `api_docs ask_expert ask_user browser calculate code_nav company edit_file exit_plan fetch_url generate_image grep jobs
+  `api_docs ask_expert ask_user browser calculate code_nav company edit_file exit_plan fetch_url generate_image graph grep jobs
   list_dir list_resources location mockup money now places plan quote read_file read_resource route run_command screen
   skill task tool_search call_tool view3d weather web_search write_file`.split(/\s+/),
 );

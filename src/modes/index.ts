@@ -48,6 +48,7 @@ import { editFileTool, writeFileTool } from '../tools/edit';
 import { ASK_EXPERT, askExpertTool, expertFor } from '../tools/expert';
 import { financeTools } from '../tools/finance';
 import { grepTool, listDirTool, readFileTool } from '../tools/fs';
+import { graphTool } from '../tools/graph';
 import { imageGenTool } from '../tools/imagegen';
 import { locationTools } from '../tools/location';
 import { MOCKUP_TOOL, mockupTool } from '../tools/mockup';
@@ -151,6 +152,7 @@ export function toolsFor(
         ...locationTools,
         ...financeTools,
         calculateTool,
+        graphTool,
         readFileTool,
         listDirTool,
         grepTool,
@@ -447,6 +449,7 @@ function chatPrompt(s: Session): string {
     "- location, places, route, weather: anything about where the user is or is going — where they are, what's nearby (food, coffee, pharmacies, parks, chargers…), how far and how long to get somewhere, directions, the weather and local time. Call location first when the answer depends on where they are; say when the location is only approximate (from the IP address).",
     `- ${FINANCE_LINE}`,
     '- calculate: any arithmetic, conversions or percentages — never do math in your head.',
+    '- graph: when the user wants a graph, plot or curve of a formula. It draws the picture for them: never draw one in text or code.',
     "- read_file / list_dir / grep: look at files on the user's computer when they ask about them (paths are relative to where quail started, ~ works).",
     ...(s.unattended
       ? []

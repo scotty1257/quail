@@ -1,8 +1,8 @@
 /**
  * The card a tool result can carry beside its text: a table, a calculation, a page, a list, search matches, compiler
- * problems, a JSON tree or a clock. Like a map (src/interaction/map.ts) it is for the people reading the transcript,
- * never for the model: the text is all the model sees, so the request and the cached prefix are the same bytes with
- * or without it (src/agent/request.ts).
+ * problems, a JSON tree, a clock or a graph. Like a map (src/interaction/map.ts) it is for the people reading the
+ * transcript, never for the model: the text is all the model sees, so the request and the cached prefix are the same
+ * bytes with or without it (src/agent/request.ts).
  *
  * Every string in a card is untrusted (MCP servers, web pages, command output). Builders make it plain and trim to
  * the caps, recording what they left out in `more` where the card has one; the reader repairs nothing and refuses
@@ -16,6 +16,15 @@
 
 import { wellFormed } from '../util/text';
 import { isSourceUrl } from './citations';
+import {
+  compileFormula,
+  GRAPH_MAX_CURVES,
+  GRAPH_MAX_FORMULA,
+  GRAPH_MAX_X,
+  GRAPH_MAX_Y,
+  isSpan,
+  type Span,
+} from './graphmath';
 import { isPlainLine, plainLabel } from './plainline';
 import { isWeatherDate } from './weather';
 
@@ -172,6 +181,17 @@ export interface ClockCard {
   zones: ClockZone[];
 }
 
+/**
+ * Formulas in x on shared axes, over the ranges the graph opens with. Whoever draws it works the points out from the
+ * formulas (src/interaction/graphmath.ts).
+ */
+export interface GraphCard {
+  kind: 'graph';
+  formulas: string[];
+  x: Span;
+  y: Span;
+}
+
 export type CardDisplay =
   | TableCard
   | CalcCard
@@ -180,7 +200,8 @@ export type CardDisplay =
   | MatchesCard
   | ProblemsCard
   | JsonCard
-  | ClockCard;
+  | ClockCard
+  | GraphCard;
 
 /** Several pages of one turn drawn as one card. A view only: it never travels, and the reader refuses it. */
 export interface PagesCard {
@@ -416,6 +437,26 @@ function readClock(v: Record<string, unknown>): ClockCard | undefined {
   return zones && { kind: 'clock', at: v.at, zones };
 }
 
+/** Whether this is a formula a graph can draw: its text reaches the page, so it is held to the grammar as well. */
+export function isGraphFormula(v: unknown): v is string {
+  if (!isText(v, GRAPH_MAX_FORMULA)) return false;
+  try {
+    compileFormula(v);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const readRange = (v: unknown, most: number): Span | undefined => (isSpan(v, most) ? [v[0], v[1]] : undefined);
+
+function readGraph(v: Record<string, unknown>): GraphCard | undefined {
+  if (!onlyKeys(v, ['kind', 'formulas', 'x', 'y'])) return undefined;
+  const formulas = readList(v.formulas, 1, GRAPH_MAX_CURVES, (f) => (isGraphFormula(f) ? f : undefined));
+  const [x, y] = [readRange(v.x, GRAPH_MAX_X), readRange(v.y, GRAPH_MAX_Y)];
+  return formulas && x && y && { kind: 'graph', formulas, x, y };
+}
+
 const READERS: Record<CardDisplay['kind'], (v: Record<string, unknown>) => CardDisplay | undefined> = {
   table: readTable,
   calc: readCalc,
@@ -425,6 +466,7 @@ const READERS: Record<CardDisplay['kind'], (v: Record<string, unknown>) => CardD
   problems: readProblems,
   json: readJson,
   clock: readClock,
+  graph: readGraph,
 };
 
 /**
@@ -724,6 +766,11 @@ export function buildClockCard(input: { at: number; zones: ClockZone[] }): Clock
   return checked({ kind: 'clock', at: input.at, zones });
 }
 
+/** The card for a graph. A formula cut short would be another one, so nothing is trimmed: it is whole or no card. */
+export function buildGraphCard(input: Omit<GraphCard, 'kind'>): GraphCard | undefined {
+  return checked({ kind: 'graph', ...input });
+}
+
 const isPlainObject = (v: unknown): v is Record<string, unknown> => {
   if (!isRecord(v)) return false;
   const proto = Object.getPrototypeOf(v);
@@ -775,7 +822,7 @@ export function tableFromJson(value: unknown, title?: string): TableCard | undef
 
 /** Tools whose cards belong to the work, not the answer: a long turn must not be buried in them. */
 const DETAIL_TOOLS = new Set(['run_command', 'grep', 'code_nav']);
-const ANSWER_KINDS = new Set<CardDisplay['kind']>(['table', 'calc', 'page', 'list', 'clock']);
+const ANSWER_KINDS = new Set<CardDisplay['kind']>(['table', 'calc', 'page', 'list', 'clock', 'graph']);
 
 /** `answer` cards are lifted out of the folded tool group; `detail` cards show when the tool row is opened. */
 export function cardPlacement(card: CardDisplay, toolName: string): 'answer' | 'detail' {

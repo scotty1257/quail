@@ -125,6 +125,7 @@ struct ShapeRuleTests {
         #""card":{"kind":"table","columns":[{"label":"a"},{"label":"b","numeric":true}],"rows":[["x",1],["",null]]}"#,
         #""card":{"kind":"json","text":"{\"a\":[1,\"b\"]}"}"#,
         #""card":{"kind":"clock","at":1,"zones":[{"label":"Tokyo","timeZone":"Asia/Tokyo"}]}"#,
+        #""card":{"kind":"graph","formulas":["sin(x)","x^2/4"],"x":[-5,5],"y":[-1.4,6.6]}"#,
         #""card":{"kind":"page","url":"https://example.com/?a[]=1","site":"s","title":"t","words":1,"minutes":1,"published":"2024-02-29"}"#,
         quote(asset: "future", price: "-37.6"),
         quote(asset: "stock", price: "37.6"),
@@ -149,6 +150,12 @@ struct ShapeRuleTests {
         #""card":{"kind":"json","text":"[\"\\u001b[31m\"]"}"#,
         #""card":{"kind":"json","text":"\#(String(repeating: "[", count: 101) + String(repeating: "]", count: 101))"}"#,
         #""card":{"kind":"clock","at":1,"zones":[{"label":"Mars","timeZone":"Mars/Olympus"}]}"#,
+        // A graph of five curves, with its ends the wrong way round, past the x cap, too narrow, or with no height.
+        #""card":{"kind":"graph","formulas":["x","x","x","x","x"],"x":[-5,5],"y":[-1,1]}"#,
+        #""card":{"kind":"graph","formulas":["x"],"x":[5,-5],"y":[-1,1]}"#,
+        #""card":{"kind":"graph","formulas":["x"],"x":[0,1e7],"y":[-1,1]}"#,
+        #""card":{"kind":"graph","formulas":["x"],"x":[100000,100000.000001],"y":[-1,1]}"#,
+        #""card":{"kind":"graph","formulas":["x"],"x":[0,1]}"#,
         #""card":{"kind":"page","url":"https://example.com/","site":"s","title":"t","words":1,"minutes":1,"published":"2026-02-29"}"#,
         // Only a future's price may be below zero, and a series has a time for each close.
         quote(asset: "stock", price: "-37.6"),

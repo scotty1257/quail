@@ -21,6 +21,7 @@ export const TOOL_NAMES: string[] = [
   'finish',
   'free_time',
   'generate_image',
+  'graph',
   'grep',
   'inbox',
   'jobs',

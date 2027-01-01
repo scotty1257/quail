@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { MergedCard } from '../../../src/interaction/card';
 import type { TickTodo } from '../ticks';
 import { CalcCardView } from './CalcCardView';
-import type { CardSlot, FileOpener } from './CardFrame';
+import { CardFrame, type CardSlot, type FileOpener } from './CardFrame';
 import { ClockCardView } from './ClockCardView';
 import { type ReaderClock, useCardClock } from './FinanceParts';
 import { JsonCardView } from './JsonCardView';
@@ -51,5 +51,11 @@ export function CardView({
       return <JsonCardView card={card} slot={slot} />;
     case 'clock':
       return <ClockCardView card={card} slot={slot} clock={clock} />;
+    case 'graph':
+      return (
+        <CardFrame name="Graph" slot={slot}>
+          <p>Graph of {card.formulas.join('; ')}</p>
+        </CardFrame>
+      );
   }
 }

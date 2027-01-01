@@ -35,6 +35,7 @@ import {
   withUnit,
   yearRange,
 } from '../interaction/financewords';
+import { brailleCell, DotGrid } from './braille';
 import { displayWidth, truncateEnd } from './graphemes';
 import { wrappedLines } from './questionbox';
 import { dayName, fetchedAt } from './weatherlines';
@@ -80,14 +81,6 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 // ── the chart ───────────────────────────────────────────────────────────────
 
-/** The bit of each dot in a braille cell, by its row and then its column, counted from U+2800. */
-const DOT_BITS = [
-  [0x01, 0x08],
-  [0x02, 0x10],
-  [0x04, 0x20],
-  [0x40, 0x80],
-];
-
 /**
  * A line through `values` in braille dots, two across and four down a cell, from the first value in the first column
  * to the last in the last. The line is drawn from point to point, so a spike narrower than a column still shows.
@@ -101,18 +94,9 @@ export function brailleChart(values: number[], width: number, rows: number): str
   const hi = Math.max(...values);
   const xAt = (i: number) => Math.round((i / (values.length - 1)) * right);
   const yAt = (v: number) => Math.round((hi === lo ? 0.5 : (hi - v) / (hi - lo)) * bottom);
-  const cells = Array.from({ length: rows }, () => new Array<number>(width).fill(0));
-  const dot = (x: number, y: number) => {
-    cells[y >> 2][x >> 1] |= DOT_BITS[y & 3][x & 1];
-  };
-  for (let i = 1; i < values.length; i++) {
-    const [x0, y0, x1, y1] = [xAt(i - 1), yAt(values[i - 1]), xAt(i), yAt(values[i])];
-    const steps = Math.max(x1 - x0, Math.abs(y1 - y0), 1);
-    for (let s = 0; s <= steps; s++)
-      dot(Math.round(x0 + ((x1 - x0) * s) / steps), Math.round(y0 + ((y1 - y0) * s) / steps));
-  }
-  // An empty cell is a space: some fonts draw the blank braille pattern as eight hollow dots.
-  return cells.map((row) => row.map((bits) => (bits ? String.fromCodePoint(0x2800 + bits) : ' ')).join(''));
+  const grid = new DotGrid(width, rows);
+  for (let i = 1; i < values.length; i++) grid.line(xAt(i - 1), yAt(values[i - 1]), xAt(i), yAt(values[i]));
+  return grid.cells.map((row) => row.map(brailleCell).join(''));
 }
 
 /** The colour of each way a price can go. */

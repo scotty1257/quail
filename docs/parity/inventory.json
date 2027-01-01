@@ -3363,6 +3363,18 @@
     }
   },
   {
+    "id": "tool:chat:graph",
+    "kind": "tool",
+    "label": "graph",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
     "id": "tool:chat:grep",
     "kind": "tool",
     "label": "grep",

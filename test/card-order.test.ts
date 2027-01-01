@@ -99,6 +99,10 @@ const CASES: { [K in CardDisplay['kind']]: Case } = {
     },
     drawn: { '.card-clock-place': FROM_THE_RIGHT },
   },
+  graph: {
+    card: { kind: 'graph', formulas: ['x + 1'], x: [-1, 1], y: [-1, 3] },
+    drawn: { '.tool-card p': ['Graph of', 'x + 1'] },
+  },
 };
 
 describe.runIf(process.platform === 'darwin')('the words of a card on the page', { timeout: 60_000 }, () => {

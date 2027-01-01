@@ -19,6 +19,7 @@ import {
   CARD_MAX_TITLE,
   CARD_MAX_ZONES,
   isCardLine,
+  isGraphFormula,
   isTimeZone,
   readCardDisplay,
 } from '../../interaction/card';
@@ -43,6 +44,7 @@ import {
   isFinanceWebsite,
   MARKET_STATES,
 } from '../../interaction/finance';
+import { GRAPH_MAX_CURVES, GRAPH_MAX_X, GRAPH_MAX_Y, isSpan } from '../../interaction/graphmath';
 import { SHOWN_IMAGE_MIMES } from '../../interaction/images';
 import {
   MAP_MAX_ELEVATION,
@@ -497,6 +499,16 @@ const clockCardSchema = z.strictObject({
     .max(CARD_MAX_ZONES),
 });
 
+const rangeWithin = (most: number) => z.tuple([z.number(), z.number()]).refine((v) => isSpan(v, most));
+
+/** 1.41. */
+const graphCardSchema = z.strictObject({
+  kind: z.literal('graph'),
+  formulas: z.array(z.string().refine(isGraphFormula)).min(1).max(GRAPH_MAX_CURVES),
+  x: rangeWithin(GRAPH_MAX_X),
+  y: rangeWithin(GRAPH_MAX_Y),
+});
+
 /**
  * The display card a tool result carries for the clients (1.24; src/interaction/card.ts CardDisplay, whose
  * readCardDisplay applies the same rules by hand for the page). Strict like the map: a client draws this, so an unknown
@@ -511,6 +523,7 @@ const cardDisplaySchema = z.discriminatedUnion('kind', [
   problemsCardSchema,
   jsonCardSchema,
   clockCardSchema,
+  graphCardSchema,
 ]);
 
 /**

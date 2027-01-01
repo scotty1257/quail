@@ -316,6 +316,7 @@ const TOOL_VERBS: Record<string, Readonly<Record<CallPhase, string>>> = {
   code_nav: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   api_docs: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   calculate: { running: 'Calculating', done: 'Calculated', unrun: 'Calculate' },
+  graph: { running: 'Drawing a graph of', done: 'Drew a graph of', unrun: 'Draw a graph of' },
   quote: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   company: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   location: { running: 'Finding', done: 'Found', unrun: 'Find' },

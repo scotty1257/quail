@@ -75,6 +75,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-tool-draft.json',
       'event-tool-end-card-calc.json',
       'event-tool-end-card-clock.json',
+      'event-tool-end-card-graph.json',
       'event-tool-end-card-json.json',
       'event-tool-end-card-list.json',
       'event-tool-end-card-matches.json',
@@ -590,8 +591,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.40, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 40 });
+  it('is 1.41, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 41 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

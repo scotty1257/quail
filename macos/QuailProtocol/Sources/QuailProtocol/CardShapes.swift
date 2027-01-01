@@ -206,7 +206,17 @@ enum CardShapes {
         ),
     ])
 
-    static let card: Rule = .anyOf([table, calc, page, list, matches, problems, json, clock])
+    /// Two ends of a graph's axis, `most` from 0 at the furthest (isSpan in src/interaction/graphmath.ts).
+    private static func span(_ most: Double) -> Rule {
+        .refined(.tuple([.numberIn(-most...most), .numberIn(-most...most)]), isSpan)
+    }
+    /// A graph (1.41). Whether a formula can be drawn is the engine's to say: there is no reader of them here.
+    private static let graph: Rule = .strict([
+        req("kind", .literal("graph")), req("formulas", .arrayOf(words(200), min: 1, max: 4)),
+        req("x", span(1e6)), req("y", span(1e100)),
+    ])
+
+    static let card: Rule = .anyOf([table, calc, page, list, matches, problems, json, clock, graph])
 }
 
 // MARK: - The checks a field list can't say. Each is given a value whose own shape has passed.
@@ -313,6 +323,13 @@ private func isPlainTree(_ value: JSONValue, levels: Int) -> Bool {
     case .null, .bool, .number:
         return true
     }
+}
+
+/// Whether two ends are in order and far enough apart to draw between.
+private func isSpan(_ value: JSONValue) -> Bool {
+    let ends = (value.arrayValue ?? []).compactMap(\.numberValue)
+    guard ends.count == 2 else { return false }
+    return ends[1] - ends[0] >= max(1e-9 * max(abs(ends[0]), abs(ends[1])), 1e-100)
 }
 
 /// Whether the clock can be read in this zone. Foundation's list is all but the same as the engine's (Intl's).

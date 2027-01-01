@@ -553,6 +553,11 @@ describe('the cards as drawn', () => {
     expect(draw(STATES)).toContain('<span class="sr-only">No value</span>');
   });
 
+  it('names the formulas of a graph', () => {
+    const out = draw({ kind: 'graph', formulas: ['sin(x)', 'x^2/4'], x: [-5, 5], y: [-1.4, 6.6] });
+    expect(out).toContain('Graph of sin(x); x^2/4');
+  });
+
   it('draws a calculation as a list of lines', () => {
     const line = { expression: '1+1', result: '2' };
     const out = draw({ kind: 'calc', lines: [line, line] });

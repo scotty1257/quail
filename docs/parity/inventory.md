@@ -281,6 +281,7 @@ Classifications:
 | tool:chat:company | tool | company |  |
 | tool:chat:fetch_url | tool | fetch_url |  |
 | tool:chat:generate_image | tool | generate_image |  |
+| tool:chat:graph | tool | graph |  |
 | tool:chat:grep | tool | grep |  |
 | tool:chat:list_dir | tool | list_dir |  |
 | tool:chat:location | tool | location |  |
@@ -526,6 +527,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:chat:company | tool |  |
 | tool:chat:fetch_url | tool |  |
 | tool:chat:generate_image | tool |  |
+| tool:chat:graph | tool |  |
 | tool:chat:grep | tool |  |
 | tool:chat:list_dir | tool |  |
 | tool:chat:location | tool |  |

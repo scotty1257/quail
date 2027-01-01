@@ -28,6 +28,7 @@ import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { askExpertTool } from '../src/tools/expert';
 import { financeTools } from '../src/tools/finance';
 import { grepTool, listDirTool, readFileTool } from '../src/tools/fs';
+import { graphTool } from '../src/tools/graph';
 import { imageGenTool } from '../src/tools/imagegen';
 import { locationTools } from '../src/tools/location';
 import { toolSurface } from '../src/tools/meta';
@@ -103,6 +104,7 @@ function builtinTools(): ToolDef[] {
     webSearchTool,
     fetchUrlTool,
     calculateTool,
+    graphTool,
     nowTool,
     memoryTool,
     notesTool,

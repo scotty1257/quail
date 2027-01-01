@@ -5,6 +5,7 @@ import { agentEventSchema } from '../src/engine/protocol/events';
 import {
   buildCalcCard,
   buildClockCard,
+  buildGraphCard,
   buildJsonCard,
   buildListCard,
   buildMatchesCard,
@@ -25,6 +26,7 @@ import {
   type CardDisplay,
   cardPlacement,
   cardSurvivesFailure,
+  type GraphCard,
   keptCard,
   type ListCard,
   type MatchesCard,
@@ -84,6 +86,8 @@ const clock: CardDisplay = {
   zones: [{ label: 'Tokyo', timeZone: 'Asia/Tokyo' }],
 };
 
+const graph: GraphCard = { kind: 'graph', formulas: ['sin(x)', 'x^2/4'], x: [-5, 5], y: [-1.4, 6.6] };
+
 const times = <T>(n: number, make: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => make(i));
 const hit = matches.files[0].hits[0];
 const file = matches.files[0];
@@ -123,6 +127,7 @@ describe('reading a card', () => {
     problems,
     json,
     clock,
+    graph,
   };
 
   it.each(Object.entries(VALID))('round-trips %s as a fresh copy, and the hub frame takes it', (_name, card) => {
@@ -173,6 +178,21 @@ describe('reading a card', () => {
       columns: [{ label: 'a' }],
       rows: times(CARD_MAX_TABLE_TEXT / CARD_MAX_CELL + 1, () => ['x'.repeat(CARD_MAX_CELL)]),
     },
+    'a graph of nothing': { ...graph, formulas: [] },
+    'a graph of five formulas': { ...graph, formulas: times(5, () => 'x') },
+    'a formula that does not compile': { ...graph, formulas: ['x', 'x +'] },
+    'a formula in t': { ...graph, formulas: ['t^2'] },
+    'a formula past the cap': { ...graph, formulas: [`x${'+x'.repeat(100)}`] },
+    'a formula with a tab': { ...graph, formulas: ['x +\t1'] },
+    'a formula that is no string': { ...graph, formulas: [1] },
+    'a graph with its x the wrong way round': { ...graph, x: [5, -5] },
+    'a graph with no width': { ...graph, x: [1, 1] },
+    'a graph past the x cap': { ...graph, x: [0, 1e7] },
+    'a graph with no height': { ...graph, y: [2, 2] },
+    'a graph of an infinite height': { ...graph, y: [0, Number.POSITIVE_INFINITY] },
+    'a graph with three ends': { ...graph, x: [0, 1, 2] },
+    'a graph without a height': { kind: 'graph', formulas: ['x'], x: [0, 1] },
+    'an extra key on a graph': { ...graph, title: 'Waves' },
     'no calc lines': { kind: 'calc', lines: [] },
     'too many calc lines': { kind: 'calc', lines: times(CARD_MAX_CALC_LINES + 1, () => line) },
     'an empty expression': { kind: 'calc', lines: [{ ...line, expression: '' }] },
@@ -386,6 +406,12 @@ describe('the other builders', () => {
     expect(buildClockCard({ at: 5, zones: times(5, () => zone) })?.zones).toHaveLength(3);
     expect(buildCalcCard({ lines: [] })).toBeUndefined();
     expect(buildClockCard({ at: 5, zones: [{ label: 'x', timeZone: 'No/Where' }] })).toBeUndefined();
+  });
+
+  it('carries a graph’s formulas and ranges, and is no card for what can’t be drawn', () => {
+    expect(buildGraphCard(graph)).toEqual(graph);
+    expect(buildGraphCard({ ...graph, formulas: ['x^2+y^2=1'] })).toBeUndefined();
+    expect(buildGraphCard({ ...graph, x: [1, 1] })).toBeUndefined();
   });
 
   it('builds a page card, leaving out what it cannot show', () => {
@@ -666,6 +692,7 @@ describe('the other builders', () => {
           : `"${unit.repeat(CARD_MAX_JSON - 2)}"`,
       ),
       buildClockCard({ at: 1, zones: times(3, () => ({ ...zone, label: long })) }),
+      buildGraphCard({ ...graph, formulas: times(4, () => 'x+'.repeat(99) + 'x') }),
     ];
   };
 
@@ -685,7 +712,7 @@ describe('the other builders', () => {
 
 describe('where a card goes and whether a failure keeps it', () => {
   it('keeps shell and search output folded, and lifts the rest into the answer', () => {
-    for (const card of [table, calc, page, list, clock]) {
+    for (const card of [table, calc, page, list, clock, graph]) {
       expect(cardPlacement(card, 'mcp__db__query')).toBe('answer');
     }
     for (const name of ['run_command', 'grep', 'code_nav']) expect(cardPlacement(table, name)).toBe('detail');
@@ -702,7 +729,8 @@ describe('where a card goes and whether a failure keeps it', () => {
 
   it('keeps only a problems card from a failed call', () => {
     expect(cardSurvivesFailure(problems)).toBe(true);
-    for (const card of [table, calc, page, list, matches, json, clock]) expect(cardSurvivesFailure(card)).toBe(false);
+    for (const card of [table, calc, page, list, matches, json, clock, graph])
+      expect(cardSurvivesFailure(card)).toBe(false);
   });
 });
 

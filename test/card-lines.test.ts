@@ -2,7 +2,15 @@ import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CalcCard, CardDisplay, ClockCard, ListCard, MatchesCard, TableCard } from '../src/interaction/card';
+import type {
+  CalcCard,
+  CardDisplay,
+  ClockCard,
+  GraphCard,
+  ListCard,
+  MatchesCard,
+  TableCard,
+} from '../src/interaction/card';
 import { setLinks } from '../src/links';
 import { type CardLine, cardLines, terminalCard } from '../src/ui/cardlines';
 import { ToolLine } from '../src/ui/components';
@@ -113,7 +121,8 @@ const clock: CardDisplay = {
     { label: 'Toronto', timeZone: 'America/Toronto' },
   ],
 };
-const ALL: CardDisplay[] = [table, calc, page, list, matches, problems, json, clock];
+const graph: GraphCard = { kind: 'graph', formulas: ['sin(x)', 'x^2/4'], x: [-5, 5], y: [-1.3625, 6.6125] };
+const ALL: CardDisplay[] = [table, calc, page, list, matches, problems, json, clock, graph];
 
 describe('a table', () => {
   it('is boxed, numbers at the right, years and ids without separators', () => {
@@ -495,6 +504,98 @@ describe('the clock', () => {
   });
 });
 
+describe('a graph', () => {
+  it('draws its curves between two axes, under a legend', () => {
+    expect(lines(graph)).toEqual([
+      '━━ sin(x)   ━━ x²/4',
+      '  │⣀                           │                           ⣀',
+      '6 ┤⠈⣆                          │                          ⣰⠁',
+      '  │ ⠈⢢⡀                        │                        ⢀⡔⠁',
+      '  │   ⠳⡀                       │                       ⢀⠞',
+      '4 ┤    ⠈⢆                      │                      ⡰⠁',
+      '  │     ⠈⠣⣄                    │                    ⣠⠜⠁',
+      '  │       ⠘⠦⡀                  │                  ⢀⠴⠃',
+      '  │         ⠘⢄⡀                │                ⢀⡠⠃',
+      '2 ┤           ⠙⢄⡀              │              ⢀⡠⠋',
+      '  │             ⠘⠦⣄            │            ⣠⠴⠃',
+      '  │⠤⠤⠤⠤⠤⣀         ⠈⠓⠦⣀         │    ⣀⡠⠤⠤⠤⣤⠴⢞⡁',
+      '  │      ⠉⠓⠤⣀        ⠈⠉⠲⠤⣄⣀    │⢀⡠⠒⠋⣀⣠⠤⠖⠉⠁  ⠈⠙⠢⢄⡀',
+      '0 ┤─────────⠈⠓⢦⣀──────────⠈⠉⠉⣒⡲⠞⠓⠒⠉⠉⠁───────────⠙⠲⣄⡀────────',
+      '  │             ⠙⠢⢤⣀     ⣀⣠⠔⠚⠁ │                   ⠈⠓⠤⣄⡀',
+      '  │                 ⠉⠉⠉⠉⠉⠁     │                       ⠉⠉⠉⠉⠉',
+      '  └─────┬───────────┬──────────┬──────────┬───────────┬─────',
+      '       -4          -2          0          2           4',
+    ]);
+  });
+
+  it('grows with the terminal, up to eighty columns', () => {
+    expect(lines(graph, { width: 100 })).toEqual([
+      '━━ sin(x)   ━━ x²/4',
+      '   │⡀                                     │                                    ⢀',
+      ' 6 ┤⠙⢆                                    │                                   ⡰⠋',
+      '   │  ⠳⢄                                  │                                 ⡠⠞',
+      ' 5 ┤   ⠈⠳⡀                                │                               ⢀⠞⠁',
+      '   │     ⠈⢦⡀                              │                             ⢀⡴⠁',
+      ' 4 ┤       ⠑⢄⡀                            │                           ⢀⡠⠊',
+      '   │         ⠙⢦⡀                          │                         ⢀⡴⠋',
+      ' 3 ┤           ⠘⢦⡀                        │                       ⢀⡴⠃',
+      '   │             ⠈⠢⢄⡀                     │                    ⢀⡠⠔⠁',
+      ' 2 ┤                ⠙⠢⣀                   │                  ⣀⠔⠋',
+      '   │                  ⠈⠑⠦⣄⡀               │              ⢀⣠⠴⠊⠁',
+      ' 1 ┤⠚⠉⠉⠉⠒⠒⠢⠤⣀⡀            ⠉⠓⠤⣀⡀           │   ⢀⣀⡤⠴⠒⠒⠋⢉⣉⠵⠚⠛⠤⢤⣀',
+      '   │         ⠈⠙⠲⢄⡀            ⠈⠙⠒⠦⢤⣀⣀⡀    ⢀⣠⠴⠊⢉⣀⣀⡤⠴⠒⠋⠁       ⠉⠒⠤⣀',
+      ' 0 ┤─────────────⠈⠑⠢⢄⡀───────────────⠈⠉⣩⠽⠋⠉⠉⠉⠉⠁──────────────────⠉⠒⠤⣀───────────',
+      '   │                 ⠈⠑⠲⠤⣄⣀⡀     ⣀⣀⠤⠔⠚⠉   │                         ⠈⠉⠒⠤⢤⣀⡀',
+      '-1 ┤                       ⠉⠉⠉⠉⠉⠉⠁        │                               ⠈⠉⠉⠉⠉⠉',
+      '   └┬──────┬───────┬──────┬───────┬───────┬──────┬───────┬──────┬───────┬──────┬',
+      '   -5     -4      -3     -2      -1       0      1       2      3       4      5',
+    ]);
+    expect(lines(graph, { width: 200 })).toEqual(lines(graph, { width: 100 }));
+  });
+
+  it('gives each curve a colour, and its formula the same mark', () => {
+    const four: GraphCard = { kind: 'graph', formulas: ['1', '2', '3', '4'], x: [0, 1], y: [0, 5] };
+    const drawn = draw(four, { width: 100 });
+    const marks = drawn[0].filter((s) => s.text.startsWith('━━')).map((s) => s.tone);
+    expect(marks).toEqual(['curve1', 'curve2', 'curve3', 'curve4']);
+    const dots = drawn.flat().filter((s) => /[\u2800-\u28ff]/.test(s.text));
+    expect([...new Set(dots.map((s) => s.tone))]).toEqual(['curve4', 'curve3', 'curve2', 'curve1']);
+  });
+
+  it('draws no line through a pole, and none outside the graph', () => {
+    for (const formula of ['1/x', '1/x^2', 'tan(x)']) {
+      const plot = lines({ kind: 'graph', formulas: [formula], x: [-2, 2], y: [-3, 3] }).slice(1, -2);
+      const dotted = plot.map((line) => [...line].map((c) => /[\u2800-\u28ff]/.test(c)));
+      const across = Math.max(...dotted.map((row) => row.length));
+      for (let column = 0; column < across; column++)
+        expect(
+          dotted.every((row) => row[column]),
+          `${formula}, column ${column}`,
+        ).toBe(false);
+    }
+    const away = lines({ kind: 'graph', formulas: ['x+100'], x: [-2, 2], y: [-3, 3] }).slice(1);
+    expect(away.join('')).not.toMatch(/[\u2800-\u28ff]/);
+  });
+
+  it('wraps a legend that is longer than a line', () => {
+    const long: GraphCard = { ...graph, formulas: [Array(40).fill('x').join(' + '), 'x'] };
+    const [first, second] = lines(long);
+    expect(first).toMatch(/^━━ x \+/);
+    expect(second).toMatch(/^ {3}\S/);
+  });
+
+  const SENTENCES = [
+    'Graph of sin(x); x^2/4.',
+    'sin(x), for x from -5 to 5: zeros near x = -3.142, 0 and 3.142; peaks near (-4.712, 1) and (1.571, 1); lows near (-1.571, -1) and (4.712, -1).',
+    'x^2/4, for x from -5 to 5: a zero near x = 0; no peaks; a low near (0, 0).',
+    'sin(x) and x^2/4 cross near (0, 0) and (1.934, 0.9349).',
+  ];
+  it('says what the curves do in words, and where there is no room to draw them too', () => {
+    expect(lines(graph, { plain: true, width: 200 })).toEqual(SENTENCES);
+    expect(lines(graph, { width: 15 }).join(' ')).toBe(SENTENCES.join(' '));
+  });
+});
+
 describe('every card', () => {
   it.each([1, 7, 14, 33, 60, 100])('keeps within %i columns', (width) => {
     for (const card of ALL)
@@ -531,6 +632,7 @@ describe('every card', () => {
     problems: { kind: 'problems', items: [{ file: nasty, severity: 'error', message: nasty, code: nasty }] },
     json: { kind: 'json', text: `{"${nasty}":["${nasty}"]}` },
     clock: { kind: 'clock', at: AT, zones: [{ label: nasty, timeZone: 'Asia/Tokyo' }] },
+    graph: { kind: 'graph', formulas: [nasty], x: [0, 1], y: [0, 1] },
   };
 
   it.each(Object.entries(NASTY))('prints %s with nothing in it that a terminal acts on', (_, card) => {

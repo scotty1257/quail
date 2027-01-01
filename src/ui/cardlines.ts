@@ -8,6 +8,7 @@ import {
   type ClockCard,
   cardPlacement,
   cardSurvivesFailure,
+  type GraphCard,
   type JsonCard,
   type ListCard,
   type ListItem,
@@ -20,23 +21,28 @@ import {
   type TableCard,
 } from '../interaction/card';
 import { isPlainNumberColumn, minutesAhead } from '../interaction/cardwords';
+import { compileFormula } from '../interaction/graphmath';
+import { graphSentences } from '../interaction/graphwords';
 import { isWeatherDate } from '../interaction/weather';
 import type { ToolResult } from '../tools/registry';
 import { latexToUnicode } from '../util/latex';
 import { displayText } from '../util/text';
 import { displayWidth, graphemes, truncateEnd, truncateStart } from './graphemes';
+import { graphDrawing } from './graphlines';
 import { boxTable, COLUMN_MIN, columnWidths } from './markdown';
 import { wrappedLines } from './questionbox';
 import { dayName, fetchedAt, STALE_MS } from './weatherlines';
 
 /**
  * The tool cards as the terminal draws them under a tool row: a table, a calculation, a page, a list, search matches,
- * compiler problems, JSON or a clock. Finished rows go into Ink's <Static> and are never redrawn, so a card is fixed
- * lines. This file is the pure part; ToolCard in src/ui/components.tsx only colours what it returns.
+ * compiler problems, JSON, a clock or a graph. Finished rows go into Ink's <Static> and are never redrawn, so a card is
+ * fixed lines. This file is the pure part; ToolCard in src/ui/components.tsx only colours what it returns.
  */
 
 /** What a piece of a line says by its colour; ToolCard gives each a Covey colour. */
-export type CardTone = 'text' | 'muted' | 'faint' | 'accent' | 'warn' | 'error';
+export type CardTone = 'text' | 'muted' | 'faint' | 'accent' | 'warn' | 'error' | CurveTone;
+/** The colours of a graph's curves, in the order of its formulas. */
+export type CurveTone = 'curve1' | 'curve2' | 'curve3' | 'curve4';
 /** A piece of a card line in one colour. `href` is a file path for the piece to link to. */
 export interface CardSeg {
   text: string;
@@ -509,6 +515,21 @@ function clockLines(card: ClockCard, o: CardOptions): CardLine[] {
   return [...drawn, ...block(`Times from ${fetchedAt(card.at, o.now)}`, o.width, 'faint')];
 }
 
+// ── graph ───────────────────────────────────────────────────────────────────
+
+/** The curves drawn, or what they do in sentences for a screen reader and where there is no room to draw. */
+function graphLines(card: GraphCard, o: CardOptions): CardLine[] {
+  const title = block(`Graph of ${card.formulas.join('; ')}.`, o.width);
+  try {
+    const formulas = card.formulas.map(compileFormula);
+    const drawing = o.plain ? undefined : graphDrawing(card, formulas, o.width);
+    return drawing ?? [...title, ...graphSentences(formulas, card.x, card.y).flatMap((text) => block(text, o.width))];
+  } catch {
+    // Only for a card the reader would refuse, with a formula that can't be read.
+    return title;
+  }
+}
+
 // ── the card ────────────────────────────────────────────────────────────────
 
 function drawnLines(card: CardDisplay, o: CardOptions): CardLine[] {
@@ -529,6 +550,8 @@ function drawnLines(card: CardDisplay, o: CardOptions): CardLine[] {
       return jsonLines(card, o);
     case 'clock':
       return clockLines(card, o);
+    case 'graph':
+      return graphLines(card, o);
   }
 }
 

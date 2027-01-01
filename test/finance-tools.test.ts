@@ -642,7 +642,7 @@ describe('the finance tools as the model and the owner meet them', () => {
     }
     expect(names('ask')).toHaveLength(10);
     // Reminders are Apple's and the browser's window opens on a Mac, so a chat elsewhere has two fewer.
-    expect(names('chat')).toHaveLength(process.platform === 'darwin' ? 24 : 22);
+    expect(names('chat')).toHaveLength(process.platform === 'darwin' ? 25 : 23);
   });
 
   it('take a flat call, and refuse a range that is not one', () => {

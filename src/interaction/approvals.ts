@@ -30,6 +30,7 @@ export const toolVerb: Record<string, string> = {
   jobs: 'Jobs',
   check: 'Check',
   calculate: 'Calculate',
+  graph: 'Graph',
   location: 'Locate',
   places: 'Places',
   route: 'Route',

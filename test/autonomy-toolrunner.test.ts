@@ -1059,7 +1059,8 @@ describe('every tool in the background', () => {
       // Each of these only looks something up.
       ran: here([
         ...['now', 'memory search', 'notes search', 'todos list', 'reminders list', 'reminders events', 'web_search'],
-        ...['location', 'places', 'route', 'weather', 'quote', 'company', 'calculate', 'read_file', 'list_dir', 'grep'],
+        ...['location', 'places', 'route', 'weather', 'quote', 'company', 'calculate', 'graph', 'read_file'],
+        ...['list_dir', 'grep'],
       ]),
       'waiting for you': here([
         ...['memory save', 'notes add', 'todos add', 'todos done', 'reminders add', 'reminders add_event'],

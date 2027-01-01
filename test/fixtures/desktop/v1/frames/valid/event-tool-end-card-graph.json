@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":6,"turnId":"t1","at":1797170700000,"event":{"type":"tool_end","id":"e2","name":"graph","label":"sin(x); x^2/4","result":{"output":"The user sees the graph.","summary":"x from -5 to 5","card":{"kind":"graph","formulas":["sin(x)","x^2/4"],"x":[-5,5],"y":[-1.3625,6.6125]}},"ms":41,"risk":"safe"}}

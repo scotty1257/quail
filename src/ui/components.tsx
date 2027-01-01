@@ -652,6 +652,10 @@ const CARD_COLOR: Record<CardTone, keyof typeof theme> = {
   accent: 'accent',
   warn: 'warn',
   error: 'err',
+  curve1: 'accent',
+  curve2: 'accent2',
+  curve3: 'ok',
+  curve4: 'buffText',
 };
 
 /**

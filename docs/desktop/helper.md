@@ -381,7 +381,8 @@ The `file` of a `viewer.scene`'s scene (1.4) carries an optional `openedAt`: whe
 milliseconds since 1970. Opening the same file again leaves `meshId` as it was and moves `openedAt` on, so a client
 whose owner had put its viewer away can show it again. A scene saved before 1.24 has none.
 
-A `tool_end` event's `result` may carry a `card`, for a client to draw. It has one of eight shapes, named by `kind`:
+A `tool_end` event's `result` may carry a `card`, for a client to draw. It has one of eight shapes, named by `kind`
+(1.41 adds a ninth, `graph`):
 
 - `table`: `{ title?, columns, rows, more? }`. `columns` is 1 to 12 of `{ label, numeric? }`; `rows` is 0 to 200 lists,
   each as long as `columns`, of strings, numbers, booleans and nulls. `title` is at most 80, a `label` at most 40, a
@@ -1167,3 +1168,16 @@ What has quail speak more, or has a model read a mail, is `untrusted` for a clie
 passkey or without: `nudge.draft`, `want.add`, a `sooner`, `want.end` with `keep`, and `tone.end` of a word that keeps
 something quiet. Quieter and ending a wish is taken from any client.
 `nudge.react`, `nudge.draft`, `want.add` and `tone.set` are among the requests that must not be made twice.
+
+## Protocol 1.41
+
+1.41 adds a ninth shape of a `tool_end` result's `card` (1.24), and changes no earlier shape.
+
+- `graph`: `{ formulas, x, y }`. `formulas` is 1 to 4 formulas in `x`, each at most 200, in the calculator's notation,
+  with `²`, `³` and products written with no sign (`2x`, `(x+1)(x-1)`) as well. `x` and `y` are the ranges the graph
+  opens with, each `[from, to]`: two numbers, the smaller first, apart by at least a billionth of the larger of their
+  sizes. `x` stays within 1,000,000 of 0 and `y` within 1e100.
+
+The card has no points: a client works them out from the formulas, so that it can go beyond the first view. A card
+with a formula that can't be read is refused. So is the whole card by a client from before 1.41, as any kind it doesn't
+know is.

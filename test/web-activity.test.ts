@@ -348,6 +348,7 @@ describe("the line's summary, once the answer has arrived", () => {
   it('names another tool, with how many times it ran', () => {
     expect(activitySummary([tool('calculate', '2 + 2')])).toEqual({ text: 'Used calculate' });
     expect(activitySummary([tool('now', 'Tokyo')])).toEqual({ text: 'Used now' });
+    expect(currentStep([tool('graph', 'sin(x)', { state: 'running' })])).toBe('Drawing a graph of sin(x)…');
     // The model can call a tool that doesn't exist, by any name.
     expect(activitySummary([tool('open_\u202egpj.exe', '')])).toEqual({ text: 'Used open_gpj.exe' });
     expect(activitySummary([search('a'), tool('memory', 'save'), tool('memory', 'save')])).toEqual({
