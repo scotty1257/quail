@@ -33,7 +33,7 @@ import { personOf, senderOf } from './sender';
 import { isKnown, LOOKS_PER_DAY } from './sort';
 import { type Tone, toneFor } from './weigh';
 import { fitOf, isTrusted, type Sender, type WishChannel, wish } from './whose';
-import { dayFits, isDayWord } from './wishday';
+import { dayFits, hasOpenDeadline, isDayWord, sureDay } from './wishday';
 
 /**
  * `/tell-me-when …` (docs/superpowers/specs/2026-12-27-assistant/spec-initiative.md, 7): what the owner's words ask for,
@@ -101,6 +101,8 @@ interface Place {
   text: string;
   /** "from vattenfall.se": it can only be a sender. */
   isSender: boolean;
+  /** "vattenfall.se answers": the words have it write or send, so what they ask for comes by mail. */
+  isWriter: boolean;
   /** Whole and plain. Anything else is refused and never cut down to what is: that may be somebody else's address. */
   isPlain: boolean;
 }
@@ -120,6 +122,12 @@ function placeOf(word: string): string | undefined {
 /** "ana@example.com or vattenfall.se": what stands there beside a sender is another one. */
 const AND = /^[\s,;&]*(?:(?:or|and|nor)\s+)?$/i;
 
+const SENT_BY = /\b(?:from|(?:sent|written|signed|billed|booked|confirmed|answered|delivered) by)\s+$/i;
+const WRITES =
+  /^\s+(?:(?:has|have|had|finally|ever|also|will|does|did)\s+)*(?:writes?|wrote|written|answer(?:s|ed)?|repl(?:y|ies|ied)|respond(?:s|ed)?|sends?|sent|confirm(?:s|ed)?|e?-?mail(?:s|ed)?|gets? back)\b/i;
+/** "5.pm", which looks like a domain. */
+const CLOCK = /^\d{1,2}\.[ap]m$/;
+
 /** What stands in the words as an address or a domain, in lower case. */
 function placesIn(words: string): Place[] {
   const found = new Map<string, Place>();
@@ -128,9 +136,16 @@ function placesIn(words: string): Place[] {
     const text = placeOf(word);
     if (!text) continue;
     const isBeside = index > senderEnds && AND.test(words.slice(senderEnds, index));
-    const isSender = text.includes('@') || isBeside || /\b(?:from|by)\s+$/i.test(words.slice(0, index));
+    const before = words.slice(0, index);
+    const isWriter = !CLOCK.test(text) && (SENT_BY.test(before) || WRITES.test(words.slice(index + word.length)));
+    const isSender = text.includes('@') || isBeside || isWriter || /\b(?:from|by)\s+$/i.test(before);
     if (isSender) senderEnds = index + word.length;
-    found.set(text, { text, isSender: isSender || found.get(text)?.isSender === true, isPlain: isPlain(text) });
+    const other = found.get(text);
+    found.set(text, {
+      ...{ text, isPlain: isPlain(text) },
+      isSender: isSender || other?.isSender === true,
+      isWriter: isWriter || other?.isWriter === true,
+    });
   }
   return [...found.values()];
 }
@@ -227,7 +242,7 @@ interface CardFacts {
   isAsked: boolean;
   /** It may be that they did, and code can't tell. */
   isMaybeAsked: boolean;
-  /** A model read a day in it, and code found none. */
+  /** They say by when, or a model read so, and neither found the day. */
   isDayLost: boolean;
   /** Whom the words name without an address. */
   name: string;
@@ -295,11 +310,26 @@ function linesOf(w: NewWant, facts: CardFacts): string[] {
   ];
 }
 
-/** The words without addresses and domains: a number in one is no day. */
+/**
+ * The last day it may come. Code takes the one day it is sure of: a small model miscounts it, or leaves it out. A day
+ * that is only mentioned ("my appointment on Friday") counts when the model says that there is a last day.
+ */
+function lastDayIn(words: string, said: string, now: number): { by?: string; isLost: boolean } | Refused {
+  const isSaid = !/^(?:none|no|null|n\/a|-|""|'')?$/i.test(said);
+  const sure = sureDay(words, now);
+  if (sure && (sure.isLast || isSaid)) return sure.by ? { by: sure.by, isLost: false } : { problem: NOT_A_DAY };
+  if (!isSaid) return { isLost: hasOpenDeadline(words, now) };
+  const fits = dayFits(words, said, now);
+  // A day the words don't have is the model's own.
+  if (fits === 'none') return { isLost: /\d/.test(said) };
+  return fits === 'same' && isDay(said) ? { by: said, isLost: false } : { problem: NOT_A_DAY };
+}
+
+/** The words without addresses and domains: a number in one is no day, and what follows one isn't what "by" is about. */
 const withoutPlaces = (words: string): string =>
   words.replace(/\S+/g, (word) => {
     const place = placeOf(word);
-    return place && isPlain(place) ? ' ' : word;
+    return place && isPlain(place) ? '@' : word;
   });
 
 /**
@@ -314,19 +344,18 @@ export function understood(
   const words = typed.trim();
   const why = unfit(words);
   if (why) return { problem: why };
-  if (said.about === 'other') return { problem: ONLY_MAIL };
+  // A small model calls "ana@example.com writes" something else than mail.
+  if (said.about === 'other' && !placesIn(words.normalize('NFC')).some(({ isWriter }) => isWriter))
+    return { problem: ONLY_MAIL };
   const from = senderIn(words, said.who);
   if ('problem' in from) return from;
   if (from.who && !o.canProve) return { problem: UNPROVABLE(from.who) };
   const isAsked = said.when === 'at_once' && isLoud(words);
   if (said.when === 'summary' && !o.hasSummaries) return { problem: NO_SUMMARIES };
   const channel = said.when === 'summary' ? 'digest' : isAsked && from.who ? 'now' : 'break';
-  const fits = said.by.trim() ? dayFits(withoutPlaces(words), said.by.trim(), o.now) : 'none';
-  if (fits === 'other') return { problem: NOT_A_DAY };
-  // A day the words don't have is the model's own.
-  const by = fits === 'none' ? '' : said.by.trim();
-  if (by && !isDay(by)) return { problem: NOT_A_DAY };
-  const missingBy = by ? endOf(by) : undefined;
+  const last = lastDayIn(withoutPlaces(words), said.by.trim(), o.now);
+  if ('problem' in last) return last;
+  const missingBy = last.by ? endOf(last.by) : undefined;
   if (missingBy !== undefined && (missingBy <= o.now || missingBy > o.now + (DAYS + 1) * DAY))
     return { problem: NOT_A_DAY };
   const want: NewWant = {
@@ -340,7 +369,7 @@ export function understood(
   const facts: CardFacts = {
     ...{ isAsked, name, hasSummaries: o.hasSummaries, canProve: o.canProve },
     isMaybeAsked: said.when === 'at_once' && maybeLoud(words),
-    isDayLost: fits === 'none' && /\d/.test(said.by),
+    isDayLost: last.isLost,
   };
   return { want, lines: linesOf(want, facts) };
 }
@@ -357,7 +386,7 @@ function daysAhead(now: number): string {
 
 const linesFor = (now: number): string[] => [
   'Somebody tells you what they want to hear of. Fill in the form from their words alone. Add nothing they did not say.',
-  'about: mail when it is something that comes by mail, such as an invoice, an answer or a booking. other when it is a time, the weather, a price or anything else.',
+  'about: nearly always mail: somebody writes, answers, sends or confirms something, or something is sent, billed, booked or delivered. other only for what no mail could tell: a time, the weather, a price, the result of a match.',
   'who: the address, the domain or the name it is to come from, copied from their words. Empty when they name nobody.',
   'when: at_once only when they ask to be told at once or to be woken. summary only when they ask for it in the summary. Else soon.',
   'every: true only when they want to hear of every one. Else false.',

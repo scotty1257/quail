@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from 'zod';
 import type { Session } from '../src/agent/session';
 import { type Label, OWNER_SAID } from '../src/autonomy/label';
+import { whenSaid } from '../src/autonomy/said';
 import { askJson } from '../src/background/ask';
 import { dayName } from '../src/calendar';
 import type { Config } from '../src/config';
@@ -160,6 +161,29 @@ describe('/tell-me-when', () => {
     const [want] = openWants();
     expect(want).toMatchObject({ channel: 'break', again: false });
     expect(want.who).toBeUndefined();
+  });
+
+  it('shows the day it read in the words when a small model miscounts it, leaves it out, or sees no mail', async () => {
+    const day = new Date();
+    day.setHours(24, 0, 0, 0);
+    const tomorrow = dayName(day);
+    day.setDate(day.getDate() + 1);
+    for (const said of [{ by: dayName(new Date()) }, { by: '' }, { by: tomorrow, about: 'other' }]) {
+      near.script = [form(said)];
+      const t = terminal();
+      await t.type(`${WORDS} by tomorrow`);
+      expect(t.boxes[0].body, said.by).toContain(`If it hasn't come by the end of ${whenSaid(tomorrow)}`);
+    }
+    near.script = [form({ by: '' })];
+    await terminal('watch').type(`${WORDS} by tomorrow`);
+    expect(openWants()[0].missingBy).toBe(day.getTime());
+  });
+
+  it('tells the model that mail is the normal case', async () => {
+    near.script = [form()];
+    await terminal().type(WORDS);
+    const [{ content }] = near.requests[0].messages as { content: string }[];
+    expect(content).toContain('about: nearly always mail: somebody writes, answers, sends or confirms something');
   });
 
   it('shows the day, and refuses one that passed while the box stood there', async () => {

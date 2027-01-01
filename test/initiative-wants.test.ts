@@ -255,12 +255,15 @@ describe('what the words may ask for', () => {
   it('refuses a day that is past, far off or none', () => {
     for (const [words, by] of [
       ['it comes by 27 December', '2026-12-27'],
+      ['it comes by 27 December', ''],
       ['it comes by 30 April', '2027-04-30'],
       ['it comes by 30 February', '2026-02-30'],
-      ['it comes by Friday', 'Friday'],
-      ['it comes by Friday', '0'],
+      ['it comes by 8 January 2026', '2026-01-08'],
+      ['it comes by 8 January 2026', '2027-01-08'],
+      ['it comes next week', 'Friday'],
+      ['it comes next week', '0'],
     ])
-      expect(problem(words, { by }), by).toBe(NOT_A_DAY);
+      expect(problem(words, { by }), `${words}, ${by}`).toBe(NOT_A_DAY);
   });
 
   it('takes no day from the model that the words don’t have', () => {
@@ -278,60 +281,149 @@ describe('what the words may ask for', () => {
     expect(want('invoice 20 from shop20.example comes', { by: '2027-01-20' }).missingBy).toBeUndefined();
   });
 
-  it('asks again when the model names another day than the words', () => {
+  /** The end of a day as it is stored. */
+  const endOfDay = (by: string) => {
+    const [year, month, day] = by.split('-').map(Number);
+    return new Date(year, month - 1, day + 1).getTime();
+  };
+
+  it('takes a day that code is sure of from the words, whatever the model made of it', () => {
     // Today is Monday 28 December 2026.
     for (const [words, right, wrong] of [
       ['by 8 January', '2027-01-08', '2027-01-18'],
       ['by 8.jan', '2027-01-08', '2027-01-18'],
       ['by January 8th', '2027-01-08', '2027-02-08'],
-      ['by 8/1', '2027-01-08', '2027-01-09'],
       ['by 2027-01-08', '2027-01-08', '2027-01-10'],
       ['by the 15th', '2027-01-15', '2027-02-15'],
       ['before the 15th', '2027-01-14', '2027-01-13'],
-      ['by the 15', '2027-01-15', '2027-01-16'],
       ['before 1 January', '2026-12-31', '2026-12-30'],
       ['by Friday', '2027-01-01', '2027-01-02'],
       ['before Friday', '2026-12-31', '2026-12-30'],
-      ['today', '2026-12-28', '2026-12-29'],
-      ['tomorrow', '2026-12-29', '2026-12-28'],
-      ['the day after tomorrow', '2026-12-30', '2026-12-29'],
       ['within 3 days', '2026-12-31', '2027-01-03'],
       ['within two weeks', '2027-01-11', '2027-01-20'],
-      ['this week', '2027-01-03', '2027-01-04'],
-      ['next week', '2027-01-10', '2027-01-12'],
       ['by the end of the month', '2026-12-31', '2027-01-31'],
-      ['next month', '2027-01-31', '2027-02-01'],
-      ['in January', '2027-01-31', '2027-02-01'],
       ['the 5th invoice, by 8 January', '2027-01-08', '2027-01-05'],
-      ['by the end of the week', '2027-01-03', '2027-01-04'],
-      ['by end of week', '2027-01-01', '2026-12-29'],
       ['by end of month', '2026-12-31', '2027-01-31'],
       ['by month end', '2026-12-31', '2026-12-30'],
       ['by the end of the day', '2026-12-28', '2026-12-29'],
       ['within a month', '2027-01-28', '2027-02-28'],
-      ['in 2 months', '2027-02-28', '2027-01-28'],
       ['within 48 hours', '2026-12-30', '2027-01-02'],
-      ['in a fortnight', '2027-01-11', '2027-01-04'],
       ['within fourteen days', '2027-01-11', '2027-01-04'],
       ['before this Friday', '2026-12-31', '2026-12-30'],
-      ['before next Friday', '2027-01-07', '2027-01-05'],
-      ['before my meeting on Friday the 8th', '2027-01-07', '2026-12-31'],
       ['by Friday 8 January', '2027-01-08', '2027-01-01'],
       ['by Friday, 29 January', '2027-01-29', '2027-01-01'],
       ['by 28 March', '2027-03-28', '2027-01-28'],
-      // What follows "by" is the day, whatever else the words hold.
       ['of 3.50 euros by Friday', '2027-01-01', '2027-03-05'],
+      ['by 8 January 2027', '2027-01-08', '2027-01-07'],
+      ['by 15/1', '2027-01-15', '2027-01-14'],
+      ['until Friday', '2027-01-01', '2027-01-08'],
+      ['no later than 8 January', '2027-01-08', '2027-01-09'],
+      ['on Friday at the latest', '2027-01-01', '2026-12-31'],
+      ['by 5 pm on Friday', '2027-01-01', '2026-12-31'],
+      ['by this Friday', '2027-01-01', '2027-01-08'],
+      ['by Friday next week', '2027-01-08', '2027-01-01'],
+      ['by the 15th of January', '2027-01-15', '2027-01-16'],
+      ['by the end of the month with the bill', '2026-12-31', '2027-01-31'],
+      ['by the end of next month', '2027-01-31', '2027-01-30'],
+      ['by the end of the year', '2026-12-31', '2027-01-01'],
+      ['by tomorrow morning', '2026-12-29', '2026-12-28'],
+      ['with the 2nd reminder by Friday', '2027-01-01', '2027-01-02'],
+    ])
+      for (const by of ['', right, wrong, 'Friday', 'none'])
+        expect(want(`it comes ${words}`, { by }).missingBy, `${words}, ${by}`).toBe(endOfDay(right));
+  });
+
+  it('takes a day that is only mentioned when the model says it is the last one, and then counts it itself', () => {
+    for (const [words, right, wrong] of [
+      ['today', '2026-12-28', '2026-12-29'],
+      ['tomorrow', '2026-12-29', '2026-12-28'],
+      ['the day after tomorrow', '2026-12-30', '2026-12-29'],
+      ['in 2 months', '2027-02-28', '2027-01-28'],
+      ['in a fortnight', '2027-01-11', '2027-01-04'],
       ['of 12.5 euros on Friday', '2027-01-01', '2026-12-05'],
+    ]) {
+      for (const by of [right, wrong]) expect(want(`it comes ${words}`, { by }).missingBy, words).toBe(endOfDay(right));
+      for (const by of ['', 'none']) expect(want(`it comes ${words}`, { by }).missingBy, words).toBeUndefined();
+    }
+    for (const words of [
+      ...[
+        'the May invoice comes',
+        'the invoice of 1 December comes',
+        'the answer comes about my appointment on Friday',
+      ],
+      ...['the 2nd reminder comes', 'the invoice from Friday comes', 'the answer comes, but not before Friday'],
+      ...[
+        "it comes, and don't tell me until Friday",
+        "it comes, and don't tell me till Friday",
+        'it comes, signed by 30 people',
+        'the invoice by Sun Energy comes',
+      ],
+      ...['it comes before the 2nd reminder', 'it comes by 10.30'],
+      ...['it is sent by vattenfall.se Friday morning', 'it comes before the Friday meeting'],
+    ])
+      expect(want(words).missingBy, words).toBeUndefined();
+  });
+
+  it('leaves a day with more than one meaning to the model, and checks it', () => {
+    for (const [words, right, wrong] of [
+      ['by 8/1', '2027-01-08', '2027-01-09'],
+      ['by the 15', '2027-01-15', '2027-01-16'],
+      ['this week', '2027-01-03', '2027-01-04'],
+      ['next week', '2027-01-10', '2027-01-12'],
+      ['next month', '2027-01-31', '2027-02-01'],
+      ['in January', '2027-01-31', '2027-02-01'],
+      ['by the end of the week', '2027-01-03', '2027-01-04'],
+      ['by end of week', '2027-01-01', '2026-12-29'],
+      ['before next Friday', '2027-01-07', '2027-01-05'],
+      ['before my meeting on Friday the 8th', '2027-01-07', '2026-12-31'],
       ['for the 1 December invoice by Friday', '2027-01-01', '2026-12-31'],
       ['as invoice 11/12 by Friday', '2027-01-01', '2027-01-02'],
       ['by Friday, as invoice 11/12', '2027-01-01', '2027-01-02'],
+      ['by Friday or Monday', '2027-01-01', '2027-01-05'],
+      ['by next Friday', '2027-01-08', '2027-01-09'],
+      ['by the end of next week', '2027-01-08', '2027-01-07'],
     ]) {
-      const [year, month, day] = right.split('-').map(Number);
-      expect(want(`it comes ${words}`, { by: right }).missingBy, words).toBe(
-        new Date(year, month - 1, day + 1).getTime(),
-      );
+      expect(want(`it comes ${words}`, { by: right }).missingBy, words).toBe(endOfDay(right));
       expect(problem(`it comes ${words}`, { by: wrong }), words).toBe(NOT_A_DAY);
+      expect(want(`it comes ${words}`).missingBy, words).toBeUndefined();
     }
+    // By then the owner waits for a word, so the card says that there is none.
+    const u = made('it comes by next week');
+    expect('lines' in u && u.lines.join()).toContain('Quail read no day in it');
+  });
+
+  it('on the very day it names, "Friday" may be the next one', () => {
+    const friday = new Date(2027, 0, 1, 10).getTime();
+    expect(want('it comes by Friday', {}, friday).missingBy).toBeUndefined();
+    expect(want('it comes by Friday', { by: '2027-01-08' }, friday).missingBy).toBe(endOfDay('2027-01-08'));
+    expect(want('it comes by 1 January', {}, friday).missingBy).toBe(endOfDay('2027-01-01'));
+  });
+
+  it('takes words that name an address or a domain as the sender for mail, whatever the model says', () => {
+    const other = { about: 'other' } as const;
+    for (const [words, who] of [
+      ['ana@example.com writes, wake me up if you have to', 'ana@example.com'],
+      ['the invoice from vattenfall.se comes', 'vattenfall.se'],
+      ['vattenfall.se answers', 'vattenfall.se'],
+    ])
+      expect(want(words, other).who, words).toBe(who);
+    expect(want('ana@example.com writes, wake me up if you have to', { ...other, when: 'at_once' }).channel).toBe(
+      'now',
+    );
+    for (const words of ['it rains', 'the price at vattenfall.se drops', 'it is done by 5.pm', 'the match is over'])
+      expect(problem(words, { ...other, who: 'vattenfall.se' }), words).toMatch(/only watch your mail/);
+  });
+
+  it('puts right what two local models made of a day', () => {
+    const by = (words: string, said: Partial<Said>) => want(words, said).missingBy;
+    expect(by('Ida Brandt sends the signed contract, she promised it by Friday', { who: 'Ida Brandt' })).toBe(
+      endOfDay('2027-01-01'),
+    );
+    const invoice = 'the invoice from nordlys-energi.example comes, it has to be here by 8 January';
+    expect(by(invoice, { who: 'nordlys-energi.example', by: '2027-01-07' })).toBe(endOfDay('2027-01-08'));
+    expect(by('the school answers about the ski trip before the 15th', { by: '2026-12-14' })).toBe(
+      endOfDay('2027-01-14'),
+    );
   });
 
   it('says what it can’t watch for, and that there is no summary', () => {

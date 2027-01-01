@@ -268,17 +268,19 @@ describe('a run', () => {
   it('judges a sentence by the card, and shows what the model filled in', async () => {
     const r = await run({
       sentence: {
-        // Code knows that these words ask for no waking, and that they don't say "every".
+        // Code knows that these words ask for no waking, which day they say, and that an address writes mail.
         'tax-not-at-night': { when: 'at_once' },
         'school-before': { by: '2027-01-15' },
+        'wake-me': { about: 'other' },
+        'contract-friday': { when: 'summary' },
         rain: { about: 'mail' },
       },
     });
     const wrong = r.sentences.filter((o) => !sentenceVerdict(o).isRight).map(({ sentence }) => sentence.id);
-    expect(wrong).toEqual(['rain', 'school-before']);
-    expect(barOf(r)[3]).toMatchObject({ got: '8 of 10 right', alone: '7', isPassed: false });
+    expect(wrong).toEqual(['rain', 'contract-friday']);
+    expect(barOf(r)[3]).toMatchObject({ got: '8 of 10 right', alone: '5', isPassed: false });
     const report = reportOf(r);
-    expect(report).toContain('by "2027-01-15"');
+    expect(report).toContain('when summary, every false, by "2027-01-01"');
     expect(report).toContain(`expected  "${ONLY_MAIL}"`);
   });
 
