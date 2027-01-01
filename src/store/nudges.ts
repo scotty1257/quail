@@ -587,7 +587,13 @@ const NOTICE = z.discriminatedUnion('what', [
     more: z.int().optional(),
     replaces: z.int().optional(),
   }),
-  z.object({ what: z.literal('digest'), digest: z.int(), count: z.int(), events: z.boolean() }),
+  z.object({
+    what: z.literal('digest'),
+    digest: z.int(),
+    count: z.int(),
+    events: z.boolean(),
+    day: z.enum(['today', 'tomorrow']),
+  }),
   z.object({
     what: z.literal('mission'),
     id: z.int(),

@@ -199,5 +199,5 @@ export type AssistantNotice =
   | { what: 'source'; source: SourceName }
   /** `replaces`: the nudge whose notification this one takes the place of, without sound. */
   | { what: 'nudge'; nudge: number; kind: string; title: string; text: string; more?: number; replaces?: number }
-  | { what: 'digest'; digest: number; count: number; events: boolean }
+  | { what: 'digest'; digest: number; count: number; events: boolean; day: 'today' | 'tomorrow' }
   | { what: 'mission'; id: number; came: 'done' | 'back'; title?: string };

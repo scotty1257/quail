@@ -898,7 +898,7 @@ describe('a notice', () => {
       { what: 'unknown', effect: 1, title: 't' },
       { what: 'source', source: 'mail' },
       { what: 'nudge', nudge: 1, kind: 'leave', title: 't', text: 'x', more: 2 },
-      { what: 'digest', digest: 1, count: 2, events: true },
+      { what: 'digest', digest: 1, count: 2, events: true, day: 'today' },
       { what: 'mission', id: 1, came: 'back', title: 't' },
     ];
     for (const [i, n] of notices.entries()) store.addNotice(`${i}`, n, NOW);

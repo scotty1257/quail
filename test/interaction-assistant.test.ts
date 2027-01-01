@@ -100,15 +100,16 @@ describe('a notification', () => {
   });
 
   it('says which summary it is, and what is in it', () => {
-    const digest = (count: number, events: boolean) => said({ what: 'digest', digest: 1, count, events });
-    vi.setSystemTime(at(8, 4));
-    expect(digest(2, true)).toBe("Your morning summary / 2 things, and what's on today.");
-    expect(digest(1, false)).toBe('Your morning summary / 1 thing.');
-    vi.setSystemTime(at(18, 0));
-    expect(digest(0, true)).toBe("Your evening summary / What's on tomorrow.");
-    vi.setSystemTime(at(13, 0));
-    expect(digest(3, true)).toBe("Your summary / 3 things, and what's on today.");
-    expect(digest(0, false)).toBe('Your summary / Nothing new.');
+    const digest = (count: number, events: boolean, day: 'today' | 'tomorrow') =>
+      said({ what: 'digest', digest: 1, count, events, day });
+    // It may go up long after it was made, so the clock says nothing of it.
+    for (const now of [at(8, 4), at(18, 0)]) {
+      vi.setSystemTime(now);
+      expect(digest(2, true, 'today')).toBe("Your morning summary / 2 things, and what's on today.");
+      expect(digest(1, false, 'today')).toBe('Your morning summary / 1 thing.');
+      expect(digest(0, true, 'tomorrow')).toBe("Your evening summary / What's on tomorrow.");
+      expect(digest(0, false, 'tomorrow')).toBe('Your evening summary / Nothing new.');
+    }
   });
 
   it('gives a time as the cards and the terminal do', () => {

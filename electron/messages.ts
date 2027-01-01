@@ -369,7 +369,8 @@ function noticeFrom(value: unknown): AssistantNotice | undefined {
     }
     case 'digest':
       if (!isId(n.digest) || !isCount(n.count) || typeof n.events !== 'boolean') return undefined;
-      return { what: 'digest', digest: n.digest, count: n.count, events: n.events };
+      if (n.day !== 'today' && n.day !== 'tomorrow') return undefined;
+      return { what: 'digest', digest: n.digest, count: n.count, events: n.events, day: n.day };
     case 'mission':
       if (!isId(n.id) || (n.came !== 'done' && n.came !== 'back')) return undefined;
       return { what: 'mission', id: n.id, came: n.came, ...title };

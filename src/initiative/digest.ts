@@ -9,7 +9,7 @@ import { dayName } from '../calendar';
 import { type Config, digestTimes, quietAt } from '../config';
 import { type WeatherHour, weatherKind } from '../interaction/weather';
 import { agendaNow, type Meeting, openReminders } from '../keeper/agenda';
-import type { InboxItem, KeeperParts } from '../keeper/types';
+import type { AssistantNotice, InboxItem, KeeperParts, SourceName } from '../keeper/types';
 import { mailIn } from '../mail/data';
 import {
   ofLiveMission,
@@ -47,7 +47,7 @@ import { headText, plainLine } from '../util/text';
 import { CARD_TOO_OLD, CARDS_WAITING, factsOf, momentFor, nextDigestAt } from './deliver';
 import { ANSWERED_YOURSELF } from './jobs';
 import type { NudgeKind } from './kinds';
-import { lineOf } from './look';
+import { LOOK, lineOf } from './look';
 import { leaveAt } from './moment';
 import { askNotice, type GateAt, tellNotices } from './notices';
 import { uidOf } from './rules';
@@ -90,6 +90,8 @@ export interface DigestBody {
   quiet: number;
   /** What quail couldn't read, in sentences. While there is one, nothing says that the day is empty. */
   unread: string[];
+  /** What quail gave up since the last summary, in its own sentences. */
+  failed: string[];
 }
 
 /** One thing to say, as composeDigest sorts it into a part. */
@@ -130,11 +132,12 @@ export interface DigestParts {
   readonly waiting: number;
   readonly quiet: number;
   readonly unread: readonly string[];
+  readonly failed: readonly string[];
 }
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-/** From this hour on the next day is the one that matters. digestText() in src/interaction/assistant.ts goes by it too. */
+/** From this hour on the next day is the one that matters. */
 const TOMORROW_FROM = 14;
 /** The most lines in a part. */
 const MOST_LINES = 8;
@@ -150,7 +153,8 @@ const STILL_OPEN = 'Still open';
 const ANSWERED: readonly NudgeKind[] = ['reply', 'date', 'money'];
 
 /** Somebody else's words: on one line, without what nobody can see, and not endless. */
-const cleaned = (text: string, without: string): string => headText(plainLine(text), TITLE_MOST) || without;
+const cleaned = (text: string, without: string, most = TITLE_MOST): string =>
+  headText(plainLine(text), most) || without;
 
 /** One state of an event, by which its way is found. */
 export const wayName = (m: { external: string; rev: string | null }): string => `${m.external}|${m.rev}`;
@@ -218,7 +222,7 @@ export function weatherSaid({ unit, hours }: Forecast, hour: number): string | u
   if (!ahead.length) return undefined;
   const temps = ahead.map(({ temp }) => temp);
   const [low, high] = [Math.min(...temps), Math.max(...temps)];
-  const range = `${low === high ? low : `${low} to ${high}`} ${unit}`;
+  const range = `${low === high ? low : `${low} to ${high}`} ${plainLine(unit)}`;
   for (const [i, h] of ahead.entries()) {
     const kind = weatherKind(h.code, h.day);
     if (!Object.hasOwn(WET, kind)) continue;
@@ -295,21 +299,21 @@ export function composeDigest(o: DigestParts): DigestBody {
     missions: [...o.missions],
     did: didLines(o.did, o.home).flatMap(({ effects }) => effects),
     held: [...o.held],
-    ...{ waiting: o.waiting, quiet: o.quiet, unread: [...o.unread] },
+    ...{ waiting: o.waiting, quiet: o.quiet, unread: [...o.unread], failed: [...o.failed] },
   };
 }
 
 /**
- * Pure: how many things the notification speaks of: the lines that are new and the news of missions. With none of
- * those, what else there is, so that it never says "nothing new" over something. `apart`: the cards that wait and belong
- * to no line of the summary. 0: only the day, if anything.
+ * Pure: how many things the notification speaks of: the lines that are new, the news of missions, and what quail gave
+ * up. With none of those, what else there is, so that it never says "nothing new" over something. What is only still
+ * open is nothing to interrupt for twice a day. `left`: the notices of sources that were left to this summary. 0: only
+ * the day, if anything.
  */
-export function digestCount(b: DigestBody, apart: number): number {
-  const linesIn = (isOpen: boolean) =>
-    b.parts
-      .filter(({ heading }) => (heading === STILL_OPEN) === isOpen)
-      .reduce((n, { nudges, more }) => n + nudges.length + more, 0);
-  return linesIn(false) + b.missions.length || linesIn(true) + b.did.length + b.held.length + apart;
+export function digestCount(b: DigestBody, left: number): number {
+  const lines = b.parts
+    .filter(({ heading }) => heading !== STILL_OPEN)
+    .reduce((n, { nudges, more }) => n + nudges.length + more, 0);
+  return lines + b.missions.length + b.failed.length + left || b.did.length + b.held.length + b.waiting;
 }
 
 /** What digestWords() looks up by the ids of a body. What is gone by now is left out. */
@@ -337,7 +341,10 @@ function heldBackSaid(n: Nudge): string {
   return why.slice(0, -1).join(' ');
 }
 
-/** Pure: the summary as text, for every surface that has only lines. A sentence of quail's is never on a line of others. */
+/**
+ * Pure: the summary as text, for every surface that has only lines. A sentence of quail's is never on a line of others,
+ * and what others wrote is never more than one line, whoever looked it up.
+ */
 export function digestWords(b: DigestBody, look: DigestLookup): string {
   const more = (n: number) => (n ? [`  and ${n} more`] : []);
   const listed = (heading: string, lines: readonly string[]) =>
@@ -360,19 +367,23 @@ export function digestWords(b: DigestBody, look: DigestLookup): string {
     ]),
     ...(b.weather ? [b.weather] : []),
   ];
-  const did = didLines(look.did, look.home).map(({ text }) => text);
-  const isNothingNew = digestCount(b, b.waiting) === 0 && !b.unread.length;
+  const did = didLines(look.did, look.home).map(({ text }) => plainLine(text));
+  const isNothingNew = digestCount(b, 0) === 0 && !b.unread.length;
   const blocks: string[][] = [
     [b.heading],
     ...listed(b.day === 'today' ? 'Today' : 'Tomorrow', day),
     ...(b.reminders.length ? [['Reminders', ...b.reminders.map((r) => `  ${r}`), ...more(b.moreReminders)]] : []),
-    ...(b.unread.length ? [b.unread] : []),
+    ...(b.unread.length ? [b.unread.map(plainLine)] : []),
     ...b.parts.map(part),
-    ...listed('Missions', b.missions),
+    ...listed('Missions', b.missions.map(plainLine)),
+    ...listed('Quail gave up', b.failed.map(plainLine)),
     ...listed('Quail did by itself', did),
     ...listed(
       'Goes out by itself',
-      b.held.flatMap((id) => look.held(id) ?? []),
+      b.held.flatMap((id) => {
+        const title = look.held(id);
+        return title === undefined ? [] : [cleaned(title, UNREADABLE)];
+      }),
     ),
     ...(b.waiting ? [[`${countOf(b.waiting, 'card waits', 'cards wait')} for your yes.`]] : []),
     ...(isNothingNew ? [[`Nothing new since ${clockSaid(look.since)}.`]] : []),
@@ -458,23 +469,46 @@ const nudgesIn = (sql: string, values: Record<string, number> = {}): Nudge[] =>
     .all(values)
     .flatMap((row) => parseNudge(row) ?? []);
 
-/** A mail the owner sent in the thread since the mail a line of before setup is about. */
-const ANSWERED_SINCE = `SELECT 1 FROM inbox s JOIN inbox m ON m.id = :mail AND s.source = 'mail' AND s.thread = m.thread
-WHERE s.kind = 'mail.sent' AND s.who = 'owner' AND s.id > m.id LIMIT 1`;
+/** The inbox rows a job or a nudge names in `woke`. A damaged list names none. */
+const wokeOf = (table: string) => `json_each(CASE WHEN json_valid(${table}.woke) THEN ${table}.woke ELSE '[]' END)`;
 
 /**
- * Ends the lines of before setup that the owner has answered since. The job `sent` does that for a proven address; here
- * also for a person of whom only the domain is proven, since "waits for an answer from you" would be untrue.
+ * Whether the owner sent a mail in the thread since the newest mail of a line. Not one that a standing yes sent: that is
+ * no answer of theirs, and the line says that quail gave it. The plus keeps SQLite from going by the source, which would
+ * read every mail there is.
+ */
+const ANSWERED_SINCE = `SELECT 1 FROM inbox m
+JOIN inbox s ON s.source = 'mail' AND s.thread = m.thread AND s.kind = 'mail.sent' AND s.who = 'owner'
+  AND (s.at > m.at OR (s.at = m.at AND s.id > m.id))
+WHERE m.id = (SELECT i.id FROM inbox i WHERE i.id IN (SELECT value FROM json_each(:woke)) AND +i.source = 'mail'
+    AND i.kind IN ('mail.new', 'mail.old') ORDER BY i.at DESC, i.id DESC LIMIT 1)
+  AND NOT EXISTS (SELECT 1 FROM effects e WHERE e.decided_by = 'grant' AND e.decided IS NOT NULL AND e.state = 'done'
+    AND e.kind IN ('mail.send', 'mail.sendFiles') AND json_valid(e.receipt) AND json_valid(s.data)
+    AND json_extract(e.receipt, '$.ref.messageId') = json_extract(s.data, '$.messageId'))
+LIMIT 1`;
+
+/** Whether a line that somebody waits for an answer is no longer true: the owner has written in the thread since. */
+const isAnswered = ({ kind, topic, woke }: Nudge): boolean =>
+  ANSWERED.includes(kind) &&
+  topic.startsWith(LOOK) &&
+  getDb()
+    .prepare(ANSWERED_SINCE)
+    .get({ woke: JSON.stringify(woke) }) !== undefined;
+
+const HAS_CARD = `SELECT 1 FROM effects WHERE cause = ? AND state IN ('waiting', 'held', 'sending', 'unknown') LIMIT 1`;
+const hasCard = ({ cause }: Nudge): boolean =>
+  cause !== undefined && getDb().prepare(HAS_CARD).get(cause) !== undefined;
+
+const OPEN_LINES = `SELECT * FROM nudges WHERE state IN ('new', 'ready', 'shown') AND kind IN ('reply', 'date', 'money')`;
+
+/**
+ * Ends the lines the owner has answered. The job `sent` does that for an address that is proven and was written to; here
+ * also for anybody else, since "needs an answer" would be untrue. One with a card stays, and only the summary leaves it
+ * out: to take a card back is for that stricter rule to say.
  */
 function endAnswered(now: number): void {
-  const old = nudgesIn("SELECT * FROM nudges WHERE substr(key, 1, 4) = 'old|' AND state IN ('new', 'ready', 'shown')");
-  for (const n of old) {
-    if (
-      !getDb()
-        .prepare(ANSWERED_SINCE)
-        .get({ mail: n.woke[0] ?? 0 })
-    )
-      continue;
+  for (const n of nudgesIn(OPEN_LINES)) {
+    if (hasCard(n) || !isAnswered(n)) continue;
     const others = getDb().prepare('SELECT key FROM nudges WHERE topic = ? AND key <> ?').all(n.topic, n.key);
     const keep = others.map(({ key }) => String(key));
     withdrawNudges(n.topic, { now, keep, shown: true, acted: true, why: ANSWERED_YOURSELF });
@@ -490,19 +524,18 @@ function tidy(now: number, agenda: readonly Meeting[] | undefined): void {
   endAnswered(now);
 }
 
-/** The inbox rows a job or a nudge names in `woke`. A damaged list names none. */
-const wokeOf = (table: string) => `json_each(CASE WHEN json_valid(${table}.woke) THEN ${table}.woke ELSE '[]' END)`;
-
 /**
  * The mails that wait for a model longer than an hour: for sorting, or for a look that hasn't begun or ended. None that
- * has a line already. A mail that came back has a rule of its own.
+ * has a line already, or that the owner has put away. A mail that came back has a rule of its own.
  */
-const NOT_SORTED = `SELECT * FROM inbox i WHERE i.source = 'mail' AND i.kind = 'mail.new' AND i.trimmed IS NULL
+const NOT_SORTED = `SELECT * FROM inbox i WHERE +i.source = 'mail' AND i.kind = 'mail.new' AND i.trimmed IS NULL
   AND i.got <= :now - ${HOUR} AND json_valid(i.data) AND json_extract(i.data, '$.sorted') IS NULL
   AND json_extract(i.data, '$.bounced') IS NULL
   AND i.id IN (SELECT w.value FROM jobs j, ${wokeOf('j')} w WHERE j.runner = 'initiative'
     AND (j.ref = 'sort' OR j.state IN ('waiting', 'running')))
-  AND i.id NOT IN (SELECT w.value FROM nudges n, ${wokeOf('n')} w) ORDER BY i.id`;
+  AND i.id NOT IN (SELECT w.value FROM nudges n, ${wokeOf('n')} w)
+  AND NOT EXISTS (SELECT 1 FROM inbox g WHERE g.source = 'mail' AND g.external = i.external AND g.kind = 'mail.gone')
+ORDER BY i.id`;
 
 function lineForUnsorted(item: InboxItem, now: number): number | undefined {
   const data = mailIn.safeParse(item.data).data;
@@ -565,18 +598,28 @@ function pickOne(n: Nudge, at: GateAt): Nudge | undefined {
   return demoteNudge(n.id, weighed, now) ? { ...n, weighed } : undefined;
 }
 
+/** When the last summary came. None did yet: undefined. */
+function lastShown(now: number): number | undefined {
+  const last = getDb().prepare('SELECT max(shown) AS shown FROM digests WHERE shown <= ?').get(now)?.shown;
+  return typeof last === 'number' ? last : undefined;
+}
+
 /**
  * What the summary tells of what waits. What may interrupt at once is left to `deliver`, and so is what the owner
  * pressed for; what waits for a pause comes here, or its notification would follow the summary's. A line whose
- * conversation is about to be looked at waits for that, but one of sorting no longer than an hour: a model that is busy
- * all day keeps no mail from the owner.
+ * conversation is about to be looked at waits for that, but not for ever: a model that is busy all day keeps no mail
+ * from the owner. One of sorting waits an hour, any other until one summary went without it, and one that stands for a
+ * mail nothing has sorted not at all.
  */
-function pick(at: GateAt): Nudge[] {
+function pick(at: GateAt, unsorted: Unsorted): Nudge[] {
   const { now } = at;
   const free = new Set([...openNudges('new', now), ...openNudges('ready', now)].map(({ id }) => id));
-  const mayTell = (n: Nudge) => free.has(n.id) || (n.said.by === 'sort' && n.made <= now - HOUR);
+  const last = lastShown(now);
+  const wasPassedOver = (n: Nudge) => last !== undefined && Math.max(n.made, n.after ?? 0) <= last;
+  const mayTell = (n: Nudge) =>
+    free.has(n.id) || unsorted.lines.has(n.id) || (n.said.by === 'sort' && n.made <= now - HOUR) || wasPassedOver(n);
   return nudgesIn(WAITS, { now })
-    .filter((n) => !n.said.asked && mayTell(n))
+    .filter((n) => !n.said.asked && mayTell(n) && !isAnswered(n))
     .flatMap((n) => pickOne(n, at) ?? []);
 }
 
@@ -586,15 +629,24 @@ const TOO_LATE = `SELECT * FROM nudges n WHERE state = 'ended' AND ended_why = '
   AND NOT EXISTS (SELECT 1 FROM nudges l WHERE l.topic = n.topic AND l.kind = n.kind AND l.id > n.id
     AND l.state <> 'silent') ORDER BY at, id`;
 
+const WENT_BEFORE = `SELECT 1 FROM inbox WHERE source = 'calendar' AND external = :external AND kind = 'event.gone'
+  AND at < :by LIMIT 1`;
+
 /**
- * What came too late to be told. Not what the owner never wants to hear of, what a newer line replaced, or what is no
- * longer so: an event that changed again. One the calendar has no more is over, and that is why it is here.
+ * What came too late to be told. Not what the owner never wants to hear of, what a newer line replaced, what they have
+ * answered, or what is no longer so: an event that changed again, or that went before the line's time was over. One that
+ * left the calendar's window later is just past.
  */
 function tooLate(at: GateAt, since: number, agenda: readonly Meeting[]): Nudge[] {
   const now = new Map(agenda.map((m) => [m.external, m.rev]));
-  const hasChanged = (n: Nudge) => n.about?.events.some((e) => now.has(e.external) && now.get(e.external) !== e.rev);
+  const isOff = ({ about, by = 0 }: Nudge) =>
+    about?.events.some(
+      ({ external, rev }) =>
+        (now.has(external) && now.get(external) !== rev) ||
+        (rev !== null && getDb().prepare(WENT_BEFORE).get({ external, by }) !== undefined),
+    );
   return nudgesIn(TOO_LATE, { since, now: at.now }).filter(
-    (n) => !hasChanged(n) && judgedForDigest(n, at).w.most !== 'silent',
+    (n) => !isOff(n) && !isAnswered(n) && judgedForDigest(n, at).w.most !== 'silent',
   );
 }
 
@@ -656,14 +708,14 @@ const FORECAST = z.object({
 const isSourceOn = (config: Config, name: string): boolean =>
   (config.sources as Record<string, boolean | undefined>)[name] === true;
 
+const FORECAST_FOR = `SELECT * FROM inbox WHERE source = 'weather' AND external = ? AND kind = 'weather.forecast'
+ORDER BY id DESC LIMIT 1`;
+
 /** The forecast for a day, while the weather is watched and a place is set. */
 function forecastFor(config: Config, day: number): Forecast | undefined {
   if (!isSourceOn(config, 'weather') || !config.location?.trim()) return undefined;
   const row = getDb()
-    .prepare(
-      `SELECT * FROM inbox WHERE source = 'weather' AND external = ? AND kind = 'weather.forecast'
-       ORDER BY id DESC LIMIT 1`,
-    )
+    .prepare(FORECAST_FOR)
     .get(dayName(new Date(day)));
   return FORECAST.safeParse(row && parseInbox(row)?.data).data;
 }
@@ -688,13 +740,80 @@ function unreadSaid(name: Readable, now: number): string | undefined {
 }
 
 /** What each source that is on couldn't say, by its name. */
-const unreadSources = (config: Config, now: number): Map<string, string> =>
+const unreadSources = (config: Config, now: number): Map<SourceName, string> =>
   new Map(
     READABLE.filter((name) => isSourceOn(config, name)).flatMap((name) => {
       const said = unreadSaid(name, now);
       return said ? [[name, said] as const] : [];
     }),
   );
+
+/** The other sources, as the owner would call what they read. */
+const OTHERS: Record<Exclude<SourceName, Readable>, string> = {
+  messages: 'your messages',
+  contacts: 'your contacts',
+  apps: 'which app you use',
+  screen: 'your screen',
+  weather: 'the weather forecast',
+  pages: 'the pages a mission waits for',
+  schedules: 'your schedules',
+  quail: 'its own records',
+};
+
+/** What the gate left to this summary, since the day had no interruption left. */
+const LEFT = "SELECT * FROM notices WHERE way = 'summary' AND went > ? ORDER BY id";
+const noticesLeft = (since: number): AssistantNotice[] =>
+  getDb()
+    .prepare(LEFT)
+    .all(since)
+    .flatMap((row) => parseNotice(row)?.notice ?? []);
+
+/**
+ * Adds the sources without a switch that the owner was to be told of and that still fail. Gives how many of all the
+ * notices of sources were left to this summary and are still so: nothing else tells of those.
+ */
+function addFailedSources(unread: Map<SourceName, string>, since: number): number {
+  const sources = (notices: readonly AssistantNotice[]) =>
+    new Set(notices.flatMap((n) => (n.what === 'source' ? [n.source] : [])));
+  const left = sources(noticesLeft(since));
+  for (const name of new Set([...left, ...sources(openNotices().map(({ notice }) => notice))])) {
+    if (!Object.hasOwn(OTHERS, name)) continue;
+    const state = parseSource(getDb().prepare('SELECT * FROM sources WHERE name = ?').get(name))?.state;
+    if (state !== 'denied' && state !== 'failed') continue;
+    const what = OTHERS[name as keyof typeof OTHERS];
+    unread.set(name, `Quail can't read ${what} now, so this summary may lack some of it.`);
+  }
+  return [...left].filter((name) => unread.has(name)).length;
+}
+
+/** What quail gave up since the last summary (src/keeper/work.ts). By when it was written: all of `quail` is many rows. */
+const GIVEN_UP = `SELECT * FROM inbox i WHERE +i.source = 'quail' AND i.kind = 'job.failed' AND i.trimmed IS NULL
+  AND i.got > :since AND i.got <= :now ORDER BY i.id`;
+
+/**
+ * Whether a line by code stands for each mail of a job that was given up: then the line says it, and better. :external is
+ * the row's, 'job:<id>'.
+ */
+const HAS_LINES = `SELECT count(*) AS mails, count(n.id) AS lines FROM jobs j, ${wokeOf('j')} w
+  JOIN inbox m ON m.id = w.value LEFT JOIN nudges n ON n.key = 'sort|' || m.external
+WHERE j.id = CAST(substr(:external, 5) AS INTEGER) AND j.runner = 'initiative' AND +m.source = 'mail'`;
+
+/** As long as the sentence of a job that was given up may be: it names what the job was about. */
+const GAVE_UP_MOST = 240;
+
+function givenUp(since: number, now: number): string[] {
+  const said = getDb()
+    .prepare(GIVEN_UP)
+    .all({ since, now })
+    .flatMap((row) => parseInbox(row) ?? [])
+    .filter(({ id, external }) => {
+      const found = getDb().prepare(HAS_LINES).get({ external });
+      const hasLines = Number(found?.mails) > 0 && found?.mails === found?.lines;
+      return !hasLines && !ofLiveMission(id);
+    })
+    .map(({ title }) => cleaned(title, UNREADABLE, GAVE_UP_MOST));
+  return [...new Set(said)];
+}
 
 const DID_ITSELF = `SELECT * FROM effects WHERE decided_by = 'grant' AND state = 'done' AND changed >= :since
   AND changed <= :now ORDER BY changed, id`;
@@ -743,20 +862,19 @@ const heldUntil = (to: number): number[] =>
     .all(to)
     .map(({ id }) => Number(id));
 
-/** The mails kept to quail itself since the last summary, each once, without one that another line is about. */
+/**
+ * The mails kept to quail itself since the last summary, each once, without one that another line is about. The plus is
+ * there as in ANSWERED_SINCE: without it every mail is read for every silent line.
+ */
 const QUIET = `SELECT count(DISTINCT i.id) AS n FROM nudges q, ${wokeOf('q')} w JOIN inbox i ON i.id = w.value
-WHERE q.state = 'silent' AND q.reaction IS NULL AND q.changed > :since AND q.changed <= :now AND i.source = 'mail'
+WHERE q.state = 'silent' AND q.reaction IS NULL AND q.changed > :since AND q.changed <= :now AND +i.source = 'mail'
   AND i.id NOT IN (SELECT v.value FROM nudges o, ${wokeOf('o')} v WHERE o.state IN ('new', 'ready', 'shown'))`;
 
 const quietSince = (since: number, now: number): number => Number(getDb().prepare(QUIET).get({ since, now })?.n ?? 0);
 
 /** News of missions that waits for its notification, or that the gate left to this summary. */
 function missionNews(since: number): string[] {
-  const left = getDb()
-    .prepare("SELECT * FROM notices WHERE way = 'summary' AND went > ? ORDER BY id")
-    .all(since)
-    .flatMap((row) => parseNotice(row) ?? []);
-  return [...left, ...openNotices()].flatMap(({ notice }) => {
+  return [...noticesLeft(since), ...openNotices().map(({ notice }) => notice)].flatMap((notice) => {
     if (notice.what !== 'mission') return [];
     const what = notice.came === 'done' ? 'Done' : 'Back with you';
     return [`${what}: ${cleaned(notice.title ?? '', 'a mission')}`];
@@ -764,7 +882,7 @@ function missionNews(since: number): string[] {
 }
 
 /** The notices the summary says itself. What it can't say, such as that something may have been sent, goes its own way. */
-function endNoticesSaid(body: DigestBody, unread: ReadonlyMap<string, string>, now: number): void {
+function endNoticesSaid(body: DigestBody, unread: ReadonlyMap<SourceName, string>, now: number): void {
   for (const { id, notice } of openNotices()) {
     const isSaid =
       notice.what === 'mission' ||
@@ -775,17 +893,22 @@ function endNoticesSaid(body: DigestBody, unread: ReadonlyMap<string, string>, n
 }
 
 /** From when on a summary covers what happened: the last one, or when quail began to give them. */
-function sinceWhen(now: number): number {
-  const last = getDb().prepare('SELECT max(shown) AS shown FROM digests WHERE shown <= ?').get(now)?.shown;
-  return typeof last === 'number' ? last : Math.min(beganAt(now) ?? now, now);
-}
+const sinceWhen = (now: number): number => lastShown(now) ?? Math.min(beganAt(now) ?? now, now);
 
-/** What the cards that wait belong to, one for each. */
-const cardCauses = (now: number): string[] =>
-  getDb()
-    .prepare("SELECT cause FROM effects WHERE state = 'waiting' AND expires > ?")
-    .all(now)
-    .map(({ cause }) => String(cause));
+/** How many cards wait for the owner. */
+const cardsWaiting = (now: number): number =>
+  Number(getDb().prepare("SELECT count(*) AS n FROM effects WHERE state = 'waiting' AND expires > ?").get(now)?.n ?? 0);
+
+/** The statements that read mails, so that a test can hold on to how SQLite goes about each. */
+export const DIGEST_SQL = {
+  ANSWERED_SINCE,
+  NOT_SORTED,
+  WENT_BEFORE,
+  GIVEN_UP,
+  HAS_LINES,
+  QUIET,
+  FORECAST_FOR,
+} as const;
 
 /** The lines of a summary, each in one list. */
 interface Picked {
@@ -795,11 +918,11 @@ interface Picked {
   open: Nudge[];
 }
 
-function pickAll(at: GateAt, since: number, agenda: readonly Meeting[]): Picked {
+function pickAll(at: GateAt, since: number, agenda: readonly Meeting[], unsorted: Unsorted): Picked {
   // Before `told` is shown, or it would be open at once.
   const before = nudgesIn(FROM_BEFORE);
-  const open = nudgesIn(UNANSWERED).filter(({ id }) => !before.some((n) => n.id === id));
-  return { before, open, told: pick(at), late: tooLate(at, since, agenda) };
+  const open = nudgesIn(UNANSWERED).filter((n) => !before.some(({ id }) => id === n.id) && !isAnswered(n));
+  return { before, open, told: pick(at, unsorted), late: tooLate(at, since, agenda) };
 }
 
 /** Notes on each line that this summary told it. */
@@ -824,10 +947,10 @@ function makeDigest(at: GateAt, unsorted: Unsorted): { lines: number; isTold: bo
   const since = sinceWhen(now);
   const agenda = agendaNow({ from: Number.NEGATIVE_INFINITY, to: Number.POSITIVE_INFINITY })?.meetings;
   tidy(now, agenda);
-  const picked = pickAll(at, since, agenda ?? []);
+  const picked = pickAll(at, since, agenda ?? [], unsorted);
   const { told, late, before, open } = picked;
-  const causes = cardCauses(now);
   const unread = unreadSources(config, now);
+  const left = addFailedSources(unread, since);
   const unwritten = unsorted.failed
     ? [`Quail couldn't write a line for ${countOf(unsorted.failed, 'mail')} it hasn't sorted yet.`]
     : [];
@@ -838,9 +961,10 @@ function makeDigest(at: GateAt, unsorted: Unsorted): { lines: number; isTold: bo
     ...{ reminders: openReminders(), missions: missionNews(since), did: didSince(since, now), home: homedir() },
     ...{
       held: heldUntil(to),
-      waiting: causes.length,
+      waiting: cardsWaiting(now),
       quiet: quietSince(since, now),
       unread: [...unread.values(), ...unwritten],
+      failed: givenUp(since, now),
     },
     lines: [
       ...told.map((n) => asLine(n, unsorted.lines.has(n.id) ? 'unsorted' : undefined)),
@@ -852,14 +976,13 @@ function makeDigest(at: GateAt, unsorted: Unsorted): { lines: number; isTold: bo
   const id = addDigest({ slot, since, body: body as unknown as Json }, now);
   if (id === undefined) return undefined;
   noteTold(picked, id, now);
-  const own = new Set([...told, ...before, ...open].map(({ cause }) => cause));
-  const count = digestCount(body, causes.filter((cause) => !own.has(cause)).length);
+  const count = digestCount(body, left);
   const events = body.events.length + body.reminders.length > 0;
   // Nothing in it: the page has it, and nobody is told that there is nothing.
   const isTold = count > 0 || events;
   if (isTold) {
     endNoticesSaid(body, unread, now);
-    askNotice({ what: 'digest', digest: id, count, events }, now);
+    askNotice({ what: 'digest', digest: id, count, events, day: body.day }, now);
   }
   return { lines: told.length + late.length + before.length, isTold };
 }

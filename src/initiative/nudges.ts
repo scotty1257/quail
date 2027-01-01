@@ -7,7 +7,7 @@ import { DIGEST, digestDue, tellDigest } from './digest';
 import { AGENDA, agendaJob, bounceJob, followJob, refFor, sentJob, wayJob, waysDue } from './jobs';
 import { gaveUpLook, LOOK } from './look';
 import { anyToTell, type GateAt, meetingsAt, tellNotices } from './notices';
-import { isFromBefore, OLD, oldDue, oldJob } from './old';
+import { OLD, oldDue, oldJob } from './old';
 
 /**
  * The runner `nudges` (docs/superpowers/specs/2026-12-27-assistant/spec-initiative.md, 10): code alone, so it waits
@@ -108,7 +108,6 @@ function gaveUpOn({ source, kind, external, data }: InboxItem): string | undefin
 /** The job a row wakes, if any. A mission's rows are the mission's. */
 function refOf(item: InboxItem): string | undefined {
   if (ofLiveMission(item.id)) return undefined;
-  if (isFromBefore(item)) return OLD;
   return isSeenElsewhere(item) ? SEEN : (gaveUpOn(item) ?? refFor(item));
 }
 
@@ -124,8 +123,7 @@ export function nudgesRunner(config: Config, parts: Pick<KeeperParts, 'now' | 'p
       if (!initiative()) return;
       for (const item of items) {
         const ref = refOf(item);
-        // The look back reads the whole of that mail, so its job needn't name each one.
-        if (ref) wake(ref === OLD ? { ref } : { ref, inbox: item.id });
+        if (ref) wake({ ref, inbox: item.id });
       }
     },
     // The notices never wait: a held act is told of in the pass that held it. Delivering does, while the sources catch

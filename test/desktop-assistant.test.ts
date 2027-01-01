@@ -431,6 +431,13 @@ describe('the messages of the assistant between the main process and the engine'
     });
   });
 
+  it('keeps which day a summary is about, and drops one that doesn’t say', () => {
+    const notice = { what: 'digest', digest: 3, count: 2, events: true, day: 'tomorrow' } as const;
+    const sent = (n: object) => asEngineToMain({ type: 'notice', notice: n, details: false, way: 'silent', row: 7 });
+    expect(sent(notice)).toMatchObject({ notice });
+    for (const day of [undefined, 'yesterday']) expect(sent({ ...notice, day })).toBeUndefined();
+  });
+
   it('drops a notice it cannot read, one that names no act for its Stop, and one without its row', () => {
     for (const notice of [
       { what: 'held', due: 1 },

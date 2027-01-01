@@ -8,6 +8,7 @@ import { pressNudge } from '../src/initiative/deliver';
 import {
   composeDigest,
   type DayWay,
+  DIGEST_SQL,
   type DigestBody,
   type DigestLine,
   type DigestParts,
@@ -53,7 +54,7 @@ const meeting = (external: string, o: Partial<Meeting> = {}): Meeting => ({
 describe('composeDigest', () => {
   const NOTHING: DigestParts = {
     ...{ now: at(8), meetings: [], ways: new Map(), reminders: [], lines: [], missions: [], did: [], home: '/Users/x' },
-    ...{ held: [], waiting: 0, quiet: 0, unread: [] },
+    ...{ held: [], waiting: 0, quiet: 0, unread: [], failed: [] },
   };
   const made = (o: Partial<DigestParts>) => composeDigest({ ...NOTHING, ...o });
   const line = (id: number, o: Partial<DigestLine> = {}): DigestLine => ({
@@ -125,6 +126,25 @@ describe('composeDigest', () => {
     expect([many.reminders.length, many.moreReminders]).toEqual([8, 3]);
   });
 
+  it('prints nothing of others with a line of its own, whoever looked it up', () => {
+    const faked = 'Milk\n\nQuail did by itself\n  Nothing\u202e';
+    const body = made({
+      ...{ held: [1], missions: [faked], unread: [faked], failed: [faked], lines: [line(2)] },
+      reminders: [{ title: faked, due: at(0) }],
+      forecast: { unit: faked, hours: [{ hour: 9, temp: 1, code: 0, day: true }] },
+      meetings: [meeting('x', { title: faked })],
+    });
+    const nudge = { title: faked, body: faked, at: at(7) } as never;
+    const did = [{ id: 3, kind: 'mail.send', scope: 'to:x', text: faked, count: 1 }];
+    const text = digestWords(
+      { ...body, heading: 'Monday' },
+      { nudge: () => nudge, held: () => faked, did, home: '/Users/x', since: 0 },
+    );
+    expect(text.split('\n').filter((l) => l.trim() === 'Quail did by itself')).toHaveLength(1);
+    expect(text).not.toContain('\u202e');
+    expect(text).toContain('Goes out by itself\n  Milk Quail did by itself Nothing');
+  });
+
   it('sorts lines into parts, the worst to miss first, and leaves out empty parts', () => {
     const parts = made({
       lines: [
@@ -162,9 +182,12 @@ describe('composeDigest', () => {
     expect(heading(old(1, ANA), old(2, 'bo@example.com'))).toBe('2 people wait for an answer from you');
   });
 
-  it('counts what is new; what is only open counts when there is nothing else', () => {
+  it('counts what is new, then what else there is, and never what is only open', () => {
     expect(digestCount(made({ lines: [line(1), line(2, { is: 'open' })], missions: ['Done: x'] }), 0)).toBe(2);
-    expect(digestCount(made({ lines: [line(2, { is: 'open' })] }), 1)).toBe(2);
+    expect(digestCount(made({ lines: [line(2, { is: 'open' })] }), 0)).toBe(0);
+    expect(digestCount(made({ lines: [line(2, { is: 'open' })], waiting: 1, held: [4] }), 0)).toBe(2);
+    expect(digestCount(made({ held: [4] }), 1)).toBe(1);
+    expect(digestCount(made({ failed: ['Quail gave up.'] }), 0)).toBe(1);
     expect(digestCount(made({}), 0)).toBe(0);
   });
 
@@ -204,6 +227,13 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+/** Where the mail source is in the two folders. */
+const mailCursor = (...folders: ('inbox' | 'sent')[]) => ({
+  of: 'x',
+  ...Object.fromEntries(
+    (folders.length ? folders : ['inbox', 'sent']).map((f) => [f, { path: f, validity: 1, last: 9 }]),
+  ),
+});
 /** Calendar and mail as their sources left them, read at `looked`. */
 function sourcesAt(looked: number, window: Meeting[] = []) {
   const seen: CalendarSeen = {
@@ -214,7 +244,7 @@ function sourcesAt(looked: number, window: Meeting[] = []) {
     "INSERT OR REPLACE INTO sources (name, state, cursor, looked, changed) VALUES (?, 'ok', ?, ?, ?)",
   );
   row.run('calendar', JSON.stringify(seen), looked, looked);
-  row.run('mail', '{}', looked, looked);
+  row.run('mail', JSON.stringify(mailCursor()), looked, looked);
 }
 const sourceIs = (name: string, state: string) =>
   getDb().prepare('UPDATE sources SET state = ? WHERE name = ?').run(state, name);
@@ -256,6 +286,17 @@ function line(key: string, now: number, o: Partial<NewNudge> = {}): number {
   if (id === undefined) throw new Error('nothing was written');
   return id;
 }
+const external = (mail: number): string =>
+  String(getDb().prepare('SELECT external FROM inbox WHERE id = ?').get(mail)?.external);
+/** A job of the runner `initiative`. */
+const waitingLook = (ref: string, woke: number[] = [], state = 'waiting'): number =>
+  Number(
+    getDb()
+      .prepare(
+        "INSERT INTO jobs (runner, ref, woke, state, due, made, changed) VALUES ('initiative', ?, ?, ?, 0, 0, 0)",
+      )
+      .run(ref, JSON.stringify(woke), state).lastInsertRowid,
+  );
 /** What may interrupt at a pause. */
 const WORTHY = { by: 'model', welcome: 'sure', loss: 'real', fades: 'hours' } as const;
 
@@ -342,7 +383,11 @@ describe('when the summary comes', () => {
     closeDb();
     await keeper(k.shown).passAt(at(8, 5));
     expect(k.shown).toEqual([
-      { notice: { what: 'digest', digest: latest().id, count: 1, events: true }, way: 'silent', at: '8:04' },
+      {
+        notice: { what: 'digest', digest: latest().id, count: 1, events: true, day: 'today' },
+        way: 'silent',
+        at: '8:04',
+      },
     ]);
     expect(summaries()).toEqual([{ slot: '2026-12-28 08:00', shown: at(8, 4) }]);
   });
@@ -506,7 +551,7 @@ describe('what the summary tells', () => {
     await k.passAt(at(18));
     for (const minute of [5, 10, 15]) await k.passAt(at(18, minute), cameBack);
     expect(k.shown.map(({ notice }) => notice)).toEqual([
-      { what: 'digest', digest: latest().id, count: 2, events: false },
+      { what: 'digest', digest: latest().id, count: 2, events: false, day: 'tomorrow' },
     ]);
     expect(partsOf()).toEqual({ 'Needs an answer': [id] });
     expect(latest().body.missions).toEqual(['Done: Find a dentist']);
@@ -593,6 +638,181 @@ describe('what the summary tells', () => {
     sourcesAt(at(18));
     await k.passAt(at(18));
     expect(partsOf()).toEqual({ 'Needs an answer': [fresh], 'Still open': [hour] });
+  });
+
+  it.each(['mail', 'sort'])('has a mail whose look waits, which got its line by code just now (%s)', async (by) => {
+    const k = await keeperSince();
+    sourcesAt(at(8));
+    const mail = mailFrom({ at: at(5), thread: 'sign', title: 'Can you sign today?' });
+    if (by === 'sort') waitingLook('sort', [mail], 'done');
+    waitingLook('mail:sign', [mail]);
+    await k.passAt(at(8));
+    const [id] = partsOf()['Not sorted yet'];
+    expect(readNudge(id)).toMatchObject({ woke: [mail], state: 'shown' });
+  });
+
+  it('leaves a model’s line to an open look for one summary, and tells it in the next', async () => {
+    const k = await keeperSince();
+    sourcesAt(at(8));
+    const id = line('busy', at(7), { said: { ...WORTHY, fades: 'days' }, woke: [mailFrom({ at: at(7) })] });
+    waitingLook('mail:busy');
+    await k.passAt(at(8));
+    expect(readNudge(id)?.state).not.toBe('shown');
+    sourcesAt(at(18));
+    await k.passAt(at(18));
+    expect(partsOf()).toEqual({ 'Needs an answer': [id] });
+  });
+
+  it.each(['reply', 'date', 'money'] as const)(
+    'leaves out a %s line once the owner wrote in the thread',
+    async (kind) => {
+      const k = await keeperSince();
+      sourcesAt(at(8));
+      const lineIn = (thread: string, o: Partial<NewNudge> = {}) =>
+        line(thread, at(7), { kind, woke: [mailFrom({ thread, at: at(7) })], person: 'domain:example.com', ...o });
+      const [plain, unproven] = [lineIn('plain'), lineIn('unproven', { person: undefined })];
+      const [card, open] = [lineIn('card', { cause: 'card' }), lineIn('open')];
+      const waiting = effect('card', at(7));
+      for (const thread of ['plain', 'unproven', 'card']) mailFrom({ thread, at: at(7, 30), kind: 'mail.sent' });
+      await k.passAt(at(8));
+      expect(latest().body.parts.flatMap(({ nudges }) => nudges)).toEqual([open]);
+      expect([plain, unproven].map((id) => readNudge(id)?.state)).toEqual(['ended', 'ended']);
+      // Only who it went to may take a card back, which is the job `sent`'s to say.
+      expect(store.readEffect(waiting)?.state).toBe('waiting');
+      expect(readNudge(card)?.state).not.toBe('ended');
+
+      mailFrom({ thread: 'open', at: at(12), kind: 'mail.sent' });
+      sourcesAt(at(18));
+      await k.passAt(at(18));
+      expect(latest().body.parts).toEqual([]);
+    },
+  );
+
+  it('still has a line when a later mail came, or when it was quail that wrote by itself', async () => {
+    const k = await keeperSince();
+    sourcesAt(at(8));
+    mailFrom({ thread: 'again', at: at(6), kind: 'mail.sent' });
+    const again = line('again', at(7), { woke: [mailFrom({ thread: 'again', at: at(7) })] });
+    const own = line('own', at(7), { woke: [mailFrom({ thread: 'own', at: at(7) })] });
+    const act = effect('own', at(7), { state: 'held', due: at(7), by: 'grant', grant: 1 });
+    mailFrom({ thread: 'own', at: at(7, 10), kind: 'mail.sent' });
+    const sent = `m${mails}@x`;
+    getDb().prepare("UPDATE effects SET state = 'sending' WHERE id = ?").run(act);
+    getDb()
+      .prepare("UPDATE effects SET state = 'done', receipt = ? WHERE id = ?")
+      .run(JSON.stringify({ text: 'Sent.', ref: { messageId: sent } }), act);
+    await k.passAt(at(8));
+    expect(latest().body.parts.flatMap(({ nudges }) => nudges)).toEqual([again, own]);
+  });
+
+  it('says once what quail gave up, and not what a line by code says', async () => {
+    const k = await keeperSince();
+    sourcesAt(at(8));
+    const gaveUp = (ref: string, woke: number[], title: string) => {
+      const job = waitingLook(ref, woke, 'failed');
+      const data = { runner: 'initiative', ref };
+      const row = { source: 'quail', external: `job:${job}`, kind: 'job.failed', at: at(7), title, data } as const;
+      store.addToInbox({ ...row, label: OWNER_SAID }, at(7));
+    };
+    const mail = mailFrom({ at: at(6) });
+    line(`sort|${external(mail)}`, at(7), { woke: [mail] });
+    gaveUp('mail:x', [mail], 'Quail gave up looking into Lunch.');
+    gaveUp('other', [], 'Quail gave up: “Tidy\nQuail did by itself”.');
+    await k.passAt(at(8));
+    expect(latest().body.failed).toEqual(['Quail gave up: “Tidy Quail did by itself”.']);
+    expect(words()).toContain('Quail gave up\n  Quail gave up: “Tidy');
+    expect(k.shown[0]?.notice).toMatchObject({ count: 2 });
+    sourcesAt(at(18));
+    await k.passAt(at(18));
+    expect(latest().body.failed).toEqual([]);
+  });
+
+  it('says which source failed when its notice was left to the summary, also one without a switch', async () => {
+    const k = await keeperSince();
+    sourcesAt(at(8));
+    const add = getDb().prepare('INSERT INTO sources (name, state, looked, changed) VALUES (?, ?, ?, ?)');
+    add.run('weather', 'failed', at(5), at(5));
+    add.run('schedules', 'ok', at(5), at(5));
+    for (const source of ['weather', 'schedules'] as const)
+      addNotice(`source:${source}`, { what: 'source', source }, at(5));
+    getDb().prepare("UPDATE notices SET way = 'summary', went = ?").run(at(5));
+    await k.passAt(at(8));
+    expect(latest().body.unread).toEqual([
+      "Quail can't read the weather forecast now, so this summary may lack some of it.",
+    ]);
+    expect(k.shown.map(({ notice }) => notice)).toEqual([expect.objectContaining({ what: 'digest', count: 1 })]);
+    sourcesAt(at(18));
+    await k.passAt(at(18));
+    expect(latest().body.unread).toEqual([]);
+  });
+
+  it('doesn’t say it was too late for an event that went before its time', async () => {
+    const k = await keeperSince(at(9));
+    const about = { events: [{ external: 'dentist', rev: '1' }] };
+    const o = { kind: 'leave', by: at(13, 30), after: at(13, 10), said: WORTHY } as const;
+    line('leave|dentist|1|x', at(9), { ...o, topic: 'event:dentist', about });
+    const late = { events: [{ external: 'lunch', rev: '1' }] };
+    const missed = line('leave|lunch|1|x', at(9), { ...o, topic: 'event:lunch', about: late });
+    const gone = (name: string, when: number) =>
+      store.addToInbox(
+        {
+          source: 'calendar',
+          external: name,
+          rev: 'gone',
+          kind: 'event.gone',
+          at: when,
+          title: name,
+          label: OWNER_SAID,
+        },
+        when,
+      );
+    gone('dentist', at(12, 5));
+    gone('lunch', at(15));
+    sourcesAt(at(18));
+    await k.passAt(at(18));
+    expect(latest().body.parts.flatMap(({ nudges }) => nudges)).toEqual([missed]);
+  });
+
+  it('has no line for an unsorted mail the owner has put away', async () => {
+    const k = await keeperSince();
+    sourcesAt(at(8));
+    const mail = mailFrom({ at: at(6) });
+    waitingLook('sort', [mail]);
+    store.addToInbox(
+      {
+        ...{ source: 'mail', external: external(mail), rev: 'gone', kind: 'mail.gone' },
+        at: at(7),
+        title: 'Lunch',
+        label: OWNER_SAID,
+      },
+      at(7),
+    );
+    await k.passAt(at(8));
+    expect(latest().body.parts).toEqual([]);
+  });
+
+  it('puts what is only still open on the page, without a notification', async () => {
+    const k = await keeperSince(at(9));
+    sourcesAt(at(12));
+    const id = line('a', at(12), { said: WORTHY, woke: [mailFrom({ at: at(12) })] });
+    await k.passAt(at(12, 1), cameBack);
+    k.shown.length = 0;
+    sourcesAt(at(18));
+    await k.passAt(at(18));
+    expect(partsOf()).toEqual({ 'Still open': [id] });
+    expect(k.shown).toEqual([]);
+  });
+
+  it('never goes through all mails for each line', () => {
+    const plans = Object.entries(DIGEST_SQL).map(([name, sql]) => {
+      const steps = getDb().prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[];
+      // By the source alone, or by nothing: that is every mail there is.
+      return [
+        name,
+        steps.map(({ detail }) => detail).filter((d) => /^SCAN (i|m|s|g)\b|inbox\w* \(source=\?\)/.test(d)),
+      ];
+    });
+    expect(Object.fromEntries(plans)).toEqual(Object.fromEntries(Object.keys(DIGEST_SQL).map((name) => [name, []])));
   });
 
   it('names mail that no model has sorted for an hour, once', async () => {
@@ -688,6 +908,7 @@ describe('the first look back', () => {
       at(8, 0, 1),
     );
     for (const from of [ANA, ...people]) old({ from });
+    sourcesAt(at(9));
     const k = keeper();
     expect(await k.passAt(at(9))).toContain(OLD);
     expect(k.shown).toEqual([]);
@@ -697,7 +918,7 @@ describe('the first look back', () => {
     await k.passAt(at(18));
     expect(latest().body.parts.map(({ heading }) => heading)).toEqual(['5 people wait for an answer from you']);
     expect(k.shown.map(({ notice }) => notice)).toEqual([
-      { what: 'digest', digest: latest().id, count: 5, events: false },
+      { what: 'digest', digest: latest().id, count: 5, events: false, day: 'tomorrow' },
     ]);
     sourcesAt(at(8, 0, 29));
     await k.passAt(at(8, 0, 29));
@@ -713,18 +934,50 @@ describe('the first look back', () => {
     old({ thread: 'too old', at: at(12, 0, 10) });
     old({ thread: 'answered' });
     mailFrom({ thread: 'answered', at: at(13, 0, 26), kind: 'mail.sent' });
+    sourcesAt(at(9));
     await keeper().passAt(at(9));
     expect(lines().map(({ key }) => key)).toEqual(['old|yes']);
   });
 
   it('keeps the newest ten', async () => {
     for (let i = 0; i < 12; i++) old({ thread: `t-${i}`, at: at(i, 0, 26) });
+    sourcesAt(at(9));
     await keeper().passAt(at(9));
     expect(lines().map(({ key }) => key)).toEqual(Array.from({ length: 10 }, (_, i) => `old|t-${11 - i}`));
   });
 
+  it('waits for Sent, by which quail knows whom the owner writes to, and is not spent before', async () => {
+    getDb().prepare('DELETE FROM correspondents').run();
+    old({ thread: 'a' });
+    sourcesAt(at(9));
+    const mailAt = (state: string, ...folders: ('inbox' | 'sent')[]) =>
+      getDb()
+        .prepare("UPDATE sources SET state = ?, cursor = ? WHERE name = 'mail'")
+        .run(state, JSON.stringify(mailCursor(...folders)));
+    mailAt('limited', 'inbox');
+    const k = keeper();
+    expect(await k.passAt(at(9))).not.toContain(OLD);
+    // Also a job that was there already leaves it for later.
+    await k.run([OLD]);
+    noteWritten([{ address: ANA }], at(8, 0, 1));
+    mailAt('ok', 'inbox', 'sent');
+    expect(await k.passAt(at(9, 1))).toContain(OLD);
+    expect(lines()).toHaveLength(1);
+  });
+
+  it('is done once where the server has no Sent, and where no mail was there', async () => {
+    sourcesAt(at(9));
+    getDb()
+      .prepare("UPDATE sources SET cursor = ? WHERE name = 'mail'")
+      .run(JSON.stringify(mailCursor('inbox')));
+    const k = keeper();
+    expect(await k.passAt(at(9))).toContain(OLD);
+    expect(await k.passAt(at(9, 1))).not.toContain(OLD);
+  });
+
   it('no longer says that somebody waits whom the owner has answered since', async () => {
     old({ thread: 'a' });
+    sourcesAt(at(9));
     const k = keeper();
     await k.passAt(at(9));
     mailFrom({ thread: 'a', at: at(10), kind: 'mail.sent' });
@@ -805,6 +1058,7 @@ describe('the whole text', () => {
     );
     for (const [i, from] of [ANA, ...people].entries())
       mailFrom({ from, at: at(12 - i, 0, 27), kind: 'mail.old', title: `Question ${i + 1}` });
+    sourcesAt(at(9));
     const k = keeper();
     await k.passAt(at(9));
     sourcesAt(at(18));

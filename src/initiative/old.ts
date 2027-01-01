@@ -1,7 +1,8 @@
+import { z } from 'zod';
 import type { Config } from '../config';
 import type { InboxItem } from '../keeper/types';
 import { mailIn } from '../mail/data';
-import { ofLiveMission, parseInbox, putStateRow, stateRows } from '../store/assistant';
+import { ofLiveMission, parseInbox, parseSource, putStateRow, stateRows } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
 import { addNudge, chooseChannel, correspondent, type NewNudge, readNudge, showNudge } from '../store/nudges';
 import { judgedForDigest } from './digest';
@@ -30,9 +31,6 @@ const LAST_IN_THREAD = `SELECT * FROM inbox i WHERE i.source = 'mail' AND i.kind
     AND l.kind IN ('mail.old', 'mail.new', 'mail.sent') AND (l.at > i.at OR (l.at = i.at AND l.id > i.id)))
 ORDER BY i.at DESC, i.id DESC`;
 
-/** A mail from before quail first looked. */
-export const isFromBefore = ({ source, kind }: InboxItem): boolean => source === 'mail' && kind === 'mail.old';
-
 /** A question mark that isn't part of a link. */
 const asks = (text: string | undefined): boolean => (text ?? '').replace(/\bhttps?:\/\/\S+/gi, '').includes('?');
 
@@ -51,10 +49,19 @@ function waitingLine(item: InboxItem): NewNudge | undefined {
   };
 }
 
-/** Whether the look back is still to be done: mail was read for the first time, and quail may speak by now. */
+/** Which folders the mail source has read to their end for the first time. */
+const PLACES = z.object({ inbox: z.unknown(), sent: z.unknown() });
+
+/**
+ * Whether the look back is still to be done, and can be: the Inbox was read, and Sent, which says whom the owner writes
+ * to. Without that it would find nobody and be spent. A source that is `ok` and has no place in Sent has no such folder
+ * at its server: one that keeps Sent to itself is `limited`. It reads two rows, so it can be asked at every pass.
+ */
 export function oldDue(config: Config): boolean {
   if (!config.sources.mail || stateRows([DONE_ROW]).size) return false;
-  return getDb().prepare("SELECT 1 FROM inbox WHERE source = 'mail' AND kind = 'mail.old' LIMIT 1").get() !== undefined;
+  const row = parseSource(getDb().prepare("SELECT * FROM sources WHERE name = 'mail'").get());
+  const places = PLACES.partial().safeParse(row?.cursor).data;
+  return places?.inbox !== undefined && (places.sent !== undefined || row?.state === 'ok');
 }
 
 /** Writes the line and puts it on the page; whether it is there. One the owner wants to hear nothing of is silent. */
@@ -73,7 +80,8 @@ function putOnPage(line: NewNudge, at: GateAt): boolean {
 
 /** The job `old`: a line for each of the newest. One key for each conversation, so doing it twice says it once. */
 export function oldJob(at: GateAt): string {
-  const { now } = at;
+  const { config, now } = at;
+  if (!oldDue(config)) return 'Mail from before: not now.';
   const lines = getDb()
     .prepare(LAST_IN_THREAD)
     .all({ since: now - DAYS * DAY })

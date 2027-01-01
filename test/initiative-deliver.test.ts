@@ -316,7 +316,9 @@ describe('the Monday of 1.1', () => {
     expect(readNudge(id)).toMatchObject({ state: 'ready', channel: 'digest' });
     await k.until(at(18), cameBack);
     const summary = digestBefore();
-    expect(k.shown.map((s) => s.notice)).toEqual([{ what: 'digest', digest: summary?.id, count: 1, events: false }]);
+    expect(k.shown.map((s) => s.notice)).toEqual([
+      { what: 'digest', digest: summary?.id, count: 1, events: false, day: 'tomorrow' },
+    ]);
     expect(summary?.body).toMatchObject({ parts: [{ heading: 'Needs an answer', nudges: [id], more: 0 }] });
     expect(readNudge(id)).toMatchObject({ state: 'shown', digest: summary?.id });
   });
@@ -571,7 +573,7 @@ describe('what the owner presses on a notification', () => {
     await k.until(at(18), cameBack);
     const summary = digestBefore();
     expect(k.shown.slice(1).map((s) => s.notice)).toEqual([
-      { what: 'digest', digest: summary?.id, count: 1, events: false },
+      { what: 'digest', digest: summary?.id, count: 1, events: false, day: 'tomorrow' },
     ]);
     expect(summary?.body).toMatchObject({ parts: [{ heading: 'Needs an answer', nudges: [id], more: 0 }] });
     expect(readNudge(id)).toMatchObject({ state: 'shown', digest: summary?.id });

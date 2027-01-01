@@ -228,12 +228,11 @@ function missionText({ came, title }: NoticeOf<'mission'>): NoticeText {
     : { title: `A mission is back with you${about}`, body: 'Open the Assistant page to see where it stands.' };
 }
 
-/** It goes up when the summary comes, so the hour says which one that is. From 14:00 on it is about the next day. */
-function digestText({ count, events }: NoticeOf<'digest'>): NoticeText {
-  const hour = new Date().getHours();
-  const which = hour < 12 ? 'morning summary' : hour < 17 ? 'summary' : 'evening summary';
+/** By the day the summary is about, and not by the clock: after a crash it goes up long after it was made. */
+function digestText({ count, events, day: about }: NoticeOf<'digest'>): NoticeText {
+  const which = about === 'today' ? 'morning summary' : 'evening summary';
   const news = count ? `${count} ${count === 1 ? 'thing' : 'things'}` : '';
-  const day = events ? `what's on ${hour < 14 ? 'today' : 'tomorrow'}` : '';
+  const day = events ? `what's on ${about}` : '';
   const said = news && day ? `${news}, and ${day}` : news || day || 'nothing new';
   return { title: `Your ${which}`, body: `${said.charAt(0).toUpperCase()}${said.slice(1)}.` };
 }
