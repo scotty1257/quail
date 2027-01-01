@@ -10,8 +10,8 @@ import type { InboxItem, Job } from '../keeper/types';
 import { runsHere } from '../llm/providers';
 import { mayGet } from '../llm/share';
 import { type MailIn, mailIn, mailOut } from '../mail/data';
-import { ofLiveMission, parseEffect, withdraw } from '../store/assistant';
-import { getDb } from '../store/db';
+import { ofLiveMission, parseEffect, parseInbox, withdraw } from '../store/assistant';
+import { getDb, inTransaction } from '../store/db';
 import {
   addNudge,
   answering,
@@ -27,9 +27,10 @@ import {
 } from '../store/nudges';
 import { headText, plainLine } from '../util/text';
 import { CARD_TOO_OLD, CARDS_WAITING } from './deliver';
+import { beginAnew, clearLook, isForgotten } from './forget';
 import type { NudgeKind } from './kinds';
 import { piecesFor } from './pieces';
-import { draftButton, isPressed, pressedIn } from './pressed';
+import { draftButton, isAskedFor, isLookAgain, pressedIn, pressedMails, pressedThere } from './pressed';
 import { personOf } from './sender';
 
 /**
@@ -123,15 +124,19 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /** Only the owner's own words may be put before a model as a wish: one whose label can't be read is left out. */
 export const isOwners = (w: Want): boolean => !others(w.label).length;
 
+/** One key is said once, so a line that ended gives up its own when its mail has to be said again. */
+const MAKE_ROOM = "UPDATE nudges SET key = key || '|' || id WHERE key = :key AND state = 'ended'";
+
 /**
  * The line by code of each mail, `digest`: one that sorting wrote already stays, unless `why` says on the page why no
- * model read it. One mail that can't be written holds up none of the others.
+ * model read it. One mail that can't be written holds up none of the others. `isAgain`: also for a mail whose line ended.
  */
-function linesByCode(mails: readonly Lined[], now: number, why?: string): string {
+function linesByCode(mails: readonly Lined[], now: number, why?: string, isAgain = false): string {
   let written = 0;
   const failed: string[] = [];
   for (const c of mails) {
     const key = `sort|${c.item.external}`;
+    if (isAgain) getDb().prepare(MAKE_ROOM).run({ key });
     const before = getDb().prepare('SELECT kind FROM nudges WHERE key = ?').get(key);
     if (before && !why) continue;
     const kind = (before?.kind as NudgeKind | undefined) ?? 'news';
@@ -143,6 +148,17 @@ function linesByCode(mails: readonly Lined[], now: number, why?: string): string
   }
   const said = `${plural(written, 'line')} for the summary.`;
   return failed.length ? `${said} Not written: ${failed.join('; ')}.` : said;
+}
+
+/** The lines by code of mails whose line went for what somebody else wrote (unread.ts), by inbox id. */
+export function linesAgain(mails: readonly number[], now: number, why?: string): void {
+  const items = mails.flatMap((id) => parseInbox(getDb().prepare('SELECT * FROM inbox WHERE id = ?').get(id)) ?? []);
+  linesByCode(
+    items.flatMap((item) => linedOf(item) ?? []),
+    now,
+    why,
+    true,
+  );
 }
 
 /** The keys of the open lines of a topic that were made by `by`. */
@@ -164,21 +180,24 @@ function endLines(topic: string, o: { keep: readonly string[]; shown: boolean; n
   return withdrawNudges(topic, { now: o.now, keep, shown: o.shown, acted: false, why: NEWER_MAIL });
 }
 
+const mailsBehind = (lines: readonly Nudge[]): ReadonlySet<number> => new Set(lines.flatMap(({ woke }) => woke));
+
 /**
  * Lines by code in place of what a model said before: what happens when no look could be had. A mail behind a line the
  * owner pressed Draft on needs none: that line stays, and they can press again.
  */
 function linesInPlace(
-  topic: string,
-  o: { mails: readonly Lined[]; pressed: readonly Nudge[] },
+  { ref, woke }: Pick<Job, 'ref' | 'woke'>,
+  all: readonly Lined[],
   now: number,
   why?: string,
 ): string {
-  const have = new Set(o.pressed.flatMap(({ woke }) => woke));
-  const mails = o.mails.filter(({ item }) => !have.has(item.id) && isNewMail(item));
-  if (o.pressed.length && !mails.length) return 'The line the owner pressed stays.';
-  endLines(topic, { keep: keysBy(topic, 'sort'), shown: false, now });
-  return linesByCode(mails, now, why);
+  const pressed = pressedThere(woke);
+  const have = mailsBehind(pressed);
+  const mails = all.filter(({ item }) => !have.has(item.id) && isNewMail(item));
+  if (pressed.length && !mails.length) return 'The line the owner pressed stays.';
+  endLines(ref, { keep: keysBy(ref, 'sort'), shown: false, now });
+  return linesByCode(mails, now, why, isLookAgain(woke));
 }
 
 /**
@@ -274,7 +293,7 @@ function cardLine(
     title: card.title ? headText(plainLine(card.title), TITLE_MOST) : titleOf(newest),
     label: join(first, ...more),
     ...{ woke: mails.map(({ item }) => item.id), at: newest.item.at },
-    said: { ...SAID.digest, ...(isPressed(job.woke) && { asked: true as const }) },
+    said: { ...SAID.digest, ...(isAskedFor(job.woke) && { asked: true as const }) },
   };
 }
 
@@ -286,23 +305,27 @@ function endPressed(pressed: readonly Nudge[], now: number): void {
 /** What code makes of how a look ended. Throws, to be tried again, while no model answered and tries are left. */
 function afterLook(job: Job, run: BackgroundRun, end: RunEnd, mails: readonly Lined[], now: number): string {
   const pressed = pressedIn(job.woke);
-  const lined = { mails, pressed };
+  // What is said of another mail as well may be kept quiet, so then the line the owner pressed on stays beside it.
+  const isAsked = isAskedFor(job.woke);
+  const keep = [job.cause, ...(isAsked ? [] : pressed.map(({ key }) => key))];
+  const giveWay = () => {
+    endLines(job.ref, { keep, shown: true, now });
+    if (isAsked) endPressed(pressed, now);
+  };
   // The model was given the headings alone: what it said or proposed was not about the mail.
   if (isMailLeftOut(run, end)) {
     takeBackOwnCards(job.cause, now);
-    return `No model may read this mail: ${linesInPlace(job.ref, lined, now, NO_MODEL_READS)}`;
+    return `No model may read this mail: ${linesInPlace(job, mails, now, NO_MODEL_READS)}`;
   }
   const told = getDb().prepare('SELECT 1 FROM nudges WHERE key = ? AND run = ?').get(job.cause, run.id);
   if (told) {
-    endLines(job.ref, { keep: [job.cause], shown: true, now });
-    endPressed(pressed, now);
+    giveWay();
     return `Looked into ${job.ref}, and has something to tell.`;
   }
   const card = cardOf(job.cause);
   if (card) {
     addNudge(cardLine(job, mails, card), now);
-    endLines(job.ref, { keep: [job.cause], shown: true, now });
-    endPressed(pressed, now);
+    giveWay();
     return `Looked into ${job.ref}: a card, and a line for it.`;
   }
   const problem = end.problem ?? 'no model answered';
@@ -313,12 +336,25 @@ function afterLook(job: Job, run: BackgroundRun, end: RunEnd, mails: readonly Li
     endLines(job.ref, { keep: [], shown: false, now });
     return `Looked into ${job.ref}: nothing to tell. ${plainLine(end.said)}`.trim();
   }
-  return `Quail couldn't look into it: ${problem} ${linesInPlace(job.ref, lined, now)}`;
+  return `Quail couldn't look into it: ${problem} ${linesInPlace(job, mails, now)}`;
 }
 
 /** Takes back the cards of quail's own looks that lie there too long, as `deliver` does before it says anything. */
 function tidyCards(now: number): void {
   for (const id of oldCards(now, CARDS_WAITING)) withdraw(id, CARD_TOO_OLD, now);
+}
+
+const TAKEN_OVER = 'A newer look took its place.';
+const WAS_FORGOTTEN = 'The owner has quail read no more of somebody in it, so nothing of it was kept.';
+
+/** A newer look into the same conversation waits, or is over already. */
+const isTakenOver = ({ id, ref }: Pick<Job, 'id' | 'ref'>): boolean =>
+  getDb().prepare("SELECT 1 FROM jobs WHERE runner = 'initiative' AND ref = ? AND id > ?").get(ref, id) !== undefined;
+
+/** The mails a look is about, oldest first. The press of the owner counts for those behind its line alone. */
+function mailsOf(woke: readonly InboxItem[]): Lined[] {
+  const pressed = pressedMails(woke);
+  return woke.flatMap((item) => (pressed.has(item.id) ? pressedFor(item) : linedOf(item)) ?? []);
 }
 
 /** The job `mail:<thread>`: looks into the new mails of a conversation, and gives the line for the log. */
@@ -327,15 +363,21 @@ export async function lookAtThread(
   job: Job,
   o: { now: () => number; signal: AbortSignal },
 ): Promise<string> {
-  const isAsked = isPressed(job.woke);
-  const mails = job.woke.flatMap((item) => (isAsked ? pressedFor(item) : linedOf(item)) ?? []);
+  if (isForgotten(job.id)) {
+    // A try that was killed could clear nothing away.
+    clearLook(job.id, o.now());
+    beginAnew(job.id);
+    if (isTakenOver(job)) return TAKEN_OVER;
+  }
+  const isAsked = isAskedFor(job.woke);
+  const mails = mailsOf(job.woke);
   if (!mails.length) return 'No new mail to look into.';
   const pressed = pressedIn(job.woke);
   const model = lookModel(config);
-  if (!model)
-    return `No model may read this mail: ${linesInPlace(job.ref, { mails, pressed }, o.now(), NO_MODEL_READS)}`;
+  if (!model) return `No model may read this mail: ${linesInPlace(job, mails, o.now(), NO_MODEL_READS)}`;
   takeBackEarlierCards(job, o.now());
   const items = mails.map(({ item }) => item);
+  const newest = Math.max(...items.map(({ got }) => got));
   const wishes = openWants().filter(isOwners);
   const run: BackgroundRun = {
     ...{ id: randomUUID(), purpose: 'initiative', job: job.id, ref: job.ref, cause: job.cause },
@@ -344,11 +386,17 @@ export async function lookAtThread(
     ...(isAsked && { asked: true as const }),
     pieces: piecesFor(job, items, { now: o.now(), wishes, tones: liveTones(), pressed: pressed.map(draftButton) }),
     ownWords: '',
-    check: oneAnswer(job.cause, Math.max(...items.map(({ got }) => got))),
+    check: (d) => (isForgotten(job.id) ? { refuse: WAS_FORGOTTEN } : oneAnswer(job.cause, newest)(d)),
   };
-  const end = await runBackground(config, run, { signal: o.signal });
+  let end: RunEnd;
+  try {
+    end = await runBackground(config, run, { signal: o.signal });
+  } finally {
+    if (isForgotten(job.id)) clearLook(job.id, o.now());
+  }
   if (o.signal.aborted) throw new Error('The look was stopped.');
-  const said = afterLook(job, run, end, mails, o.now());
+  // As one write, since the owner can press it in another quail right now.
+  const said = inTransaction(() => (isForgotten(job.id) ? WAS_FORGOTTEN : afterLook(job, run, end, mails, o.now())));
   tidyCards(o.now());
   return said;
 }
@@ -360,9 +408,10 @@ export async function lookAtThread(
 export function gaveUpLook(job: number, now: number): string {
   const row = jobRow(job);
   if (row?.runner !== 'initiative' || !row.ref.startsWith(LOOK)) return `The job ${job} was no look into mail.`;
+  if (isForgotten(job)) clearLook(job, now);
   const woke = wokeOf(row);
   // The line the owner pressed Draft on stays.
-  const have = new Set(pressedIn(woke).flatMap((n) => n.woke));
+  const have = mailsBehind(pressedThere(woke));
   const mails = woke.filter(({ id }) => !have.has(id)).flatMap((item) => linedOf(item) ?? []);
   // Only what this look said: a newer one may have told something since.
   const others = getDb()
@@ -370,5 +419,5 @@ export function gaveUpLook(job: number, now: number): string {
     .all(row.ref, causeOf(row))
     .map(({ key }) => String(key));
   withdrawNudges(row.ref, { now, keep: others, shown: false, acted: false, why: NEWER_MAIL });
-  return `Quail gave up looking into ${row.ref}: ${linesByCode(mails, now)}`;
+  return `Quail gave up looking into ${row.ref}: ${linesByCode(mails, now, undefined, isLookAgain(woke))}`;
 }

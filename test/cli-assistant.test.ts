@@ -36,7 +36,7 @@ import {
   TO_ANA,
 } from './fakes/assistant-rows';
 import { ASKED_ABOUT, ELSEWHERE_THEN, mood } from './fakes/effect-tools';
-import { summaryRow, toldNudge } from './fakes/nudge-rows';
+import { mailRow, summaryRow, toldNudge } from './fakes/nudge-rows';
 import { type FakePerformer, standIn } from './fakes/performers';
 
 vi.mock('../src/autonomy/perform', async (real) => (await import('./fakes/performers')).withStandIns(await real()));
@@ -1137,8 +1137,28 @@ describe('what quail said by itself', () => {
     await expect(quail(`done ${third} --never`)).rejects.toThrow(/--never/);
     expect((await quail(`done ${third}`, script)).text).toBe('Done.');
     expect((await quail('unread ana@example.com', script)).text).toMatch(
-      /has thrown away .* quail assistant loud \d+$/,
+      /has thrown away .* To undo: quail assistant loud \d+$/,
     );
+    expect((await quail('unread ana@example.com', script)).text).not.toContain('To undo');
+  });
+
+  it('asks before quail reads no mail from a whole domain, and takes no answer from a script', async () => {
+    mailRow({ from: 'bob@shop.example' });
+    const line = 'unread @shop.example';
+    expect(await quail(line, { isTerminal: false, answers: ['y'] })).toMatchObject({ failed: true, unasked: ['y'] });
+    const no = await quail(line, { answers: [''] });
+    expect(no.text).toContain('throw away the text of the 1 mail it has from there');
+    expect(no.text).toContain('Do it? [y/N] ');
+    expect(no.text).toContain('Nothing was changed.');
+    expect(liveTones()).toEqual([]);
+    const more = () => {
+      mailRow({ from: 'eva@shop.example' });
+      return 'y';
+    };
+    const yes = await quail(line, { answers: [more, 'y'] });
+    expect(yes.text).toContain('the 2 mails');
+    expect(yes.text).toMatch(/To undo: quail assistant loud \d+$/);
+    expect(liveTones()).toMatchObject([{ person: '@shop.example', say: 'unread' }]);
   });
 
   it('is printed as a summary, whole', async () => {

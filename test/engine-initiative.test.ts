@@ -185,7 +185,7 @@ describe('who may press what', () => {
       expect((await on(who, 'nudge.react', { id: toldNudge(), reaction: 'done' })).ok).toBe(true);
       expect((await on(who, 'nudge.react', { id: toldNudge(), reaction: 'quiet' })).ok).toBe(true);
       expect((await on(who, 'tone.set', { nudge: toldNudge(), for: 'anyone', say: 'never' })).ok).toBe(true);
-      expect((await on(who, 'tone.set', { address: '@shop.example', say: 'unread' })).ok).toBe(true);
+      expect((await on(who, 'tone.set', { address: 'bob@shop.example', say: 'unread' })).ok).toBe(true);
       const until = NOW + DAY;
       const label = { writers: ['owner' as const], holds: {} };
       const wish = addWant({ words: WORDS, channel: 'break', again: false, until, label }, NOW);
@@ -220,6 +220,22 @@ describe('who may press what', () => {
     for (const [method, params] of MORE.slice(0, 5)) expect((await on(APP, method, params)).ok, method).toBe(true);
   });
 
+  it('takes all of a domain from no page: that is asked about in a terminal', async () => {
+    const row = mailRow({ from: 'bob@shop.example' });
+    for (const who of [APP, BROWSER, CONFIRMED]) {
+      const reply = await on(who, 'tone.set', { address: '@shop.example', say: 'unread' });
+      expect(reply).toMatchObject({
+        ...{ ok: false },
+        error: {
+          message:
+            'Quail asks you first about a whole domain. Type this in a terminal on your Mac: quail assistant unread @shop.example',
+        },
+      });
+    }
+    expect(liveTones()).toEqual([]);
+    expect(getDb().prepare('SELECT body FROM inbox WHERE id = ?').get(row)?.body).not.toBeNull();
+  });
+
   it('takes the end of a Sooner from anywhere, since that is quieter', async () => {
     const { tone } = resultOf<{ tone: number }>(await on(APP, 'nudge.react', { id: toldNudge(), reaction: 'sooner' }));
     expect(liveTones()).toMatchObject([{ id: tone, say: 'sooner' }]);
@@ -251,6 +267,100 @@ describe('how loud something may be', () => {
     await on(APP, 'nudge.react', { id: toldNudge(), reaction: 'sooner' });
     await on(BROWSER, 'tone.set', { nudge, for: 'anyone', say: 'never' });
     expect(liveTones()).toMatchObject([{ person: '', say: 'never' }]);
+  });
+
+  it('comes back as it was before a press that is taken back', async () => {
+    const says = () => liveTones().map(({ person, say }) => [person, say]);
+    const tone = async (params: object) => resultOf<{ tone?: number; text: string }>(await on(APP, 'tone.set', params));
+    const back = async (id?: number) => resultOf(await on(APP, 'tone.end', { id })).text;
+    const digest = await tone({ nudge: toldNudge(), for: 'person', say: 'digest' });
+    const never = await tone({ nudge: toldNudge(), for: 'person', say: 'never' });
+    expect(says()).toEqual([[`mail:${ANA}`, 'never']]);
+    expect(await back(never.tone)).toBe(`What you said before holds again. ${digest.text}`);
+    expect(says()).toEqual([[`mail:${ANA}`, 'digest']]);
+    expect(await back(digest.tone)).toBe('Quail no longer keeps it for the summary.');
+    expect(says()).toEqual([]);
+
+    // A Sooner that a word for anyone took away, also where that word held already.
+    for (const before of [[], [['', 'digest']]]) {
+      const sooner = await tone({ nudge: toldNudge(), for: 'person', say: 'sooner' });
+      const anyone = await tone({ nudge: toldNudge(), for: 'anyone', say: 'digest' });
+      expect(says()).toEqual([['', 'digest']]);
+      const both = before.length ? `${anyone.text} ${sooner.text}` : sooner.text;
+      expect(await back(anyone.tone)).toBe(`What you said before holds again. ${both}`);
+      expect(says().sort()).toEqual([...before, [`mail:${ANA}`, 'sooner']]);
+      await back(sooner.tone);
+      if (!before.length) await tone({ nudge: toldNudge(), for: 'anyone', say: 'digest' });
+    }
+  });
+
+  it('has a number to take back only when this press wrote a word', async () => {
+    const nudge = toldNudge();
+    const first = resultOf(await on(BROWSER, 'tone.set', { nudge, for: 'person', say: 'never' }));
+    expect(first.tone).toEqual(expect.any(Number));
+    const quieter = resultOf(await on(BROWSER, 'nudge.react', { id: toldNudge(), reaction: 'quiet' }));
+    expect(quieter).toEqual({ text: first.text });
+    for (const has of [true, false]) {
+      const unread = resultOf(await on(BROWSER, 'tone.set', { address: 'bob@shop.example', say: 'unread' }));
+      expect('tone' in unread).toBe(has);
+      const sooner = resultOf(
+        await on(APP, 'tone.set', { nudge: toldNudge({ kind: 'date' }), for: 'person', say: 'sooner' }),
+      );
+      expect('tone' in sooner).toBe(has);
+    }
+  });
+
+  it('never brings back a Sooner by a press from a page, and says so', async () => {
+    const sooner = resultOf<{ tone: number }>(await on(APP, 'nudge.react', { id: toldNudge(), reaction: 'sooner' }));
+    const id = addTone({ kind: 'reply', person: `mail:${ANA}`, say: 'sooner', said: 'x', nudge: undefined }, NOW);
+    expect(getDb().prepare('SELECT ended FROM tones WHERE id = ?').get(sooner.tone)?.ended).toBe(NOW);
+    const text = resultOf(await on(BROWSER, 'tone.end', { id })).text;
+    expect(text).toBe(
+      'Quail no longer tells you sooner. You had asked for it once before, and that stays off too: only Quail on your Mac can bring it back.',
+    );
+    expect(liveTones()).toEqual([]);
+  });
+
+  it('says what holds when Sooner is pressed for a kind the owner quieted for anyone', async () => {
+    const event = { externals: 'standup@cal/2026-12-29' };
+    const moved = () =>
+      toldNudge({
+        ...{ kind: 'moved', topic: 'event:standup', about: { events: [{ external: event.externals, rev: 'a' }] } },
+        ...{ person: undefined, said: { by: 'rule', welcome: 'sure', loss: 'real', fades: 'hours' } },
+      });
+    const quiet = resultOf(await on(APP, 'nudge.react', { id: moved(), reaction: 'quiet' }));
+    const sooner = await on(APP, 'nudge.react', { id: moved(), reaction: 'sooner' });
+    expect(sooner).toMatchObject({
+      ok: false,
+      error: { message: `Nothing changed. ${quiet.text} Take that back first.` },
+    });
+    expect(liveTones()).toHaveLength(1);
+  });
+
+  it('can not be sooner for what quail says at set times', async () => {
+    for (const kind of ['clash', 'follow'] as const) {
+      const reply = await on(APP, 'nudge.react', { id: toldNudge({ kind }), reaction: 'sooner' });
+      expect(reply, kind).toMatchObject({
+        error: { message: 'Quail tells you about this kind as soon as it can already.' },
+      });
+    }
+    expect(liveTones()).toEqual([]);
+  });
+
+  it('says of a line the owner was not told yet that it was not, and not that it is over', async () => {
+    const id = toldNudge({ isShown: false });
+    for (const reaction of ['done', 'later'])
+      expect(await on(BROWSER, 'nudge.react', { id, reaction }), reaction).toMatchObject({
+        error: { message: "Nothing was done: quail hasn't told you this yet." },
+      });
+    expect(readNudge(id)?.state).toBe('new');
+  });
+
+  it('takes another Later, and a Done, of a line that was put off already', async () => {
+    const id = toldNudge();
+    for (const reaction of ['later', 'later', 'done'])
+      expect((await on(BROWSER, 'nudge.react', { id, reaction })).ok, reaction).toBe(true);
+    expect(readNudge(id)?.state).toBe('ended');
   });
 
   it('is said of nobody that quail can not check', async () => {
@@ -291,6 +401,14 @@ describe('a draft the owner asks for', () => {
     expect(JSON.parse(String(job?.woke))).toContain(row);
     expect(resultOf(await on(APP, 'nudge.draft', { id: nudge })).text).toBe('Quail is drafting it already.');
     expect(getDb().prepare("SELECT count(*) AS n FROM jobs WHERE runner = 'initiative'").get()?.n).toBe(1);
+  });
+
+  it('is refused for a mail that came back', async () => {
+    const back = toldNudge({ key: 'bounce|1', woke: [mailRow()] });
+    expect(await on(APP, 'nudge.draft', { id: back })).toMatchObject({
+      error: { message: expect.stringContaining('nothing to draft') },
+    });
+    expect(getDb().prepare('SELECT count(*) AS n FROM jobs').get()?.n).toBe(0);
   });
 
   it('is refused with a card there already, for a line with no mail, and while quail says nothing by itself', async () => {
@@ -338,6 +456,26 @@ describe('a wish', () => {
     expect(yes).toMatchObject({ ok: false, error: !first.ok && { message: first.error.message } });
   });
 
+  it('is not kept when nothing would watch for it by the time of the yes', async () => {
+    near.script = [form()];
+    const { said, understood } = resultOf<{ said: string; understood: object }>(
+      await on(APP, 'want.add', { words: WORDS }),
+    );
+    settings(ON.replace('initiative = true', 'initiative = false'));
+    const yes = await on(APP, 'want.add', { words: WORDS, ok: true, ...understood, said });
+    expect(yes).toMatchObject({ error: { message: expect.stringContaining('quail says nothing by itself') } });
+    expect(openWants()).toEqual([]);
+  });
+
+  it('is not kept on when its words may not be the owner’s', async () => {
+    const label = { writers: [`mail:${ANA}` as const], holds: {} };
+    const id = addWant({ words: WORDS, channel: 'break', again: false, until: NOW + DAY, label }, NOW);
+    expect(await on(APP, 'want.end', { id, keep: true })).toMatchObject({
+      error: { message: "Quail can't use this wish any more. Write it again." },
+    });
+    expect(openWants()).toMatchObject([{ until: NOW + DAY }]);
+  });
+
   it('is not kept when it would be another one than was read', async () => {
     near.script = [form()];
     const { said, understood } = resultOf<{ said: string; understood: object }>(
@@ -376,6 +514,46 @@ describe('the summary', () => {
     for (const words of ['Quail gave up on a mail.', 'Ana asks', '2 mails']) expect(digest.text).toContain(words);
     expect(digest.text).toContain('Quail did by itself\n  Add reminders to the list Quail: 1');
     expect((await initiative())?.digest?.read).toBe(NOW);
+  });
+
+  it('says only of what is still held that it goes out, and counts the cards that wait now', async () => {
+    const grant = mayDo(ADD_REMINDERS);
+    const [stays, went, stopped] = ['Milk', 'Bread', 'Eggs'].map((title) => goingOut(reminder(title), grant as never));
+    const cards = [propose(mail('One.')), propose(mail('Two.'))];
+    summaryRow({ held: [stays, went, stopped].map(({ id }) => id), waiting: 2 });
+    became(went, 'done');
+    became(stopped, 'stopped');
+    became(cards[0], 'declined');
+    const text = async () => resultOf<{ digest: DigestView }>(await on(BROWSER, 'digest', {})).digest.text;
+    const first = await text();
+    expect(first).toContain(`Goes out by itself\n  ${store.readEffect(stays.id)?.shown.title}`);
+    for (const { id } of [went, stopped]) expect(first).not.toContain(`${store.readEffect(id)?.shown.title}\n`);
+    expect(first).toContain('1 card waits for your yes.');
+    became(stays, 'stopped');
+    became(cards[1], 'declined');
+    const second = await text();
+    for (const words of ['Goes out by itself', 'for your yes', 'Nothing new']) expect(second).not.toContain(words);
+  });
+
+  it('names the day it was for when it is read on another one', async () => {
+    const events = [{ external: 'x', time: '9:00', title: 'Planning' }];
+    summaryRow({ day: 'tomorrow', events });
+    const text = async () => resultOf<{ digest: DigestView }>(await on(BROWSER, 'digest', {})).digest.text;
+    expect(await text()).toContain('\n\nTomorrow\n   9:00  Planning');
+    vi.setSystemTime(NOW + 18 * 3_600_000);
+    expect(await text()).toContain('\n\nTuesday 29 December\n   9:00  Planning');
+    vi.setSystemTime(NOW);
+    summaryRow({ day: 'today', events });
+    expect(await text()).toContain('\n\nToday\n');
+    vi.setSystemTime(NOW + DAY);
+    expect(await text()).toContain('\n\nMonday 28 December\n   9:00');
+  });
+
+  it('has no character that nobody can see', async () => {
+    summaryRow({ reminders: ['Pay\u202e\u001b[2J now'], events: [{ external: 'x', time: '9:00', title: 'A\u202eB' }] });
+    const { digest } = resultOf<{ digest: DigestView }>(await on(BROWSER, 'digest', {}));
+    expect(digest.text).toContain('Pay');
+    expect(digest.text).not.toMatch(/[\u001b\u202e]/);
   });
 
   it('is the one before another when asked, and nothing when there is none', async () => {

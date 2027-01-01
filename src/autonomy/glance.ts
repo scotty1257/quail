@@ -1,5 +1,6 @@
 import { readEffect } from '../store/assistant';
 import { getDb } from '../store/db';
+import { shownNudges } from '../store/nudges';
 import type { Json } from './digest';
 import type { EffectShown } from './effect';
 import { specOf } from './kinds';
@@ -30,15 +31,15 @@ const WAITING = `SELECT
 const NEXT = `SELECT min(due) AS due FROM effects
   WHERE state = 'held' AND due > :now AND (:running OR decided_by IS NOT 'grant')`;
 
-/** Not a mail from before setup, which is no news. */
-const TOLD = "SELECT count(*) AS n FROM nudges WHERE state = 'shown' AND substr(key, 1, 4) <> 'old|'";
+/** What the list of it shows, but for a mail from before setup, which is no news. */
+const toldNow = (): number => shownNudges().filter(({ key }) => !key.startsWith('old|')).length;
 
 function glanceNow(now: number): Glance | undefined {
   const waiting = Number(getDb().prepare(WAITING).get({ now })?.n);
   const running = readState().running ? 1 : 0;
   const due = getDb().prepare(NEXT).get({ now, running })?.due;
   const next = typeof due === 'number' ? due : undefined;
-  const told = Number(getDb().prepare(TOLD).get()?.n);
+  const told = toldNow();
   return waiting || told || next !== undefined ? { waiting, next, ...(told && { told }) } : undefined;
 }
 

@@ -78,6 +78,7 @@ export const INITIATIVE_SCHEMA = `
     say TEXT NOT NULL CHECK (say IN ('unread', 'never', 'digest', 'sooner')),
     said TEXT NOT NULL,                 -- the sentence the owner sees
     nudge INTEGER, made INTEGER NOT NULL, ended INTEGER,
+    replaced TEXT,                      -- JSON list of the words its press ended, by id: they come back with its end
     CHECK (kind <> '' OR person <> ''),
     CHECK (say <> 'unread' OR kind = '')
   );

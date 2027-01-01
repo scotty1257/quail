@@ -215,7 +215,7 @@ const ACTIONS: Readonly<Record<string, Action>> = {
   draft: { needsOwner: true, run: withNumber(({ desk }, id) => tell(desk.draft(id, 'terminal'))) },
   quiet: { run: withNumber(keepQuiet) },
   loud: { run: withNumber(takeWordBack) },
-  unread: { run: ({ desk }, words) => (words.length === 1 ? tellTone(desk.neverRead(words[0])) : wrongWords()) },
+  unread: { run: readNoMore },
   watch: { needsOwner: true, run: watch },
   watching: { run: alone(printWatching) },
   unwatch: { run: withNumber(({ desk }, id) => tell(desk.unwatch(id))) },
@@ -391,6 +391,23 @@ const tellTone = (told: Told): void => tell(told.ok ? { ...told, text: withUndo(
 function keepQuiet({ desk, values }: My, id: number): void {
   const whose = values.anyone ? 'anyone' : 'person';
   tellTone(desk.tone(id, whose, values.never ? 'never' : 'digest', 'terminal'));
+}
+
+/**
+ * `unread`: one address at once. All of a domain once the owner read how much that takes, and again when it has become
+ * more meanwhile.
+ */
+async function readNoMore(my: My, words: string[]): Promise<void> {
+  const { desk, at } = my;
+  if (words.length !== 1) return wrongWords();
+  let told = desk.neverRead(words[0], 'terminal');
+  while (!told.ok && told.said !== undefined) {
+    if (!at.isTerminal) return failWhenPrinted(NOT_FROM_A_SCRIPT);
+    say(told.text);
+    if (!(await isYes(my))) return say('Nothing was changed.');
+    told = desk.neverRead(words[0], 'terminal', told.said);
+  }
+  tellTone(told);
 }
 
 /** Most of these words keep something quiet, so only a person at a terminal takes one back. */

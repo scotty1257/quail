@@ -29,7 +29,7 @@ import { type Asks, counts, type Way, wayOf } from './gate';
 import { atBreak } from './moment';
 import { type GateAt, momentOf } from './notices';
 import { senderOf } from './sender';
-import { GONE, IS_OVER, pressQuiet } from './tones';
+import { GONE, pressQuiet, whyNothing } from './tones';
 import { type Facts, reasonOf, type Tone, type WeighedRow, weigh } from './weigh';
 import { CHANNELS, type Channel, type Choice, channelFor, type Moment } from './when';
 
@@ -436,6 +436,9 @@ export function pressNudge(id: number, press: NudgePress, on: Surface, config: C
   const nudge = readNudge(id);
   if (!nudge) return { ok: false, text: GONE };
   if (press === 'quiet') return pressQuiet(nudge, { whose: 'person', say: 'digest', on }, now);
-  if (!react(id, 'later', on, now, nextDigestAt(config, now))) return { ok: false, text: IS_OVER };
+  // One that was put off already comes back as it is.
+  const isPutOff = nudge.state === 'ready' && nudge.shown !== undefined;
+  if (!isPutOff && !react(id, 'later', on, now, nextDigestAt(config, now)))
+    return { ok: false, text: whyNothing(nudge) };
   return { ok: true, text: 'Quail tells you again later.' };
 }

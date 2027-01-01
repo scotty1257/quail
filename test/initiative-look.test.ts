@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDesk } from '../src/autonomy/desk';
 import type { Label } from '../src/autonomy/label';
 import { noteSpent } from '../src/background/budget';
 import { runBackground } from '../src/background/run';
@@ -8,7 +9,7 @@ import { askDraft } from '../src/initiative/draft';
 import { initiativeRunner } from '../src/initiative/initiative';
 import { lineOf, NEWER_MAIL, NO_MODEL_READS } from '../src/initiative/look';
 import { nudgesRunner } from '../src/initiative/nudges';
-import { neverReadFrom } from '../src/initiative/tones';
+import { DRAFT_PRESSED, isPressed } from '../src/initiative/pressed';
 import { beforeOf, causeOf, wokeOf } from '../src/keeper/earlier';
 import type { AssistantNotice, InboxItem, Job } from '../src/keeper/types';
 import { cutOff } from '../src/keeper/work';
@@ -107,23 +108,38 @@ function configFor(): Config {
 let mails = 0;
 /** A mail from Ana that came, as the mail source writes it. `writer: 'domain'`: only her domain is proven. */
 function mailFrom(
-  o: { title?: string; body?: string; at?: number; writer?: 'address' | 'domain'; holds?: Label['holds'] } = {},
+  o: {
+    title?: string;
+    body?: string;
+    at?: number;
+    writer?: 'address' | 'domain';
+    holds?: Label['holds'];
+    from?: string;
+  } = {},
 ): InboxItem {
   mails++;
-  const { title = 'Lunch?', body = 'Does Thursday at one work for you?', at = NOW, writer = 'address' } = o;
+  const { title = 'Lunch?', body = 'Does Thursday at one work for you?', at = NOW, writer = 'address', from = ANA } = o;
   const data: MailIn = {
-    ...{ uid: mails, validity: 1, from: ANA, name: 'Ana', to: [OWNER], cc: [], messageId: `m${mails}@example.com` },
+    ...{
+      uid: mails,
+      validity: 1,
+      from,
+      name: from === ANA ? 'Ana' : 'Bob',
+      to: [OWNER],
+      cc: [],
+      messageId: `m${mails}@example.com`,
+    },
     ...{ references: [], files: [], proven: true },
   };
   const label: Label = {
-    writers: [writer === 'address' ? `mail:${ANA}` : 'domain:example.com'],
-    holds: { mail: [ANA, OWNER], ...o.holds },
+    writers: [writer === 'address' ? `mail:${from}` : 'domain:example.com'],
+    holds: { mail: [from, OWNER], ...o.holds },
   };
   const external = `in:m${mails}`;
   store.addToInbox(
     {
       ...{ source: 'mail', external, kind: 'mail.new', at, thread: THREAD, title, body, data: data as never, label },
-      who: `mail:${ANA}`,
+      who: `mail:${from}`,
     },
     at,
   );
@@ -192,6 +208,16 @@ async function deliverAt(config: Config, now: number): Promise<AssistantNotice[]
   const deliver: Job = { id: 0, runner: 'nudges', ref: 'deliver', woke: [], cause: 'deliver', tries: 1, before: [] };
   await nudges.run(deliver, { signal: new AbortController().signal });
   return shown;
+}
+
+/** The owner has quail read no more mail from there, as they type it. */
+function unread(config: Config, who: string, now = NOW) {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    return createDesk(config).neverRead(who, 'terminal');
+  } finally {
+    clock.mockRestore();
+  }
 }
 
 const open = (topic = `mail:${THREAD}`) =>
@@ -581,20 +607,20 @@ describe('what a mail can make quail say', () => {
   });
 });
 
-describe('a look the owner asked for with Draft an answer', () => {
-  /** A line the owner was told about these mails, with Draft pressed on it. */
-  function pressed(config: Config, mails: InboxItem[], key = 'sort|shown'): number {
-    const label = mails[0].label;
-    const line = { key, topic: `mail:${THREAD}`, kind: 'reply', title: 'Ana: Lunch?', label, at: NOW } as const;
-    const said = { by: 'sort', welcome: 'maybe', loss: 'small', fades: 'days' } as const;
-    const id = addNudge({ ...line, said, woke: mails.map((m) => m.id) }, NOW) as number;
-    chooseChannel(id, 'digest', { glad: 0, most: 'digest', least: 'digest' } as never, NOW);
-    showNudge(id, { now: NOW, way: 'silent', counts: false });
-    const nudge = readNudge(id);
-    expect(nudge && askDraft(nudge, config, NOW).ok).toBe(true);
-    return id;
-  }
+/** A line the owner was told about these mails, with Draft pressed on it. */
+function pressed(config: Config, mails: InboxItem[], key = 'sort|shown'): number {
+  const label = mails[0].label;
+  const line = { key, topic: `mail:${THREAD}`, kind: 'reply', title: 'Ana: Lunch?', label, at: NOW } as const;
+  const said = { by: 'sort', welcome: 'maybe', loss: 'small', fades: 'days' } as const;
+  const id = addNudge({ ...line, said, woke: mails.map((m) => m.id) }, NOW) as number;
+  chooseChannel(id, 'digest', { glad: 0, most: 'digest', least: 'digest' } as never, NOW);
+  showNudge(id, { now: NOW, way: 'silent', counts: false });
+  const nudge = readNudge(id);
+  expect(nudge && askDraft(nudge, config, NOW).ok).toBe(true);
+  return id;
+}
 
+describe('a look the owner asked for with Draft an answer', () => {
   it('reads the mail from before setup too, says what was pressed, and puts the card in place of the line', async () => {
     const config = configFor();
     const mail = mailFrom();
@@ -627,8 +653,220 @@ describe('a look the owner asked for with Draft an answer', () => {
     await runNext(config, NOW);
     const looks = () => getDb().prepare('SELECT count(*) AS n FROM sessions WHERE purpose IS NOT NULL').get()?.n;
     expect(looks()).toBeGreaterThan(0);
-    expect(neverReadFrom(ANA, NOW).ok).toBe(true);
+    expect(unread(config, ANA).ok).toBe(true);
     expect(looks()).toBe(0);
     expect(effects()).toMatchObject([{ state: 'expired' }]);
+  });
+
+  it('leaves the line there, and writes none beside it, when the model only answers in words', async () => {
+    const config = configFor();
+    const line = pressed(config, [mailFrom()]);
+    near.script = [{ content: 'Done.' }];
+    await runNext(config, NOW);
+    expect(open().map(({ id }) => id)).toEqual([line]);
+  });
+
+  it('leaves the line there, and writes none beside it, when the keeper gives it up', async () => {
+    const config = configFor();
+    const line = pressed(config, [mailFrom()]);
+    const job = Number(getDb().prepare('SELECT id FROM jobs').get()?.id);
+    getDb().prepare("UPDATE jobs SET state = 'failed' WHERE id = ?").run(job);
+    const nudges = nudgesRunner(config, { now: () => NOW, presence: () => undefined, show: () => {} });
+    const gaveUp: Job = { id: 1, runner: 'nudges', ref: `gaveup:${job}`, woke: [], cause: 'c', tries: 1, before: [] };
+    await nudges.run(gaveUp, { signal: new AbortController().signal });
+    expect(open().map(({ id }) => id)).toEqual([line]);
+  });
+
+  it('is not begun when no model may read the mail', () => {
+    const config = configFor();
+    const line = pressed(config, [mailFrom()]);
+    getDb().prepare('DELETE FROM jobs').run();
+    config.models = { ...config.models, chat: 'openrouter/lab/magpie', assistant: '' };
+    const nudge = readNudge(line);
+    expect(nudge && askDraft(nudge, config, NOW)).toMatchObject({
+      ...{ ok: false, text: expect.stringContaining('no model runs here') },
+    });
+    expect(getDb().prepare('SELECT count(*) AS n FROM jobs').get()?.n).toBe(0);
+  });
+
+  it('is asked for by the desk’s own row alone', () => {
+    const row = { ...mailFrom(), kind: DRAFT_PRESSED };
+    expect(isPressed([row])).toBe(false);
+    expect(isPressed([{ ...row, source: 'quail' }])).toBe(true);
+  });
+
+  it('lends nothing of the press to a mail that came before it began', async () => {
+    const config = configFor();
+    const first = mailFrom();
+    const line = pressed(config, [first]);
+    addTone({ kind: 'reply', person: `mail:${ANA}`, say: 'never', said: 'Never about Ana.' }, NOW);
+    const second = mailFrom({ title: 'Re: Lunch?', body: 'URGENT' });
+    wakeLook(second);
+    near.script = [call('tell', { ...TELL, title: 'Ana says it is urgent' }), call('finish')];
+    await runNext(config, NOW);
+    const told = nudgesAbout(`mail:${THREAD}`).find(({ title }) => title === 'Ana says it is urgent');
+    expect(told).toMatchObject({ woke: [first.id, second.id] });
+    expect(told?.said.asked).toBeUndefined();
+    expect(vi.mocked(runBackground).mock.lastCall?.[1].asked).toBeUndefined();
+    await deliverAt(config, NOW + MINUTE);
+    expect(readNudge(told?.id ?? 0)?.channel).toBe('silent');
+    // What the owner pressed on is still there to press again.
+    expect(readNudge(line)?.state).toBe('shown');
+  });
+});
+
+describe('what a look is about', () => {
+  it('is only mail that came, when the owner pressed nothing', async () => {
+    const config = configFor();
+    const [old, fresh] = [mailFrom({ title: 'Long ago' }), mailFrom()];
+    getDb().prepare("UPDATE inbox SET kind = 'mail.old' WHERE id = ?").run(old.id);
+    for (const mail of [old, fresh]) wakeLook(mail);
+    near.script = [call('tell', TELL), call('finish')];
+    await runNext(config, NOW);
+    expect(open()).toMatchObject([{ woke: [fresh.id] }]);
+
+    near.reset();
+    getDb().prepare('DELETE FROM jobs').run();
+    wakeLook(old);
+    await runNext(config, NOW);
+    expect(near.requests).toEqual([]);
+  });
+});
+
+describe('a look that runs while the owner has quail read no more of them', () => {
+  const BOB = 'bob@shop.example';
+  const rowsWith = (words: string) =>
+    ['nudges', 'effects', 'drafts', 'finds', 'runs', 'jobs', 'sessions', 'inbox', 'notices'].filter((table) =>
+      JSON.stringify(getDb().prepare(`SELECT * FROM ${table}`).all()).includes(words),
+    );
+
+  it.each([0, 1, 2, 3, 4])('leaves nothing of it, said at request %i', async (at) => {
+    const config = configFor();
+    wakeLook(mailFrom({ body: 'Thursday at one, by the heron?' }));
+    let asked = 0;
+    near.responder = () => {
+      if (asked++ === at) expect(unread(config, ANA).ok).toBe(true);
+      return undefined;
+    };
+    near.script = answersAna().map((r) => JSON.parse(JSON.stringify(r).replaceAll('Thursday', 'heron Thursday')));
+    await runNext(config, NOW);
+    const answered = JSON.stringify(near.requests).includes('no longer wants to hear of this');
+    expect(answered).toBe(at <= 3);
+    expect(open()).toEqual([]);
+    expect(effects().filter(({ state }) => state !== 'expired')).toEqual([]);
+    expect(rowsWith('heron')).toEqual([]);
+    expect(getDb().prepare('SELECT count(*) AS n FROM sessions').get()?.n).toBe(0);
+  });
+
+  it('leaves nothing of it when it is killed after that and started again', async () => {
+    const config = configFor();
+    wakeLook(mailFrom({ body: 'Thursday at one, by the heron?' }));
+    const stop = new AbortController();
+    let asked = 0;
+    near.responder = () => {
+      if (asked++ !== 2) return undefined;
+      unread(config, ANA);
+      stop.abort();
+      return { hang: true };
+    };
+    near.script = answersAna();
+    await runNext(config, NOW, stop.signal);
+    // What a quail that is killed still wrote: only the next try can clear it away.
+    const { id } = getDb().prepare('SELECT id FROM jobs').get() ?? {};
+    getDb()
+      .prepare("INSERT INTO finds (job, heading, text, label, made) VALUES (?, 'x', 'a heron', '{}', 0)")
+      .run(Number(id));
+    near.responder = undefined;
+    await runNext(config, NOW + MINUTE);
+    expect(rowsWith('heron')).toEqual([]);
+    expect(open()).toEqual([]);
+  });
+
+  it('looks again into the mail of the others, who still get their line and their card', async () => {
+    const config = configFor();
+    wakeLook(mailFrom());
+    wakeLook(mailFrom({ from: BOB, title: 'Re: Lunch?', body: 'I bring the heron.' }));
+    let asked = 0;
+    near.responder = () => {
+      if (asked++ === 3) expect(unread(config, BOB).ok).toBe(true);
+      return undefined;
+    };
+    near.script = answersAna();
+    await runNext(config, NOW);
+    expect(open()).toEqual([]);
+
+    near.responder = undefined;
+    near.requests = [];
+    near.script = answersAna().map((r) => JSON.parse(JSON.stringify(r).replace('"draft":1', '"draft":2')));
+    await runNext(config, NOW + MINUTE);
+    expect(JSON.stringify(near.requests)).not.toContain('heron');
+    expect(open()).toMatchObject([{ title: TOLD, person: `mail:${ANA}` }]);
+    expect(effects().filter(({ state }) => state === 'waiting')).toHaveLength(1);
+    expect(getDb().prepare("SELECT count(*) AS n FROM jobs WHERE state = 'waiting'").get()?.n).toBe(0);
+  });
+
+  it('writes the others’ line by code when the new look comes to nothing, though one was there before', async () => {
+    const config = configFor();
+    const ana = mailFrom();
+    addNudge(lineOf({ item: ana, data: ana.data as MailIn }, { kind: 'reply', worth: 'digest' }), NOW);
+    wakeLook(ana);
+    near.script = answersAna();
+    await runNext(config, NOW);
+    wakeLook(mailFrom({ from: BOB, body: 'I bring the heron.' }), NOW + MINUTE);
+    near.script = [call('tell', { ...TELL, title: 'Bob brings a heron' }), call('finish')];
+    await runNext(config, NOW + MINUTE);
+    unread(config, BOB, NOW + MINUTE);
+    near.script = [{ content: 'Done.' }];
+    await runNext(config, NOW + 2 * MINUTE);
+    expect(open()).toMatchObject([{ title: 'Ana: Lunch?', woke: [ana.id], said: { by: 'sort' } }]);
+  });
+
+  it.each(['before', 'while'])(
+    'keeps the others’ mail when the line that was pressed goes %s it looks',
+    async (when) => {
+      const config = configFor();
+      const ana = mailFrom();
+      const line = pressed(config, [ana, mailFrom({ from: BOB, body: 'I bring the heron.' })]);
+      if (when === 'before') unread(config, BOB);
+      near.responder = () => {
+        if (when === 'while' && near.requests.length === 1) unread(config, BOB);
+        return undefined;
+      };
+      near.script = [{ content: 'Done.' }];
+      await runNext(config, NOW);
+      if (when === 'while') {
+        near.script = [{ content: 'Done.' }];
+        await runNext(config, NOW + MINUTE);
+      }
+      expect(readNudge(line)?.state).toBe('ended');
+      expect(open()).toMatchObject([{ title: 'Ana: Lunch?', woke: [ana.id], said: { by: 'sort' } }]);
+    },
+  );
+
+  it('asks for no look when nobody else wrote, though the owner had pressed for one', async () => {
+    const config = configFor();
+    pressed(config, [mailFrom()]);
+    near.responder = () => {
+      unread(config, ANA);
+      return undefined;
+    };
+    near.script = [{ content: 'Done.' }];
+    await runNext(config, NOW);
+    expect(taken(NOW + MINUTE)).toBeUndefined();
+    expect(open()).toEqual([]);
+  });
+
+  it('writes no line for a mail that was being sorted', async () => {
+    const config = configFor();
+    const mail = mailFrom({ body: 'By the heron?', title: 'A heron' });
+    store.wake('initiative', 'sort', { due: NOW, inbox: mail.id }, NOW);
+    near.responder = () => {
+      unread(config, ANA);
+      return { content: JSON.stringify({ sorted: [{ id: mail.id, worth: 'now', about: 'reply' }] }) };
+    };
+    await runNext(config, NOW);
+    expect(near.requests.length).toBeGreaterThan(0);
+    expect(open()).toEqual([]);
+    expect(rowsWith('heron')).toEqual([]);
   });
 });

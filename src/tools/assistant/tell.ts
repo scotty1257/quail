@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { QUAIL_SAID, savable, UNLABELLED } from '../../autonomy/label';
 import { whenSaid } from '../../autonomy/said';
+import { isForgotten } from '../../initiative/forget';
 import { MODEL_KINDS } from '../../initiative/kinds';
 import { wishesIn } from '../../initiative/pieces';
-import { isPressed } from '../../initiative/pressed';
+import { isAskedFor, pressedMails } from '../../initiative/pressed';
 import { personOf } from '../../initiative/sender';
 import { jobRow, wokeOf } from '../../keeper/earlier';
 import type { InboxItem } from '../../keeper/types';
@@ -25,6 +26,7 @@ const LONGEST_TITLE = 80;
 const LONGEST_TEXT = 300;
 
 export const NOTED = 'Noted. Quail decides when to say it.';
+export const NOT_WANTED = 'Your owner no longer wants to hear of this. Call finish.';
 export const ONLY_A_LOOK = 'Only a look into something that happened can tell the owner. Go on without it.';
 
 const WHEN = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/;
@@ -37,15 +39,18 @@ function timeOf(by: string): number | undefined {
 }
 
 /**
- * The new mails the run's job is about, oldest first. With `isAsked`, when the owner pressed Draft an answer, also one
- * from before setup or one of their own, which no look is about otherwise.
+ * The new mails the run's job is about, oldest first, and of those the owner pressed Draft an answer on also one from
+ * before setup or one of their own, which no look is about otherwise. `isAsked`: they pressed for all of it.
  */
 function mailsOfJob(job: number | undefined): { mails: InboxItem[]; isAsked: boolean } {
   const row = job === undefined ? undefined : jobRow(job);
   const woke = row ? wokeOf(row) : [];
-  const isAsked = isPressed(woke);
-  const kinds = isAsked ? ['mail.new', 'mail.old', 'mail.sent'] : ['mail.new'];
-  return { mails: woke.filter(({ source, kind }) => source === 'mail' && kinds.includes(kind)), isAsked };
+  const pressed = pressedMails(woke);
+  const mails = woke.filter(
+    ({ id, source, kind }) =>
+      source === 'mail' && (kind === 'mail.new' || (pressed.has(id) && (kind === 'mail.old' || kind === 'mail.sent'))),
+  );
+  return { mails, isAsked: isAskedFor(woke) };
 }
 
 /** Who wrote the newest of them, as far as code can stand behind it (sender.ts). */
@@ -84,6 +89,7 @@ export const tellTool = defineTool({
     const host = ctx.background;
     if (!host) return NOT_HERE;
     if (host.run.purpose !== 'initiative') return refused(ONLY_A_LOOK, 'not here');
+    if (isForgotten(host.run.job)) return refused(NOT_WANTED);
     const [title, text] = [a.title.trim(), a.text.trim()];
     if (isBlank(title)) return refused('title is required: the thing itself.');
     if (title.length > LONGEST_TITLE) return refused(`title is at most ${LONGEST_TITLE} characters.`);

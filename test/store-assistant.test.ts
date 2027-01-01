@@ -16,6 +16,7 @@ import { noteRecording, onState, readState, recordingNow } from '../src/autonomy
 import type { NewItem, RunnerName } from '../src/keeper/types';
 import { configPath, dbPath } from '../src/paths';
 import * as store from '../src/store/assistant';
+import { EMPTIED, NO_ARGS } from '../src/store/assistant-schema';
 import { addTodo, closeDb, getDb, inTransaction, listTodos } from '../src/store/db';
 import { realTempDir } from './helpers';
 
@@ -168,6 +169,22 @@ describe('the tables', () => {
     addOne.run(9);
     old.close();
     expect(listTodos().map((t) => t.id)).toEqual([7, 8, 9]);
+  });
+
+  it('let the text of a card that came to nothing go in a database from before too', () => {
+    const id = addEffect();
+    exec(`DROP TRIGGER effects_frozen; CREATE TRIGGER effects_frozen BEFORE UPDATE OF args, shown ON effects
+      BEGIN SELECT RAISE(ABORT, 'an effect is frozen once it is written'); END`);
+    closeDb();
+    const empty = (more = '') =>
+      exec(`UPDATE effects SET args = '${NO_ARGS}', shown = '${EMPTIED}'${more} WHERE id = ${id}`);
+    expect(() => empty()).toThrow('frozen');
+    exec(`UPDATE effects SET state = 'expired' WHERE id = ${id}`);
+    for (const other of ["scope = 'to:eva@example.com'", "digest = 'x'"])
+      expect(() => empty(`, ${other}`), other).toThrow('frozen');
+    expect(() => exec(`UPDATE effects SET shown = '{}' WHERE id = ${id}`)).toThrow('frozen');
+    empty();
+    expect(effect(id)).toMatchObject({ args: NO_ARGS, shown: EMPTIED });
   });
 
   it('leave nothing readable in the file of what was deleted', () => {

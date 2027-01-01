@@ -42,6 +42,13 @@ describe('what the status line knows of the assistant', () => {
     expect(glance()).toEqual({ waiting: 3, next: undefined });
   });
 
+  it('counts only what the list of it shows', () => {
+    const bad = toldNudge();
+    toldNudge();
+    getDb().prepare("UPDATE nudges SET said = '{' WHERE id = ?").run(bad);
+    expect(glancing()()).toMatchObject({ told: 1 });
+  });
+
   it('counts what quail told the owner, but not a mail from before setup nor one they answered', () => {
     toldNudge({ key: 'old|1' });
     toldNudge({ isShown: false });

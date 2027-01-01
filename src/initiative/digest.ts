@@ -264,7 +264,7 @@ export function composeDigest(o: DigestParts): DigestBody {
   const reminders = remindersSaid(o, from, to);
   const weather = o.forecast && weatherSaid(o.forecast, day === 'today' ? new Date(o.now).getHours() : 0);
   return {
-    heading: (whenSaid(dayName(new Date(o.now))) ?? '').replace(/ \d+$/, ''),
+    heading: dayHeading(o.now),
     day,
     events: eventsOf(o, from, to),
     ...(weather && { weather }),
@@ -300,6 +300,21 @@ export interface DigestLookup {
   home: string;
   /** When the summary before it came. */
   since: number;
+  /** How many cards wait for the owner now, when it is read later than it was written. */
+  waiting?: number;
+  /** When it was written, and when it is read. */
+  read?: { shown: number; now: number };
+}
+
+/** "Monday 28 December". */
+const dayHeading = (ms: number): string => (whenSaid(dayName(new Date(ms))) ?? '').replace(/ \d+$/, '');
+
+/** Over the day it tells of. Read on another day than it was written on, "Tomorrow" would be the wrong one. */
+function dayHeadingOf({ day }: DigestBody, read: DigestLookup['read']): string {
+  if (!read || isSameDay(read.shown, read.now)) return day === 'today' ? 'Today' : 'Tomorrow';
+  const d = new Date(read.shown);
+  if (day === 'tomorrow') d.setDate(d.getDate() + 1);
+  return dayHeading(d.getTime());
 }
 
 /** What whyWords() is given here: of its sentences only the one that says what held a line back is for a summary. */
@@ -343,10 +358,11 @@ export function digestWords(b: DigestBody, look: DigestLookup): string {
     ...(b.weather ? [b.weather] : []),
   ];
   const did = didLines(look.did, look.home).map(({ text }) => plainLine(text));
+  const waiting = look.waiting ?? b.waiting;
   const isNothingNew = digestCount(b, 0) === 0 && !b.unread.length;
   const blocks: string[][] = [
     [b.heading],
-    ...listed(b.day === 'today' ? 'Today' : 'Tomorrow', day),
+    ...listed(dayHeadingOf(b, look.read), day),
     ...(b.reminders.length ? [['Reminders', ...b.reminders.map((r) => `  ${r}`), ...more(b.moreReminders)]] : []),
     ...(b.unread.length ? [b.unread.map(plainLine)] : []),
     ...b.parts.map(part),
@@ -360,7 +376,7 @@ export function digestWords(b: DigestBody, look: DigestLookup): string {
         return title === undefined ? [] : [cleaned(title, UNREADABLE)];
       }),
     ),
-    ...(b.waiting ? [[`${countOf(b.waiting, 'card waits', 'cards wait')} for your yes.`]] : []),
+    ...(waiting ? [[`${countOf(waiting, 'card waits', 'cards wait')} for your yes.`]] : []),
     ...(isNothingNew ? [[`Nothing new since ${clockSaid(look.since)}.`]] : []),
     ...(b.quiet ? [[`${countOf(b.quiet, 'mail')} quail saw no reason to mention.`]] : []),
   ];
@@ -883,7 +899,7 @@ function endNoticesSaid(body: DigestBody, unread: ReadonlyMap<SourceName, string
 const sinceWhen = (now: number): number => lastShown(now) ?? Math.min(beganAt(now) ?? now, now);
 
 /** How many cards wait for the owner. */
-const cardsWaiting = (now: number): number =>
+export const cardsWaiting = (now: number): number =>
   Number(getDb().prepare("SELECT count(*) AS n FROM effects WHERE state = 'waiting' AND expires > ?").get(now)?.n ?? 0);
 
 /** The statements that read mails, so that a test can hold on to how SQLite goes about each. */

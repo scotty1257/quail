@@ -6,15 +6,15 @@ import { deviceName, type ServerPasskey } from '../doorbell/mac';
 import { pressNudge } from '../initiative/deliver';
 import { askDraft } from '../initiative/draft';
 import {
-  BACK_SAID,
   GONE,
-  IS_OVER,
-  neverReadFrom,
   pressQuiet,
   pressSooner,
   type Quieter,
+  takeBack as takeWordBack,
   type Whose,
+  whyNothing,
 } from '../initiative/tones';
+import { neverReadFrom } from '../initiative/unread';
 import { digestView, initiativeNow, nudgeView } from '../initiative/view';
 import { readWish, unfit } from '../initiative/wants';
 import { endWish, keepRead, keepWatching, unwatched } from '../initiative/watch';
@@ -51,7 +51,7 @@ import {
   YES,
 } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
-import { endTone, liveTones, markDigestRead, react as reactTo, readNudge } from '../store/nudges';
+import { liveTones, markDigestRead, react as reactTo, readNudge } from '../store/nudges';
 import { effectTool } from '../tools/assistant/effecttools';
 import { ASSISTANT_OFF, onSameClock, TIME_PASSED } from '../tools/assistant/mail';
 import { plainLine } from '../util/text';
@@ -80,7 +80,7 @@ import {
 import { askedNow, goOnRow, hasModelHere, isSentAway, outcomeRow, viewNow } from './deskview';
 import { digestOf, hasSameFiles, type Json, keyAfter } from './digest';
 import type { EffectDraft, EffectRow, EffectState, Receipt } from './effect';
-import { fieldsOf, type LookAtRows, receiptRows, viewsOf } from './effectview';
+import { fieldsOf, isEmptied, type LookAtRows, receiptRows, viewsOf } from './effectview';
 import { checkEpoch, checkEpochOnce, startEpoch } from './epoch';
 import type { Need } from './grant';
 import { type Kind, specOf } from './kinds';
@@ -121,7 +121,7 @@ export const isStrong = (on: Surface): boolean => mayGrant(on) || on === 'passke
 
 /**
  * What came of it. `text` is ready to show. `said`: what the owner has to read first, for the caller to show and to send
- * back with the next press. `tone`: the word about how loud something is that holds now, by which it is taken back.
+ * back with the next press. `tone`: the word about how loud something is that this wrote, by which it is taken back.
  * `atTheMac`: refused because of where the owner is.
  */
 export type Told =
@@ -222,9 +222,12 @@ export interface Desk {
   draft(nudge: number, on: Surface): Told;
   /** How loud what is like this nudge may be, from this person or anyone. */
   tone(nudge: number, whose: Whose, say: Quieter | 'sooner', on: Surface): Told;
-  /** Reads no mail from an address, or '@example.com', any more, and throws away the text there was. */
-  neverRead(address: string): Told;
-  /** Takes back a word about how loud something is. That makes quail louder, but for a Sooner. */
+  /**
+   * Reads no mail from an address, or '@example.com', any more, and throws away the text there was. A whole domain goes
+   * only from a terminal, and only with `said`, the sentence it is refused with first: how much that takes.
+   */
+  neverRead(address: string, on: Surface, said?: string): Told;
+  /** Takes back a word about how loud something is, for the one before it. That makes quail louder, but for a Sooner. */
   endTone(id: number, on: Surface): Told;
   /**
    * Watches the mail for what the owner typed. Without `yes` nothing is stored: it is refused with what quail would
@@ -759,6 +762,7 @@ class OwnersDesk implements Desk {
         if (!['failed', 'expired', 'stopped'].includes(row.state))
           refuse('Quail can only ask again for what was not done.');
         if (isReplaced(id)) refuse('You have asked for this again already.');
+        if (isEmptied(row)) refuse('Quail has thrown away what this was.');
         const call = askTool(row);
         if ('problem' in call) return no(inOrdinaryLine(call.problem));
         if (!isSamePlace(call.draft, row)) refuse('It would go somewhere else now, so ask quail for it.');
@@ -1106,8 +1110,9 @@ class OwnersDesk implements Desk {
       const now = Date.now();
       if (reaction === 'later' || reaction === 'quiet')
         return pressNudge(nudge, reaction, on, settingsNow(this.config), now);
-      if (!readNudge(nudge)) return no(GONE);
-      if (!reactTo(nudge, reaction, on, now)) return no(IS_OVER);
+      const about = readNudge(nudge);
+      if (!about) return no(GONE);
+      if (!reactTo(nudge, reaction, on, now)) return no(whyNothing(about));
       return ok(reaction === 'done' ? 'Done.' : 'Noted.');
     });
   }
@@ -1132,8 +1137,8 @@ class OwnersDesk implements Desk {
     });
   }
 
-  neverRead(address: string): Told {
-    return this.act(() => neverReadFrom(address, Date.now()));
+  neverRead(address: string, on: Surface, said?: string): Told {
+    return this.act(() => neverReadFrom(address, settingsNow(this.config), { on, read: said }, Date.now()));
   }
 
   endTone(id: number, on: Surface): Told {
@@ -1141,8 +1146,7 @@ class OwnersDesk implements Desk {
       const tone = liveTones().find((t) => t.id === id);
       if (!tone) return no('You have said nothing of that number, or took it back already.');
       if (tone.say !== 'sooner' && !mayGrant(on)) return notFromHere();
-      endTone(id, Date.now());
-      return ok(BACK_SAID[tone.say]);
+      return takeWordBack(tone, Date.now());
     });
   }
 

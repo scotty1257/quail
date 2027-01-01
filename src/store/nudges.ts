@@ -774,19 +774,29 @@ const isByMail = (person: string): boolean => /^(?:mail:|domain:|@)/.test(person
  */
 const personAsKept = (person: string): string => (isByMail(person) ? person.toLowerCase() : person);
 
-/** Writes what the owner said and gives its id. It takes the place of what they said about the same before. */
-export function addTone(t: NewTone, now: number): number {
+/**
+ * Writes what the owner said and gives its id. It takes the place of what they said about the same before, and of
+ * `ends`, the words that would come before it: takeToneBack() brings those back.
+ */
+export function addTone(t: NewTone & { ends?: readonly number[] }, now: number): number {
   const place = { kind: t.kind, person: personAsKept(t.person) };
   return inTransaction(() => {
-    getDb()
-      .prepare('UPDATE tones SET ended = :now WHERE kind = :kind AND person = :person AND ended IS NULL')
-      .run({ ...place, now });
+    const replaced = getDb()
+      .prepare(
+        `UPDATE tones SET ended = :now WHERE ended IS NULL
+           AND ((kind = :kind AND person = :person) OR id IN (SELECT value FROM json_each(:ends))) RETURNING id`,
+      )
+      .all({ ...place, now, ends: JSON.stringify(t.ends ?? []) })
+      .map(({ id }) => Number(id));
     const { lastInsertRowid } = getDb()
       .prepare(
-        `INSERT INTO tones (kind, person, say, said, nudge, made)
-         VALUES (:kind, :person, :say, :said, :nudge, :now)`,
+        `INSERT INTO tones (kind, person, say, said, nudge, made, replaced)
+         VALUES (:kind, :person, :say, :said, :nudge, :now, :replaced)`,
       )
-      .run({ ...place, say: t.say, said: t.said, nudge: t.nudge ?? null, now });
+      .run({
+        ...{ ...place, say: t.say, said: t.said, nudge: t.nudge ?? null, now },
+        replaced: replaced.length ? JSON.stringify(replaced) : null,
+      });
     return Number(lastInsertRowid);
   });
 }
@@ -804,6 +814,29 @@ export const liveTones = (): LiveTone[] =>
 /** The owner took it back. */
 export const endTone = (id: number, now: number): boolean =>
   getDb().prepare('UPDATE tones SET ended = :now WHERE id = :id AND ended IS NULL').run({ id, now }).changes > 0;
+
+/** The words that ended with the press of :id, but for one in whose place the owner has said something since. */
+const GAVE_WAY = `SELECT t.id, t.say FROM tones t
+WHERE t.id IN (SELECT value FROM json_each((SELECT replaced FROM tones WHERE id = :id)))
+  AND NOT EXISTS (SELECT 1 FROM tones n WHERE n.kind = t.kind AND n.person = t.person AND n.ended IS NULL)`;
+
+/**
+ * The owner took it back, so what they had said before it holds again: `back`. Only at the Mac may a press have quail
+ * interrupt more, and a Sooner can be taken back anywhere: so its end brings back no other one (`staysOff`). Undefined
+ * when it had ended.
+ */
+export function takeToneBack(id: number, now: number): { back: LiveTone[]; staysOff: boolean } | undefined {
+  return inTransaction(() => {
+    const word = liveTones().find((t) => t.id === id);
+    if (!word || !endTone(id, now)) return undefined;
+    const before = getDb().prepare(GAVE_WAY).all({ id });
+    const may = before.filter(({ say }) => word.say !== 'sooner' || say !== 'sooner').map((t) => Number(t.id));
+    getDb()
+      .prepare('UPDATE tones SET ended = NULL WHERE id IN (SELECT value FROM json_each(?))')
+      .run(JSON.stringify(may));
+    return { back: liveTones().filter((t) => may.includes(t.id)), staysOff: may.length < before.length };
+  });
+}
 
 /** Whose mail quail never reads: addresses, and '@example.com' for all of a domain. */
 export const neverRead = (): string[] =>

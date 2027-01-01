@@ -30,7 +30,7 @@ import {
   todo,
 } from './fakes/assistant-rows';
 import { mood } from './fakes/effect-tools';
-import { summaryRow, toldNudge } from './fakes/nudge-rows';
+import { mailRow, summaryRow, toldNudge } from './fakes/nudge-rows';
 import { type FakePerformer, standIn } from './fakes/performers';
 
 vi.mock('../src/autonomy/perform', async (real) => (await import('./fakes/performers')).withStandIns(await real()));
@@ -737,6 +737,19 @@ describe('what quail said by itself', () => {
     expect(liveTones()).toMatchObject([{ say: 'never', person: '' }]);
     await t.type(`quiet ${next} loudly`);
     expect(t.notices.at(-1)).toMatch(/quiet 31 --anyone/);
+  });
+
+  it('asks in a box before quail reads no mail from a whole domain', async () => {
+    mailRow({ from: 'bob@shop.example' });
+    const no = terminal();
+    await no.type('unread @shop.example');
+    expect(no.boxes).toHaveLength(1);
+    expect(no.boxes[0].body).toContain('the text of the 1 mail it has from there');
+    expect(liveTones()).toEqual([]);
+    const yes = terminal(['Read no more']);
+    await yes.type('unread @shop.example');
+    expect(liveTones()).toMatchObject([{ person: '@shop.example', say: 'unread' }]);
+    expect(yes.notices.at(-1)).toMatch(/To undo: \/assistant loud \d+$/);
   });
 
   it('shows the summary and what quail watches for, each as the terminal command does', async () => {

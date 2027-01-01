@@ -9,6 +9,7 @@ import { fastModel } from '../models/providerstart';
 import { dropStateRow, ofLiveMission, parseInbox, putStateRow, stateRows, wake } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
 import { addNudge, liveTones, type NewNudge, openWants, type Want } from '../store/nudges';
+import { hasText } from './forget';
 import { failedSaid, isNewMail, isOwners, LOOK, lineOf, lookAtThread, topicOf } from './look';
 import { isFromAddress, personOf, senderOf } from './sender';
 import {
@@ -188,6 +189,8 @@ async function sortMail(config: Config, job: Job, now: () => number, signal: Abo
   );
   let looked = lookedToday(now());
   for (const c of toSort) {
+    // The owner can have had quail throw it away while the model read it.
+    if (!hasText(c.item.id)) continue;
     const sorted = said.get(c.item.id);
     const o = { looked, tones, ...(c.person && { person: c.person }) };
     each(c, () => {

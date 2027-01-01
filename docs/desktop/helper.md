@@ -1157,8 +1157,10 @@ shape.
   and the wish is kept. When `said` is no longer what quail would say, nothing is kept and the reply has the new one.
 - `assistant.want.end`: stops watching for the wish `id`, or with `keep: true` goes on for longer.
 - `assistant.tone.set`: either `nudge`, `for` (`person` or `anyone`) and `say` (`digest`, `never` or `sooner`), or an
-  `address` and `say: 'unread'`. The reply has `tone`, the id to take it back with.
-- `assistant.tone.end`: takes back the word with that `id`.
+  `address` and `say: 'unread'`. The reply has `tone`, the id to take it back with, only when this wrote a word: what
+  held already has none. A whole domain (`@example.com`) is refused, since the owner is asked about it in a terminal.
+- `assistant.tone.end`: takes back the word with that `id`. What it took the place of holds again, and `text` says so,
+  but the end of a `sooner` brings back no other `sooner`.
 - `assistant.digest`: the last summary, or the last before the one with the id `before`. It counts as read from then on.
 
 What has quail speak more, or has a model read a mail, is `untrusted` for a client that is not the desktop app, with a

@@ -1,3 +1,12 @@
+/** The title of a card whose text the owner had quail throw away. */
+export const THROWN_AWAY = 'Something quail has thrown away';
+/** What such a card shows, and what its arguments are (initiative/forget.ts). */
+export const EMPTIED = JSON.stringify({ title: THROWN_AWAY, rows: [] });
+export const NO_ARGS = '{}';
+
+/** Finds the trigger of a database from before the text of a card could go, which forbids that too. */
+export const FROZE_ALL = "SELECT 1 FROM sqlite_schema WHERE name = 'effects_frozen' AND sql NOT LIKE '%new.args%'";
+
 /**
  * The tables of the assistant that acts, run by initSchema (src/store/db.ts) each time a database is opened. Times are
  * milliseconds since 1970. They stand apart from the statements on them (assistant.ts) because db.ts loads this file:
@@ -152,9 +161,18 @@ export const ASSISTANT_SCHEMA = `
   -- Not with the columns below: the id has other names (rowid), and UPDATE OF id doesn't see a change under those.
   CREATE TRIGGER IF NOT EXISTS effects_id BEFORE UPDATE ON effects WHEN old.id <> new.id
   BEGIN SELECT RAISE(ABORT, 'an effect is frozen once it is written'); END;
+  -- One thing may change: the owner can have quail throw the text away once nothing comes of it (initiative/forget.ts).
   CREATE TRIGGER IF NOT EXISTS effects_frozen
   BEFORE UPDATE OF key, cause, kind, scope, recipients, tool, args, digest, shown, control, content, model, origin,
                    mission, job, run, session, after, made, not_before ON effects
+  WHEN NOT (old.state IN ('expired', 'declined', 'edited', 'stopped')
+    AND new.args = '${NO_ARGS}' AND new.shown = '${EMPTIED}'
+    AND new.key IS old.key AND new.cause IS old.cause AND new.kind IS old.kind AND new.scope IS old.scope AND
+    new.recipients IS old.recipients AND new.tool IS old.tool AND new.digest IS old.digest AND
+    new.control IS old.control AND new.content IS old.content AND new.model IS old.model AND
+    new.origin IS old.origin AND new.mission IS old.mission AND new.job IS old.job AND new.run IS old.run AND
+    new.session IS old.session AND new.after IS old.after AND new.made IS old.made AND
+    new.not_before IS old.not_before)
   BEGIN SELECT RAISE(ABORT, 'an effect is frozen once it is written'); END;
 
   CREATE TRIGGER IF NOT EXISTS effects_moves BEFORE UPDATE OF state ON effects

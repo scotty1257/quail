@@ -662,6 +662,7 @@ describe('a command that changes what quail may do without its owner', () => {
     'node $Q keep',
     './q assistant on',
     './q --cwd /x assistant --auto on',
+    ...['done 31', 'later 31', 'told', 'why 31', 'summary'].map((words) => `./q assistant ${words}`),
     './q recall on',
     './q mail setup',
     './q config set assistant.on true',

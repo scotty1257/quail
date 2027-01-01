@@ -2,6 +2,7 @@ import type { EffectView } from '../interaction/assistant';
 import { becauseOf, jobRow } from '../keeper/earlier';
 import { isMailAddress } from '../mail/address';
 import { grantRecord, parseEffect, parseRun, readGrants, UNREADABLE } from '../store/assistant';
+import { EMPTIED } from '../store/assistant-schema';
 import { getDb } from '../store/db';
 import { correspondent } from '../store/nudges';
 import { EDITABLE, type EditField } from '../tools/assistant/effecttools';
@@ -49,6 +50,9 @@ function offeredBy(row: EffectRow, look: LookAtRows): Offered {
   return isCard && offer.none ? { noOffer: offer.none } : {};
 }
 
+/** Whether the owner had quail throw away what it was: nothing is left to ask for again. */
+export const isEmptied = ({ shown }: EffectRow): boolean => JSON.stringify(shown) === EMPTIED;
+
 /**
  * What the owner can do with a row. One that failed, ran out or was stopped has reached nobody, so all of these can be
  * asked for again; a mail that some people got is `done` and says who didn't get it.
@@ -71,7 +75,7 @@ export function canOf(row: EffectRow, { offer }: Offered, look: LookAtRows): Can
     case 'failed':
     case 'expired':
     case 'stopped':
-      return isReplaced(row.id) ? [] : ['again'];
+      return isReplaced(row.id) || isEmptied(row) ? [] : ['again'];
     default:
       return [];
   }

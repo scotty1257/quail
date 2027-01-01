@@ -176,7 +176,7 @@ const PROVIDED: ReadonlySet<string> = new Set([
   ...PROVIDERS.flatMap(({ domains }) => domains),
 ]);
 /** Whether anybody can have an address there, so that the domain says nothing of who writes. */
-const isAnybodys = (domain: string): boolean =>
+export const isAnybodys = (domain: string): boolean =>
   PROVIDED.has(domain) || PROVIDED_ABROAD.test(domain) || SUFFIX.test(domain);
 
 /**

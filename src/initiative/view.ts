@@ -21,7 +21,7 @@ import {
 } from '../store/nudges';
 import { headText, plainLine, withoutUnseen } from '../util/text';
 import { nextDigestAt } from './deliver';
-import { didOf, digestWords } from './digest';
+import { cardsWaiting, didOf, digestWords } from './digest';
 import { type DigestBody, parseDigestBody } from './digestbody';
 import { canDraft } from './draft';
 import { isOwners } from './look';
@@ -158,16 +158,24 @@ const wantView = (w: Want): WantView => ({
 
 // The summary
 
-/** All of a summary as lines. What has gone since is left out, and so is what was put back: it isn't so any more. */
-function wordsOf(row: DigestRow, body: DigestBody): string {
+/**
+ * All of a summary as lines. What isn't so any more is left out: what was put back, and what no longer goes out because
+ * it went or was stopped. The cards are counted now.
+ */
+function wordsOf(row: DigestRow, body: DigestBody, now: number): string {
   const done = body.did.filter((id) => readEffect(id)?.state === 'done');
   const effect = getDb().prepare('SELECT * FROM effects WHERE id = ?');
   const text = digestWords(body, {
     nudge: readNudge,
-    held: (id) => readEffect(id)?.shown.title,
+    held: (id) => {
+      const e = readEffect(id);
+      return e?.state === 'held' ? e.shown.title : undefined;
+    },
     did: done.map((id) => didOf(effect.get(id))),
     home: homedir(),
     since: row.since,
+    waiting: cardsWaiting(now),
+    read: { shown: row.shown, now },
   });
   return text.split('\n').map(withoutUnseen).join('\n');
 }
@@ -182,7 +190,7 @@ export function digestView(before: number | undefined, look: LookAtRows): Digest
   return {
     ...{ id: row.id, body, shown: row.shown, ...(row.read !== undefined && { read: row.read }) },
     lines: lines.map((n) => nudgeView(n, look)),
-    text: wordsOf(row, body),
+    text: wordsOf(row, body, Date.now()),
   };
 }
 

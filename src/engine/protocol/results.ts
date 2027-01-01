@@ -426,7 +426,7 @@ type Empty = Record<string, never>;
  */
 export type AssistantTold = { text: string; said?: string };
 
-/** The same about how loud something is (1.40). `tone` is the word that holds now: assistant.tone.end takes it back. */
+/** The same about how loud something is (1.40). `tone` is the word this wrote: assistant.tone.end takes it back. */
 export type ToneTold = AssistantTold & { tone?: number };
 
 /** The same about a wish (1.40). Beside `said` is what quail understood, for the page to send back with `ok`. */

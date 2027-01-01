@@ -209,7 +209,7 @@ export class AssistantService {
       }
       case 'assistant.tone.set': {
         const { params } = frame;
-        if ('address' in params) return outcomeOf(desk.neverRead(params.address));
+        if ('address' in params) return outcomeOf(desk.neverRead(params.address, on));
         return outcomeOf(desk.tone(params.nudge, params.for, params.say, on));
       }
       case 'assistant.tone.end':

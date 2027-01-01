@@ -15,7 +15,7 @@ import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 import { alive } from '../util/alive';
 import { displayText, splitsPair } from '../util/text';
-import { ASSISTANT_SCHEMA } from './assistant-schema';
+import { ASSISTANT_SCHEMA, FROZE_ALL } from './assistant-schema';
 import { IMAGES_SCHEMA, restoreImages, saveImages, withoutImages } from './images';
 import { literally, matchedPart, patternsFor, type SoughtForm, searchedWords, writtenForms } from './match';
 import * as journal from './memory';
@@ -162,8 +162,11 @@ function initSchema(handle: DB): void {
   try {
     handle.exec(SCHEMA);
     handle.exec(IMAGES_SCHEMA);
+    if (handle.prepare(FROZE_ALL).get()) handle.exec('DROP TRIGGER effects_frozen');
     handle.exec(ASSISTANT_SCHEMA);
     handle.exec(INITIATIVE_SCHEMA);
+    // The words that a word about how loud something is took the place of; NULL for none, and for rows from before.
+    addColumn(handle, 'tones', 'replaced', 'TEXT');
     addColumn(handle, 'memories', 'embedding', 'BLOB');
     // The egress guard's taint; NULL for sessions saved before it was kept.
     addColumn(handle, 'sessions', 'egress', 'TEXT');

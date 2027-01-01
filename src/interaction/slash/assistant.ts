@@ -159,8 +159,7 @@ const WORDS: Record<string, Word> = {
   draft: withNumber((at, id) => tell(at, at.desk.draft(id, 'terminal'))),
   quiet: keepQuiet,
   loud: withNumber((at, id) => tell(at, at.desk.endTone(id, 'terminal'))),
-  unread: (at, words) =>
-    words.length === 1 ? tellTone(at, at.desk.neverRead(words[0])) : at.host.notice(USAGE, 'warn'),
+  unread: readNoMore,
   // The same box as /tell-me-when, and the same refusal in a conversation with money records.
   watch: ({ host, arg }) => cmdTellMeWhen({ host, arg: arg.replace(/^watch\s*/, '') }),
   watching: alone(listWatching),
@@ -210,6 +209,20 @@ function keepQuiet(at: At, [number, ...flags]: string[]): void {
   }
   const whose = flags.includes('--anyone') ? 'anyone' : 'person';
   tellTone(at, at.desk.tone(id, whose, flags.includes('--never') ? 'never' : 'digest', 'terminal'));
+}
+
+/** `unread`: one address at once, and all of a domain once the owner read in a box how much that takes. */
+async function readNoMore(at: At, words: string[]): Promise<void> {
+  const { host, desk } = at;
+  if (words.length !== 1) return host.notice(USAGE, 'warn');
+  let told = desk.neverRead(words[0], 'terminal');
+  while (!told.ok && told.said !== undefined) {
+    const choices = [NOT_NOW, { label: 'Read no more of their mail', value: 'yes' }];
+    const choice = await host.confirm({ title: 'Read no more mail from there?', body: told.text, choices });
+    if (choice !== 'yes') return;
+    told = desk.neverRead(words[0], 'terminal', told.said);
+  }
+  tellTone(at, told);
 }
 
 function listWatching(at: At): void {
