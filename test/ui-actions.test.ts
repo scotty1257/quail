@@ -55,6 +55,7 @@ describe('terminalActions', () => {
     expect(actions.filter((a) => a.asks !== undefined).map((a) => [a.value, a.asks])).toEqual([
       ['/image', 'What to draw'],
       ['/rename', 'New title'],
+      ['/tell-me-when', 'What to tell you about'],
       ['/review', 'The words to put after /review'],
       ['/github:issue', 'Usage: /github:issue <number>'],
     ]);

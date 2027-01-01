@@ -156,6 +156,7 @@ describe('the commands it lists', () => {
     const asking = actions.flatMap((a) => ('line' in a.does && a.does.asks ? [[a.does.line, a.does.asks]] : []));
     expect(asking).toEqual([
       ['/rename', 'New title'],
+      ['/tell-me-when', 'What to tell you about'],
       ['/ticket', 'Words to send with /ticket'],
     ]);
   });
