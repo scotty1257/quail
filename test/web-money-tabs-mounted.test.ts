@@ -769,7 +769,8 @@ describe('the transactions', () => {
     await send('Save');
     expect(listed()).toHaveLength(200);
     expect(rowOf('Shop 150').textContent).toContain('Groceries');
-  });
+    // Seconds of work on a busy Mac: past 5 s it failed, and took the tests after it along.
+  }, 30_000);
 
   it('drop the rest of a list whose filter has since changed', async () => {
     const late = held<unknown>();

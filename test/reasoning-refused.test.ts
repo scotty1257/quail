@@ -747,7 +747,8 @@ describe('after a refusal', () => {
       expect(learned.ratio).toBeLessThan(5);
       router.reset();
     }
-  });
+    // It takes 2 s alone, and passed 5 s on a busy Mac.
+  }, 30_000);
 
   it('no words of the reasoning go in its place, with [reasoning] replay = "preserve"', async () => {
     const patch = { reasoning: { replay: { default: 'preserve' as const } }, context: { default: 40_000 } };
