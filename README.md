@@ -853,16 +853,23 @@ or that it hasn't by the end of that day. Name an address or a domain when you c
 there counts, and only then can "at once" wake you at night. Without one, a model decides which mail you mean, and the
 wish stays open until the mail comes from somebody you know or its time is up. It needs the assistant,
 `assistant.initiative` and your mail, and works in the terminal and the Quail app, not in quail web from a browser.
-quail keeps up to 30 wishes, for about 90 days each. Days and "at once" are read in English only, and the screen that
-lists the wishes and ends one is still being built.
+quail keeps up to 30 wishes, for about 90 days each. Days and "at once" are read in English only, and
+`quail assistant watching` lists the wishes, `unwatch 3` ends one.
+
+**What quail told you.** `quail assistant told` lists what quail said by itself that you haven't answered, and `quail
+assistant why 31` says why it told you, and why then. `done 31` clears it, `later 31` brings it back, and `draft 31` has
+quail write an answer that waits for your yes. `quiet 31` keeps mail like it from that person for the summary; add
+`--anyone` for that kind from everyone, or `--never` to not hear of it at all. Each tells you the number to undo it
+with: `loud 4`. `unread ana@example.com` (or `@example.com`) stops quail reading that mail and deletes the text it kept.
+`watch "…"` is `/tell-me-when` from a shell. All of these work after `/assistant` too. `draft`, `watch` and taking back
+a `quiet` need you at a terminal on your Mac, not a script.
 
 At the times in `assistant.digests` (`"8:00, 18:00"`; empty means none) quail makes a summary: what the day holds
 (from 14:00 on, what tomorrow holds), what needs an answer, what is still open, what quail did by itself, what it held
 back, what it gave up and what it couldn't read. It needs no model. One that was missed while the Mac slept comes once
 when you are back, and it waits for quiet hours and meetings to end, so a time inside your quiet hours never comes. The
-first summary also says how many people wait for an answer from the two weeks before you set up mail, at most ten. For
-now you get the notification, with the number of things in it; the screen that shows the whole summary is still being
-built.
+first summary also says how many people wait for an answer from the two weeks before you set up mail, at most ten. The
+notification gives the number of things in it, and `quail assistant summary` prints all of it.
 
 On your phone, quail web's Assistant page shows what the Mac waits on, whole, and when the Mac was last heard. Add it to
 the Home Screen on the iPhone, open it from there and press **Allow notifications** so quail rings the phone when it
@@ -1063,6 +1070,13 @@ It prints a pass/time table per model. Your real memories and todos are never to
 ```sh
 quail eval --models qwen3.5:4b,nemotron-3.5-bolt:e4b --suite code,assistant
 ```
+
+`--suite initiative` measures the model behind the assistant's mail: 40 made-up mails to sort (now, summary, left out),
+six things to watch for, and ten sentences as typed after `/tell-me-when`. It passes when nothing a person wrote is left
+out, at most 3 mails are wrongly "now", all six are found and 9 of 10 sentences are read right. Each miss shows what was
+expected, what the model said and what quail made of it. Your own mail is never read. Without `--models` it measures
+your fast model on the mails and the assistant's model on the sentences; a hosted model is only asked when you name it.
+It runs by itself, without `--tasks` or `--runs`. docs/performance.md has how two local models did.
 
 #### Repeats and comparing two runs
 
