@@ -9553,22 +9553,34 @@ button.row-title:disabled {
   stroke-linejoin: round;
 }
 
+/* A curve's values that stand alone, as x! has at whole numbers: lines of no length, which their round ends make dots. */
+.card-graph-points {
+  fill: none;
+  stroke: var(--card-curve);
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+
 .card-graph-curve[data-curve="0"],
+.card-graph-points[data-curve="0"],
 .card-graph-dot[data-curve="0"] {
   --card-curve: var(--quail-chart-1);
 }
 
 .card-graph-curve[data-curve="1"],
+.card-graph-points[data-curve="1"],
 .card-graph-dot[data-curve="1"] {
   --card-curve: var(--quail-chart-8);
 }
 
 .card-graph-curve[data-curve="2"],
+.card-graph-points[data-curve="2"],
 .card-graph-dot[data-curve="2"] {
   --card-curve: var(--quail-chart-6);
 }
 
 .card-graph-curve[data-curve="3"],
+.card-graph-points[data-curve="3"],
 .card-graph-dot[data-curve="3"] {
   --card-curve: var(--quail-chart-7);
 }

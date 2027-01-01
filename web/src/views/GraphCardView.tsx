@@ -1,13 +1,22 @@
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { type KeyboardEvent, type PointerEvent, type ReactNode, useId, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { GraphCard } from '../../../src/interaction/card';
 import { compileFormula, type Formula } from '../../../src/interaction/graphmath';
 import { graphSentences } from '../../../src/interaction/graphwords';
 import { LINE_DASHES } from '../chart';
 import {
   type AxisLabel,
-  curvePath,
+  curveDrawings,
   GRAPH_MOVES,
   type GraphAxes,
   type GraphView,
@@ -128,7 +137,15 @@ function Graph({ card, formulas }: { card: GraphCard; formulas: Formula[] }): Re
   const [picked, setPicked] = useState<number>();
   const [said, setSaid] = useState<Said>();
 
-  const paths = useMemo(() => formulas.map(({ at }) => curvePath(at, view, size)), [formulas, view, size]);
+  const curves = useMemo(
+    () =>
+      curveDrawings(
+        formulas.map(({ at }) => at),
+        view,
+        size,
+      ),
+    [formulas, view, size],
+  );
   const axes = useMemo(() => graphAxes(view, size), [view, size]);
   // A drag or a pinch moves the curves under the pointer, and what it is at then is not what anyone asks.
   const isMoving = state.drag?.moving || state.pinch !== undefined;
@@ -249,8 +266,11 @@ function Graph({ card, formulas }: { card: GraphCard; formulas: Formula[] }): Re
             <Grid axes={axes} size={size} />
             {/* Over a curve a halo would look like a gap in it, and a gap is where a curve has no value. */}
             <Numbers labels={axes.labels} className="card-graph-halo" />
-            {paths.map((d, i) => (
-              <CurveLine key={i} curve={i} d={d} />
+            {curves.map(({ line, dots }, i) => (
+              <Fragment key={i}>
+                <CurveLine curve={i} d={line} />
+                {dots && <path className="card-graph-points" data-curve={i} d={dots} />}
+              </Fragment>
             ))}
             <Numbers labels={axes.labels} className="card-graph-number" />
             {crosshair !== null && <Crosshair x={crosshair} values={values} view={view} size={size} />}

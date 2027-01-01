@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { compileFormula, GRAPH_MAX_X, GRAPH_MAX_Y, isSpan, type Span } from '../src/interaction/graphmath';
+import { type Curve, compileFormula, GRAPH_MAX_X, GRAPH_MAX_Y, isSpan, type Span } from '../src/interaction/graphmath';
 import {
-  curvePath,
+  curveDrawings,
   GRAPH_MOVES,
   type GraphView,
   graphAxes,
@@ -14,11 +14,13 @@ import {
   xAt,
   yOn,
 } from '../web/src/graph';
+import type { Size } from '../web/src/map';
 import { type Gestures, type Input, PAN_STEP, START } from '../web/src/mapgesture';
 
 const SIZE = { width: 640, height: 320 };
 const VIEW: GraphView = { x: [-5, 5], y: [-2, 2] };
 const at = (text: string) => compileFormula(text).at;
+const curvePath = (curve: Curve, view: GraphView, size: Size) => curveDrawings([curve], view, size)[0].line;
 const close = (got: Span, want: Span) => got.forEach((v, i) => void expect(v).toBeCloseTo(want[i], 9));
 /** Every number in a path. */
 const numbers = (d: string) => (d.match(/-?[\d.]+(?:e[+-]?\d+)?|NaN|Infinity/g) ?? []).map(Number);
@@ -146,14 +148,24 @@ describe('a curve on the page', () => {
       }
   });
 
-  it('works out no more points for a curve that breaks everywhere than a page can take in a frame or two', () => {
+  it('draws a value that stands alone as a dot, in view only', () => {
+    const [{ line, dots }] = curveDrawings([at('x!')], { x: [-1, 4], y: [-1, 7] }, SIZE);
+    expect(line).toBe('');
+    expect(dots).toBe('M128 240h0M256 240h0M384 200h0M512 40h0');
+    expect(curveDrawings([at('x!')], VIEW, SIZE)[0].dots.match(/M/g)).toHaveLength(3);
+    expect(curveDrawings([at('1/x')], VIEW, SIZE)[0].dots).toBe('');
+  });
+
+  it('works out four curves that break everywhere in no more points than a page can take in a redraw', () => {
     let asked = 0;
-    const curve = at('tan(1000x)');
-    const counted = (x: number) => {
-      asked += 1;
-      return curve(x);
-    };
-    curvePath(counted, { x: [-1e6, 1e6], y: [-2, 2] }, { width: 1200, height: 360 });
+    const curves = [1000, 1001, 1002, 1003].map((n) => {
+      const curve = at(`tan(${n}x)`);
+      return (x: number) => {
+        asked += 1;
+        return curve(x);
+      };
+    });
+    curveDrawings(curves, { x: [-1e6, 1e6], y: [-2, 2] }, { width: 1200, height: 360 });
     expect(asked).toBeLessThan(150_000);
   });
 });
@@ -176,6 +188,21 @@ describe('the axes of a graph', () => {
     expect(across.length).toBeGreaterThan(3);
     for (const label of across) expect(label.y).toBeGreaterThan(300);
     for (const label of labels.filter((l) => l.anchor !== 'middle')) expect(label.x).toBeLessThan(10);
+  });
+
+  it('are never struck through by their own line, wherever it stands', () => {
+    for (let top = 0; top <= 4; top += 0.01) {
+      const { zero, labels } = graphAxes({ x: [-5, 5], y: [top - 4, top] }, SIZE);
+      for (const { text, y } of labels.filter((label) => label.axis === 'x'))
+        if (zero.y !== undefined)
+          expect(zero.y <= y - 9 || zero.y >= y + 2, `${text} at ${y}, 0 at ${zero.y}`).toBe(true);
+    }
+  });
+
+  it('stand under the line of a curve that only rises from 0, as x^2 is fitted, clear of the curve', () => {
+    const { labels } = graphAxes({ x: [-5, 5], y: [-1.25, 26.25] }, { width: 640, height: 333 });
+    const axisY = (26.25 / 27.5) * 333;
+    for (const { y } of labels.filter((label) => label.axis === 'x')) expect(y).toBeGreaterThan(axisY);
   });
 
   it('have numbers that all differ, stay on the drawing and never touch, at any zoom and width', () => {

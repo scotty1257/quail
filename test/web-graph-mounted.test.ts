@@ -59,6 +59,15 @@ describe('a graph on the page', () => {
     expect(looks('.card-graph-key')).toEqual(looks('.card-graph-view'));
   });
 
+  it('draws a curve of separate points as dots in its colour', async () => {
+    await show({ ...GRAPH, formulas: ['x', 'x!'] });
+    const [dots, ...more] = all('.card-graph-points');
+    expect(more).toEqual([]);
+    expect(dots.getAttribute('data-curve')).toBe('1');
+    expect(dots.getAttribute('d')?.match(/M/g)).toHaveLength(3);
+    expect(dots.getAttribute('stroke-dasharray')).toBeNull();
+  });
+
   it('draws the numbers over the curves, and their halos under them, where they look like no gap in a line', () => {
     const order = drawing()
       .querySelectorAll('.card-graph-halo, .card-graph-curve, .card-graph-number')

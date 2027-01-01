@@ -1,4 +1,5 @@
 import {
+  allowanceFor,
   type Curve,
   GRAPH_MAX_X,
   GRAPH_MAX_Y,
@@ -100,27 +101,45 @@ function clipped(a: Point, b: Point, top: number, bottom: number): [Point, Point
   return [within(a), within(b)];
 }
 
+/** A curve as two SVG paths, either of them empty: its lines, and a point for each value that stands alone, as x! has. */
+export interface CurveDrawing {
+  line: string;
+  dots: string;
+}
+
 /**
- * A curve as an SVG path with a point for each pixel across, parted where the curve is and wherever it leaves the
- * drawing. It is cut off here and not by a clipPath, since beside a pole a y can be 1e300, which no browser draws.
+ * The curves with a point for each pixel across, parted where a curve is and wherever it leaves the drawing. They are
+ * cut off here and not by a clipPath, since beside a pole a y can be 1e300, which no browser draws. They share one
+ * allowance of points to work out, so that four wild ones don't hold up a drag.
  */
-export function curvePath(at: Curve, view: GraphView, size: Size): string {
+export function curveDrawings(curves: Curve[], view: GraphView, size: Size): CurveDrawing[] {
+  const allowance = allowanceFor(curves.length);
   const [xPixel, yPixel] = [xOn(view, size), yOn(view, size)];
   const onDrawing = ({ x, y }: Point): Point => ({ x: xPixel(x), y: clamp(yPixel(y), -FAR, FAR) });
-  const written = ({ x, y }: Point) => `${tenth(x)} ${tenth(y)}`;
+  return curves.map((at) => {
+    const runs = sampleCurve(at, view.x, Math.round(size.width) + 1, allowance).map((run) => run.map(onDrawing));
+    return {
+      line: runs.map((run) => linePath(run, size.height)).join(''),
+      dots: runs.map((run) => (run.length === 1 ? dotPath(run[0], size.height) : '')).join(''),
+    };
+  });
+}
+
+const written = ({ x, y }: Point) => `${tenth(x)} ${tenth(y)}`;
+
+/** A line of no length, which the stroke's round ends make a dot (app.css). */
+const dotPath = (point: Point, height: number) => (point.y >= 0 && point.y <= height ? `M${written(point)}h0` : '');
+
+/** What of one unbroken run lies on the drawing. */
+function linePath(run: Point[], height: number): string {
   let d = '';
-  for (const run of sampleCurve(at, view.x, Math.round(size.width) + 1)) {
-    const points = run.map(onDrawing);
-    let pen: Point | undefined;
-    points.forEach((point, i) => {
-      // A run of one point is a line to itself, which the round end of the stroke makes a dot.
-      if (i === 0 && points.length > 1) return;
-      const line = clipped(points[Math.max(0, i - 1)], point, -PAST_EDGE, size.height + PAST_EDGE);
-      if (!line) return;
-      if (pen !== line[0]) d += `M${written(line[0])}`;
-      d += `L${written(line[1])}`;
-      pen = line[1];
-    });
+  let pen: Point | undefined;
+  for (let i = 1; i < run.length; i++) {
+    const line = clipped(run[i - 1], run[i], -PAST_EDGE, height + PAST_EDGE);
+    if (!line) continue;
+    if (pen !== line[0]) d += `M${written(line[0])}`;
+    d += `L${written(line[1])}`;
+    pen = line[1];
   }
   return d;
 }
@@ -178,9 +197,12 @@ const inside = (at: number, length: number) => (at >= 0 && at <= length ? at : u
 const isClear = (a: AxisLabel, others: AxisLabel[]) =>
   others.every((b) => Math.abs(a.y - b.y) >= LINE || a.left + a.width + 2 <= b.left || b.left + b.width + 2 <= a.left);
 
-/** The numbers along x, under its axis, or at the nearer edge while that is out of sight. */
+/** The numbers along x, under its axis, over one with no room below, or at the nearer edge while it is out of sight. */
 function labelsAcross(ticks: Tick[], zero: GraphAxes['zero'], axisY: number, size: Size): AxisLabel[] {
-  const y = clamp(axisY + LINE, LINE, size.height - FROM_AXIS);
+  const lowest = size.height - FROM_EDGE + 1;
+  // A curve that only rises from 0 has its axis this near the edge, and its numbers would be in its way over the line.
+  const isOver = zero.y !== undefined && axisY + LINE - 3 > lowest;
+  const y = isOver ? axisY - FROM_AXIS : clamp(axisY + LINE, LINE, lowest);
   return ticks.map(({ text, at }) => {
     const width = widthOf(text);
     // With both axes in view their one 0 stands in the corner they make, clear of the line down through it.
