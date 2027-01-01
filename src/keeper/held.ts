@@ -8,8 +8,10 @@ import { clockSaid } from '../autonomy/said';
 import type { Config } from '../config';
 import { HOLD_AGAIN, putStateRow, readEffect, stateRows, withdraw, worldNow } from '../store/assistant';
 import { getDb } from '../store/db';
+import { cardsThatCameBack } from '../store/planned';
 import { holdNow } from './holds';
 import { newestRow } from './news';
+import { newsOfPlanned, watchPlanned } from './planned';
 import type { Troubles } from './troubles';
 import type { KeeperParts, Presence } from './types';
 
@@ -191,23 +193,25 @@ export class HeldRows {
   async doWhatIsDue(): Promise<void> {
     for (const id of idsOf(DUE, { now: this.parts.now() })) {
       if (!this.o.mayGoOn()) return;
-      const hadItsTime = readEffect(id)?.notBefore != null;
       await this.look(id);
-      // Apart from look(): a notice that can't be given is no act that wasn't begun.
-      if (hadItsTime)
-        await this.o.troubles.during(`The owner was not told of the act ${id}`, () => this.tellMissed(id));
     }
   }
 
+  /** Notes what is planned, before anything can become of it: the records may be found replaced, or quail paused. */
+  watchPlanned(): void {
+    watchPlanned(this.parts.now());
+  }
+
   /**
-   * Tells the owner that what they planned did not go out, and waits for them again or has failed: they count on it, and
-   * tellNew() looks at new rows alone. Once, since a row is no longer held by then.
+   * Tells the owner of each planned act that did not go out at its time. `isLooking`: the sources are at work, and not
+   * just begun. One notice that can't be given keeps nobody from the next.
    */
-  private tellMissed(id: number): void {
-    const row = readEffect(id);
-    if (row?.state === 'failed') this.parts.notify({ what: 'failed', effect: id, title: row.shown.title });
-    // Initiative's cards have a nudge of their own (16.7).
-    if (row?.state === 'waiting' && row.origin !== 'initiative') this.tellWaiting(id);
+  tellPlanned(isLooking: boolean): void {
+    this.o.troubles.forEach(
+      newsOfPlanned(this.parts.now(), isLooking),
+      (n) => `The owner was not told of the act ${n.effect}`,
+      (n) => this.parts.notify(n),
+    );
   }
 
   /** One that throws was not begun, and is as it was. */
@@ -294,7 +298,8 @@ export class HeldRows {
     putStateRow(TOLD_NEW, String(fresh[fresh.length - 1].id), this.parts.now());
     const now = this.parts.now();
     for (const row of fresh.filter((r) => isHeldForThem(r, now))) this.tellHeld(row.id);
-    const card = fresh.find((r) => r.state === 'waiting' && r.origin !== 'initiative');
+    const back = new Set(cardsThatCameBack()); // each has a notice of its own (tellPlanned)
+    const card = fresh.find((r) => r.state === 'waiting' && r.origin !== 'initiative' && !back.has(r.id));
     if (card) this.tellWaiting(card.id);
   }
 

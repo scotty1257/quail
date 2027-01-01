@@ -13,6 +13,7 @@ import type { AssistantNotice } from '../keeper/types';
 import { withdraw } from './assistant';
 import { ANY_JSON, jsonOf, LABEL, maybe, oneOf, SOURCE_NAME, WRITER } from './columns';
 import { getDb, inTransaction } from './db';
+import { cardsThatCameBack } from './planned';
 
 /**
  * What quail could say to the owner by itself, and what it is asked about that (section 9 of
@@ -107,12 +108,15 @@ WHERE (state IN ('new', 'ready') AND by <= :now) OR (state = 'shown' AND coalesc
 
 /**
  * Cards of quail's own looks that lie there too long: their nudge is over, was shown two days ago, or `:most` newer
- * ones wait.
+ * ones wait. Not one the owner had said yes to and that came back (`:back`, a JSON list): that nudge was about the first
+ * card, and they count on this one.
  */
 export const OLD_CARDS = `SELECT e.id FROM effects e LEFT JOIN nudges n ON n.cause = e.cause
-WHERE e.state = 'waiting' AND e.origin = 'initiative' AND (n.state IN ('silent', 'ended')
+WHERE e.state = 'waiting' AND e.origin = 'initiative' AND e.id NOT IN (SELECT value FROM json_each(:back))
+  AND (n.state IN ('silent', 'ended')
   OR n.shown <= :now - 172800000 OR e.id NOT IN (SELECT id FROM effects
-    WHERE state = 'waiting' AND origin = 'initiative' ORDER BY id DESC LIMIT :most))`;
+    WHERE state = 'waiting' AND origin = 'initiative' AND id NOT IN (SELECT value FROM json_each(:back))
+    ORDER BY id DESC LIMIT :most))`;
 
 /** Somebody at this place already gets an answer, or got one after `since`: the newest mail that waits for it. */
 export const ANSWERING = `SELECT id, state, changed FROM effects WHERE scope = :scope AND cause <> :cause
@@ -498,7 +502,7 @@ export const expireNudges = (now: number): number => Number(getDb().prepare(EXPI
 export const oldCards = (now: number, most: number): number[] =>
   getDb()
     .prepare(OLD_CARDS)
-    .all({ now, most })
+    .all({ now, most, back: JSON.stringify(cardsThatCameBack()) })
     .map(({ id }) => Number(id));
 
 /**
@@ -577,7 +581,10 @@ const NOTICE = z.discriminatedUnion('what', [
     screen: YES,
   }),
   z.object({ what: z.literal('unknown'), effect: z.int(), title: z.string().optional() }),
-  z.object({ what: z.literal('failed'), effect: z.int(), title: z.string().optional() }),
+  z.object({
+    ...{ what: z.literal('failed'), effect: z.int(), title: z.string().optional() },
+    how: z.enum(['again', 'late', 'over', 'replaced', 'unreadable']).optional(),
+  }),
   z.object({ what: z.literal('source'), source: SOURCE_NAME }),
   z.object({
     what: z.literal('nudge'),

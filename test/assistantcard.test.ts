@@ -189,6 +189,7 @@ describe('when it goes out', () => {
     expect(goesOut({ due: NOW + 10 * MINUTE }, NOW)).toBe('at 14:32, in 10:00');
     expect(goesOut({ due: NOW + 61 * MINUTE }, NOW)).toBe('at 15:23');
     expect(goesOut({ due: NOW }, NOW)).toBe('in a moment');
+    expect(goesOut({ due: NOW - 20 * MINUTE }, NOW)).toBe('as soon as quail can');
     expect(goesOut({}, NOW)).toBe('once you are back at your Mac');
   });
 });

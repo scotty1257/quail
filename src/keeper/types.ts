@@ -196,8 +196,11 @@ export type AssistantNotice =
   /** `again`: its hold started again, because nobody was here. `screen`: it will use the mouse and keyboard. */
   | { what: 'held'; effect: number; due: number; title?: string; again?: true; screen?: true }
   | { what: 'unknown'; effect: number; title?: string }
-  /** What was planned for a time and was not done at it. */
-  | { what: 'failed'; effect: number; title?: string }
+  /**
+   * What was planned for a time and was not done at it: it failed. Or, by `how`: it is a card `again`, is `late` and
+   * waits for its source, its time is `over`, the records were `replaced` and nobody knows, or its row is `unreadable`.
+   */
+  | { what: 'failed'; effect: number; title?: string; how?: 'again' | 'late' | 'over' | 'replaced' | 'unreadable' }
   | { what: 'source'; source: SourceName }
   /** `replaces`: the nudge whose notification this one takes the place of, without sound. */
   | { what: 'nudge'; nudge: number; kind: string; title: string; text: string; more?: number; replaces?: number }

@@ -110,6 +110,8 @@ const askingSaid = (e: EffectView, how: string): string =>
 /** When a held one goes out: "at 14:32, in 6:12". */
 export function goesOut({ due }: Pick<EffectView, 'due'>, now: number): string {
   if (due === undefined) return 'once you are back at your Mac';
+  // One planned for a time waits after a sleep, in a pause, and for the mail source to look.
+  if (due <= now - MINUTE) return 'as soon as quail can';
   if (due <= now) return 'in a moment';
   const at = `at ${clockSaid(due, now)}`;
   return due - now < HOUR ? `${at}, in ${leftSaid(due - now)}` : at;

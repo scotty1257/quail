@@ -109,6 +109,7 @@ export class Shift {
 
   /** Step 2: compares the records, and has the jobs that were cut off with the last keeper wait again. */
   private putInOrder(now: number): void {
+    this.held.watchPlanned(); // first, since replaced records take back what was planned
     checkEpoch();
     cutOff(null, now);
     this.held.beginToTell();
@@ -120,8 +121,10 @@ export class Shift {
     this.o.say('paused');
     this.quiet();
     const isOn = this.o.isOn() === 'on';
+    this.held.watchPlanned();
     if (isOn) this.held.askAgainAboutAll('paused');
     this.held.tellUnknown();
+    this.held.tellPlanned(false);
     if (!isOn) return;
     const now = this.parts.now();
     this.troubles.forEach(
@@ -186,11 +189,13 @@ export class Shift {
   private steps(): [name: string, step: () => unknown][] {
     const { parts, held, news, work, featuresOn: on } = this;
     return [
+      ['Noting what is planned', () => held.watchPlanned()],
       ['Looking after what was left unfinished', () => settleUnfinished(parts.now())],
       ['Ending old cards', () => !this.isCatchingUp() && held.endOldCards()],
       // Before what is due: one whose hold ran out meanwhile is told of there, when it is held again.
       ['Saying what is held or waits', () => held.tellNew()],
       ['Doing what is due', () => held.doWhatIsDue()],
+      ['Saying what did not go out at its time', () => held.tellPlanned(!this.isCatchingUp())],
       ['Saying what nobody can tell', () => held.tellUnknown()],
       ['Opening the sources', () => this.openSources()],
       ['Reading what came in', () => news.handOut(on(), parts.now()) && this.o.again()],

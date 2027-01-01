@@ -52,6 +52,8 @@ export function momentSaid(at: number, now: number): string {
  */
 export function goesOutAt(due: number | undefined, now: number): string {
   if (due === undefined) return 'Waits until you are back';
+  // A planned one waits after a sleep, in a pause, and for the mail source to look.
+  if (due <= now - MINUTE) return 'Goes out as soon as Quail can';
   return dayKey(due) === dayKey(now) ? `Goes out at ${clockOf(due)}` : `Goes out ${momentSaid(due, now)}`;
 }
 
@@ -72,10 +74,8 @@ export function countdown(due: number | undefined, viewNow: number, since: numbe
   if (due === undefined) return 'Waits until you are back';
   const now = viewNow + Math.max(0, since);
   const left = due - now;
-  // A planned one waits after a sleep, in a pause, and for the mail source to look.
-  if (left <= -MINUTE) return 'Goes out as soon as Quail can';
-  if (left <= 0) return 'Going out now.';
-  if (left < HOUR) return `Goes out in ${leftSaid(left)}`;
+  if (left <= 0 && left > -MINUTE) return 'Going out now.';
+  if (left > 0 && left < HOUR) return `Goes out in ${leftSaid(left)}`;
   return goesOutAt(due, now);
 }
 

@@ -256,7 +256,10 @@ function goingItems(
   return [
     { type: 'separator' },
     ...going.flatMap(({ effect, due }): MenuItemConstructorOptions[] => [
-      { label: `Going out at ${clockAt(due, now)}`, enabled: false },
+      {
+        label: due <= now - 60_000 ? 'Goes out as soon as Quail can' : `Going out at ${clockAt(due, now)}`,
+        enabled: false,
+      },
       { label: 'Stop', click: () => send({ kind: 'stopHeld', effect }) },
     ]),
   ];

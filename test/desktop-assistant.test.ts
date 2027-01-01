@@ -439,6 +439,14 @@ describe('the messages of the assistant between the main process and the engine'
     for (const day of [undefined, 'yesterday']) expect(sent({ ...notice, day })).toBeUndefined();
   });
 
+  it('keeps how a planned act did not go out, which its words go by', () => {
+    for (const how of ['again', 'late', 'over', 'replaced', 'unreadable'] as const) {
+      const notice = { what: 'failed', effect: 4, how };
+      const sent = { type: 'notice', notice, details: false, way: 'silent', row: 7 };
+      expect(asEngineToMain(sent)).toMatchObject({ notice });
+    }
+  });
+
   it('drops a notice it cannot read, one that names no act for its Stop, and one without its row', () => {
     for (const notice of [
       { what: 'held', due: 1 },
@@ -446,6 +454,7 @@ describe('the messages of the assistant between the main process and the engine'
       { what: 'held', effect: 4 },
       { what: 'unknown' },
       { what: 'failed' },
+      { what: 'failed', effect: 4, how: 'sent' },
       { what: 'source', source: 'diary' },
       { what: 'waiting', count: 0 },
       { what: 'allowed', effect: 4 },
@@ -511,6 +520,12 @@ describe('the menu bar', () => {
     (menu[5].click as () => void)();
     expect(send.mock.calls).toEqual([[{ kind: 'stopHeld', effect: 9 }]]);
     expect(labels().join()).not.toContain('Going out');
+    // One planned for a time that waits for quail long after it.
+    const late = trayMenu(
+      { status: quiet, conversations: NO_CONVERSATIONS, going: [{ effect: 4, due: NOON - 20 * 60_000 }] },
+      ...(['/Users/me', send, NOON] as const),
+    );
+    expect(late[2].label).toBe('Goes out as soon as Quail can');
   });
 
   it('has neither while the assistant is off', () => {

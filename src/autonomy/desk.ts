@@ -37,7 +37,7 @@ import {
 } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
 import { effectTool } from '../tools/assistant/effecttools';
-import { onSameClock, TIME_PASSED } from '../tools/assistant/mail';
+import { ASSISTANT_OFF, onSameClock, TIME_PASSED } from '../tools/assistant/mail';
 import { plainLine } from '../util/text';
 import {
   type Allowable,
@@ -620,6 +620,7 @@ class OwnersDesk implements Desk {
   private async checkAgain(row: EffectRow): Promise<string | undefined> {
     const call = this.asShown(row);
     const refusal = await this.refusalOf(call, row);
+    if (refusal?.summary === ASSISTANT_OFF) refuse(inOrdinaryLine(refusal.output)); // the card can be answered later
     if (refusal) this.over(row.id, inOrdinaryLine(refusal.output));
     return this.newsRead(row, call);
   }

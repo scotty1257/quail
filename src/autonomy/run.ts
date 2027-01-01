@@ -13,6 +13,7 @@ import {
   withdraw,
 } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
+import { ownerKnowsOf } from '../store/planned';
 import { isAnswer } from '../tools/assistant/mail';
 import { tildify } from '../util/format';
 import { displayText, headText, plainLine } from '../util/text';
@@ -45,7 +46,8 @@ const LEFT_MS = 5 * 60_000;
 
 const NOT_WHAT_WAS_ASKED = 'What was saved for this is not what was asked.';
 const NO_LONGER_ALLOWED = 'Quail may not do this by itself any more.';
-const TOO_LATE = 'Its time had passed, so nothing was done.';
+/** The keeper tells of a planned act by it (keeper/planned.ts). */
+export const TOO_LATE = 'Its time had passed, so nothing was done.';
 const WAS_STOPPED = 'Quail was stopped while it did this.';
 const TOOK_TOO_LONG = 'It took too long, so quail stopped it.';
 const CANT_TELL = "Quail can't tell whether it was done. Look there, then say.";
@@ -146,7 +148,7 @@ function askedAgainWith(why: string, row: EffectRow, now: number): string {
  * knows only once the source has looked, after a start, a sleep or a night without a network. Not while the source is
  * off, as nobody looks then. Fails closed: settings that can't be read throw, and the row stays as it is.
  */
-function waitsForLook(row: EffectRow, now: number): boolean {
+export function waitsForLook(row: EffectRow, now: number): boolean {
   if (row.notBefore === null || row.tool !== 'mail' || !isAnswer(row.args)) return false;
   if (!readConfig(configPath()).sources.mail) return false;
   const source = parseSource(getDb().prepare("SELECT * FROM sources WHERE name = 'mail'").get());
@@ -396,6 +398,19 @@ async function perform(claimed: Claimed & { isMine: true }, o: RunOptions): Prom
  * `sending` afterwards has no end yet: another process is at it, or its end could not be written.
  */
 export async function runEffect(id: number, o: RunOptions): Promise<EffectRow> {
+  const row = await claimAndPerform(id, o);
+  if (o.byOwner && row.notBefore !== null) noteOwnerKnows(id, o.now());
+  return row;
+}
+
+/** The act is over by then, so this may not throw: the worst that comes of it is a notice of what they know. */
+function noteOwnerKnows(id: number, now: number): void {
+  try {
+    ownerKnowsOf(id, now);
+  } catch {}
+}
+
+async function claimAndPerform(id: number, o: RunOptions): Promise<EffectRow> {
   if (getDb().isTransaction)
     throw new Error("An act can't begin in a transaction: its row has to be on the disk first.");
   checkEpochOnce();

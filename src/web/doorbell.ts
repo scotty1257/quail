@@ -172,6 +172,7 @@ export function ringNote(card: Pick<Posted, 'name' | 'what' | 'due'>, now: numbe
 function goesOutIn(due: number | undefined, now: number): string {
   if (due === undefined) return 'It goes out soon.';
   const minutes = Math.round((due - now) / 60_000);
+  if (due <= now - 60_000) return 'It goes out as soon as Quail can.';
   if (minutes <= 0) return 'It goes out now.';
   if (minutes === 1) return 'It goes out in 1 minute.';
   if (minutes < 90) return `It goes out in ${minutes} minutes.`;

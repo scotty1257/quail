@@ -44,6 +44,26 @@ describe('a notification', () => {
       "Something you planned wasn't sent / Ask for it again on the Assistant page, or type quail assistant again 4.",
     ],
     [
+      { what: 'failed', effect: 4, how: 'over' },
+      "Something you planned wasn't sent / Ask for it again on the Assistant page, or type quail assistant again 4.",
+    ],
+    [
+      { what: 'failed', effect: 4, how: 'again', title: TITLE },
+      "Something you planned wasn't sent / It needs your answer again. Open the Assistant page to read why.",
+    ],
+    [
+      { what: 'failed', effect: 4, how: 'late', title: TITLE },
+      "Something you planned is late / Quail can't look for new mail, so it doesn't know whether they have written again. Check Mail on the Assistant page, or press Send now there.",
+    ],
+    [
+      { what: 'failed', effect: 4, how: 'replaced', title: TITLE },
+      "Quail isn't sure something you planned was sent / Its records were replaced. Look in your sent mail before you ask for it again.",
+    ],
+    [
+      { what: 'failed', effect: 4, how: 'unreadable' },
+      "Something you planned wasn't sent / Quail can't read it any more. Write it again, or ask quail to.",
+    ],
+    [
       { what: 'source', source: 'calendar' },
       "Quail can't read your calendar any more / Open the Assistant page to see why.",
     ],
@@ -83,7 +103,11 @@ describe('a notification', () => {
     ],
     [
       { what: 'failed', effect: 4, title: TITLE },
-      "Quail didn't send what you planned / Send a mail to ana@example.com. It was not sent. Ask for it again on the Assistant page, or type quail assistant again 4.",
+      "Quail didn't send what you planned / Send a mail to ana@example.com. Ask for it again on the Assistant page, or type quail assistant again 4.",
+    ],
+    [
+      { what: 'failed', effect: 4, how: 'again', title: TITLE },
+      "Quail didn't send what you planned / Send a mail to ana@example.com. It needs your answer again. Open the Assistant page to read why.",
     ],
     [{ what: 'nudge', nudge: 1, kind: 'reply', title: 'Ana asks', text: 'Lunch?' }, 'Ana asks / Lunch?'],
     [

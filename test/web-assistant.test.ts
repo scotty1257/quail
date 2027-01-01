@@ -125,6 +125,7 @@ describe('the countdown', () => {
 
   it('says the time once for a screen reader, which hears no ticking', () => {
     expect(goesOutAt(AT + 10 * MINUTE, AT)).toBe('Goes out at 09:41');
+    expect(goesOutAt(AT - 20 * MINUTE, AT)).toBe('Goes out as soon as Quail can');
   });
 
   it('says a moment by its clock today and by its day on another, and the engine’s now by the steady clock', () => {

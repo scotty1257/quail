@@ -961,6 +961,7 @@ export class ToolRunner {
       return { ...proposed, leftOut: await this.leftOutOf(tool.brings?.(edited.args as never), opts.signal) };
     }
     if (!hasSameFiles(before?.shown, proposed?.shown)) return { problem: OTHER_FILES, stopped: true };
+    if (before?.notBefore !== proposed?.notBefore) return { problem: OTHER_TIME, stopped: true };
     const pre = await this.host.runHook('PreToolUse', opts.signal, { tool: tool.name, args: edited.args });
     for (const text of pre?.warnings ?? []) yield { type: 'notice', text };
     if (pre?.block) return { problem: hookedEdit(pre.block), stopped: true };
@@ -1190,6 +1191,9 @@ const LEFT_OUT = 'left out';
 
 /** Why a call the owner changed can't run when the tool found other files for it than it had for the card. */
 const OTHER_FILES = "its files aren't the ones on the card any more";
+
+/** The same for the time it goes out at, which the owner read on the card: this Mac can be in another zone by now. */
+const OTHER_TIME = "the time it goes out at isn't the one on the card any more";
 
 /**
  * A result that the model may not have, with `leftOut` in its place. Built up from what tells of the call and not of its

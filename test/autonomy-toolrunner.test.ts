@@ -400,6 +400,33 @@ describe('an act in a chat', () => {
     ]);
   });
 
+  it('is not done after a change when it would go out at another time than the one on the card', async () => {
+    const act = standIn('mail.send');
+    const at = Date.now() + 3_600_000;
+    for (const [before, after] of [
+      [at, at + 3_600_000],
+      [at, undefined],
+      [undefined, at],
+    ]) {
+      let notBefore = before;
+      const { tool } = acting(({ text }) =>
+        draftFor('mail.send', {
+          shown: { title: 'Send a mail to Ana', rows: [], body: text },
+          ...(notBefore !== undefined && { notBefore }),
+        }),
+      );
+      const approve = () => {
+        notBefore = after;
+        return { edit: { text: 'Yes, at ten.' } };
+      };
+      const r = await harness([tool], { approve }).run({ text: 'Yes.' });
+      expect(r).toMatchObject({ isError: true, summary: "can't run as you changed it" });
+      expect(r.stored).toContain("the time it goes out at isn't the one on the card any more");
+    }
+    expect(act.asked).toEqual([]);
+    expect(rows()).toEqual([]);
+  });
+
   it('is not done after a change when its files are others by then, which were on no card', async () => {
     const act = standIn('mail.send');
     const file = (name: string, over: Partial<FileShown> = {}): FileShown => ({

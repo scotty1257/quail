@@ -142,7 +142,7 @@ export interface SetTime {
 }
 
 /** What `at` may look like. The zone is there in a saved row, and a call may name one. Seconds only as :00. */
-const AT = /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})(?::00)?(?: ([A-Za-z][\w+/-]*))?$/;
+const AT = /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})(?::00)?(?: ([A-Za-z][\w+/-]*|[+-]\d{2}:\d{2}))?$/;
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -217,6 +217,8 @@ export function onSameClock(at: string, saved: string): string {
 const MOST_DAYS_AHEAD = 60;
 /** The summary of the refusal of a time that is over. The desk knows it by this, since a card can outlast its time. */
 export const TIME_PASSED = 'time passed';
+/** The summary of the refusal while the assistant is off: a switch the owner can turn, so their card stays. */
+export const ASSISTANT_OFF = 'the assistant is off';
 
 /** Why a mail can't wait for this time, by the clock and the settings as they are now. */
 function planProblem({ ms, said }: SetTime, now: number): { output: string; summary?: string } | undefined {
@@ -229,7 +231,10 @@ function planProblem({ ms, said }: SetTime, now: number): { output: string; summ
     return { output: `Quail can plan a mail for at most ${MOST_DAYS_AHEAD} days ahead. Give an earlier time.` };
   // Only the keeper sends it then, and there is none while the assistant is off.
   if (!readConfig(configPath()).assistant.on)
-    return { output: 'Quail can only send later while the assistant is on. Turn it on first.' };
+    return {
+      output: 'Quail can only send later while the assistant is on. Turn it on first.',
+      summary: ASSISTANT_OFF,
+    };
   return undefined;
 }
 

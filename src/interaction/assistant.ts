@@ -213,12 +213,37 @@ const unknownText = ({ title }: NoticeOf<'unknown'>): NoticeText =>
     ? { title: "Quail isn't sure something was sent", body: 'Look at it on the Assistant page.' }
     : { title: "Quail isn't sure this was done", body: `${title}. Look at it on the Assistant page.` };
 
-/** Something planned that was not done: the owner counts on it, so this says what to do next. */
-function failedText({ effect, title }: NoticeOf<'failed'>): NoticeText {
-  const next = `Ask for it again on the Assistant page, or type quail assistant again ${effect}.`;
-  return title === undefined
-    ? { title: "Something you planned wasn't sent", body: next }
-    : { title: "Quail didn't send what you planned", body: `${title}. It was not sent. ${next}` };
+const NOT_SENT = ["Something you planned wasn't sent", "Quail didn't send what you planned"] as const;
+
+/** What a notice of something planned says: its title without and with details, and what happened and what to do. */
+function failedWords({ effect, how }: NoticeOf<'failed'>): { titles: readonly [string, string]; body: string } {
+  switch (how) {
+    case 'again':
+      return { titles: NOT_SENT, body: 'It needs your answer again. Open the Assistant page to read why.' };
+    case 'late':
+      return {
+        titles: ['Something you planned is late', 'Quail is late with what you planned'],
+        body: "Quail can't look for new mail, so it doesn't know whether they have written again. Check Mail on the Assistant page, or press Send now there.",
+      };
+    case 'replaced':
+      return {
+        titles: ["Quail isn't sure something you planned was sent", "Quail isn't sure it sent what you planned"],
+        body: 'Its records were replaced. Look in your sent mail before you ask for it again.',
+      };
+    case 'unreadable':
+      return { titles: NOT_SENT, body: "Quail can't read it any more. Write it again, or ask quail to." };
+    default:
+      return {
+        titles: NOT_SENT,
+        body: `Ask for it again on the Assistant page, or type quail assistant again ${effect}.`,
+      };
+  }
+}
+
+/** Something planned that was not done at its time: the owner counts on it, so this says what to do next. */
+function failedText(n: NoticeOf<'failed'>): NoticeText {
+  const { titles, body } = failedWords(n);
+  return n.title === undefined ? { title: titles[0], body } : { title: titles[1], body: `${n.title}. ${body}` };
 }
 
 function nudgeText({ kind, title, text, more = 0 }: NoticeOf<'nudge'>, details: boolean): NoticeText {

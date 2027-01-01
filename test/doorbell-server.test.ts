@@ -471,6 +471,9 @@ describe('ringing', () => {
     await put([card({ name: 'c', what: 'held', due: clock + 22 * MINUTE, ring: clock })]);
     expect(titles()).toEqual(['Quail is waiting for you', 'Time to leave', 'Quail is about to send something']);
     expect(rung[2].note.body).toBe('It goes out in 22 minutes.');
+    clock += CARD_RING_GAP_MS;
+    await put([card({ name: 'd', what: 'held', due: clock - 20 * MINUTE, ring: clock })]);
+    expect(rung[3].note.body).toBe('It goes out as soon as Quail can.');
   });
 
   it('after a restart, rings no card whose time to ring is more than ten minutes past', async () => {

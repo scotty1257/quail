@@ -487,6 +487,32 @@ describe('the gate', () => {
     expect(g.said()).toEqual([`failed:${effect} silent`]);
   });
 
+  it.each([
+    ['again', 'waiting'],
+    ['late', 'held'],
+    ['over', 'expired'],
+    ['replaced', 'expired'],
+  ] as const)('tells of something planned that is %s only while it is %s', async (how, state) => {
+    for (const now of ['held', 'waiting', 'expired', 'stopped']) {
+      const g = gate();
+      const { effect } = heldAct() as Extract<AssistantNotice, { what: 'held' }>;
+      getDb().prepare('UPDATE effects SET state = ? WHERE id = ?').run(now, effect);
+      g.ask({ what: 'failed', effect, how });
+      await g.pass();
+      expect(g.said()).toEqual(now === state ? [`failed:${effect} silent`] : []);
+    }
+  });
+
+  it('tells of something planned that can’t be read only while that is so', async () => {
+    const g = gate();
+    const [{ effect }, other] = [heldAct(), heldAct()] as Extract<AssistantNotice, { what: 'held' }>[];
+    getDb().exec(`DROP TRIGGER effects_frozen; UPDATE effects SET shown = '{' WHERE id = ${effect}`);
+    g.ask({ what: 'failed', effect, how: 'unreadable' });
+    g.ask({ what: 'failed', effect: other.effect, how: 'unreadable' });
+    await g.pass();
+    expect(g.said()).toEqual([`failed:${effect} silent`]);
+  });
+
   it('tells in a pause too, so that the owner hears quail is not sure something was sent', async () => {
     const g = gate();
     g.ask(unsure());

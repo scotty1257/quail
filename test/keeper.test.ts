@@ -20,6 +20,7 @@ import { isSwitchedOn } from '../src/keeper/watching';
 import { configPath, epochPath, keptDir } from '../src/paths';
 import * as store from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
+import { oldCards } from '../src/store/nudges';
 import { isLocked } from '../src/store/oslock';
 import { addSchedule, noteEnded, noteStarted } from '../src/store/schedules';
 import {
@@ -1283,6 +1284,7 @@ describe('a planned act that was not done', () => {
   const at = NOW + 3 * MINUTE;
   const planned = (o: Parameters<typeof held>[0] = {}) =>
     held({ at: NOW - DAY, due: at, notBefore: at, origin: 'mission', ...o });
+  const asksAgain = (effect: number) => ({ what: 'failed', effect, how: 'again', title: 'Send a mail to Ana' });
   /** What one keeper tells while the time comes and goes, and what the next one does after it. */
   async function told(parts = fakeParts({ start: NOW })) {
     const keeper = await keep(parts);
@@ -1313,7 +1315,7 @@ describe('a planned act that was not done', () => {
       throw new Error('the disk is full');
     };
     const { id } = planned();
-    expect(await told()).toEqual([{ what: 'waiting', count: 1, title: 'Send a mail to Ana' }]);
+    expect(await told()).toEqual([asksAgain(id)]);
     expect(effect(id)?.state).toBe('waiting');
     expect(mail.asked).toEqual([]);
   });
@@ -1323,30 +1325,166 @@ describe('a planned act that was not done', () => {
     standIn('mail.send');
     const parts = fakeParts({ start: NOW });
     await keep(parts);
-    planned({ due: NOW - 5 * HOUR, notBefore: NOW - 5 * HOUR });
+    const { id } = planned({ due: NOW - 5 * HOUR, notBefore: NOW - 5 * HOUR });
     await parts.clock.advance(5 * MINUTE);
-    expect(parts.notices).toEqual([{ what: 'waiting', count: 1, title: 'Send a mail to Ana' }]);
+    expect(parts.notices).toEqual([asksAgain(id)]);
   });
 
-  it('leaves the cards of initiative to their own nudge', async () => {
+  it('is told of when quail itself had proposed it, and its card is not tidied away as an old one', async () => {
     resume();
     Object.assign(standIn('mail.send'), { stale: () => 'Ana has written again.' });
-    planned({ origin: undefined });
-    expect(await told()).toEqual([]);
+    const { id } = planned({ origin: undefined });
+    const other = card();
+    expect(await told()).toEqual([asksAgain(id)]);
+    expect(effect(id)?.state).toBe('waiting');
+    expect(oldCards(NOW + DAY, 0)).toEqual([other.id]);
   });
 
-  it('is not told of twice when a pause asks about it again', async () => {
+  it('is told of once when its time ran out while the Mac was off', async () => {
+    resume();
+    const mail = standIn('mail.send');
+    await (await keep(fakeParts({ start: NOW }))).stop();
+    const { id } = planned({ until: NOW + 7 * DAY });
+    const parts = fakeParts({ start: NOW + 8 * DAY });
+    expect(await told(parts)).toEqual([{ what: 'failed', effect: id, how: 'over', title: 'Send a mail to Ana' }]);
+    expect(effect(id)?.state).toBe('expired');
+    expect(mail.asked).toEqual([]);
+  });
+
+  it('is told of once when it can’t be read: when it is due, and not again when its time runs out', async () => {
     resume();
     standIn('mail.send');
-    const { id } = planned({ grant: mayMailAna(NOW - DAY) });
+    const { id } = planned({ until: NOW + 6 * MINUTE });
+    getDb().exec(`DROP TRIGGER effects_frozen; UPDATE effects SET shown = '{' WHERE id = ${id}`);
+    const parts = fakeParts({ start: NOW });
+    await keep(parts);
+    await parts.clock.advance(2 * MINUTE);
+    expect(parts.notices).toEqual([]);
+    await parts.clock.advance(2 * MINUTE);
+    expect(effect(id)?.state).toBe('held');
+    expect(parts.notices).toEqual([{ what: 'failed', effect: id, how: 'unreadable' }]);
+    await parts.clock.advance(5 * MINUTE);
+    expect(effect(id)?.state).toBe('expired');
+    expect(parts.notices).toHaveLength(1);
+  });
+
+  it('is told of once when it can’t be read and its time ran out while the Mac was off', async () => {
+    resume();
+    await (await keep(fakeParts({ start: NOW }))).stop();
+    const { id } = planned({ until: NOW + 7 * DAY });
+    getDb().exec(`DROP TRIGGER effects_frozen; UPDATE effects SET shown = '{' WHERE id = ${id}`);
+    expect(await told(fakeParts({ start: NOW + 8 * DAY }))).toEqual([
+      { what: 'failed', effect: id, how: 'unreadable' },
+    ]);
+  });
+
+  it('is told of once when the records were replaced, also by the first keeper that tells of it', async () => {
+    resume();
+    await (await keep(fakeParts({ start: NOW }))).stop();
+    store.dropStateRow('told:planned');
+    const [{ id }, fresh] = [planned(), planned({ at: Date.now() })];
+    const note = JSON.parse(readFileSync(epochPath(), 'utf8'));
+    writeFileSync(epochPath(), JSON.stringify({ ...note, epoch: 'of another database' }));
+    expect(await told()).toEqual([
+      { what: 'failed', effect: id, how: 'replaced', title: 'Send a mail to Ana' },
+      asksAgain(fresh.id),
+    ]);
+    expect([id, fresh.id].map((n) => effect(n)?.state)).toEqual(['expired', 'waiting']);
+  });
+
+  it('points to the card just like it that waits already, when it gave way to that one', async () => {
+    resume();
+    Object.assign(standIn('mail.send'), { stale: () => 'Ana has written again.' });
+    const waits = planned();
+    const alike = store.proposeRow(
+      { ...MAIL, notBefore: at },
+      {
+        ...{ tool: 'mail', args: waits.args, key: 'alike', cause: 'job:alike', control: OWNER_SAID },
+        ...{ content: OWNER_SAID, model: 'ornith', origin: 'mission', state: 'held', due: at, by: 'owner' },
+      } as store.NewEffect,
+      NOW - DAY,
+    );
+    expect(alike.digest).toBe(waits.digest);
+    expect(await told()).toEqual([asksAgain(waits.id)]);
+    expect(effect(alike.id)?.state).toBe('expired');
+  });
+
+  it('is told of when it gave way to a card that was not planned before', async () => {
+    resume();
+    Object.assign(standIn('mail.send'), { stale: () => 'Ana has written again.' });
+    const parts = fakeParts({ start: NOW });
+    const waits = card({ notBefore: at });
+    await keep(parts);
+    store.proposeRow(
+      { ...MAIL, notBefore: at },
+      {
+        ...{ tool: 'mail', args: waits.args, key: 'alike', cause: 'job:alike', control: OWNER_SAID },
+        ...{ content: OWNER_SAID, model: 'ornith', origin: 'mission', state: 'held', due: at, by: 'owner' },
+      } as store.NewEffect,
+      NOW,
+    );
+    await parts.clock.advance(5 * MINUTE);
+    expect(parts.notices).toEqual([asksAgain(waits.id)]);
+  });
+
+  it('is not told of when it was ended on purpose, or had ended before there was anybody to tell', async () => {
+    resume();
+    standIn('mail.send');
+    store.withdraw(planned({ until: NOW + DAY }).id, 'Its time had passed, so nothing was done.', NOW);
+    const parts = fakeParts({ start: NOW });
+    await keep(parts);
+    const [stopped, answered] = [planned(), planned()];
+    store.stopHeld(stopped.id);
+    store.withdraw(answered.id, 'You answered it yourself.', NOW);
+    await parts.clock.advance(10 * MINUTE);
+    expect(parts.notices).toEqual([]);
+  });
+
+  it('is told of by the next keeper when this one ended before it could', async () => {
+    resume();
+    Object.assign(standIn('mail.send'), { acting: 'refuses' });
+    await (await keep(fakeParts({ start: NOW }))).stop();
+    const { id } = planned();
+    getDb().prepare("UPDATE effects SET state = 'sending' WHERE id = ?").run(id);
+    getDb().prepare(store.END).run({ id, state: 'failed', receipt: null, why: 'The line went dead.', now: at });
+    store.noteEffect(id, at);
+    expect(await told(fakeParts({ start: at }))).toEqual([{ what: 'failed', effect: id, title: 'Send a mail to Ana' }]);
+  });
+
+  it('is told of though the notice about the one before it could not be given', async () => {
+    resume();
+    const mail = Object.assign(standIn('mail.send'), { acting: 'refuses' });
+    const [first, second] = [planned(), planned()];
+    const parts = fakeParts({ start: NOW });
+    const { notify } = parts;
+    parts.notify = (n) => {
+      if (n.what === 'failed' && n.effect === first.id) throw new Error('the table is damaged');
+      notify(n);
+    };
+    await keep(parts);
+    await parts.clock.advance(5 * MINUTE);
+    expect(mail.asked).toHaveLength(2);
+    expect(parts.notices).toEqual([{ what: 'failed', effect: second.id, title: 'Send a mail to Ana' }]);
+    expect(parts.logged).toContain(`The owner was not told of the act ${first.id}: the table is damaged`);
+  });
+
+  it('is told of once when a pause asks about it again', async () => {
+    resume();
+    standIn('mail.send');
+    const grant = mayMailAna(NOW - DAY);
+    const { id } = planned({ grant });
     const parts = fakeParts({ start: NOW });
     await keep(parts);
     store.stopRunning(NOW);
     await parts.clock.advance(5 * MINUTE);
     expect(effect(id)).toMatchObject({ state: 'waiting', why: 'The assistant was paused.' });
+    expect(parts.notices).toEqual([asksAgain(id)]);
+    // New to the keeper, and a pause before it ever saw it: one notice too, and not one of a new card beside it.
+    const other = planned({ grant, shown: { ...MAIL.shown, body: 'The other one.' } });
+    await parts.clock.advance(MINUTE);
     resume(parts.now());
     await parts.clock.advance(10 * MINUTE);
-    expect(parts.notices).toEqual([]);
+    expect(parts.notices).toEqual([asksAgain(id), asksAgain(other.id)]);
   });
 });
 

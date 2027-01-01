@@ -335,6 +335,10 @@ const SOURCE_NAMES: Record<SourceName, true> = {
 const isSource = (value: unknown): value is SourceName =>
   typeof value === 'string' && Object.hasOwn(SOURCE_NAMES, value);
 
+type How = NonNullable<Extract<AssistantNotice, { what: 'failed' }>['how']>;
+const HOWS: Record<How, true> = { again: true, late: true, over: true, replaced: true, unreadable: true };
+const isHow = (value: unknown): value is How => typeof value === 'string' && Object.hasOwn(HOWS, value);
+
 /**
  * A notice as the engine posted it, or undefined when its kind or a field its words or its buttons need is wrong. A
  * title that isn't text is left out, as it would be with details off.
@@ -354,8 +358,12 @@ function noticeFrom(value: unknown): AssistantNotice | undefined {
         ...(n.screen === true && { screen: true }),
       };
     case 'unknown':
-    case 'failed':
-      return isId(n.effect) ? { what: n.what, effect: n.effect, ...title } : undefined;
+      return isId(n.effect) ? { what: 'unknown', effect: n.effect, ...title } : undefined;
+    case 'failed': {
+      // Without it the words would be those of another end, such as "ask again" for what may have gone out.
+      if (!isId(n.effect) || (n.how !== undefined && !isHow(n.how))) return undefined;
+      return { what: 'failed', effect: n.effect, ...title, ...(n.how !== undefined && { how: n.how }) };
+    }
     case 'source':
       return isSource(n.source) ? { what: 'source', source: n.source } : undefined;
     case 'nudge': {

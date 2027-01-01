@@ -77,6 +77,8 @@ function standing({ id, state, due, changed }: EffectRow, now: number): string {
     case 'waiting':
       return `#${id} waits for your answer`;
     case 'held':
+      // One planned for a time waits after a sleep, in a pause, and for the mail source to look.
+      if (due !== null && due <= now - 60_000) return `#${id} goes out as soon as quail can, unless you stop it`;
       return `#${id} goes out at ${at(due)} unless you stop it`;
     case 'sending':
       return `#${id} is going out now`;

@@ -10,7 +10,9 @@ import type { EffectDraft, EffectRow } from '../src/autonomy/effect';
 import { checkEpochOnce } from '../src/autonomy/epoch';
 import { OWNER_SAID } from '../src/autonomy/label';
 import { NUMBERS } from '../src/autonomy/numbers';
+import { runEffect } from '../src/autonomy/run';
 import { readConfig } from '../src/config';
+import { goesOut } from '../src/interaction/assistantcard';
 import { createKeeper } from '../src/keeper/keeper';
 import type { Keeper } from '../src/keeper/types';
 import { passwordText } from '../src/mail/account';
@@ -68,12 +70,12 @@ let desk: Desk;
 let dir: string;
 let keepers: { keeper: Keeper; parts: FakeParts }[] = [];
 
-function settings({ on = true, source = false } = {}): void {
+function settings({ on = true, source = false, more = '' } = {}): void {
   mkdirSync(dirname(configPath()), { recursive: true });
   const { address, imap, smtp } = server.account;
   const host = (h: { host: string; port: number }) => `${h.host}:${h.port}`;
   const mail = `[mail]\naddress = "${address}"\nimap = "${host(imap)}"\nsmtp = "${host(smtp)}"\n`;
-  writeFileSync(configPath(), `[assistant]\non = ${on}\n\n[sources]\nmail = ${source}\n\n${mail}`);
+  writeFileSync(configPath(), `[assistant]\non = ${on}\n\n[sources]\nmail = ${source}\n\n${mail}${more}`);
 }
 
 beforeEach(async () => {
@@ -221,6 +223,10 @@ async function sleepTo(parts: FakeParts, ms: number): Promise<void> {
 const stopAll = async () => {
   for (const { keeper } of keepers.splice(0)) await keeper.stop();
 };
+const asksAgain = ({ id }: { id: number }) => ({
+  ...{ what: 'failed', effect: id, how: 'again', title: `Send a mail to ${ANA}` },
+});
+const isLate = ({ id }: { id: number }) => ({ ...asksAgain({ id }), how: 'late' });
 const sent = () => server.box.box('Sent')?.mails.length;
 
 describe('the card of a mail at a set time', () => {
@@ -348,7 +354,7 @@ describe('a mail the owner said yes to for a time', () => {
       why: expect.stringMatching(/08:00.*Say yes and it goes now\.$/),
     });
     expect(sent()).toBe(1);
-    expect(then.notices).toEqual([{ what: 'waiting', count: 1, title: `Send a mail to ${ANA}` }]);
+    expect(then.notices).toEqual([asksAgain(late)]);
     // The one yes to that is enough, and it goes at once.
     expect(await yes(late)).toMatchObject({ ok: true });
     expect(sent()).toBe(2);
@@ -492,10 +498,7 @@ describe('an answer at a set time', () => {
     await stopAll();
     const again = await keepAt(AT + 10 * MINUTE);
     await pass(again, 5 * MINUTE);
-    expect([parts.notices, again.notices]).toEqual([
-      [{ what: 'waiting', count: 1, title: `Send a mail to ${ANA}` }],
-      [],
-    ]);
+    expect([parts.notices, again.notices]).toEqual([[asksAgain(card)], []]);
     expect(sent()).toBe(0);
     expect(await yes(card)).toMatchObject({ ok: true });
     expect(sent()).toBe(1);
@@ -507,8 +510,16 @@ describe('an answer at a set time', () => {
     const [answer, other] = [await planned(reply()), await planned()];
     const parts = await keepAt(AT - 3 * MINUTE);
     source('offline', AT - HOUR);
-    await pass(parts, 20 * MINUTE);
+    await pass(parts, 17 * MINUTE);
+    expect(parts.notices).toEqual([]);
+    await pass(parts, 3 * MINUTE);
     expect([answer, other].map((r) => rowNow(r).state)).toEqual(['held', 'done']);
+    expect(parts.notices).toEqual([isLate(answer)]);
+    const { shown, ...view } = desk.view().held[0];
+    expect(goesOut(view, Date.now())).toBe('as soon as quail can');
+    const ctx = { ...context(), mayRead: () => true } as unknown as ToolContext;
+    const status = await assistantTool.run({ action: 'status' } as never, ctx);
+    expect(JSON.stringify(status)).toContain(`#${answer.id} goes out as soon as quail can, unless you stop it`);
     source('starting', Date.now()); // opened, and it hasn't looked yet
     await pass(parts, MINUTE);
     expect(rowNow(answer).state).toBe('held');
@@ -516,7 +527,38 @@ describe('an answer at a set time', () => {
     await pass(parts, MINUTE);
     expect(rowNow(answer).state).toBe('done');
     expect(sent()).toBe(2);
+    expect(parts.notices).toEqual([isLate(answer)]);
+  });
+
+  it('is not called late after a sleep before the source had its time to look, nor twice over a restart', async () => {
+    settings({ source: true });
+    const card = await planned(reply());
+    const parts = await keepAt(AT - 3 * MINUTE);
+    source('ok', AT - 3 * MINUTE);
+    await sleepTo(parts, AT + HOUR);
+    await pass(parts, MINUTE);
     expect(parts.notices).toEqual([]);
+    await pass(parts, 3 * MINUTE);
+    expect(parts.notices).toEqual([isLate(card)]);
+    await stopAll();
+    const again = await keepAt(AT + 2 * HOUR);
+    await pass(again, 5 * MINUTE);
+    expect(again.notices).toEqual([]);
+    expect(rowNow(card).state).toBe('held');
+  });
+
+  it.each([
+    ['limited', 0, 'done'],
+    ['ok', -6 * MINUTE, 'held'],
+    ['ok', 6 * MINUTE, 'held'], // by a clock that was set back since, so nobody knows when that was
+    ['denied', 0, 'held'],
+  ])('with the source %s that looked %i ms from now is %s', async (state, looked, comes) => {
+    settings({ source: true });
+    const card = await planned(reply());
+    setClock(AT);
+    source(state, AT + looked);
+    const row = await runEffect(card.id, { now: Date.now, signal: new AbortController().signal });
+    expect(row.state).toBe(comes);
   });
 
   it('is asked about again when the source could not look for too long', async () => {
@@ -528,7 +570,7 @@ describe('an answer at a set time', () => {
     expect(rowNow(card).state).toBe('held');
     await pass(parts, 2 * MINUTE);
     expect(rowNow(card).state).toBe('waiting');
-    expect(parts.notices).toHaveLength(1);
+    expect(parts.notices).toEqual([isLate(card), asksAgain(card)]);
     expect(sent()).toBe(0);
   });
 
@@ -545,7 +587,7 @@ describe('an answer at a set time', () => {
       state: 'waiting',
       why: expect.stringMatching(/^Quail couldn't look whether/),
     });
-    expect(parts.notices.filter(({ what }) => what === 'waiting')).toHaveLength(1);
+    expect(parts.notices.filter(({ what }) => what !== 'held')).toEqual([asksAgain(card)]);
     expect(sent()).toBe(0);
   });
 
@@ -563,6 +605,18 @@ describe('an answer at a set time', () => {
     source('offline', null);
     expect(await desk.sendNow(card.id, 'desktop')).toMatchObject({ ok: true });
     expect(rowNow(card).state).toBe('done');
+  });
+
+  it('is not told of again when Send now has just said that it was not sent', async () => {
+    const act = Object.assign(standIn('mail.send'), { acting: 'refuses' });
+    const [failed, asked] = [await planned(reply()), await planned(reply({ text: 'At two.' }))];
+    const parts = await keepAt(AT - HOUR);
+    expect(await desk.sendNow(failed.id, 'desktop')).toMatchObject({ ok: false });
+    act.stale = () => 'Ana has written again.';
+    expect(await desk.sendNow(asked.id, 'desktop')).toMatchObject({ ok: false });
+    await pass(parts, 5 * MINUTE);
+    expect([failed, asked].map((r) => rowNow(r).state)).toEqual(['failed', 'waiting']);
+    expect(parts.notices).toEqual([]);
   });
 });
 
@@ -599,6 +653,62 @@ describe('a card that is answered after its time', () => {
     expect(await yes(newest())).toMatchObject({ ok: true });
     expect(sent()).toBe(1);
   });
+});
+
+describe('a yes the desk does not take', () => {
+  it('while the assistant is off says so, and leaves the card for when it is on again', async () => {
+    const card = propose();
+    settings({ on: false });
+    expect(await yes(card)).toEqual({
+      ok: false,
+      text: 'Quail can only send later while the assistant is on. Turn it on first.',
+    });
+    expect(rowNow(card).state).toBe('waiting');
+    settings();
+    expect(await yes(card)).toMatchObject({ ok: true });
+    expect(rowNow(card).state).toBe('held');
+  });
+
+  it('after its time has every reason on the card first, also one that came after the card said it goes now', async () => {
+    const act = standIn('mail.send');
+    const card = propose();
+    setClock(AT + MINUTE);
+    expect(await yes(card)).toMatchObject({ ok: false });
+    expect(rowNow(card).why).toBe(IS_OVER);
+    settings({ more: '\n[permissions]\nask = ["mail"]\n' });
+    const rule = 'an "ask" rule in your permissions.';
+    expect(await yes(card)).toEqual({ ok: false, text: `${rule} ${IS_OVER}` });
+    act.stale = () => 'Ana has written again.';
+    expect(await yes(card)).toMatchObject({ ok: false });
+    expect(rowNow(card)).toMatchObject({ state: 'waiting', why: `${rule} Ana has written again. ${IS_OVER}` });
+    expect(await yes(card)).toMatchObject({ ok: true });
+    expect(act.did).toHaveLength(1);
+  });
+});
+
+it('is not sent when the time on its card is not the one its call sets', async () => {
+  const draft = cardOf();
+  const rows = draft.shown.rows.map((r) => (r.label === 'Goes out' ? { ...r, value: 'Tomorrow at nine' } : r));
+  const { id } = proposeRow(
+    { ...draft, shown: { ...draft.shown, rows } },
+    {
+      ...{ tool: 'mail', args: mail(), key: 'x'.repeat(40), cause: 'job:x', control: OWNER_SAID, content: OWNER_SAID },
+      ...{ model: 'local/ornith', origin: 'mission', state: 'held', due: AT, by: 'owner' },
+    } as Parameters<typeof proposeRow>[1],
+    NOW,
+  );
+  setClock(AT);
+  expect(await runEffect(id, { now: Date.now, signal: new AbortController().signal })).toMatchObject({
+    state: 'failed',
+  });
+  expect(sent()).toBe(0);
+});
+
+it.each(['GMT', 'Etc/GMT', 'UTC'])('keeps its time when the Mac’s zone is %s, which its yes reads back', async (TZ) => {
+  vi.stubEnv('TZ', TZ);
+  const card = propose();
+  expect(await yes(card)).toMatchObject({ ok: true });
+  expect(rowNow(card)).toMatchObject({ state: 'held', due: Date.UTC(2026, 11, 29, 8) });
 });
 
 describe('a card with a time that the owner changes', () => {
@@ -651,6 +761,20 @@ describe('a card with a time that the owner changes', () => {
     expect(await yes(card, { at: '2026-12-30 08:00' })).toMatchObject({ ok: true });
     expect(newest()).toMatchObject({ state: 'held', due: AT + DAY, why: null });
     expect(sent()).toBe(0);
+  });
+
+  it('doesn’t say that it goes now once it has a later time, also when the yes to that comes to nothing', async () => {
+    const act = standIn('mail.send');
+    const card = propose();
+    setClock(AT + MINUTE);
+    expect(await yes(card)).toMatchObject({ ok: false });
+    expect(rowNow(card).why).toBe(IS_OVER);
+    act.stale = ({ id }) => {
+      if (id !== card.id) throw new Error('the disk is full');
+      return undefined;
+    };
+    await yes(card, { at: '2026-12-30 08:00' }).catch(() => {});
+    expect(newest()).toMatchObject({ after: card.id, state: 'waiting', why: null });
   });
 
   it('can have its text changed after its time, once they have read that it goes now', async () => {

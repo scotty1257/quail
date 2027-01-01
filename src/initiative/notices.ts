@@ -62,6 +62,15 @@ AND expires > ?`;
 const sourceState = (name: string): unknown =>
   getDb().prepare('SELECT state FROM sources WHERE name = ?').get(name)?.state;
 
+/** The state a planned act is in for as long as what the notice says of it is so. */
+const STATE_FOR = { again: 'waiting', late: 'held', over: 'expired', replaced: 'expired' } as const;
+
+function isStillSo({ effect, how }: Extract<AssistantNotice, { what: 'failed' }>): boolean {
+  const row = readEffect(effect);
+  if (how === 'unreadable') return !row;
+  return row?.state === (how ? STATE_FOR[how] : 'failed');
+}
+
 /**
  * The notice as it is now, and what it asks of the gate; undefined when it is no longer so: no card waits, the act has
  * gone out or was stopped, the source works again.
@@ -88,8 +97,9 @@ export function stillSo(n: AssistantNotice, now: number): { notice: AssistantNot
       return { notice: { ...n, due: row.due }, asks };
     }
     case 'unknown':
+      return readEffect(n.effect)?.state === 'unknown' ? { notice: n, asks: { what: 'unknown' } } : undefined;
     case 'failed':
-      return readEffect(n.effect)?.state === n.what ? { notice: n, asks: { what: n.what } } : undefined;
+      return isStillSo(n) ? { notice: n, asks: { what: 'failed' } } : undefined;
     case 'source': {
       const state = sourceState(n.source);
       return state === 'denied' || state === 'failed' ? { notice: n, asks: { what: 'source' } } : undefined;

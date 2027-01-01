@@ -106,7 +106,7 @@ function lacksSome(note: Note): boolean {
 }
 
 const YES_BEFORE = "Quail's records were replaced just after you said yes. Say it again if you still want it.";
-const DONE_OR_NOT = "Quail's records were replaced, so nobody can tell whether this was done.";
+export const DONE_OR_NOT = "Quail's records were replaced, so nobody can tell whether this was done.";
 
 /** What was held in the older copy, and whether the owner said yes to it in the last minutes. */
 const HELD_BEFORE = `SELECT id, decided_by = 'owner' AND decided > :lately AS isFresh FROM effects WHERE state = 'held'`;
