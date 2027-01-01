@@ -9,6 +9,7 @@ import {
   type Formula,
   GRAPH_MAX_FOUND,
   type Point,
+  type Pole,
   type Span,
   type Study,
   studyCurves,
@@ -38,7 +39,22 @@ function found(one: string, near: string, items: string[]): string {
 /** "x from -5 to 5" */
 export const rangeText = ([from, to]: readonly [number | string, number | string]): string => `x from ${from} to ${to}`;
 
-function curveSentence({ text }: Formula, { zeros, peaks, lows, along = [] }: Study, x: Span, y: Span): string {
+const WAY = { 1: 'up', [-1]: 'down' } as const;
+const waysText = ({ left, right }: Pole) =>
+  left === right ? `${WAY[left]} on both sides` : `${WAY[left]} on the left and ${WAY[right]} on the right`;
+
+/** "; runs off at x = 2, down on the left and up on the right", with the poles that go the same ways named together. */
+function runsOffText(poles: Pole[], x: Span): string {
+  if (poles.length === 0) return '';
+  const groups = [...new Set(poles.map(waysText))].map((ways) => {
+    const places = poles.filter((pole) => waysText(pole) === ways).map((pole) => readOff(pole.x, x));
+    return `at x = ${listed(places)}, ${ways}`;
+  });
+  return `; runs off ${groups.join(', and ')}`;
+}
+
+function curveSentence({ text }: Formula, study: Study, x: Span, y: Span): string {
+  const { zeros, peaks, lows, along = [], poles = [] } = study;
   const spots = (points: Point[]) => points.map((p) => spotText(p, x, y));
   const onZero = along.map(([from, to]) => `from x = ${readOff(from, x)} to ${readOff(to, x)}`);
   const zerosAt = zeros.map((zero) => readOff(zero, x));
@@ -51,7 +67,7 @@ function curveSentence({ text }: Formula, { zeros, peaks, lows, along = [] }: St
           found('peak', '', spots(peaks)),
           found('low', '', spots(lows)),
         ].join('; ');
-  return `${text}, for ${rangeText(x)}: ${does}.`;
+  return `${text}, for ${rangeText(x)}: ${does}${runsOffText(poles, x)}.`;
 }
 
 /** The shares of an allowance that graphSentences() takes for so many formulas: one each, and two for each pair. */

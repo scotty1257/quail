@@ -20,7 +20,7 @@ describe('graph', () => {
       'sin(x), for x from -5 to 5: zeros near x = -3.142, 0 and 3.142; peaks near (-4.712, 1) and (1.571, 1); lows near (-1.571, -1) and (4.712, -1).',
       'x^2/4, for x from -5 to 5: a zero near x = 0; no peaks; a low near (0, 0).',
       'sin(x) and x^2/4 cross near (0, 0) and (1.934, 0.9349).',
-      'The user sees the graph. Don’t draw it again or describe it point by point.',
+      'The graph is already on the user’s screen. Don’t call graph for it again. Answer now, in a sentence or two, without naming colours.',
     ]);
     expect(r.isError).toBeFalsy();
     expect(r.summary).toBe('x from -5 to 5');
@@ -51,6 +51,30 @@ describe('graph', () => {
     expect(await said('floor(x)')).toBe('on 0 from x = 0 to 1; no peaks; no lows.');
     expect(await said('0')).toBe('on 0 from x = -10 to 10; no peaks; no lows.');
     expect(await said('max(x,0)*(x-5)')).toMatch(/^on 0 from x = -10 to 0; a zero near x = 5; no peaks; a low near/);
+  });
+
+  it('says at which x a curve runs off, and which way on each side', async () => {
+    const said = async (formulas: string, more = {}) =>
+      (await graph({ formulas, ...more })).output.split('\n')[0].split(': ')[1];
+    expect(await said('1/(x-2)')).toBe(
+      'no zeros, peaks or lows; runs off at x = 2, down on the left and up on the right.',
+    );
+    expect(await said('1/x^2')).toBe('no zeros, peaks or lows; runs off at x = 0, up on both sides.');
+    expect(await said('tan(x)', { from: -3, to: 3 })).toBe(
+      'a zero near x = 0; no peaks; no lows; runs off at x = -1.5708 and 1.5708, up on the left and down on the right.',
+    );
+    expect(await said('1/(x^2-4)')).toContain(
+      '; runs off at x = -2, up on the left and down on the right, and at x = 2, down on the left and up on the right.',
+    );
+    expect(await said('tan(x)', { from: -50, to: 50 })).toContain(' and maybe more, up on the left');
+  });
+
+  it.each(['floor(x)', 'sqrt(x)', 'x^3', 'exp(x)', 'abs(x)/x', 'x!'])('does not say that %s runs off', async (f) => {
+    expect((await graph({ formulas: f })).output).not.toContain('runs off');
+  });
+
+  it('tells a model how to graph a circle', () => {
+    expect(graphTool.description).toContain('"sqrt(4-x^2); -sqrt(4-x^2)"');
   });
 
   it('answers soon for four formulas that never settle', async () => {

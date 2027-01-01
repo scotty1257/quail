@@ -440,6 +440,13 @@ const TOUCHES = 1e-6;
 /** The least a point stands out from its neighbours for it to be a peak and not noise. */
 const STANDS_OUT = 1e-12;
 
+/** An x beside which a curve runs off without end, and which way on each side: 1 is up and -1 is down. */
+export interface Pole {
+  x: number;
+  left: 1 | -1;
+  right: 1 | -1;
+}
+
 /** What a curve does within a span, each list from left to right and at most GRAPH_MAX_FOUND long. */
 export interface Study {
   zeros: number[];
@@ -447,6 +454,8 @@ export interface Study {
   lows: Point[];
   /** The stretches where the curve lies on 0, as max(x, 0) does. They are left out when there are none. */
   along?: Span[];
+  /** Where the curve runs off on both sides, as 1/x does at 0. They are left out when there are none. */
+  poles?: Pole[];
 }
 
 /** The x between two points on either side of 0 where the curve passes it. */
@@ -617,6 +626,23 @@ function firstZeros(xs: number[], [from, to]: Span): number[] {
   return apart.slice(0, GRAPH_MAX_FOUND).map((x) => x + 0);
 }
 
+/** How many times its usual height a curve reaches beside a pole, where sampleCurve() goes as near as doubles can. */
+const RUNS_OFF = 1e6;
+
+/** The first few breaks where the curve runs off on both sides. A step's ends are as high as the rest of the curve. */
+function polesOf(runs: Run[], step: number): Pole[] {
+  const heights = runs.flatMap((run) => run.map((p) => Math.abs(p.y))).sort((a, b) => a - b);
+  const usual = heights[heights.length >> 1] ?? 0;
+  const runsOff = (p: Point) => Math.abs(p.y) > RUNS_OFF * usual && Math.abs(p.y) > 1;
+  const wayOf = (p: Point) => (p.y > 0 ? 1 : -1);
+  return runs
+    .slice(1)
+    .map((run, i) => [runs[i][runs[i].length - 1], run[0]])
+    .filter(([left, right]) => right.x - left.x < step && runsOff(left) && runsOff(right))
+    .slice(0, GRAPH_MAX_FOUND)
+    .map(([left, right]) => ({ x: (left.x + right.x) / 2, left: wayOf(left), right: wayOf(right) }));
+}
+
 /** What a curve does. Only what is said of it is worked out to its last digit: a wild curve turns a thousand times. */
 function studyCurve(at: Curve, x: Span, looks: Looks): Study {
   const runs = runsOf(at, x, STUDY_POINTS, looks);
@@ -632,11 +658,13 @@ function studyCurve(at: Curve, x: Span, looks: Looks): Study {
     if (rest.along) along.push(rest.along);
     if (zeros.length + along.length >= GRAPH_MAX_FOUND) break;
   }
+  const poles = polesOf(runs, step);
   return {
     zeros,
     peaks: tops(turns.flatMap(({ peaks }) => peaks)),
     lows: tops(turns.flatMap(({ lows }) => lows)),
     ...(along.length && { along }),
+    ...(poles.length && { poles }),
   };
 }
 

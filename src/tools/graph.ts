@@ -79,6 +79,7 @@ export const graphTool = defineTool({
     'Draw a graph of functions of x for the user, as a picture in the answer. ' +
     'Write formulas as for calculate, with x as the variable: "x^2/4", "sin(x)", "2x + 1". ' +
     `Up to ${GRAPH_MAX_CURVES} formulas separated by ";" share one graph. ` +
+    'A circle is two halves: radius 2 is "sqrt(4-x^2); -sqrt(4-x^2)". ' +
     'The result says where the zeros, peaks, lows and crossings are.',
   schema: z.object({
     formulas: z.string().describe('e.g. "sin(x); x^2/4"'),
@@ -95,7 +96,8 @@ export const graphTool = defineTool({
       const x = readRange(from, to);
       const allowance = allowanceFor(formulas.length + sharesToSay(formulas.length));
       const y = heightOf(formulas, x, allowance);
-      const shown = 'The user sees the graph. Don’t draw it again or describe it point by point.';
+      const shown =
+        'The graph is already on the user’s screen. Don’t call graph for it again. Answer now, in a sentence or two, without naming colours.';
       return {
         output: [...graphSentences(formulas, x, y, allowance), shown].join('\n'),
         summary: rangeText(x),
