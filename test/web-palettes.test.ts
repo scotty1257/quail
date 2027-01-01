@@ -249,6 +249,19 @@ describe.each(PAIRS.slice(1))('$light and $dark', (pair) => {
     }
   });
 
+  it('shows each curve of a graph and its crosshair on a card, and on one in an opened tool row', () => {
+    for (const theme of THEMES)
+      for (const on of ['color-background-surface', 'quail-code-fill']) {
+        const ground = token(on)[theme];
+        const strokes = [0, 1, 2, 3].map((i) => declared(`.card-graph-curve[data-curve="${i}"]`, '--card-curve') ?? '');
+        expect(new Set(strokes).size).toBe(4);
+        for (const stroke of [...strokes, declared('.card-graph-crosshair', 'stroke') ?? ''])
+          expect(contrast(paint(stroke, theme, ground), ground), `${theme} ${stroke} on ${on}`).toBeGreaterThanOrEqual(
+            MARK,
+          );
+      }
+  });
+
   it('reads the weather’s words on every sky', () => {
     const ink = token('quail-strong-ink');
     for (const theme of THEMES)

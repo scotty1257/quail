@@ -5,8 +5,8 @@ import { MathView } from '../math';
 import { useSidewaysRoom } from '../usemore';
 import { CardFrame, type CardSlot, LeftOut, LIST_ROLE } from './CardFrame';
 
-/** What was worked out, on one line: one wider than its card scrolls, and then the keyboard can reach it too. */
-function Expression({ tex }: { tex: string }): ReactNode {
+/** What was worked out, or a graph's formula, on one line: one wider than its card scrolls, and then the keyboard can reach it too. */
+export function Expression({ tex }: { tex: string }): ReactNode {
   const box = useRef<HTMLElement>(null);
   const { wider, more } = useSidewaysRoom(box);
   return (

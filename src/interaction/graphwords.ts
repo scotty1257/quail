@@ -6,7 +6,7 @@
 import { crossings, type Formula, GRAPH_MAX_FOUND, type Point, type Span, type Study, studyCurves } from './graphmath';
 
 /** A number read off a graph, to about four digits of the range it lies in: 3.142 on -5 to 5, and 0 for 1e-17. */
-function readOff(v: number, [lo, hi]: Span): string {
+export function readOff(v: number, [lo, hi]: Span): string {
   const places = Math.max(0, Math.min(100, 4 - Math.floor(Math.log10(hi - lo) + 1e-9)));
   return String(Number(v.toFixed(places)) + 0);
 }
@@ -26,7 +26,7 @@ function found(one: string, near: string, items: string[]): string {
 }
 
 /** "x from -5 to 5" */
-export const rangeText = ([from, to]: Span): string => `x from ${from} to ${to}`;
+export const rangeText = ([from, to]: readonly [number | string, number | string]): string => `x from ${from} to ${to}`;
 
 function curveSentence({ text }: Formula, { zeros, peaks, lows }: Study, x: Span, y: Span): string {
   const spots = (points: Point[]) => points.map((p) => spotText(p, x, y));

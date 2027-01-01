@@ -135,3 +135,6 @@ export function spreadLabels(ys: readonly number[], h: number, gap: number): num
 /** The value at `i`, or the last before it; undefined before the first. */
 export const readAt = (values: readonly (number | null)[], i: number): number | undefined =>
   values.slice(0, i + 1).findLast(isValue);
+
+/** How each of up to four lines on one chart is dashed, in order: solid, dashed, dotted, and dash and dot. */
+export const LINE_DASHES: readonly string[] = ['none', '7 4', '2 3', '9 3 2 3'];

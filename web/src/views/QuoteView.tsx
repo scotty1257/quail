@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import type { FinanceRange, QuoteDisplay } from '../../../src/interaction/finance';
 import { signedPercent, withGlyph, withUnit } from '../../../src/interaction/financewords';
-import { axisIndexes, labelSpot, linePath, readAt, scaleTicks, spreadLabels, xOf, yOn } from '../chart';
+import { axisIndexes, LINE_DASHES, labelSpot, linePath, readAt, scaleTicks, spreadLabels, xOf, yOn } from '../chart';
 import {
   type CompareCardView,
   type CompareChart,
@@ -204,9 +204,6 @@ function CardAge({ asOf, age }: { asOf: string; age?: string }): ReactNode {
   );
 }
 
-/** How each compared line is dashed, by its look: solid, dashed, dotted, and dash and dot. Its colour is in app.css. */
-const DASHES = ['none', '7 4', '2 3', '9 3 2 3'];
-
 /** The mark at a line's end, by its look: a circle, a square, a triangle or a diamond. */
 function Mark({ look, x, y }: { look: number; x: number; y: number }): ReactNode {
   const shapes = [
@@ -284,7 +281,7 @@ function CompareLines({ chart, title, narrow }: { chart: CompareChart; title: st
             className="finance-compare-line"
             data-look={l.look}
             d={linePath(l.values, w, h, scale)}
-            strokeDasharray={DASHES[l.look]}
+            strokeDasharray={LINE_DASHES[l.look]}
           />
         ))}
         {ends.map((e, i) => (
@@ -345,7 +342,7 @@ function LegendRow({ row, look }: { row: CompareRow; look: number }): ReactNode 
     <li className="finance-legend-row">
       {row.charted ? (
         <svg className="finance-swatch" viewBox="0 0 36 12" aria-hidden="true">
-          <path className="finance-compare-line" data-look={look} d="M0 6H27" strokeDasharray={DASHES[look]} />
+          <path className="finance-compare-line" data-look={look} d="M0 6H27" strokeDasharray={LINE_DASHES[look]} />
           <Mark look={look} x={30} y={6} />
         </svg>
       ) : (

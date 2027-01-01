@@ -1,4 +1,12 @@
-import { type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { keyedIndex, nearestIndex, nearestPlace, xOf } from '../chart';
 import { useWidth } from '../usewidth';
 
@@ -20,6 +28,22 @@ export interface Plot {
 /** The least space between the crosshair's words and the chart's edge or, beside it, the crosshair. */
 const TIP_GAP = 4;
 const TIP_BESIDE = 12;
+
+/**
+ * Places the words by a crosshair that stands `x` from the left of a chart `width` wide: over it, or beside it on the
+ * side with room. Their width is known only once they are drawn, so they are placed before the frame is painted.
+ */
+export function useTipPlace(tip: RefObject<HTMLElement | null>, x: number | null, width: number, isBeside: boolean) {
+  useLayoutEffect(() => {
+    const el = tip.current;
+    if (!el || x === null) return;
+    const own = el.offsetWidth;
+    const right = x + TIP_BESIDE;
+    const beside = right + own < width ? right : x - TIP_BESIDE - own;
+    const left = isBeside ? beside : x - own / 2;
+    el.style.left = `${Math.max(TIP_GAP, Math.min(width - own - TIP_GAP, left))}px`;
+  });
+}
 
 /**
  * A chart of `count` points, evenly spaced unless `places` says where, with a crosshair, which follows the pointer or,
@@ -60,16 +84,7 @@ export function LineChart({
   const h = height - insets.top - insets.bottom;
   const crosshairX = at === null ? null : insets.left + (places ? places[at] * w : xOf(at, w, count));
 
-  // The words' width is known only once they are drawn, so they are placed before the frame is painted.
-  useLayoutEffect(() => {
-    const el = tipBox.current;
-    if (!el || crosshairX === null) return;
-    const own = el.offsetWidth;
-    const right = crosshairX + TIP_BESIDE;
-    const beside = right + own < width ? right : crosshairX - TIP_BESIDE - own;
-    const x = tipBeside ? beside : crosshairX - own / 2;
-    el.style.left = `${Math.max(TIP_GAP, Math.min(width - own - TIP_GAP, x))}px`;
-  });
+  useTipPlace(tipBox, crosshairX, width, tipBeside);
 
   const follow = (e: PointerEvent<HTMLDivElement>) => {
     const x = e.clientX - e.currentTarget.getBoundingClientRect().left - insets.left;

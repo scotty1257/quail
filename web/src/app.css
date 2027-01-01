@@ -9461,6 +9461,169 @@ button.row-title:disabled {
   font-size: var(--quail-secondary-size);
 }
 
+/*
+ * A graph: its formulas beside their lines, its buttons, and the drawing from edge to edge. Four of the chart colours
+ * are 3:1 or more on a card in every theme, and each curve has dashes of its own, in the legend and by its value too.
+ */
+.card-graph-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) var(--card-inset);
+}
+
+.card-graph-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--spacing-5);
+  min-width: 0;
+  align-self: center;
+}
+
+.card-graph-formula {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.card-graph-key .card-calc-expression {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+}
+
+.card-graph-swatch {
+  flex: none;
+  inline-size: var(--spacing-7);
+  block-size: var(--spacing-3);
+}
+
+.card-graph-tools {
+  display: flex;
+  flex: none;
+  gap: var(--spacing-0-5);
+}
+
+.card-graph-box {
+  position: relative;
+  border-block-start: var(--card-line);
+}
+
+/*
+ * One finger up or down scrolls the page, as anywhere else in a conversation, and sideways it reads values; two move
+ * and pinch the graph (usegestures.ts listens for them). A mouse drags it.
+ */
+.card-graph-view {
+  display: block;
+  inline-size: 100%;
+  cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.card-graph-view[data-dragging] {
+  cursor: grabbing;
+}
+
+/* A browser outlines an SVG a mouse clicked too; only the keyboard's focus shows, inside the card that clips it. */
+.card-graph-view:focus {
+  outline: none;
+}
+
+.card-graph-view:focus-visible {
+  border-radius: 0 0 var(--radius-container) var(--radius-container);
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: calc(var(--focus-outline-width) * -1);
+}
+
+.card-graph-grid {
+  stroke: var(--quail-chart-rule);
+}
+
+.card-graph-axes {
+  stroke: var(--quail-chart-before);
+}
+
+.card-graph-curve {
+  fill: none;
+  stroke: var(--card-curve);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.card-graph-curve[data-curve="0"],
+.card-graph-dot[data-curve="0"] {
+  --card-curve: var(--quail-chart-1);
+}
+
+.card-graph-curve[data-curve="1"],
+.card-graph-dot[data-curve="1"] {
+  --card-curve: var(--quail-chart-8);
+}
+
+.card-graph-curve[data-curve="2"],
+.card-graph-dot[data-curve="2"] {
+  --card-curve: var(--quail-chart-6);
+}
+
+.card-graph-curve[data-curve="3"],
+.card-graph-dot[data-curve="3"] {
+  --card-curve: var(--quail-chart-7);
+}
+
+.card-graph-crosshair {
+  stroke: var(--color-text-secondary);
+}
+
+.card-graph-dot {
+  fill: var(--card-curve);
+  stroke: var(--card-fill);
+  stroke-width: 2;
+}
+
+.card-graph-number,
+.card-graph-halo {
+  fill: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+}
+
+/* A line of the card's own colour round an axis's number keeps it clear of the grid and the axes. */
+.card-graph-halo {
+  stroke: var(--card-fill);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+.card-graph-tip {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: center;
+  column-gap: var(--spacing-2);
+}
+
+.card-graph-at {
+  grid-column: 1 / -1;
+}
+
+.card-graph-value {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.card-graph-name {
+  max-inline-size: calc(var(--spacing-8) * 4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-graph-figure {
+  text-align: end;
+}
+
 /* The card clips what leaves it, so the rings of what fills it to the edge are drawn inside. */
 .tool-card-output:focus-visible,
 .card-calc-expression:focus-visible,

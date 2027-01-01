@@ -8,7 +8,6 @@ import {
   type PointerEvent,
   type ReactNode,
   type RefObject,
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -38,7 +37,6 @@ import {
   type Measure,
   MIN_ZOOM,
   mapTitle,
-  type Pinch,
   type Pixel,
   routePath,
   SCALE_ROOM,
@@ -49,7 +47,8 @@ import {
   toScreen,
   usesMiles,
 } from '../map';
-import { canReset, claim, type Gestures, type Input, type Outcome, START, step } from '../mapgesture';
+import { canReset, step } from '../mapgesture';
+import { dragHandlers, useGestures, useNativeGestures } from '../usegestures';
 import { PlaceFacts } from './PlaceFacts';
 import { RouteClimb, RouteSteps } from './RouteExtras';
 
@@ -80,14 +79,14 @@ const browserLocale = () => (typeof navigator === 'undefined' ? 'en' : navigator
 
 /**
  * A part of the drawing that is only drawing: the grid, the route's line, the markers, the names beside them. A
- * screen reader skips it, since the legend under the map says the same in words.
+ * screen reader skips it, since the legend under the map says the same in words. A graph's drawing is all one of these.
  */
-function Decoration({
+export function Decoration({
   className,
   transform,
   children,
 }: {
-  className: string;
+  className?: string;
   transform?: string;
   children?: ReactNode;
 }): ReactNode {
@@ -97,76 +96,6 @@ function Decoration({
       {children}
     </g>
   );
-}
-
-/**
- * The map's state and the one way to change it: `send` hands an input to the pure `step` (web/src/mapgesture.ts) with
- * the view as it is drawn now. The native listeners are attached once, so the newest state, view and size are kept in
- * a ref they read, and updated at once so a burst of pointer moves in one frame each start from the last.
- */
-function useGestures(map: MapDisplay, size: Size, picked: string | undefined) {
-  const [state, setState] = useState<Gestures>({ ...START, pinned: picked });
-  const fitted = useMemo(() => fittedView(map, size), [map, size]);
-  // `send` alone changes the state and writes it here first, so this is never behind the render's own.
-  const latest = useRef({ state, fitted, size });
-  latest.current = { ...latest.current, fitted, size };
-  const send = (input: Input): Outcome => {
-    const now = latest.current;
-    const out = step(now.state, input, { view: now.state.moved ?? now.fitted, size: now.size });
-    if (out.state !== now.state) {
-      latest.current = { ...now, state: out.state };
-      setState(out.state);
-    }
-    return out;
-  };
-  return { state, view: state.moved ?? fitted, send };
-}
-
-/** Ctrl or ⌘ with the wheel, and two fingers, must stop the page zooming, which React's passive listeners cannot. */
-function useNativeGestures(drawing: RefObject<SVGSVGElement | null>, send: (input: Input) => Outcome) {
-  const sendRef = useRef(send);
-  sendRef.current = send;
-  useEffect(() => {
-    const svg = drawing.current;
-    if (!svg) return;
-    const onDrawing = (clientX: number, clientY: number): Pixel => {
-      const box = svg.getBoundingClientRect();
-      return { x: clientX - box.left, y: clientY - box.top };
-    };
-    const fingers = (touches: TouchList): Pinch | undefined => {
-      if (touches.length !== 2) return undefined;
-      const a = onDrawing(touches[0].clientX, touches[0].clientY);
-      const b = onDrawing(touches[1].clientX, touches[1].clientY);
-      return { centre: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.hypot(a.x - b.x, a.y - b.y) };
-    };
-    const onWheel = (event: WheelEvent) =>
-      claim(
-        event,
-        sendRef.current({
-          kind: 'wheel',
-          zoomKey: event.ctrlKey || event.metaKey,
-          deltaY: event.deltaY,
-          at: onDrawing(event.clientX, event.clientY),
-        }),
-      );
-    const onTouchStart = (event: TouchEvent) =>
-      claim(event, sendRef.current({ kind: 'fingers', pinch: fingers(event.touches) }));
-    const onTouchMove = (event: TouchEvent) =>
-      claim(event, sendRef.current({ kind: 'fingers-move', pinch: fingers(event.touches) }));
-    const onTouchEnd = () => sendRef.current({ kind: 'fingers-up' });
-    svg.addEventListener('wheel', onWheel, { passive: false });
-    svg.addEventListener('touchstart', onTouchStart, { passive: false });
-    svg.addEventListener('touchmove', onTouchMove, { passive: false });
-    svg.addEventListener('touchend', onTouchEnd);
-    svg.addEventListener('touchcancel', onTouchEnd);
-    return () => {
-      svg.removeEventListener('wheel', onWheel);
-      svg.removeEventListener('touchstart', onTouchStart);
-      svg.removeEventListener('touchmove', onTouchMove);
-      svg.removeEventListener('touchend', onTouchEnd);
-      svg.removeEventListener('touchcancel', onTouchEnd);
-    };
-  }, [drawing]);
 }
 
 /** The drawing's size, followed as the frame resizes; until then the size a test or the first render gave. */
@@ -270,7 +199,8 @@ export function MapView({
   const probe = useRef<SVGTextElement>(null);
   const legendList = useRef<HTMLUListElement>(null);
   const size = useFrameSize(frame, firstSize ?? DEFAULT_SIZE);
-  const { state, view, send } = useGestures(map, size, picked);
+  const fitted = useMemo(() => fittedView(map, size), [map, size]);
+  const { state, view, send } = useGestures(step, fitted, size, picked);
   useNativeGestures(drawing, send);
   const measure = useMeasure(probe);
   /** The place pointed at or focused: its marker and its legend row are lit together, as the pinned one's are. */
@@ -282,27 +212,6 @@ export function MapView({
   const keysId = useId();
   const legendId = useId();
 
-  const onPointerDown = (event: PointerEvent<SVGSVGElement>) =>
-    send({
-      kind: 'down',
-      pointer: event.pointerId,
-      touch: event.pointerType === 'touch',
-      button: event.button,
-      x: event.clientX,
-      y: event.clientY,
-    });
-  const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
-    const was = state.drag?.moving;
-    const out = send({
-      kind: 'move',
-      pointer: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      buttons: event.buttons,
-    });
-    if (!was && out.state.drag?.moving) event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const onPointerUp = () => send({ kind: 'up' });
   const onClick = (event: MouseEvent<SVGSVGElement>) => {
     const { pinned } = send({ kind: 'click', marker: markerOf(event) }).state;
     if (!pinned || pinned === state.pinned) return;
@@ -389,10 +298,7 @@ export function MapView({
           data-dragging={state.drag?.moving ? '' : undefined}
           data-street-map={street === 'waiting' ? undefined : street}
           onKeyDown={onKeyDown}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          {...dragHandlers(state, send)}
           onPointerOver={onPointerOver}
           onPointerLeave={point(undefined)}
           onClick={onClick}

@@ -101,7 +101,7 @@ const CASES: { [K in CardDisplay['kind']]: Case } = {
   },
   graph: {
     card: { kind: 'graph', formulas: ['x + 1'], x: [-1, 1], y: [-1, 3] },
-    drawn: { '.tool-card p': ['Graph of', 'x + 1'] },
+    drawn: { '.card-graph-key .katex-html': ['x', '+', '1'] },
   },
 };
 
