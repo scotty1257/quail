@@ -3576,6 +3576,20 @@ refs `digest` and `old` of nudgesRunner
 
 ### Wave 14: "Tell me when …"
 
+**Landed** 2027-01-01: II, A9c and A9d. Decided, A9c: `at` is kept as the words on the card with its zone; an edit in a
+chat can't change the time (`judgeEdit`); a planned mail that doesn't go out gives one notice, `failed` with `how`
+(`src/keeper/planned.ts`, `src/store/planned.ts`, the row `told:planned`), and a card that came back stays out of
+`OLD_CARDS`. A9d: an invitation is the mail alone; the event is a step of its own; another start makes another
+invitation (`keyOf`, `EARLIER`); "already invited" counts events of one title less than 6 days apart; people in a field
+the tool hasn't got (`attendees`) are refused with a way out. II: `/tell-me-when` is refused on quail web and in a
+conversation with money records; only a trusted sender's mail ends a wish; only an address or a domain may wake, and
+never `gmail.com` or `co.uk`; days and "at once" are read in English by `src/initiative/wishday.ts` and `isLoud`. The
+dialog of the terminal now queues a second question (`src/ui/conflictdialog.tsx`). For IK1: nothing lists or ends a wish
+yet, and `want.add` has to go through `understood()` and the same box. Open: a planned mail that is late and then asked
+again gives two notices; no late notice during a pause; a company the owner never wrote to doesn't end a wish without an
+address. Still to try: a mail at a set time over a real sleep, an invitation in Gmail, Apple Mail and Outlook, and
+`/tell-me-when`, `at` and `invite` on Ornith.
+
 Ends with: `/tell-me-when` finds what the owner waits for, or says that it didn't come. Mails go out at a set time; an invitation goes out as one.
 
 #### A9c. A mail at a set time
