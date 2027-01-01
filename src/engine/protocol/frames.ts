@@ -71,6 +71,8 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('todos.set'),
   requestFor('config.fields'),
   requestFor('config.set'),
+  requestFor('thinking.get'),
+  requestFor('thinking.set'),
   requestFor('tune.get'),
   requestFor('tune.set'),
   requestFor('tune.reload'),

@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import type { EggLook } from '../art/egglook';
 import type { Surface } from '../autonomy/desk';
 import { type Config, followServers, type Mode, readConfig, routeModel } from '../config';
-import { saveConfigValue, type TomlScalar } from '../config/edit';
+import { saveConfigValue, saveThinkLevel, type TomlScalar } from '../config/edit';
 import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
 import { MCP_SERVER_NAME, mcpServerProblem, removeMcpServerFromFile, saveMcpServer } from '../config/mcpedit';
 import { savedNotes, savedValues } from '../config/saved';
@@ -20,6 +20,7 @@ import { completePaths, createPathCache } from '../interaction/mentionpaths';
 import { listModelChoices, PICKER_CATALOGUE_MAX_AGE_MS } from '../interaction/modellist';
 import { cutSessionRows } from '../interaction/sessionrows';
 import { BLANK_TITLE, sessionTitle, wholeCharacters } from '../interaction/text';
+import { levelRefusal, offeredLevels, startingLevel, type ThinkLevel, thinkOf } from '../llm/thinklevels';
 import type { McpHost } from '../mcp/host';
 import type { McpServerConfig } from '../mcp/transport';
 import { saveMemory } from '../memory';
@@ -91,6 +92,8 @@ export const DATA_METHODS = [
   'todos.set',
   'config.fields',
   'config.set',
+  'thinking.get',
+  'thinking.set',
   'tune.get',
   'tune.set',
   'tune.reload',
@@ -335,6 +338,10 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     }
     case 'config.set':
       return configSet(ctx, frame.params.key, frame.params.value);
+    case 'thinking.get':
+      return ok<'thinking.get'>(thinkingShown(ctx, frame.params));
+    case 'thinking.set':
+      return thinkingSet(ctx, frame.params);
     case 'tune.get':
       return tuneGet(ctx, frame.params);
     case 'tune.set':
@@ -857,6 +864,30 @@ function configSet(ctx: DataContext, key: string, value: TomlScalar): DataResult
 }
 
 type Tuned = { model: string; mode: Mode };
+
+/** The level a new conversation on the model starts at in the mode, and the levels the model takes. */
+function thinkingShown({ config }: DataContext, { model, mode }: Tuned) {
+  const routed = routeModel(config, model);
+  return { think: thinkOf(startingLevel(config, routed, mode)), thinkLevels: [...offeredLevels(config, routed)] };
+}
+
+/**
+ * Saves how much a model thinks, as `/think` does in a conversation, so the next one on it starts there. Nothing here
+ * waits, so a conversation opened right after the pick has it.
+ */
+function thinkingSet(ctx: DataContext, { level, ...asked }: Tuned & { level: ThinkLevel }): DataResult {
+  const { config } = ctx;
+  const model = routeModel(config, asked.model);
+  const refusal = levelRefusal(model, level, offeredLevels(config, model));
+  if (refusal) return failure('invalid', refusal);
+  try {
+    saveThinkLevel(configPath(), model, level);
+  } catch (e) {
+    return failure('invalid', `Couldn't save it to ${tildify(configPath())}: ${e instanceof Error ? e.message : e}`);
+  }
+  config.thinking.models[model] = level;
+  return ok<'thinking.set'>(thinkingShown(ctx, asked));
+}
 
 /**
  * The /tune dialog's rows for this client. A browser's loading rows are locked, and say where to change them; one that

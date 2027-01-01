@@ -340,6 +340,12 @@ function dataMethodSchemas() {
     'config.fields': z.strictObject({}),
     'config.set': z.strictObject({ key: z.string().min(1), value: z.union([z.string(), z.number(), z.boolean()]) }),
     /**
+     * 1.39: how much a model thinks in a new conversation of `mode`, for home's Thinking menu, which has no
+     * conversation to ask. Setting it saves the level for the model in every mode, as `/think` does.
+     */
+    'thinking.get': z.strictObject(tuned),
+    'thinking.set': z.strictObject({ ...tuned, level: z.enum(['off', 'low', 'medium', 'high']) }),
+    /**
      * 1.27: the /tune dialog. `model` is the full id, and `mode` the conversation's, whose temperature is what applies
      * while none is set. A `value` of null takes the owner's value out. The engine knows the keys, and says so in a
      * sentence when it gets another.

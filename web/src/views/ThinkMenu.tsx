@@ -11,10 +11,10 @@ import { thinkButtonLabel, thinkDots, thinkItems } from '../thinkmenu';
 const DOT_CENTRES = [3, 8, 13];
 
 /**
- * The Thinking menu: a small icon button after the model's that opens the levels the conversation's model takes, the
- * current one ticked. The icon counts the level in dots (ThinkIcon), and its name and tooltip say it ("Thinking: Low").
- * A pick goes to the engine as `/think <level>` through `onPick`; the button follows the engine's next status. Without
- * levels it renders nothing. While a turn runs it is disabled and says why.
+ * The Thinking menu, in a conversation and on home: a small icon button after the model's that opens the levels the
+ * model takes, the current one ticked. The icon counts the level in dots (ThinkIcon), and its name and tooltip say it
+ * ("Thinking: Low"). A pick goes to the engine through `onPick`, and the button follows what the engine says next.
+ * Without levels it renders nothing. While a turn runs it is disabled and says why.
  */
 export function ThinkMenu({
   status,
