@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { glassTints } from '../electron/appearance';
 import { closeQuestion } from '../electron/attention';
 import { IPC } from '../electron/ipc';
 import { APP_ORIGIN } from '../electron/scheme';
@@ -70,6 +71,8 @@ const fake = await vi.hoisted(async () => {
     /* The environment each engine was started with. */
     engineEnvs: [] as any[],
     errorBoxes: [] as string[],
+    /* The Liquid Glass add-on, where a test gives the app one. */
+    glass: undefined as unknown,
     schemes: [] as any[],
   };
   const nativeTheme = { themeSource: 'system', shouldUseDarkColors: false };
@@ -94,6 +97,7 @@ const fake = await vi.hoisted(async () => {
     reload() {
       this.reloads++;
     }
+    getZoomFactor = () => 1;
     gone = false;
     isDestroyed = () => this.gone;
     replaceMisspelling = (word: string) => state.done.push(['replaceMisspelling', word]);
@@ -145,6 +149,8 @@ const fake = await vi.hoisted(async () => {
     isVisible = () => true;
     setRepresentedFilename() {}
     setDocumentEdited() {}
+    getContentBounds = () => ({ x: 0, y: 0, width: 1100, height: 800 });
+    getNativeWindowHandle = () => 'handle';
     getNormalBounds = () => ({ x: 0, y: 0, ...this.options });
   }
   const app: any = new EventEmitter();
@@ -296,6 +302,10 @@ vi.mock('../electron/shellenv', () => ({
   },
   fallbackEnv: () => ({}),
 }));
+vi.mock('../electron/glass', async (original) => ({
+  ...(await original<typeof import('../electron/glass')>()),
+  loadGlass: () => fake.state.glass,
+}));
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
   const realpathSync = Object.assign((p: string) => (p.endsWith('/electron/web') ? p : fs.realpathSync(p)), {
@@ -358,6 +368,7 @@ beforeEach(() => {
     shellEnv: async () => ({ env: {}, source: 'shell' }),
     engineEnvs: [],
     errorBoxes: [],
+    glass: undefined,
     schemes: [],
   });
   Object.assign(fake.nativeTheme, { themeSource: 'system', shouldUseDarkColors: false });
@@ -1263,7 +1274,11 @@ describe('The theme', () => {
     const home = await launchApp();
     fromPage(home, IPC.theme, 'dark');
     expect(fake.nativeTheme.themeSource).toBe('dark');
-    expect(JSON.parse(readFileSync(themeFile(), 'utf8'))).toEqual({ theme: 'dark' });
+    expect(JSON.parse(readFileSync(themeFile(), 'utf8'))).toEqual({
+      theme: 'dark',
+      light: 'fjord',
+      dark: 'fjord',
+    });
   });
 
   it('ignores anything but system, light or dark', async () => {
@@ -1279,6 +1294,25 @@ describe('The theme', () => {
     const home = await launchApp();
     expect(fake.nativeTheme.themeSource).toBe('light');
     expect(home.themeAtOpen).toBe('light');
+  });
+
+  it('remembers the themes chosen, opens windows in their colours and draws the glass again', async () => {
+    fake.nativeTheme.shouldUseDarkColors = true;
+    const setGlass = vi.fn((_handle: unknown, _panel: unknown) => true);
+    fake.state.glass = { supported: () => true, setGlass };
+    const home = await launchApp();
+    fromPage(home, IPC.glass, 240);
+    expect(setGlass).toHaveBeenLastCalledWith('handle', expect.objectContaining(glassTints()));
+    const pair = { light: 'one-light', dark: 'nord' } as const;
+    fromPage(home, IPC.theme, 'system', pair);
+    expect(setGlass).toHaveBeenLastCalledWith('handle', expect.objectContaining({ width: 240, ...glassTints(pair) }));
+    expect(JSON.parse(readFileSync(themeFile(), 'utf8'))).toEqual({ theme: 'system', ...pair });
+    setGlass.mockClear();
+    fromPage(home, IPC.theme, 'system', { light: 'nord', dark: 'sepia' });
+    fromPage(home, IPC.theme, 'system');
+    expect(setGlass).not.toHaveBeenCalled();
+    editedDocument('dark.md');
+    expect(fake.windows.at(-1).options.backgroundColor).toBe('#2e3440');
   });
 
   it("gives a document window the page's background in the scheme drawn, and leaves app windows clear for the glass", async () => {

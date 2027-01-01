@@ -13,7 +13,7 @@ export type Theme = 'dark' | 'light';
 export type ThemeChoice = 'system' | Theme;
 
 /**
- * Each theme's page background, for `<meta name="theme-color">` so the browser's chrome matches the page: Fjord's page
- * colour, --color-background-body (test/web-style.test.ts checks them against it).
+ * Fjord's page background in each scheme, for `<meta name="theme-color">` so the browser's chrome matches the page: Fjord's page
+ * colour, --color-background-body (test/web-style.test.ts checks them against it). Another theme's is pageColour's.
  */
 export const THEME_COLOR: Record<Theme, string> = { dark: '#0f1717', light: '#dde6e6' };

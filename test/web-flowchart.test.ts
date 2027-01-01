@@ -1,8 +1,9 @@
 import { build } from 'esbuild';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { pagePalette } from '../src/art/pagethemes';
 import { FJORD } from '../src/art/palette';
 import { drawFlowchart } from '../web/src/flowchart/draw';
-import { FLOWCHART_MODULE } from '../web/src/flowchart/load';
+import { FLOWCHART_MODULE, flowchartImage, flowchartKept } from '../web/src/flowchart/load';
 import { codeBlockText } from '../web/src/views/CodeBlock';
 import { inView } from './page-view';
 
@@ -24,6 +25,22 @@ describe('drawFlowchart', () => {
       expect(svg).not.toContain(FJORD[theme === 'light' ? 'dark' : 'light'].ink);
       expect(width).toBeGreaterThan(50);
       expect(height).toBeGreaterThan(width);
+    }
+  });
+
+  it('draws in the theme chosen, and never answers one theme with a drawing kept for another', async () => {
+    const nord = pagePalette('dark', 'nord').roles;
+    const { svg } = await drawFlowchart(CHART, 'dark', 'nord');
+    expect(svg).toContain(nord.ink);
+    expect(svg).not.toContain(FJORD.dark.ink);
+    vi.doMock(FLOWCHART_MODULE, () => ({ drawFlowchart }));
+    try {
+      await flowchartImage(CHART, 'dark');
+      expect(flowchartKept(CHART, 'dark')).toBeDefined();
+      expect(flowchartKept(CHART, 'dark', 'fjord')).toBeDefined();
+      expect(flowchartKept(CHART, 'dark', 'nord')).toBeUndefined();
+    } finally {
+      vi.doUnmock(FLOWCHART_MODULE);
     }
   });
 

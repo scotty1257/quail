@@ -2,6 +2,7 @@ import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './astryx.css';
+import './palettes.css';
 import './app.css';
 import { Connection, type ConnectionState } from './connection';
 import { type MockupSource, sessionMockupSource } from './mockup/link';

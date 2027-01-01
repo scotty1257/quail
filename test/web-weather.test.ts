@@ -511,7 +511,8 @@ describe('the scene', () => {
   });
 
   it('keeps the words over the sky readable: the text colour on every sky at 4.5:1, in both themes', () => {
-    const ink = token('color-text-primary');
+    expect(declared('.weather-headline', 'color')).toBe('var(--quail-strong-ink)');
+    const ink = token('quail-strong-ink');
     for (const theme of ['light', 'dark'] as const)
       for (const kind of WEATHER_KINDS) {
         // A night sky is dark in both themes, so its words are the dark theme's (color-scheme: dark on the scene).

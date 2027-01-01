@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { glassTints } from './appearance';
 
 /**
  * The sidebar's Liquid Glass. macOS 26 draws it with NSGlassEffectView, which Electron's `vibrancy` doesn't offer
@@ -27,16 +28,14 @@ export interface GlassPanel {
 }
 
 /**
- * How the panel sits and what it's tinted, in CSS pixels at the page's 100% zoom. The inset and radius are app.css's
+ * How the panel sits, in CSS pixels at the page's 100% zoom. The inset and radius are app.css's
  * --quail-glass-inset (8px) and --quail-glass-radius (18px), which draw the chat-coloured margin around the panel: a
- * test holds them equal. 18 at an 8px inset keeps the panel's corners concentric with the window's. The tints are the
- * sidebar's CSS glass (astryx.css, --quail-sidebar-glass), so the sidebar is as dark on either: a test holds them equal.
+ * test holds them equal. 18 at an 8px inset keeps the panel's corners concentric with the window's. The tints
+ * are the sidebar's CSS glass in the themes chosen (glassTints in appearance.ts), so the sidebar is as dark on either.
  */
 export const SIDEBAR_GLASS = {
   inset: 8,
   radius: 18,
-  tintLight: [0xf7 / 255, 1, 1, 0x9e / 255],
-  tintDark: [0x0d / 255, 0x1a / 255, 0x1a / 255, 0xb5 / 255],
 } as const;
 
 /**
@@ -46,7 +45,12 @@ export const SIDEBAR_GLASS = {
  * comes from a renderer, so anything but a finite number wider than the two insets and no wider than the window is
  * refused (null): a page can put glass only on its own window's left column.
  */
-export function glassPanel(width: unknown, windowWidth: number, zoom = 1): GlassPanel | null {
+export function glassPanel(
+  width: unknown,
+  windowWidth: number,
+  zoom = 1,
+  tints: Pick<GlassPanel, 'tintLight' | 'tintDark'> = glassTints(),
+): GlassPanel | null {
   if (typeof width !== 'number' || !Number.isFinite(width)) return null;
   if (!Number.isFinite(zoom) || zoom <= 0) return null;
   if (width <= SIDEBAR_GLASS.inset * 2 || width * zoom > windowWidth) return null;
@@ -54,8 +58,7 @@ export function glassPanel(width: unknown, windowWidth: number, zoom = 1): Glass
     width: Math.round(width * zoom),
     inset: SIDEBAR_GLASS.inset * zoom,
     radius: SIDEBAR_GLASS.radius * zoom,
-    tintLight: [...SIDEBAR_GLASS.tintLight],
-    tintDark: [...SIDEBAR_GLASS.tintDark],
+    ...tints,
   };
 }
 

@@ -6,7 +6,7 @@ import { Slider } from '@astryxdesign/core/Slider';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { FJORD } from '../../../src/art/palette';
+import { pagePalette, type ThemeName } from '../../../src/art/pagethemes';
 import { type Camera, fitDistance, PRESETS } from '../../../src/model3d/camera';
 import type { PieceKind } from '../../../src/model3d/part';
 import { SNAPSHOT } from '../../../src/model3d/pick';
@@ -17,7 +17,7 @@ import { desktopBridge } from '../desktop';
 import { type Next, useFocusAfter } from '../focus';
 import { Xmark } from '../icons';
 import type { Conversations } from '../store';
-import { getTheme, type Theme, useTheme } from '../theme';
+import { getTheme, getThemeName, type Theme, useTheme, useThemeName } from '../theme';
 import { heldSnapshots, sessionViewerSource, type ViewerSource } from '../viewer/link';
 import { CameraSync, EchoSync, nextSelection, orbit, panBy, zoomBy } from '../viewer/orbit';
 import { PartRenderer, type ViewerColors } from '../viewer/renderer';
@@ -129,7 +129,7 @@ function drawnOnce<T>(part: WirePart, scene: Scene, draw: (r: PartRenderer) => T
     return undefined;
   }
   try {
-    made.setColors(themeColors(document.body, getTheme()));
+    made.setColors(themeColors(document.body, getTheme(), getThemeName()));
     made.setPart(part, part.meshId);
     made.setScene(scene);
     return draw(made);
@@ -208,6 +208,7 @@ export function Viewer({
   const [selection, setSelection] = useState<readonly string[]>([]);
   const [editing, setEditing] = useState<FlagEditing>();
   const theme = useTheme();
+  const themeName = useThemeName();
   // The latest filter, for listeners made once.
   const kindRef = useRef(kind);
   kindRef.current = kind;
@@ -332,9 +333,9 @@ export function Viewer({
   // the theme changes. The renderer stays, and with it the camera, the clip and the selection.
   useEffect(() => {
     if (!frame.current) return;
-    renderer.current?.setColors(themeColors(frame.current, theme));
+    renderer.current?.setColors(themeColors(frame.current, theme, themeName));
     redraw();
-  }, [theme, redraw]);
+  }, [theme, themeName, redraw]);
 
   // The engine's scene, and the part whenever its mesh changes.
   useEffect(() => {
@@ -598,17 +599,18 @@ export function Viewer({
 /**
  * The theme's background and accent as '#rrggbb', read from the pane's own computed style (its background, and the
  * colour of its accent text class) and normalised through a canvas, which accepts any colour syntax the page uses.
- * `theme` is the one the page is in: its own surface and accent stand in for a colour that can't be read.
+ * `theme` and `name` are the ones the page is in: their own surface and accent stand in for a colour that can't be read.
  */
-function themeColors(pane: HTMLElement, theme: Theme): ViewerColors {
+function themeColors(pane: HTMLElement, theme: Theme, name: ThemeName): ViewerColors {
+  const { surface, accent: ownAccent } = pagePalette(theme, name).roles;
   const probe = document.createElement('span');
   probe.className = 'view3d-accent';
   pane.append(probe);
   const accent = getComputedStyle(probe).color;
   probe.remove();
   return {
-    background: hexOf(getComputedStyle(pane).backgroundColor, FJORD[theme].surface),
-    accent: hexOf(accent, FJORD[theme].accent),
+    background: hexOf(getComputedStyle(pane).backgroundColor, surface),
+    accent: hexOf(accent, ownAccent),
   };
 }
 

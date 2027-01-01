@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
 import { useFrame, useReducedMotion } from '../pixel/frame';
 import { artLayout, drawMeadow, MEADOW_PX, type MeadowFrame } from '../pixel/meadow';
-import { useTheme } from '../theme';
+import { useTheme, useThemeName } from '../theme';
 
 /** Thirty frames a second: enough for whole-pixel steps to read as wind, and half what most screens ask for. */
 const FRAMES_A_SECOND = 30;
@@ -87,9 +87,10 @@ function paint(canvas: HTMLCanvasElement, frame: MeadowFrame): void {
 export function HomeMeadow({ sending }: { sending: boolean }): ReactNode {
   const canvas = useRef<HTMLCanvasElement>(null);
   const theme = useTheme();
+  const name = useThemeName();
   const isStill = useReducedMotion();
   const time = useFrame(1000 / FRAMES_A_SECOND) / FRAMES_A_SECOND;
-  const meadow = useRef<Meadow>({ frame: { width: 0, height: 0, theme, time }, isSending: false });
+  const meadow = useRef<Meadow>({ frame: { width: 0, height: 0, theme, name, time }, isSending: false });
 
   // Before the frame below, so the first picture is the right size. The canvas is drawn here too, not through a
   // render, so a page being resized never shows a frame of the old size.
@@ -134,6 +135,7 @@ export function HomeMeadow({ sending }: { sending: boolean }): ReactNode {
     now.frame = {
       ...now.frame,
       theme,
+      name,
       time,
       pointer: isStill
         ? undefined
@@ -141,7 +143,7 @@ export function HomeMeadow({ sending }: { sending: boolean }): ReactNode {
       sinceSend: now.sentAt === undefined ? undefined : time - now.sentAt,
     };
     paint(el, now.frame);
-  }, [theme, time, isStill, sending]);
+  }, [theme, name, time, isStill, sending]);
 
   // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a canvas with no tabindex takes no focus; the rule counts every canvas as if it did.
   return <canvas ref={canvas} className="home-meadow" aria-hidden="true" />;

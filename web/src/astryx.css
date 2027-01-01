@@ -39,6 +39,8 @@
   --color-icon-primary: light-dark(#182424, #e0ecec);
   --color-icon-gray: light-dark(#4c6060, #93abab);
   --color-text-gray: light-dark(#182424, #e0ecec);
+  /* Words on a sky or a chart's fill: the ink, or darker (lighter, in the dark) in a theme whose ink is too soft there. */
+  --quail-strong-ink: light-dark(#182424, #e0ecec);
   /*
    * Disabled text and icons are muted at 75%: 3.1:1 or more on the page, the surface, code and the muted fill in both
    * themes (at 70% the light page fell to 2.9:1). On the light sel they read 2.9:1, but nothing disabled sits on it: a

@@ -1,5 +1,5 @@
 import { mix } from '../../../src/art/colour';
-import { FJORD } from '../../../src/art/palette';
+import { pagePalette, type ThemeName } from '../../../src/art/pagethemes';
 import { pixelRuns } from '../../../src/art/sprite';
 import type { Theme } from '../themecolor';
 import { CHICK } from './chick';
@@ -32,6 +32,8 @@ export interface MeadowFrame {
   width: number;
   height: number;
   theme: Theme;
+  /** The theme the page is drawn in, whose page colour the meadow fades into; Fjord when left out. */
+  name?: ThemeName;
   /** Seconds. */
   time: number;
   words?: Box;
@@ -93,16 +95,38 @@ const GRASS: Record<Theme, [string, number][]> = {
     ['#4d8370', 0.68],
   ],
 };
-const GRASS_COLORS: Record<Theme, string[]> = {
-  light: GRASS.light.map(([green, t]) => mix(FJORD.light.page, green, t)),
-  dark: GRASS.dark.map(([green, t]) => mix(FJORD.dark.page, green, t)),
-};
-const FLOWER: Record<Theme, string> = {
-  light: mix(FJORD.light.accent, FJORD.light.page, 0.25),
-  dark: mix(FJORD.dark.accent, FJORD.dark.page, 0.25),
-};
-/** Near black by day. By night a grey that shows on the page, and the page's own dark over the moon. */
-const BIRD = { day: FJORD.light.ink, night: mix(FJORD.dark.muted, FJORD.dark.page, 0.28), overMoon: FJORD.dark.page };
+
+/** What the meadow draws in the page's own colours. */
+interface MeadowColours {
+  /** The far, middle and near layers. */
+  grass: string[];
+  flower: string;
+  /** Near black by day. By night a grey that shows on the page, and the page's own dark over the moon. */
+  bird: string;
+  birdOverMoon: string;
+  star: string;
+  brightStar: string;
+}
+
+const colours = new Map<string, MeadowColours>();
+
+/** The meadow's colours in a theme, mixed once: a frame is drawn many times a second. */
+function coloursOf({ theme, name = 'fjord' }: Pick<MeadowFrame, 'theme' | 'name'>): MeadowColours {
+  const key = `${theme} ${name}`;
+  const kept = colours.get(key);
+  if (kept) return kept;
+  const { page, accent, ink, muted } = pagePalette(theme, name).roles;
+  const made = {
+    grass: GRASS[theme].map(([green, t]) => mix(page, green, t)),
+    flower: mix(accent, page, 0.25),
+    bird: theme === 'light' ? ink : mix(muted, page, 0.28),
+    birdOverMoon: page,
+    star: muted,
+    brightStar: accent,
+  };
+  colours.set(key, made);
+  return made;
+}
 
 /**
  * A bird's wing pixels from its body, up, in a glide and down. Never a flat line, which reads as a dash. A big bird's
@@ -255,13 +279,15 @@ export function drawMeadow(frame: MeadowFrame, put: Put): void {
   else fireflies(frame, pen);
 }
 
-function stars({ width, height, time, words }: MeadowFrame, put: Put): void {
+function stars(frame: MeadowFrame, put: Put): void {
+  const { width, height, time, words } = frame;
+  const { star, brightStar } = coloursOf(frame);
   for (let i = 0; i < STARS; i++) {
     const x = Math.floor(rnd(i + 300) * width);
     const y = Math.floor(rnd(i + 600) * height * 0.6);
     if (gapTo(words, x, y) === 0) continue;
     const alpha = 0.22 + 0.3 * Math.abs(Math.sin(time * 0.5 + i * 2.1));
-    put(x, y, 1, 1, i % 9 ? FJORD.dark.muted : FJORD.dark.accent, 'star', alpha);
+    put(x, y, 1, 1, i % 9 ? star : brightStar, 'star', alpha);
   }
 }
 
@@ -312,10 +338,11 @@ function birds(frame: MeadowFrame, orb: Orb | undefined, put: Put): void {
   // the still picture, so there it is over the middle.
   const flockX = ((time * 11 + width / 2 + 75) % (width + 150)) - 75;
   const flockY = 34 + Math.sin(time * 0.35) * 13;
+  const { bird, birdOverMoon } = coloursOf(frame);
   const colorAt = (x: number, y: number) => {
-    if (frame.theme === 'light') return BIRD.day;
+    if (frame.theme === 'light') return bird;
     const isOverMoon = orb && (x - orb.x) ** 2 + (y - orb.y) ** 2 <= (orb.radius + 0.4) ** 2;
-    return isOverMoon ? BIRD.overMoon : BIRD.night;
+    return isOverMoon ? birdOverMoon : bird;
   };
   for (let i = 0; i < FLOCK; i++) {
     const dx = (i / (FLOCK - 1) - 0.5) * 112 + (rnd(i + 11) - 0.5) * 10;
@@ -369,7 +396,7 @@ function grass(layer: Blade[], frame: MeadowFrame, put: Put): void {
     if (rows < 1) continue;
     const tip = lean(b, frame);
     const columnAt = (row: number) => Math.round(b.x + tip * (row / rows) ** 2);
-    const color = GRASS_COLORS[frame.theme][b.layer];
+    const color = coloursOf(frame).grass[b.layer];
     for (let from = 0; from < rows; ) {
       let to = from + 1;
       while (to < rows && columnAt(to) === columnAt(from)) to++;
@@ -377,8 +404,8 @@ function grass(layer: Blade[], frame: MeadowFrame, put: Put): void {
       from = to;
     }
     if (!b.flowers) continue;
-    put(columnAt(rows), frame.height - rows - 3, 1, 3, FLOWER[frame.theme], 'flower', 1);
-    put(columnAt(rows) - 1, frame.height - rows - 2, 3, 1, FLOWER[frame.theme], 'flower', 1);
+    put(columnAt(rows), frame.height - rows - 3, 1, 3, coloursOf(frame).flower, 'flower', 1);
+    put(columnAt(rows) - 1, frame.height - rows - 2, 3, 1, coloursOf(frame).flower, 'flower', 1);
   }
 }
 

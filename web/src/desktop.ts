@@ -6,6 +6,7 @@
  */
 
 import type { EggLook } from '../../src/art/egglook';
+import type { ThemePair } from '../../src/art/pagethemes';
 import type { MenuAsk } from './composerask';
 import type { Connection } from './connection';
 import { stopWorks } from './phase';
@@ -217,10 +218,11 @@ export interface DesktopBridge {
   /** Puts the window's glass panel on the sidebar column, `width` CSS pixels wide, or takes it away (null). */
   glass?(width: number | null): void;
   /**
-   * Settings' theme choice, so macOS draws the window's title bar, menus, dialogs and glass in the same scheme. The
-   * page sends it when it starts and whenever the choice changes (web/src/theme.ts).
+   * Settings' theme choice, so macOS draws the window's title bar, menus, dialogs and glass in the same scheme, and
+   * the light and dark themes chosen, whose colours the glass and a new window take. The page sends them when it
+   * starts and whenever one changes (web/src/theme.ts).
    */
-  theme?(choice: ThemeChoice): void;
+  theme?(choice: ThemeChoice, pair: ThemePair): void;
   /**
    * Hears whether a screen reader uses the app (electron/assistive.ts): now, and at every change. The page
    * asks as it starts: a window's arguments, where the facts above come from, stay as they were when it opened, so
