@@ -61,12 +61,14 @@ const OWN = new Set(OWN_NAMES);
 /** Those with a command, an address, a search, an agent or a file to match a pattern with; test/tool-names.test.ts. */
 const WITH_PATTERN = new Set([
   'ask_expert',
+  'assistant',
   'code_nav',
   'edit_file',
   'fetch_url',
   'generate_image',
   'grep',
   'list_dir',
+  'mail',
   'read_file',
   'run_command',
   'task',

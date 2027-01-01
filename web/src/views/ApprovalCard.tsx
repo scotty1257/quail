@@ -51,6 +51,7 @@ import {
   watchDrawn,
 } from '../approval';
 import { type Arrivals, nextArrivals } from '../arrive';
+import { desktopBridge } from '../desktop';
 import { messageBox, useCaretAtEnd, useFocusAfter } from '../focus';
 import { NavArrowDown } from '../icons';
 import { InOrder, tooltipInOrder } from '../inorder';
@@ -412,6 +413,24 @@ export function Preview({
   );
 }
 
+/** Opens the folder of a card's file with the file marked. In the Quail app alone: a browser can't reach the Mac's files. */
+export function ShowInFinder({ path }: { path: string }): ReactNode {
+  const app = desktopBridge();
+  if (!app) return null;
+  return (
+    <>
+      {' '}
+      <Button
+        variant="ghost"
+        size="sm"
+        label="Show in Finder"
+        tooltip={tooltipInOrder(path)}
+        onClick={() => app.reveal(path)}
+      />
+    </>
+  );
+}
+
 /**
  * What an act for the owner would do: its rows as a list of terms, the files that go along, then its whole text and how
  * each text file begins, as they are written. Nothing is cut or folded away: a yes is a yes to all of it.
@@ -443,6 +462,7 @@ function ShownPreview({
             <dt>File</dt>
             <dd>
               <InOrder text={shownFile(file)} />
+              <ShowInFinder path={file.path} />
             </dd>
           </Fragment>
         ))}

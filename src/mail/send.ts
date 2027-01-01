@@ -4,6 +4,7 @@ import type { FetchMessageObject, FetchQueryObject, ImapFlow } from 'imapflow';
 import type SMTPConnection from 'nodemailer/lib/smtp-connection';
 import type { SentMessageInfo } from 'nodemailer/lib/smtp-connection';
 import { NotDone } from '../autonomy/effect';
+import { hasHidden } from '../autonomy/said';
 import { displayText, headText } from '../util/text';
 import {
   connectionOptions,
@@ -19,6 +20,7 @@ import {
   whole,
 } from './account';
 import { isMailAddress } from './address';
+import { MOST_BYTES, MOST_FILES } from './files';
 
 /*
  * Both packages are loaded where they are used. quail is one bundle, so an import up here would load them each time it
@@ -36,6 +38,8 @@ export interface OutgoingMail {
   text: string;
   inReplyTo?: string;
   references?: readonly string[];
+  /** What goes along, as the bytes that were checked against the card (src/mail/files.ts): never a path to read. */
+  files?: readonly { name: string; bytes: Uint8Array }[];
 }
 
 /**
@@ -277,6 +281,16 @@ async function handOver(
 /** A Message-ID without its angle brackets. src/tools/assistant/mail.ts has a copy (test/mail-send.test.ts). */
 export const ID = /^[^\s<>\p{Cc}]{3,250}$/u;
 
+/** Why these files can't go along, or undefined. filesFor() refused them before; here it is asked of any caller. */
+function filesProblem(files: NonNullable<OutgoingMail['files']>): string | undefined {
+  if (files.length > MOST_FILES) return 'This mail has too many files. Nothing was sent.';
+  if (files.reduce((sum, { bytes }) => sum + bytes.length, 0) > MOST_BYTES)
+    return 'The files of this mail are too large. Nothing was sent.';
+  if (files.some(({ name }) => !name || name.includes('/') || hasHidden(name)))
+    return "A file of this mail has a name that can't be sent. Nothing was sent.";
+  return undefined;
+}
+
 /** What is wrong with a mail that no server should see, or undefined. */
 function problemOf(m: OutgoingMail): string | undefined {
   const people = [...m.to, ...m.cc];
@@ -284,6 +298,8 @@ function problemOf(m: OutgoingMail): string | undefined {
   const wrong = people.find((address) => !isMailAddress(address));
   if (wrong !== undefined) return `${itsWords(wrong)} is not a mail address quail can send to.`;
   if (/\p{Cc}/u.test(m.subject)) return 'The subject of this mail has a line break in it.';
+  const files = filesProblem(m.files ?? []);
+  if (files) return files;
   const ids = [m.messageId, ...(m.inReplyTo === undefined ? [] : [m.inReplyTo]), ...(m.references ?? [])];
   return ids.every((id) => ID.test(id)) ? undefined : "The id of this mail, or of one it answers, isn't one.";
 }
@@ -305,6 +321,14 @@ async function written(from: string, m: OutgoingMail): Promise<Buffer> {
       messageId: `<${m.messageId}>`,
       ...(m.inReplyTo ? { inReplyTo: `<${m.inReplyTo}>` } : {}),
       ...(m.references?.length ? { references: m.references.map((id) => `<${id}>`) } : {}),
+      attachments: (m.files ?? []).map(({ name, bytes }) => ({
+        filename: name,
+        content: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length),
+        // No type goes by the name: a text or a mail as such may have its line ends changed on the way.
+        contentType: 'application/octet-stream',
+        contentDisposition: 'attachment' as const,
+        contentTransferEncoding: 'base64' as const,
+      })),
       newline: 'win',
       // Whatever a text names, the package opens no file and loads no address for it.
       disableFileAccess: true,
@@ -347,8 +371,15 @@ function isAsLeft(raw: Buffer | undefined): boolean {
   return !!mark && mark === fingerprint(raw);
 }
 
-/** Far more than quail writes. A longer one is cut, so it doesn't match its mark: the owner put files into it. */
-const MOST_OF_A_DRAFT = 1_000_000;
+/**
+ * More than quail writes: a million for the text, and its files in base64, which is four characters for three bytes and a
+ * line break after 76. A longer one is cut, so it doesn't match its mark: the owner put files into it.
+ */
+const MOST_OF_A_DRAFT = 1_000_000 + Math.ceil(((MOST_BYTES * 4) / 3) * (78 / 76));
+
+/** What tells one mail from another: all that is in it, with the hash of each file in place of its bytes. */
+const mailKey = ({ files = [], ...m }: OutgoingMail): string =>
+  JSON.stringify([m, files.map(({ name, bytes }) => [name, createHash('sha256').update(bytes).digest('hex')])]);
 
 /** The folders by what they are for, and the owner's own by name. */
 interface Folders {
@@ -619,7 +650,7 @@ export async function openOutbox(account: MailAccount): Promise<Outbox> {
   // Sent gets the bytes that went out, date and all. The outbox of an effect writes one mail.
   let last: { of: string; raw: Buffer } | undefined;
   const bytesOf = async (m: OutgoingMail) => {
-    const of = JSON.stringify(m);
+    const of = mailKey(m);
     if (last?.of !== of) last = { of, raw: await written(account.address, m) };
     return last.raw;
   };

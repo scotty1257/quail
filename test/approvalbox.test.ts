@@ -67,6 +67,31 @@ describe('an act for the owner', () => {
     expect(box).toContain('Yes, and always allow reminders in this project');
   });
 
+  it('names each file of a mail with its size and its folder, and shows how a text begins', () => {
+    const file = { path: '/Users/me/Documents/Contracts/Contract Dana.pdf', size: 214_000, sha256: 'ab' };
+    const notes = { name: 'notes.txt', path: '/Users/me/notes.txt', size: 12, sha256: 'cd', start: 'Dear Dana,' };
+    const shown = {
+      title: 'Send a mail with 2 files to dana@example.com',
+      rows: [{ label: 'To', value: 'dana@example.com' }],
+      body: 'Here it is.',
+      files: [{ name: 'Contract Dana.pdf', ...file }, notes],
+    };
+    const mail = {
+      ...event,
+      tool: { name: 'mail' } as ToolDef,
+      rule: undefined,
+      reason: 'it goes to other people',
+      shown,
+    };
+    const box = drawn(mail).join('\n');
+    expect(box.trimStart()).toMatch(/^Send a mail with 2 files to dana@example\.com\n/);
+    const line = box.replace(/\s+/g, ' ');
+    expect(line).toMatch(/Contract Dana\.pdf, 214 KB, in \S*\/Documents\/Contracts/);
+    expect(line).toContain('notes.txt, 1 KB, in');
+    expect(line).toContain('Dear Dana,');
+    expect(line).not.toMatch(/don't ask again|always allow/);
+  });
+
   it.each([12, 9])('is never cut in its title, which alone names the event, in %i rows', (maxRows) => {
     // An event's or a reminder's name is only in the title: a cut one could be said yes to unread.
     const name = `Dentist with Dr Ana Example at the clinic on the corner of ${'the long street '.repeat(5)}end`;

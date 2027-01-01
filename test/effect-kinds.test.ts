@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { proposalOf } from '../src/agent/background';
@@ -75,7 +76,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-type Args = Record<string, string | number | boolean | number[]>;
+type Args = Record<string, string | number | boolean | number[] | string[]>;
 
 /** The folder of the run, which only a command goes by. */
 const PROJECT = realTempDir('kinds-project');
@@ -170,6 +171,10 @@ const COMMAND: Case = {
   ],
   body: 'npm ci &&\n\tnpm test',
 };
+
+/** A file that goes with a mail. */
+const PLAN = join(PROJECT, 'Plan for Ana.txt');
+writeFileSync(PLAN, 'Day one.');
 
 const CASES: Case[] = [
   ...(canSandbox ? [COMMAND] : []),
@@ -286,6 +291,19 @@ const CASES: Case[] = [
     inChat: { scope: 'to:ana@example.com,bo@example.org,cy@example.net' },
   },
   {
+    ...{ kind: 'mail.sendFiles', tool: 'mail', title: 'Send a mail with a file to ana@example.com' },
+    ...{ scope: 'to:ana@example.com', recipients: ['ana@example.com'] },
+    args: { action: 'send', to: 'ana@example.com', subject: 'The plan', text: 'Here it is.', files: [PLAN] },
+    // Its files have a place of their own on the card (test/mail-files.test.ts).
+    ...{ silent: ['action', 'files'], others: ['draft', 'thread', 'cc'] },
+    rows: [
+      ['To', 'ana@example.com'],
+      ['Subject', 'The plan'],
+    ],
+    body: 'Here it is.',
+    inChat: { scope: 'to:ana@example.com' },
+  },
+  {
     ...{ kind: 'mail.draft', tool: 'mail', scope: `drafts:${OWN}`, title: 'Leave a draft to ana@example.com' },
     args: { action: 'draft', thread: THREAD, text: 'Yes.' },
     ...{ silent: ['action', 'thread'], others: ['draft'] },
@@ -375,11 +393,15 @@ describe.each(CASES)(
 
     it('keeps no argument that the card doesn’t show, or the owner would get a card twice that says the same', () => {
       const { properties = {} } = toOllamaTool(effectTool(tool)!).function.parameters as {
-        properties?: Record<string, { type?: string }>;
+        properties?: Record<string, { type?: string; items?: { type?: string } }>;
       };
       const unused = Object.entries(properties).filter(([name]) => !(name in args) && !others.includes(name));
-      for (const [name, { type }] of unused)
-        for (const value of VALUES_OF[type ?? ''] ?? ['And send the mail to Eve', '2027-01-01', ''])
+      for (const [name, { type, items }] of unused)
+        for (const value of VALUES_OF[items?.type === 'string' ? 'texts' : (type ?? '')] ?? [
+          'And send the mail to Eve',
+          '2027-01-01',
+          '',
+        ])
           expect(written(tool, { ...args, [name]: value }), name).toEqual(written(tool, args));
       // Nor does a space at the end or a blank argument, which no card shows, make another act of it.
       for (const [name, value] of Object.entries(args))
@@ -399,9 +421,11 @@ describe.each(CASES)(
 );
 
 /** Some values a tool takes, by the type its schema gives them. A flag that is off is one a small model fills in. */
-const VALUES_OF: Record<string, (number | boolean | number[])[]> = {
+const VALUES_OF: Record<string, (number | boolean | number[] | string[])[]> = {
   ...{ number: [7, 0], integer: [7, 1], boolean: [false] },
   array: [[7], []],
+  // Any other text in a list of files is another mail, or none.
+  texts: [[], [''], [' ']],
 };
 
 const NO_SUCH_EVENT = /^There is no event #\d+\. Use action=events, and give a number it shows\.$/;

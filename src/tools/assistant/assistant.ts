@@ -11,7 +11,7 @@ import { keepReason } from '../kept';
 import { tellable } from '../leftout';
 import { defineTool, type Risk, type ToolContext, type ToolResult, traitsFor } from '../registry';
 import { effectTool } from './effecttools';
-import { MAIL_LOOKED_UP, mailDraft } from './mail';
+import { filesNamed, MAIL_FILES, MAIL_LOOKED_UP, mailDraft } from './mail';
 import { inItem } from './records';
 
 /**
@@ -148,10 +148,12 @@ function oneWhole(id: number, ctx: ToolContext, now: number): ToolResult {
   const { told: shown, leftOut } = tellable([told], ctx, 'action');
   if (!shown.length) return { output: leftOut.join('\n'), summary: 'left out' };
   const { row, label } = told;
-  const { title, rows, body } = row.shown;
+  const { title, rows, body, files = [] } = row.shown;
   const lines = [
     `${standing(row, now)}: ${said(title, label)}`,
     ...rows.map((r) => `${r.label}: ${said(r.value, label)}`),
+    // Not how it begins: that is for the owner's card, and this model has not read the file.
+    ...files.map((f) => `File: ${said(f.path, label)}`),
     ...(body ? [isOthers(label) ? inItem(body) : body] : []),
     ...(row.state === 'waiting' && row.why ? [`It asks because ${plainLine(row.why)}.`] : []),
     ...(row.receipt ? [`What came of it: ${plainLine(row.receipt.text)}`] : []),
@@ -189,14 +191,16 @@ const SCHEMA = z.object({
   to: z.string().optional().describe('For mail: an address, or the name of someone the owner writes to'),
   subject: z.string().optional(),
   text: z.string().optional().describe('For mail: the whole text, in plain text'),
+  files: MAIL_FILES,
   id: z.number().int().optional().describe('For status, one entry whole; for stop, the one to stop'),
 });
 type Args = z.infer<typeof SCHEMA>;
 
 /** The card of a mail: the `mail` tool's, so its row is that tool's call. */
-function draftOf(a: Args, ctx: Pick<ToolContext, 'config'>): EffectDraft | { problem: string } | undefined {
+function draftOf(a: Args, ctx: ToolContext): EffectDraft | { problem: string } | undefined {
   if (a.action !== 'mail') return undefined;
-  const draft = mailDraft({ action: 'send', to: a.to, subject: a.subject, text: a.text }, ctx);
+  const { to, subject, text, files } = a;
+  const draft = mailDraft({ action: 'send', to, subject, text, files }, ctx);
   return draft && !('problem' in draft) ? { ...draft, tool: 'mail' } : draft;
 }
 
@@ -208,20 +212,26 @@ export const assistantTool = defineTool({
     'What quail does for the owner by itself.',
     'action=status lists what waits for their answer, what goes out soon and what quail did since yesterday; with id, one of them whole.',
     'action=stop holds back one that goes out soon (id).',
-    'action=mail writes a mail: to, subject and text. The owner sees it on a card before anything is sent.',
+    'action=mail writes a mail: to, subject and text, and files to send with it. The owner sees it on a card before anything is sent.',
     'action=message sends a message: to and text.',
     "To watch for something, start a mission or run a skill, the owner types /tell-me-when, /mission or the skill's name: tell them so.",
   ].join(' '),
   schema: SCHEMA,
   risk: riskOf,
-  traits: traitsFor({ planMode: 'hidden', readsOnly: (a) => a.action === 'status' }),
+  traits: traitsFor({
+    planMode: 'hidden',
+    readsOnly: (a) => a.action === 'status',
+    // As the mail tool has it: what may not be read may not be sent either.
+    underReadRules: true,
+    readsFiles: (a) => (a.action === 'mail' ? filesNamed(a.files) : []),
+  }),
   // A mail leaves this machine once the owner says yes, as the mail tool's does (its trait sendsOut).
   sendsTo: (a) => (a.action === 'mail' ? true : undefined),
   // A chat asks before each mail anyway. With money records the question says so, and has all that the mail would tell.
   // A message is asked about already, so that none goes out without it once they can be sent.
   alwaysAsk(a, ctx) {
     if (a.action !== 'mail' && a.action !== 'message') return undefined;
-    const why = keepReason(ctx, a.to, a.subject, a.text);
+    const why = keepReason(ctx, a.to, a.subject, a.text, ...filesNamed(a.files));
     return why && `${why}, and the ${a.action} goes to other people`;
   },
   brings: (a) => (a.action === 'mail' ? MAIL_LOOKED_UP : QUAIL_SAID),

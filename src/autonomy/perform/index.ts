@@ -23,7 +23,6 @@ const PERFORMERS: Record<Kind, Performer> = {
   ...COMMANDS,
   ...MAIL,
   'event.invite': notYet,
-  'mail.sendFiles': notYet,
   'message.send': notYet,
   'file.write': notYet,
   'file.move': notYet,

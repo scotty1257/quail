@@ -1,20 +1,26 @@
+import { homedir } from 'node:os';
+import { basename } from 'node:path';
 import { z } from 'zod';
 import { throughItsRow } from '../../apple';
-import { type EffectDraft, NotDone } from '../../autonomy/effect';
+import { type EffectDraft, type FileShown, NotDone } from '../../autonomy/effect';
 import type { Kind } from '../../autonomy/kinds';
-import { type Label, unseenBy } from '../../autonomy/label';
+import { FILE_TEXT, join, type Label, UNLABELLED, unseenBy } from '../../autonomy/label';
 import { MOST_PUT_AWAY } from '../../autonomy/words';
 import { personOf } from '../../initiative/sender';
 import type { InboxItem } from '../../keeper/types';
 import { mailAccount } from '../../mail/account';
 import { isMailAddress } from '../../mail/address';
 import { type MailIn, mailIn } from '../../mail/data';
+import { filesFor } from '../../mail/files';
+import { resolvePath } from '../../pathutil';
 import { parseDraft, parseInbox, stateRows } from '../../store/assistant';
 import { getDb } from '../../store/db';
 import { correspondent } from '../../store/nudges';
 import { countOf } from '../../util/count';
 import { headText, holdsUnseen, inOneLine, isBlank, plainLine } from '../../util/text';
+import { fileList } from '../expert';
 import { defineTool, type ToolContext, traitsFor } from '../registry';
+import { isSecretFileName, secretPathReason } from '../sensitive';
 
 /**
  * The owner's mail, for a session of the assistant's (docs/superpowers/specs/2026-12-27-assistant/spec-autonomy.md, 3.6
@@ -44,6 +50,30 @@ class Unfit extends NotDone {}
 export const PUT_AWAY_ACTIONS = ['archive', 'read', 'label'] as const;
 type PutAwayAction = (typeof PUT_AWAY_ACTIONS)[number];
 
+/** The files a call sends with a mail, as both tools take them: however a small model wrote the list. */
+export const MAIL_FILES = z
+  .preprocess(fileList, z.array(z.string()))
+  .optional()
+  .describe('For a mail: paths of files to send with it, at most 10');
+
+/** The files a call names, without blank ones. The rules, the egress guard and the card all take them from here. */
+export function filesNamed(files: unknown): string[] {
+  const list = fileList(files);
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((file) => (typeof file === 'string' && file.trim() ? [file.trim()] : []));
+}
+
+/**
+ * Why the file at this real path is not for a mail, whatever the owner would say to its card: it is in a place that holds
+ * secrets or what quail keeps private, or its name says that it holds logins. The same from any folder, since the card is
+ * made in the conversation's and looked at again without one.
+ */
+export function whyPrivate(path: string): string | undefined {
+  const why = secretPathReason(path, homedir());
+  if (why || !isSecretFileName(basename(path))) return why;
+  return `${basename(path)} usually holds passwords or keys`;
+}
+
 export const MAIL_FIELDS = {
   action: z.enum(['send', 'draft', ...PUT_AWAY_ACTIONS]),
   draft: z.number().int().min(1).optional().describe('A reply that draft_reply wrote, by its number'),
@@ -55,6 +85,7 @@ export const MAIL_FIELDS = {
   cc: z.string().optional().describe('For a reply: "all" for everyone in the thread. For a new mail: addresses'),
   subject: z.string().optional().describe("For a new mail, or in place of the draft's. A reply has its thread's"),
   text: z.string().optional().describe('The whole text of the mail, in plain text'),
+  files: MAIL_FILES,
   ids: z.array(z.int()).optional().describe('For archive, read and label: the numbers inbox showed, at most 50'),
   label: z.string().optional().describe('For label: the label or folder, as the owner calls it'),
 };
@@ -64,7 +95,7 @@ export type MailArgs = z.infer<typeof MAIL_SCHEMA>;
 
 /** What a mail is, as code worked it out from a call and the rows it names. */
 export interface MailPlan {
-  kind: Extract<Kind, 'mail.send' | 'mail.draft'>;
+  kind: Extract<Kind, 'mail.send' | 'mail.sendFiles' | 'mail.draft'>;
   to: readonly string[];
   cc: readonly string[];
   subject: string;
@@ -73,7 +104,9 @@ export interface MailPlan {
   reply?: { thread: string; inReplyTo: string; references: readonly string[] };
   /** The draft it is, with the label of its words when those are the draft's alone. */
   draft?: { id: number; made: number; label?: Label };
-  /** The arguments that count, as the card shows them (EffectDraft.args). */
+  /** The files that go along, as the call names them. What is at those paths is for mailDraft() and the performer. */
+  files: readonly string[];
+  /** The arguments that count, as the card shows them (EffectDraft.args), but for the files. */
   args: { readonly [name: string]: string | number };
 }
 
@@ -279,7 +312,9 @@ function filled(args: Record<string, string | number | undefined>): Record<strin
  */
 export function planMail(a: MailArgs, own: string): MailPlan {
   if (isPutAway(a.action)) throw new Unfit(`action=${a.action} writes no mail.`);
-  const kind = a.action === 'draft' ? 'mail.draft' : 'mail.send';
+  const files = filesNamed(a.files);
+  const sends = files.length ? 'mail.sendFiles' : 'mail.send';
+  const common = { kind: a.action === 'draft' ? 'mail.draft' : sends, files } as const;
   const cc = isAll(a.cc) ? 'all' : undefined;
   if (a.draft !== undefined) {
     const draft = draftRow(a.draft);
@@ -287,7 +322,7 @@ export function planMail(a: MailArgs, own: string): MailPlan {
     const reply = replyIn(draft.thread, isAll(a.cc), own);
     const isAsWritten = subject === undefined && text === undefined;
     return {
-      ...{ kind, ...reply, subject: subject ?? reply.subject, text: text ?? textOf(draft.text) },
+      ...{ ...common, ...reply, subject: subject ?? reply.subject, text: text ?? textOf(draft.text) },
       draft: { id: a.draft, made: draft.made, ...(isAsWritten && { label: draft.label }) },
       args: filled({ action: a.action, draft: a.draft, cc, subject, text }),
     };
@@ -295,7 +330,8 @@ export function planMail(a: MailArgs, own: string): MailPlan {
   if (a.thread !== undefined && !isBlank(a.thread)) {
     const thread = a.thread.trim();
     const text = textOf(a.text);
-    return { kind, ...replyIn(thread, isAll(a.cc), own), text, args: filled({ action: a.action, thread, cc, text }) };
+    const reply = replyIn(thread, isAll(a.cc), own);
+    return { ...common, ...reply, text, args: filled({ action: a.action, thread, cc, text }) };
   }
   const to = people(addressesIn(a.to), own);
   if (!to.length) throw new Unfit('to is required for a new mail: an address, or the name of someone you write to.');
@@ -304,7 +340,7 @@ export function planMail(a: MailArgs, own: string): MailPlan {
   if (subject === undefined) throw new Unfit('subject is required for a new mail.');
   const text = textOf(a.text);
   const args = filled({ action: a.action, to: to.join(', '), cc: copied.join(', ') || undefined, subject, text });
-  return { kind, to, cc: copied, subject, text, args };
+  return { ...common, to, cc: copied, subject, text, args };
 }
 
 /** Everyone a mail goes to, in lower case and in order, as a scope and a grant name them. */
@@ -325,26 +361,44 @@ export const DRAFT_ASKS =
 
 /**
  * Whether a draft may be left without asking: draft_reply wrote it, unchanged, as a reply to its thread's people as
- * code finds them, and its words hold nothing that one of them has not seen (spec-autonomy 3.6).
+ * code finds them, and its words hold nothing that one of them has not seen (spec-autonomy 3.6). A file is no such words.
  */
 const isOwnDraft = (plan: MailPlan): boolean =>
-  !!plan.reply && !!plan.draft?.label && !unseenBy(plan.draft.label, [...plan.to, ...plan.cc]).length;
+  !plan.files.length &&
+  !!plan.reply &&
+  !!plan.draft?.label &&
+  !unseenBy(plan.draft.label, [...plan.to, ...plan.cc]).length;
 
-/** The card and the place of a planned mail. */
-function draftOf(plan: MailPlan, own: string): EffectDraft {
+/** What a mail carries that its session's own labels don't say: a draft's words alone, and what is in its files. */
+function contentOf({ draft }: MailPlan, hasFiles: boolean, hasRead: Label | undefined): Label | undefined {
+  if (!hasFiles) return draft?.label;
+  return join(draft?.label ?? hasRead ?? UNLABELLED, FILE_TEXT);
+}
+
+/** What the card calls a mail with so many files: "mail with a file". */
+function withFiles(what: string, count: number): string {
+  if (!count) return what;
+  return `${what} with ${count === 1 ? 'a file' : `${count} files`}`;
+}
+
+/** The card and the place of a planned mail. `files` are its files as they are now, and `hasRead` what led to it. */
+function draftOf(plan: MailPlan, own: string, files: FileShown[], hasRead: Label | undefined): EffectDraft {
+  const content = contentOf(plan, files.length > 0, hasRead);
   const everyone = everyoneIn(plan);
   const isDraft = plan.kind === 'mail.draft';
   return {
     kind: plan.kind,
     scope: isDraft ? `drafts:${own.toLowerCase()}` : `to:${everyone.join(',')}`,
     recipients: isDraft ? [] : everyone,
-    args: plan.args,
+    // The real paths: the card is looked at again from another folder, and the performer opens no other ones.
+    args: { ...plan.args, ...(files.length && { files: files.map(({ path }) => path) }) },
     shown: {
-      title: `${isDraft ? 'Leave a draft to' : 'Send a mail to'} ${plan.to.join(', ')}`,
+      title: `${withFiles(isDraft ? 'Leave a draft' : 'Send a mail', files.length)} to ${plan.to.join(', ')}`,
       rows: mailRows(plan),
       body: plan.text,
+      ...(files.length && { files }),
     },
-    ...(plan.draft?.label && { content: plan.draft.label }),
+    ...(content && { content }),
     ...(isDraft && !isOwnDraft(plan) && { asks: DRAFT_ASKS }),
   };
 }
@@ -535,11 +589,11 @@ export const NOT_SET_UP = "Your mail isn't set up. Run quail mail setup.";
 
 /**
  * What a call of `mail` would do (ToolDef.effect), and for the chat's `assistant` tool the same: from the arguments,
- * quail's rows and the settings, without the network or a clock.
+ * quail's rows, the settings and the files it names, without the network or a clock.
  */
 export function mailDraft(
   a: MailArgs,
-  ctx: Pick<ToolContext, 'config'> & Partial<Pick<ToolContext, 'background'>>,
+  ctx: Pick<ToolContext, 'config'> & Partial<Pick<ToolContext, 'background' | 'cwd' | 'hasRead'>>,
 ): EffectDraft | { problem: string } | undefined {
   const own = mailAccount(ctx.config)?.address;
   if (!own) return { problem: NOT_SET_UP };
@@ -548,7 +602,12 @@ export function mailDraft(
     const plan = planMail(a, own);
     const count = everyoneIn(plan).length;
     if (count > MOST_PEOPLE) return { problem: `That is ${count} people. ${MOST_PEOPLE_SAID}` };
-    return draftOf(plan, own);
+    const { cwd = homedir(), hasRead } = ctx;
+    const files = filesFor(
+      plan.files.map((file) => resolvePath(cwd, file)),
+      whyPrivate,
+    );
+    return 'problem' in files ? files : draftOf(plan, own, files, hasRead);
   } catch (e) {
     if (e instanceof Unfit) return { problem: e.message };
     throw e;
@@ -574,8 +633,9 @@ function mailLabel(a: MailArgs): string {
 function cardText(a: MailArgs, ctx: ToolContext): string | undefined {
   const draft = mailDraft(a, ctx);
   if (!draft || 'problem' in draft) return;
-  const { title, rows, body } = draft.shown;
-  return [title, ...rows.map(({ label, value }) => `${label}: ${value}`), '', body ?? ''].join('\n');
+  const { title, rows, body, files = [] } = draft.shown;
+  const lines = [...rows.map(({ label, value }) => `${label}: ${value}`), ...files.map(({ path }) => `File: ${path}`)];
+  return [title, ...lines, '', body ?? ''].join('\n');
 }
 
 /**
@@ -589,11 +649,18 @@ export const mailTool = defineTool({
     'action=send sends one, action=draft leaves it in their Drafts.',
     'A reply: draft (a number from draft_reply), or thread and text. Code finds who gets it in the thread.',
     'A new mail: to, subject and text.',
+    'files sends files with it: the owner is always asked first.',
     'action=archive takes mails out of the Inbox, action=read marks them read, action=label gives them a label (label): ids, the numbers inbox shows.',
   ].join(' '),
   schema: MAIL_SCHEMA,
   risk: 'write',
-  traits: traitsFor({ planMode: 'hidden', sendsOut: true }),
+  traits: traitsFor({
+    planMode: 'hidden',
+    sendsOut: true,
+    // So a rule that keeps a file from being read keeps it from being sent as well.
+    underReadRules: true,
+    readsFiles: (a) => (a.action === 'send' || a.action === 'draft' ? filesNamed(a.files) : []),
+  }),
   brings: () => MAIL_LOOKED_UP,
   label: mailLabel,
   effect: mailDraft,

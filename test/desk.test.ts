@@ -16,7 +16,8 @@ import {
   type Told,
 } from '../src/autonomy/desk';
 import type { Json } from '../src/autonomy/digest';
-import type { EffectRow } from '../src/autonomy/effect';
+import type { EffectRow, FileShown } from '../src/autonomy/effect';
+import { fieldsOf } from '../src/autonomy/effectview';
 import { checkEpoch, checkEpochOnce } from '../src/autonomy/epoch';
 import type { Need } from '../src/autonomy/grant';
 import type { Kind } from '../src/autonomy/kinds';
@@ -571,6 +572,71 @@ describe('Change it', () => {
     expect(stateOf(denied.id)).toBe('expired');
     expect(countIn('effects')).toBe(2);
     expect(act.asked).toEqual([]);
+  });
+
+  describe('of a mail with files', () => {
+    const PLAN: FileShown = { name: 'plan.pdf', path: '/Users/ana/plan.pdf', size: 9, sha256: 'aa', start: 'Day one' };
+    const LIST: FileShown = { name: 'list.txt', path: '/Users/ana/list.txt', size: 3, sha256: 'bb' };
+    const FILES = [PLAN, LIST];
+
+    it('sends the owner’s text when the files are the same', async () => {
+      const act = standIn('mail.send');
+      mood.files = () => structuredClone(FILES);
+      const card = propose(mail());
+      expect(await yes(card, { edit: { text: 'Hm.' } })).toMatchObject({ ok: true });
+      expect(act.did.map((e) => [e.args.text, e.shown.files])).toEqual([['Hm.', FILES]]);
+    });
+
+    // The tool reads them for the card as it was, and again for the changed one: no card had what came in between.
+    it.each<[string, typeof FILES | undefined]>([
+      ['has other bytes', [{ ...PLAN, sha256: 'cc' }, LIST]],
+      ['has another size', [{ ...PLAN, size: 10 }, LIST]],
+      ['has another name', [{ ...PLAN, name: 'other.pdf' }, LIST]],
+      ['is in another folder', [{ ...PLAN, path: '/Users/ana/old/plan.pdf' }, LIST]],
+      ['begins otherwise', [{ ...PLAN, start: 'Day two' }, LIST]],
+      ['comes in another order', [LIST, PLAN]],
+      ['is one more', [...FILES, { ...LIST, name: 'more.txt' }]],
+      ['is one less', [PLAN]],
+      ['is not there at all', undefined],
+    ])('ends the card when a file that is swapped between the two looks %s', async (_, swapped) => {
+      const act = standIn('mail.send');
+      for (const edit of [{ text: 'Hm.' }, { text: String(mail().args.text) }]) {
+        mood.files = () => FILES;
+        const card = propose(mail());
+        let looks = 0;
+        mood.files = () => (++looks === 1 ? FILES : swapped);
+        expect(await yes(card, { edit })).toEqual({
+          ok: false,
+          text: 'This is no longer what you were shown, so nothing was done.',
+        });
+        expect(looks).toBe(2);
+        expect(stateOf(card.id)).toBe('expired');
+      }
+      expect(countIn('effects')).toBe(2);
+      expect(act.asked).toEqual([]);
+    });
+
+    it('ends one that had none and has some by the second look', async () => {
+      standIn('mail.send');
+      const card = propose(mail());
+      let looks = 0;
+      mood.files = () => (++looks === 1 ? undefined : FILES);
+      expect(await yes(card, { edit: { text: 'Hm.' } })).toMatchObject({ ok: false });
+      expect(stateOf(card.id)).toBe('expired');
+    });
+
+    it('never changes which files go', async () => {
+      const args = { to: ANA, subject: 'Plan', text: 'Here.', at: '2026-12-30', files: [PLAN.path] };
+      for (const kind of ['mail.send', 'mail.sendFiles', 'mail.draft'])
+        expect(fieldsOf({ kind, args }).map(({ name }) => name)).toEqual(['subject', 'text', 'at']);
+      standIn('mail.send');
+      const card = propose(mail());
+      expect(await yes(card, { edit: { files: ['/Users/ana/other.pdf'] } })).toEqual({
+        ok: false,
+        text: "files can't be changed here. Press No, and ask for it.",
+      });
+      expect(stateOf(card.id)).toBe('waiting');
+    });
   });
 
   it.each<[string, (act: FakePerformer) => void, string]>([

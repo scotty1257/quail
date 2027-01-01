@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { isDeepStrictEqual } from 'node:util';
 import { type Config, readConfig } from '../config';
 import { setTomlValue, type TomlScalar } from '../config/edit';
 import { deviceName, type ServerPasskey } from '../doorbell/mac';
@@ -614,6 +615,8 @@ class OwnersDesk implements Desk {
     const call = askTool(row, { ...row.args, ...edit });
     if ('problem' in call) return refuse(inOrdinaryLine(call.problem));
     if (!isSamePlace(call.draft, row)) refuse('That would go somewhere else. Press No, and ask for it.');
+    // The tool has read the files again since asShown(), and an edit changes none: one swapped in between is on no card.
+    if (!isDeepStrictEqual(call.draft.shown.files, row.shown.files)) this.over(row.id, NOT_WHAT_WAS_SHOWN);
     if (digestFor(call) === row.digest) return row;
     const refusal = await call.tool.refusal?.(call.args as never, call.ctx);
     if (refusal) refuse(inOrdinaryLine(refusal.output));

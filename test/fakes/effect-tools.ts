@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { EffectDraft } from '../../src/autonomy/effect';
+import type { EffectDraft, FileShown } from '../../src/autonomy/effect';
 import { defineTool, type ToolContext, type ToolDef, type ToolResult } from '../../src/tools/registry';
 
 /**
@@ -20,6 +20,8 @@ export const mood: {
   until?: number;
   /** Who gets a mail beside the one it names, as when a list has another member by now. */
   also?: string;
+  /** The files of a mail, read anew each time it is asked. */
+  files?: () => FileShown[] | undefined;
   /** What each was asked with. */
   asked: ToolContext[];
 } = { asked: [] };
@@ -57,9 +59,13 @@ const mail = defineTool({
     const copies = text === COPIED_TO_BOB ? ['bob@example.com'] : [];
     const recipients = [...to.split(','), ...copies, ...(mood.also ? [mood.also] : [])];
     const scope = text === ELSEWHERE_THEN ? 'to:another place' : `to:${to}`;
+    const files = mood.files?.();
     return draft(ctx, {
       ...{ kind: 'mail.send', scope, recipients, notBefore: at === undefined ? undefined : Date.parse(at) },
-      shown: { title: `Send a mail to ${to}`, rows: [{ label: 'Subject', value: subject ?? '' }], body: text },
+      shown: {
+        ...{ title: `Send a mail to ${to}`, rows: [{ label: 'Subject', value: subject ?? '' }], body: text },
+        ...(files && { files }),
+      },
       ...(text === ASKED_ABOUT && { asks: 'it names a place outside' }),
     });
   },

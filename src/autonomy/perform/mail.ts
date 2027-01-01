@@ -3,6 +3,7 @@ import { stampOf } from '../../calendar';
 import { readConfig } from '../../config';
 import { type MailAccount, mailAccount } from '../../mail/account';
 import { mailIn } from '../../mail/data';
+import { bytesOf } from '../../mail/files';
 import { type Filed, type Filing, NoSentFolder, type Outbox, type OutgoingMail, openOutbox } from '../../mail/send';
 import { configPath } from '../../paths';
 import { parseDraft, parseInbox } from '../../store/assistant';
@@ -16,6 +17,7 @@ import {
   type PutAwayPlan,
   planMail,
   planPutAway,
+  whyPrivate,
 } from '../../tools/assistant/mail';
 import { countOf } from '../../util/count';
 import { headText, inOneLine, plainLine } from '../../util/text';
@@ -24,9 +26,10 @@ import { whenSaid } from '../said';
 import { argsOf, refOf } from './quail';
 
 /**
- * Sends the owner's mail and leaves their drafts (mail.send, mail.draft). Who gets one is worked out again from the rows
- * of the inbox, and has to be what the card said. The Message-ID is made from the row's key, so quail finds the mail
- * again in Sent or Drafts: before it sends, after a crash, and in a database that was put back from a copy.
+ * Sends the owner's mail, with files too, and leaves their drafts (mail.send, mail.sendFiles, mail.draft). Who gets one
+ * is worked out again from the rows of the inbox, and has to be what the card said. The Message-ID is made from the
+ * row's key, so quail finds the mail again in Sent or Drafts: before it sends, after a crash, and in a database that
+ * was put back from a copy.
  *
  * What each failure leaves: NotDone only before the server took the mail (the row is `failed`, and nothing went out).
  * Anything after that is "maybe", and run.ts asks look(), which says `done` only for a mail it finds.
@@ -38,6 +41,8 @@ import { argsOf, refOf } from './quail';
 
 /** How long one act may take: signing in to read, looking in Sent, signing in to send, sending, and keeping a copy. */
 const ACT_MS = 150_000;
+/** What a file adds to that: it goes out and into Sent, a third larger each time, on a line of one megabit a second. */
+const BYTES_A_MS = 40;
 
 const NOTHING_SENT = 'Nothing was sent.';
 const LOOK_FAILED = "Quail couldn't look in Sent, so it sent nothing. Try again.";
@@ -83,11 +88,14 @@ const sameRows = (a: readonly { label: string; value: string }[], b: readonly { 
   JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Whether the plan is the row: the kind, who gets it, the subject and the whole text, as the card has them. A thread that
- * had a new mail since, a row from another quail, or a draft for an account set up since, is no yes to what would go now.
+ * Whether the plan is the row: the kind, who gets it, the subject, the whole text and which files, as the card has them. A
+ * thread that had a new mail since, a row from another quail, or a draft for an account set up since, is no yes to what
+ * would go now. What is in the files is compared as they are read (withFiles).
  */
 function isAsShown(e: EffectRow, plan: MailPlan, own: string): boolean {
   if (plan.kind !== e.kind || e.shown.body !== plan.text || !sameRows(e.shown.rows, mailRows(plan))) return false;
+  const onCard = (e.shown.files ?? []).map(({ path }) => path);
+  if (JSON.stringify(plan.files) !== JSON.stringify(onCard)) return false;
   if (plan.kind === 'mail.draft') return e.scope === `drafts:${own.toLowerCase()}` && e.recipients.length === 0;
   const everyone = everyoneIn(plan);
   return (
@@ -117,6 +125,21 @@ function workedOut(e: EffectRow): { account: MailAccount; mail: OutgoingMail } {
     ...(plan.reply && { inReplyTo: plan.reply.inReplyTo, references: plan.reply.references }),
   };
   return { account, mail };
+}
+
+/**
+ * The mail with the files of its card, read here and nowhere else: what was compared with the card is what goes out, and
+ * into Sent. Called once quail knows that the mail didn't go out before, since a file may have changed after that.
+ * Throws NotDone.
+ */
+function withFiles(e: EffectRow, mail: OutgoingMail): OutgoingMail {
+  if (!e.shown.files?.length) return mail;
+  const files = e.shown.files.map((file) => {
+    const why = whyPrivate(file.path);
+    if (why) throw new NotDone(`${inOneLine(why)}, so quail doesn't send it. ${NOTHING_SENT}`);
+    return { name: file.name, bytes: bytesOf(file) };
+  });
+  return { ...mail, files };
 }
 
 /**
@@ -206,9 +229,10 @@ async function send(e: EffectRow, { signal }: { signal: AbortSignal }): Promise<
   const before = await wasSent(outbox, mail.messageId, signal);
   if (before === 'yes') return sentReceipt(mail, [], ["It was in Sent already, so quail didn't send it again."]);
   goOn(signal);
+  const whole = withFiles(e, mail);
   // From here on a failure that isn't NotDone may have sent it: run.ts looks in Sent.
-  const { refused } = await outbox.send(mail, signal);
-  const copy = before === 'no folder' ? NO_SENT_FOLDER : await keptInSent(outbox, mail, signal);
+  const { refused } = await outbox.send(whole, signal);
+  const copy = before === 'no folder' ? NO_SENT_FOLDER : await keptInSent(outbox, whole, signal);
   return sentReceipt(mail, refused, [copy]);
 }
 
@@ -227,7 +251,7 @@ async function leaveDraft(e: EffectRow, { signal }: { signal: AbortSignal }): Pr
   const outbox = await outboxFor(account, signal);
   if (await isInDrafts(outbox, mail.messageId, signal)) return draftReceipt(mail, 'It was in Drafts already.');
   goOn(signal);
-  await outbox.append('drafts', mail);
+  await outbox.append('drafts', withFiles(e, mail));
   return draftReceipt(mail);
 }
 
@@ -324,7 +348,10 @@ async function removeDraft(e: EffectRow): Promise<'undone' | 'changed'> {
   return came === 'changed' ? 'changed' : 'undone';
 }
 
-const takes = () => ({ ms: ACT_MS });
+const takes = ({ shown }: EffectRow) => {
+  const size = (shown.files ?? []).reduce((sum, file) => sum + file.size, 0);
+  return { ms: ACT_MS + Math.ceil(size / BYTES_A_MS) };
+};
 
 const NOTHING_CHANGED = 'Nothing was changed.';
 
@@ -560,6 +587,7 @@ const PUTS_AWAY: Performer = {
 /** The kinds that write the owner's mail, or put it away. */
 export const MAIL = {
   'mail.send': { stale, takes, act: send, look },
+  'mail.sendFiles': { stale, takes, act: send, look },
   'mail.draft': { stale, takes, act: leaveDraft, look, undo: removeDraft },
   'mail.file': PUTS_AWAY,
   'mail.label': PUTS_AWAY,

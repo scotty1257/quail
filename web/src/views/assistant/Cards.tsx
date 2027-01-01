@@ -30,6 +30,7 @@ import {
 } from '../../assistant';
 import { assistantClient } from '../../assistantclient';
 import { InOrder } from '../../inorder';
+import { ShowInFinder } from '../ApprovalCard';
 import type { Request } from '../page';
 import { ButtonRow } from './ButtonRow';
 import { EditFields } from './EditFields';
@@ -193,6 +194,7 @@ export function Shown({
               <dt>File</dt>
               <dd>
                 <InOrder text={inOneLine(shownFile(file))} />
+                <ShowInFinder path={file.path} />
               </dd>
             </Fragment>
           ))}
