@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Surface } from '../src/autonomy/desk';
 import { createDesk } from '../src/autonomy/desk';
+import { STILL_ASKS } from '../src/initiative/unread';
 import { newsOfPlanned, watchPlanned } from '../src/keeper/planned';
 import * as store from '../src/store/assistant';
 import { getDb } from '../src/store/db';
@@ -327,4 +328,10 @@ describe('an answer to them that the owner said yes to', () => {
     unread();
     expect(stateOf(other.id)).toBe('held');
   });
+});
+
+it('looks the mails of others up by their number, and never reads the whole inbox for them', () => {
+  const plan = getDb().prepare(`EXPLAIN QUERY PLAN ${STILL_ASKS}`).all({ ids: '[]' }) as { detail: string }[];
+  const mails = plan.map(({ detail }) => detail).filter((detail) => /\bi\b/.test(detail));
+  expect(mails).toEqual([expect.stringMatching(/^SEARCH i USING INTEGER PRIMARY KEY/)]);
 });

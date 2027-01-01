@@ -152,10 +152,14 @@ const GAVE_WAY = "SELECT woke FROM nudges WHERE topic = ? AND state = 'ended' AN
 const NOT_BEGUN = "SELECT woke FROM jobs WHERE runner = 'initiative' AND ref = ? AND state = 'waiting' AND tries = 0";
 const OPEN_LINES = "SELECT id, woke FROM nudges WHERE topic = ? AND state IN ('new', 'ready', 'shown')";
 
-/** Mails that still have something to say: new, not put away, and none the owner has written after. */
-const STILL_ASKS = `SELECT i.id, i.source FROM inbox i WHERE i.id IN (SELECT value FROM json_each(:ids))
+/**
+ * Mails that still have something to say: new, not put away, and none the owner has written after. The plus keeps SQLite
+ * off the index on `source`, which would read the whole inbox for each conversation (15 s with 50,000 rows), all of it
+ * inside one transaction.
+ */
+export const STILL_ASKS = `SELECT i.id, i.source FROM inbox i WHERE i.id IN (SELECT value FROM json_each(:ids))
   AND i.trimmed IS NULL
-  AND ((i.source = 'quail' AND i.kind = '${DRAFT_PRESSED}') OR (i.source = 'mail' AND i.kind = 'mail.new'
+  AND ((+i.source = 'quail' AND i.kind = '${DRAFT_PRESSED}') OR (+i.source = 'mail' AND i.kind = 'mail.new'
     AND NOT EXISTS (SELECT 1 FROM inbox g WHERE g.source = 'mail' AND g.external = i.external AND g.rev = 'gone')
     AND NOT EXISTS (SELECT 1 FROM inbox o WHERE o.source = 'mail' AND o.thread = i.thread AND o.kind = 'mail.sent'
       AND o.id > i.id)))

@@ -3783,6 +3783,11 @@ method and no word in the terminal; a page can't confirm a whole domain. Open: a
 
 Ends with: `quail assistant told`, `why`, `quiet` and the rest. The lead has the numbers that say whether sorting is good enough on Ornith.
 
+For later, from the last review of `unread`: an edited card of the owner's that never went out is emptied, though the
+reply says that what they wrote stays (`CAME_TO_NOTHING`); another person's line on a `mail.old` in the thread ends
+without a new look (`STILL_ASKS`); a marked look that throws loses its mark (`failed()` in `keeper/work.ts` overwrites
+`jobs.said`), and no test notices `isTakenOver`; a line about one person's mail can be titled after the other.
+
 #### IK1. Its methods and its words in the terminal
 
 Initiative · wave 15 · not security-sensitive · needs IF2, IJ, II, A5, A7
