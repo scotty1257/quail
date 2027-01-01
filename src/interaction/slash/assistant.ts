@@ -1,8 +1,9 @@
 import type { Desk, Told } from '../../autonomy/desk';
 import { literalMarkdown } from '../../util/literalmarkdown';
+import { fenceFor } from '../../util/mdtext';
 import { inOneLine } from '../../util/text';
 import { tellIfLong } from '../../util/within';
-import type { EffectView, GrantView, OfferView, QuestionView, StarterView } from '../assistant';
+import type { EffectView, GrantView, NudgeView, OfferView, QuestionView, StarterView } from '../assistant';
 import {
   A_MOMENT_MS,
   asksSaid,
@@ -13,6 +14,7 @@ import {
   inTerminal,
   isSameCard,
   type Listed,
+  type ListedRow,
   noSuchRow,
   numberIn,
   OFFERS,
@@ -24,7 +26,20 @@ import {
   waitingLists,
   workingOn,
 } from '../assistantcard';
+import {
+  forYouSaid,
+  NO_SUMMARY,
+  NOTHING_TOLD,
+  noSuchNudge,
+  type ToldList,
+  toldLists,
+  toldText,
+  watchingList,
+  whyText,
+  withUndo,
+} from '../assistanttold';
 import type { CommandContext, CommandHost, PickItem } from './host';
+import { cmdTellMeWhen } from './tellmewhen';
 
 /**
  * /assistant: what quail does by itself, over the desk (src/autonomy/desk.ts). Security-sensitive: the owner gives a yes
@@ -37,12 +52,16 @@ const IN_A_SHELL = 'quail assistant';
 
 const USAGE = [
   `Type ${HOW} for what waits and what goes out, or ${HOW} with one of these:`,
-  'yes 12, no 12, back 41, now 41, wrong 41, again 41, settle 41 yes, settle 41 no, did, may, pause 1h, resume.',
+  'yes 12, no 12, back 41, now 41, wrong 41, again 41, settle 41 yes, settle 41 no, did, may, pause 1h, resume,',
+  'told, told 31, why 31, done 31, later 31, draft 31, quiet 31, quiet 31 --anyone, quiet 31 --never, loud 4,',
+  'watch and what for, watching, unwatch 3, unread ana@example.com, summary.',
 ].join(' ');
 
 /** What a handler works with: who asks and answers, and the door to the rows. */
 interface At {
   host: CommandHost;
+  /** All that was typed after /assistant, as it was typed. */
+  arg: string;
   desk: Desk;
 }
 
@@ -59,7 +78,7 @@ const LEAVE_IT: Choice = { label: 'Leave it as it is', value: 'cancel' };
  */
 const isInTerminal = ({ tty }: CommandHost): boolean => tty !== undefined && process.stdin.isTTY === true;
 
-export async function cmdAssistant({ host, rest }: CommandContext): Promise<void> {
+export async function cmdAssistant({ host, arg, rest }: CommandContext): Promise<void> {
   if (host.showAssistant) return host.showAssistant();
   if (!isInTerminal(host))
     return host.notice(`Type ${HOW} in quail in a terminal on your Mac, or ${IN_A_SHELL} in a shell there.`, 'warn');
@@ -67,7 +86,7 @@ export async function cmdAssistant({ host, rest }: CommandContext): Promise<void
   const run = Object.hasOwn(WORDS, word) ? WORDS[word] : undefined;
   if (!run) return host.notice(USAGE, 'warn');
   const { createDesk } = await import('../../autonomy/desk');
-  await run({ host, desk: createDesk(host.session().config) }, words);
+  await run({ host, arg, desk: createDesk(host.session().config) }, words);
 }
 
 /** Says what came of it. `id`: the row it is about, for the word that stands in for a button. */
@@ -87,6 +106,27 @@ const takeBack = async (at: At, e: EffectView): Promise<void> =>
 const rowOf = ({ desk }: At, id: number): EffectView | undefined => desk.receipts({ ids: [id] })[0];
 
 type Word = (at: At, words: string[]) => void | Promise<void>;
+
+/** A word that takes a number and no more. */
+const withNumber =
+  (work: (at: At, id: number) => void | Promise<void>): Word =>
+  (at, words) => {
+    const id = words.length === 1 ? numberIn(words[0]) : undefined;
+    return id === undefined ? at.host.notice(USAGE, 'warn') : work(at, id);
+  };
+
+/** A word that takes the number of something quail said. */
+const withNudge = (work: (at: At, n: NudgeView) => void): Word =>
+  withNumber((at, id) => {
+    const n = at.desk.said(id);
+    return n ? work(at, n) : at.host.notice(noSuchNudge(id, HOW), 'warn');
+  });
+
+/** A word that takes nothing. */
+const alone =
+  (work: (at: At) => void): Word =>
+  (at, words) =>
+    words.length ? at.host.notice(USAGE, 'warn') : work(at);
 
 /** A word that takes the number of a row and no more, and what to do with that row. */
 const aboutRow =
@@ -112,11 +152,78 @@ const WORDS: Record<string, Word> = {
   },
   did: (at, words) => (words.length ? aboutRow(showRow)(at, words) : listReceipts(at)),
   may: (at, words) => (words.length ? at.host.notice(MAY_IN_A_SHELL, 'warn') : listAllowed(at)),
+  told: (at, words) => (words.length ? withNudge(showNudge)(at, words) : listTold(at)),
+  why: withNudge((at, n) => sayAsIs(at, whyText(n))),
+  done: withNumber((at, id) => tell(at, at.desk.react(id, 'done', 'terminal'))),
+  later: withNumber((at, id) => tell(at, at.desk.react(id, 'later', 'terminal'))),
+  draft: withNumber((at, id) => tell(at, at.desk.draft(id, 'terminal'))),
+  quiet: keepQuiet,
+  loud: withNumber((at, id) => tell(at, at.desk.endTone(id, 'terminal'))),
+  unread: (at, words) =>
+    words.length === 1 ? tellTone(at, at.desk.neverRead(words[0])) : at.host.notice(USAGE, 'warn'),
+  // The same box as /tell-me-when, and the same refusal in a conversation with money records.
+  watch: ({ host, arg }) => cmdTellMeWhen({ host, arg: arg.replace(/^watch\s*/, '') }),
+  watching: alone(listWatching),
+  unwatch: withNumber((at, id) => tell(at, at.desk.unwatch(id))),
+  summary: alone(showSummary),
   pause,
   resume: (at, words) => (words.length ? at.host.notice(USAGE, 'warn') : tell(at, at.desk.resume('terminal'))),
 };
 
 const MAY_IN_A_SHELL = `Type ${HOW} may alone, and pick what you want to change. In a shell there is ${IN_A_SHELL} may.`;
+
+// What quail said by itself
+
+/** A text that stands as it is: its lines and what it is set in by, with other people's words in it. */
+function sayAsIs({ host }: At, text: string): void {
+  const fence = fenceFor(text);
+  host.say(`${fence}text\n${text}\n${fence}`);
+}
+
+const listItem = ({ id, title, hint }: ListedRow): string =>
+  `- \`${id}\` ${literalMarkdown(title)}${hint ? `  \n  _${literalMarkdown(hint)}_` : ''}`;
+const sayLists = ({ host }: At, lists: readonly ToldList[]): void =>
+  host.say(
+    lists
+      .map(({ heading, rows }) => `**${literalMarkdown(heading)}**\n\n${rows.map(listItem).join('\n')}`)
+      .join('\n\n'),
+  );
+
+function listTold(at: At): void {
+  const lists = toldLists(at.desk.view(), HOW);
+  if (lists.length) sayLists(at, lists);
+  else at.host.notice(NOTHING_TOLD);
+}
+
+const showNudge = (at: At, n: NudgeView): void => sayAsIs(at, toldText(n, Date.now(), HOW));
+
+/** Says what now holds, and how it is taken back. */
+const tellTone = (at: At, told: Told): void =>
+  tell(at, told.ok ? { ...told, text: withUndo(told.text, told.tone, HOW) } : told);
+
+/** `quiet 31`, with --anyone and --never in any order after the number, as in a shell. */
+function keepQuiet(at: At, [number, ...flags]: string[]): void {
+  const id = numberIn(number);
+  if (id === undefined || flags.some((flag) => flag !== '--anyone' && flag !== '--never')) {
+    at.host.notice(USAGE, 'warn');
+    return;
+  }
+  const whose = flags.includes('--anyone') ? 'anyone' : 'person';
+  tellTone(at, at.desk.tone(id, whose, flags.includes('--never') ? 'never' : 'digest', 'terminal'));
+}
+
+function listWatching(at: At): void {
+  const list = watchingList(at.desk.view(), HOW);
+  if (list) sayLists(at, [list]);
+  else at.host.notice('Quail watches for nothing. Type /tell-me-when and what you wait for.');
+}
+
+function showSummary(at: At): void {
+  const { digest, problem } = at.desk.digest();
+  if (problem) at.host.notice(problem, 'warn');
+  else if (digest) sayAsIs(at, digest.text);
+  else at.host.notice(NO_SUMMARY);
+}
 
 // What waits, and what goes out
 
@@ -128,7 +235,8 @@ async function overview(at: At, words: string[]): Promise<void> {
   if (words.length) return at.host.notice(USAGE, 'warn');
   const { beingDone } = await import('../../autonomy/glance');
   const view = at.desk.view();
-  const status = statusLine(view, HOW);
+  const forYou = forYouSaid(view, HOW);
+  const status = `${statusLine(view, HOW)}${forYou ? ` ${forYou}.` : ''}`;
   const lists = waitingLists(view, at.desk.receipts({ ids: beingDone() }), HOW);
   const toBegin = view.on ? '' : ` To begin, type ${IN_A_SHELL} setup in a shell.`;
   if (!lists.length) return at.host.notice(`${status} Nothing waits for you.${toBegin}`);

@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/agent/session';
+import { createDesk } from '../src/autonomy/desk';
 import { NotDone } from '../src/autonomy/effect';
 import { LOOKS_LATER } from '../src/autonomy/said';
 import { readState } from '../src/autonomy/state';
 import { type CommandHost, findBuiltin, type PickItem, runCommand } from '../src/interaction/slash';
 import * as store from '../src/store/assistant';
 import { getDb } from '../src/store/db';
+import { liveTones } from '../src/store/nudges';
 import {
   ADD_REMINDERS,
   ANA,
@@ -28,6 +30,7 @@ import {
   todo,
 } from './fakes/assistant-rows';
 import { mood } from './fakes/effect-tools';
+import { summaryRow, toldNudge } from './fakes/nudge-rows';
 import { type FakePerformer, standIn } from './fakes/performers';
 
 vi.mock('../src/autonomy/perform', async (real) => (await import('./fakes/performers')).withStandIns(await real()));
@@ -707,5 +710,54 @@ describe('/assistant may', () => {
     await t.type('may');
     expect(t.lists[1].title).toBe('Move events that have no guests: calendar');
     expect(liveGrants()).toMatchObject([{ kind: 'event.move', scope: 'calendar:Quail' }]);
+  });
+});
+
+describe('what quail said by itself', () => {
+  it('is listed, explained and answered by number', async () => {
+    const t = terminal();
+    await t.type('told');
+    expect(t.notices).toEqual(['Quail has told you nothing that you have not answered.']);
+    const [id, next] = [toldNudge(), toldNudge({ title: 'Jo *asks*\n# now' })];
+    await t.type('told');
+    expect(t.said[0]).toContain(`- \`${id}\` 14:22  Ana asks if Thursday at two works`);
+    // A stranger's Markdown is only its characters, on one line.
+    expect(t.said[0]).toContain('Jo \\*asks\\*');
+    expect(t.said[0]).not.toMatch(/^# now/m);
+    await t.type(`why ${id}`);
+    expect(t.said[1]).toContain(createDesk(assistantConfig()).said(id)?.why.join('\n'));
+    await t.type(`quiet ${id}`);
+    const [tone] = liveTones();
+    expect(t.notices.at(-1)).toBe(
+      `Quail keeps mail like this from ${ANA} for the summary. To undo: /assistant loud ${tone.id}`,
+    );
+    await t.type(`loud ${tone.id}`);
+    expect(liveTones()).toEqual([]);
+    await t.type(`quiet ${next} --never --anyone`);
+    expect(liveTones()).toMatchObject([{ say: 'never', person: '' }]);
+    await t.type(`quiet ${next} loudly`);
+    expect(t.notices.at(-1)).toMatch(/quiet 31 --anyone/);
+  });
+
+  it('shows the summary and what quail watches for, each as the terminal command does', async () => {
+    const t = terminal();
+    for (const line of ['summary', 'watching']) await t.type(line);
+    expect(t.notices).toEqual(['There is no summary yet.', expect.stringMatching(/^Quail watches for nothing\./)]);
+    summaryRow({ reminders: ['Call ``` the dentist'] });
+    await t.type('summary');
+    expect(t.said).toEqual([
+      '````text\nMonday 28 December\n\nReminders\n  Call ``` the dentist\n\nNothing new since 13:22.\n````',
+    ]);
+  });
+
+  it('takes a wish through the box of /tell-me-when, and refuses one where money is talked of', async () => {
+    const session = () => ({ config: assistantConfig(), holdsMoney: true }) as unknown as Session;
+    const t = terminal([], { session });
+    await t.type('watch the invoice comes');
+    expect(t.boxes).toEqual([]);
+    expect(t.notices).toHaveLength(1);
+    const other = terminal([], { session });
+    await runCommand(other.host, '/tell-me-when the invoice comes');
+    expect(other.notices).toEqual(t.notices);
   });
 });

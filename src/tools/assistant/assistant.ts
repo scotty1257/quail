@@ -5,6 +5,7 @@ import { join, type Label, labelInChat, others, QUAIL_SAID, UNLABELLED } from '.
 import { clockSaid } from '../../autonomy/said';
 import { parseEffect, parseQuestion, type QuestionRow, stopHeld } from '../../store/assistant';
 import { getDb } from '../../store/db';
+import { type Nudge, parseNudge } from '../../store/nudges';
 import { countOf } from '../../util/count';
 import { plainLine } from '../../util/text';
 import { keepReason } from '../kept';
@@ -35,6 +36,8 @@ const OPEN = `SELECT * FROM effects WHERE state IN ('waiting', 'held', 'sending'
 const LATELY = `SELECT * FROM effects WHERE state IN ('done', 'failed', 'unknown', 'stopped', 'undone') AND changed > ?
 ORDER BY changed DESC, id DESC LIMIT 10`;
 const QUESTIONS = "SELECT * FROM questions WHERE state = 'open' ORDER BY id LIMIT 10";
+/** What quail told the owner by itself last, answered or not: "what was that about Ana?" is about one of these. */
+const TOLD = 'SELECT * FROM nudges WHERE shown IS NOT NULL ORDER BY shown DESC, id DESC LIMIT 10';
 const DAY = 86_400_000;
 
 /** A row with the label a chat reads it by: a saved label that can't be read holds every kind (labelInChat). */
@@ -59,6 +62,12 @@ function effectOf(raw: unknown): Told<EffectRow> | undefined {
 
 function questionOf(raw: unknown): Told<QuestionRow> | undefined {
   const row = parseQuestion(raw);
+  return row && { row, label: labelInChat((raw as { label?: string }).label) };
+}
+
+/** The label a nudge was written with has what its look had read: mail, or the calendar. */
+function nudgeOf(raw: unknown): Told<Nudge> | undefined {
+  const row = parseNudge(raw);
   return row && { row, label: labelInChat((raw as { label?: string }).label) };
 }
 
@@ -103,6 +112,9 @@ function questionLine({ row, label }: Told<QuestionRow>): string {
   return `Question ${row.id} to you: ${said(row.text, label)}${choices}`;
 }
 
+const nudgeLine = ({ row, label }: Told<Nudge>, now: number): string =>
+  `Quail told you at ${clockSaid(row.shown ?? row.made, now)}: ${said([row.title, row.body].filter(Boolean).join(' · '), label)}`;
+
 /** The result, with the labels of what it shows and a line for what the model may not have. */
 function resultOf(lines: string[], labels: readonly Label[], summary: string): ToolResult {
   const holdsWords = labels.some(isOthers);
@@ -113,24 +125,30 @@ function resultOf(lines: string[], labels: readonly Label[], summary: string): T
   };
 }
 
-/** What waits for the owner and what came of the rest lately, from the rows. */
+/** What waits for the owner, what came of the rest lately and what quail told them, from the rows. */
 function status(ctx: ToolContext, now: number): ToolResult {
   const db = getDb();
   const rawEffects = [...db.prepare(OPEN).all(), ...db.prepare(LATELY).all(now - DAY)];
   const rawQuestions = db.prepare(QUESTIONS).all();
+  const rawNudges = db.prepare(TOLD).all();
   const effects = rawEffects.flatMap((raw) => effectOf(raw) ?? []);
   const questions = rawQuestions.flatMap((raw) => questionOf(raw) ?? []);
+  const nudges = rawNudges.flatMap((raw) => nudgeOf(raw) ?? []);
   const shownEffects = tellable(effects, ctx, 'action');
   const shownQuestions = tellable(questions, ctx, 'question');
-  const unreadable = rawEffects.length + rawQuestions.length - effects.length - questions.length;
+  const shownNudges = tellable(nudges, ctx, 'notice');
+  const raw = rawEffects.length + rawQuestions.length + rawNudges.length;
+  const unreadable = raw - effects.length - questions.length - nudges.length;
   const lines = [
     ...shownEffects.told.map((told) => effectLine(told, now)),
     ...shownQuestions.told.map(questionLine),
+    ...shownNudges.told.map((told) => nudgeLine(told, now)),
     ...shownEffects.leftOut,
     ...shownQuestions.leftOut,
+    ...shownNudges.leftOut,
     ...(unreadable ? [`${countOf(unreadable, 'entry', 'entries')} quail can't read.`] : []),
   ];
-  const told = [...shownEffects.told, ...shownQuestions.told];
+  const told = [...shownEffects.told, ...shownQuestions.told, ...shownNudges.told];
   if (!lines.length)
     return resultOf(['Nothing waits for you, and quail has done nothing since yesterday.'], [], 'nothing');
   return resultOf(

@@ -461,7 +461,7 @@ function changesGrants(argv: string[]): string | undefined {
 const GRANT_ACTIONS = new Map([
   [
     'assistant',
-    /^(?:setup|on|off|phone|pause|resume|yes|no|edit|reply|back|now|settle|again|wrong|may|mission|teach|taught|watch|quiet|loud)$/i,
+    /^(?:setup|on|off|phone|pause|resume|yes|no|edit|reply|back|now|settle|again|wrong|may|mission|teach|taught|watch|unwatch|quiet|loud|unread|draft)$/i,
   ],
   ['recall', /^(?:on|off|find|day|forget|never|pause|resume|private)$/i],
   ['mail', /^(?:setup|remove)$/i],

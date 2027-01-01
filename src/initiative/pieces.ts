@@ -101,6 +101,7 @@ function wishPieces(newest: InboxItem, wishes: readonly Want[], tones: readonly 
 
 /** What code can stand behind about who wrote the newest mail. Only a proven address says whom the owner knows. */
 function senderLine(newest: InboxItem): string {
+  if (newest.kind === 'mail.sent') return 'Your owner wrote the newest mail, and nobody has answered it.';
   const data = mailIn.safeParse(newest.data).data;
   if (!data?.proven) return 'Nothing proves who sent the newest mail.';
   if (!isFromAddress(newest, data)) {
@@ -137,16 +138,21 @@ function toldPiece(topic: string): Piece[] {
 /**
  * The pieces of a look, in the order of 5.2: the new mails, what came before, a wish, what code knows, what quail was
  * about to say, and what an earlier try did and found (job.before). `mails` are the job's new mails, oldest first.
+ * `pressed`: the buttons the owner pressed for this look.
  */
 export function piecesFor(
   job: Pick<Job, 'ref' | 'before'>,
   mails: readonly InboxItem[],
-  o: { now: number; wishes: readonly Want[]; tones: readonly Tone[] },
+  o: { now: number; wishes: readonly Want[]; tones: readonly Tone[]; pressed?: readonly string[] },
 ): Piece[] {
   const [first] = mails;
   const newest = mails.at(-1);
   if (!first || !newest) return [...job.before];
-  const facts = [senderLine(newest), `It is ${nowSaid(o.now)}.`];
+  const facts = [
+    senderLine(newest),
+    `It is ${nowSaid(o.now)}.`,
+    ...new Set((o.pressed ?? []).map((button) => `Your owner pressed "${button}".`)),
+  ];
   return [
     ...mails.map((item) => mailPiece(item, LONGEST_MAIL)),
     ...earlierPiece(first),

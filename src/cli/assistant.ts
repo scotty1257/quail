@@ -1,11 +1,18 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { AllowFrom, Desk, Told } from '../autonomy/desk';
+import type { AllowFrom, Desk, Told, WishTold } from '../autonomy/desk';
 import type { Json } from '../autonomy/digest';
 import type { GrantMonth } from '../autonomy/lastmonth';
 import { type Config, ensureConfigFile } from '../config';
 import { CONFIG_FIELDS, saveField } from '../config/fields';
 import { APPROVAL_GRACE_MS } from '../interaction/approvals';
-import type { AssistantView, EffectView, GrantView, OutcomeView, StarterView } from '../interaction/assistant';
+import type {
+  AssistantView,
+  EffectView,
+  GrantView,
+  NudgeView,
+  OutcomeView,
+  StarterView,
+} from '../interaction/assistant';
 import {
   A_MOMENT_MS,
   asksSaid,
@@ -26,6 +33,18 @@ import {
   workingOn,
   wrapped,
 } from '../interaction/assistantcard';
+import {
+  forYouSaid,
+  NO_SUMMARY,
+  NOTHING_TOLD,
+  noSuchNudge,
+  type ToldList,
+  toldLists,
+  toldText,
+  watchingList,
+  whyText,
+  withUndo,
+} from '../interaction/assistanttold';
 import { configPath } from '../paths';
 import { editInEditor } from '../util/editor';
 import { wholeNumber } from '../util/number';
@@ -53,6 +72,8 @@ const USAGE = `Usage: ${HOW} [status] | setup [day|mail] | on | off | pause [1h 
        ${HOW} yes 12 [--from-now-on] | no 12 | edit 12 | reply 3 "Tuesday"
        ${HOW} back 41 | now 41 | settle 41 yes|no | again 41 | wrong 41
        ${HOW} may [allow <what> [address or place] | end 5 | keep 5 | again 5 | go-on 5 | not-now 12 [--for-good]]
+       ${HOW} told [31] | why 31 | done 31 | later 31 | draft 31 | quiet 31 [--anyone] [--never] | loud 4
+       ${HOW} watch "…" | watching | unwatch 3 | unread <address> | summary
        ${HOW} did [41] | record | phone`;
 
 const NOT_FROM_A_SCRIPT = "Type this in a terminal yourself: quail doesn't take an answer from a script.";
@@ -154,6 +175,13 @@ const withRow = (work: (my: My, e: EffectView) => void | Promise<void>): Work =>
     return e ? work(my, e) : failWhenPrinted(noSuchRow(id, HOW));
   });
 
+/** For a word with the number of something quail said after it. */
+const withNudge = (work: (my: My, n: NudgeView) => void | Promise<void>): Work =>
+  withNumber((my, id) => {
+    const n = my.desk.said(id);
+    return n ? work(my, n) : failWhenPrinted(noSuchNudge(id, HOW));
+  });
+
 const ACTIONS: Readonly<Record<string, Action>> = {
   status: { run: alone(printStatus) },
   setup: { needsOwner: true, run: setUp },
@@ -180,6 +208,18 @@ const ACTIONS: Readonly<Record<string, Action>> = {
     run: (my, words) => (words.length ? withRow((_, e) => say(cardText(e, Date.now(), HOW)))(my, words) : printDid(my)),
   },
   record: { run: alone(printRecord) },
+  told: { run: (my, words) => (words.length ? withNudge((_, n) => printNudge(n))(my, words) : printTold(my)) },
+  why: { run: withNudge((_, n) => say(whyText(n))) },
+  done: { run: withNumber(({ desk }, id) => tell(desk.react(id, 'done', 'terminal'))) },
+  later: { run: withNumber(({ desk }, id) => tell(desk.react(id, 'later', 'terminal'))) },
+  draft: { needsOwner: true, run: withNumber(({ desk }, id) => tell(desk.draft(id, 'terminal'))) },
+  quiet: { run: withNumber(keepQuiet) },
+  loud: { run: withNumber(takeWordBack) },
+  unread: { run: ({ desk }, words) => (words.length === 1 ? tellTone(desk.neverRead(words[0])) : wrongWords()) },
+  watch: { needsOwner: true, run: watch },
+  watching: { run: alone(printWatching) },
+  unwatch: { run: withNumber(({ desk }, id) => tell(desk.unwatch(id))) },
+  summary: { run: alone(printSummary) },
   phone: { needsOwner: true, run: alone(setUpPhone) },
 };
 
@@ -280,6 +320,7 @@ async function printStatus({ desk }: My): Promise<void> {
   const today = desk.receipts({}).filter(({ at }) => at >= midnight);
   const how = [
     statusLine(view, HOW),
+    ...[forYouSaid(view, HOW) ?? []].flat(),
     ...(view.sorting ? [inOneLine(view.sorting)] : []),
     ...(view.on ? [] : [`${HOW} setup asks what you want from it.`]),
     ...(lists.length ? [] : ['Nothing waits for you.']),
@@ -331,6 +372,75 @@ function printAllowed({ desk }: My): void {
     ),
     listSaid(`Ended lately   (${HOW} may again <number>)`, granted(ended)),
   );
+}
+
+// What quail said by itself
+
+const printList = ({ heading, rows }: ToldList): string | undefined => listSaid(heading, rows);
+
+function printTold({ desk }: My): void {
+  const lists = toldLists(desk.view(), HOW);
+  sayApart(...(lists.length ? lists.map(printList) : [NOTHING_TOLD]));
+}
+
+const printNudge = (n: NudgeView): void => say(toldText(n, Date.now(), HOW));
+
+/** Says what now holds, and how it is taken back. */
+const tellTone = (told: Told): void => tell(told.ok ? { ...told, text: withUndo(told.text, told.tone, HOW) } : told);
+
+function keepQuiet({ desk, values }: My, id: number): void {
+  const whose = values.anyone ? 'anyone' : 'person';
+  tellTone(desk.tone(id, whose, values.never ? 'never' : 'digest', 'terminal'));
+}
+
+/** Most of these words keep something quiet, so only a person at a terminal takes one back. */
+function takeWordBack({ desk, at }: My, id: number): void {
+  const word = desk.view().initiative?.quiet.find((t) => t.id === id);
+  const needsOwner = word !== undefined && word.say !== 'sooner';
+  if (needsOwner && !at.isTerminal) failWhenPrinted(NOT_FROM_A_SCRIPT);
+  else tell(desk.endTone(id, 'terminal'));
+}
+
+function printWatching({ desk }: My): void {
+  const list = watchingList(desk.view(), HOW);
+  say(
+    list
+      ? printList(list)
+      : `Quail watches for nothing. ${HOW} watch "the invoice from vattenfall.se comes" has it watch.`,
+  );
+}
+
+function printSummary({ desk }: My): void {
+  const { digest, problem } = desk.digest();
+  if (problem) failWhenPrinted(problem);
+  else say(digest?.text ?? NO_SUMMARY);
+}
+
+/** How long the model may take to read the words. */
+const WATCH_PATIENCE_MS = 90_000;
+
+/** Asks about what quail understood, and again when something in it changed meanwhile. Only the yes stores it. */
+async function watch(my: My, typed: string[]): Promise<void> {
+  const words = typed.join(' ');
+  if (!words.trim()) return wrongWords();
+  const signal = AbortSignal.timeout(WATCH_PATIENCE_MS);
+  let told: WishTold;
+  try {
+    told = await my.desk.watch(words, 'terminal', { signal });
+  } catch (e) {
+    if (!signal.aborted) throw e;
+    return failWhenPrinted(
+      'The model took too long, so quail watches for nothing new. Try again once it is less busy.',
+    );
+  }
+  const { form } = told;
+  while (!told.ok && told.said !== undefined && form) {
+    const { said } = told;
+    say(`${linesOf(said).join('\n')}\n`);
+    if (!(await isYes(my, 'Watch for it? [y/N] '))) return say('Quail watches for nothing new.');
+    told = await my.desk.watch(words, 'terminal', { yes: { form, said }, signal });
+  }
+  tell(told);
 }
 
 // Cards

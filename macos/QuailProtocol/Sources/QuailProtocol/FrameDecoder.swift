@@ -84,6 +84,8 @@ public enum FrameDecoder {
         req("state", .oneOf(["off", "starting", "working", "paused", "elsewhere"])),
         req("waiting", .count),
         req("held", .count),
+        // 1.40: what quail said and the owner has not answered. Checked here; the app does not read it yet.
+        opt("told", .count),
         req("recording", .array(.oneOf(["screen", "demonstration", "call", "live"]))),
         extensions,
     ]
@@ -184,7 +186,23 @@ public enum FrameDecoder {
         }
         // An image is named by its path or by the id it was sent under, never both: zod's union of the two.
         if method == "image.read", (params["path"] != nil) == (params["sent"] != nil) { return mismatch }
+        if !isOneOfTwo(method, params) { return mismatch }
         return .success(.request(requestId: object.text("requestId"), method: method, params: params))
+    }
+
+    /// The two requests about what quail says by itself (1.40) that zod reads as a union: a wish has only its words, or
+    /// `ok` and what was understood; a word about how loud something is names a nudge, or an address not to be read.
+    private static func isOneOfTwo(_ method: String, _ params: [String: JSONValue]) -> Bool {
+        let has = { (names: [String]) in names.allSatisfy { params[$0] != nil } }
+        switch method {
+        case "assistant.want.add":
+            return Set(params.keys) == ["words"] || has(["ok", "when"])
+        case "assistant.tone.set":
+            if params.text("say") == "unread" { return Set(params.keys) == ["address", "say"] }
+            return has(["nudge", "for"]) && params["address"] == nil
+        default:
+            return true
+        }
     }
 
     private static func ready(_ object: [String: JSONValue]) -> Result<Frame, DecodeError> {

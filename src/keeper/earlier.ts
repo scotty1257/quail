@@ -55,6 +55,7 @@ const THINGS: Record<string, string> = {
   page: 'a page it watches',
   question: 'a question to you',
   effect: 'something it did or asked',
+  nudge: 'what you pressed',
   schedule: 'a schedule',
   weather: 'the weather',
 };

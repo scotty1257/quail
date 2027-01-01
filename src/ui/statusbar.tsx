@@ -136,10 +136,10 @@ function useGlance(isOn: boolean): Glance | undefined {
   return isOn ? glance : undefined;
 }
 
-/** "2 waiting", "1 goes out 14:32", or both. */
-function glanceSaid({ waiting, next }: Glance): string {
+/** "1 for you", "2 waiting", "1 goes out 14:32", or more of them. */
+function glanceSaid({ waiting, next, told }: Glance): string {
   const goesOut = next === undefined ? '' : `1 goes out ${clockSaid(next, Date.now())}`;
-  return [waiting ? `${waiting} waiting` : '', goesOut].filter(Boolean).join(' · ');
+  return [told ? `${told} for you` : '', waiting ? `${waiting} waiting` : '', goesOut].filter(Boolean).join(' · ');
 }
 
 /** The status bar's state from the session (read at render: nothing here starts a timer or a process). */

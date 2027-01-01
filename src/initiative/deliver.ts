@@ -1,5 +1,4 @@
 import type { Surface, Told } from '../autonomy/desk';
-import type { Writer } from '../autonomy/label';
 import { type Config, digestTimes, quietAt } from '../config';
 import { agendaNow, type Meeting, parseMeeting } from '../keeper/agenda';
 import { type AssistantNotice, type InboxItem, isOld, type KeeperParts } from '../keeper/types';
@@ -8,7 +7,6 @@ import { nextRun } from '../schedule/when';
 import { ofLiveMission, parseInbox, withdraw } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
 import {
-  addTone,
   chooseChannel,
   demoteNudge,
   dropNudge,
@@ -26,13 +24,12 @@ import {
   refuseNotice,
   settleNudges,
   showNudge,
-  withdrawCards,
 } from '../store/nudges';
 import { type Asks, counts, type Way, wayOf } from './gate';
-import { NUDGE_KINDS } from './kinds';
 import { atBreak } from './moment';
 import { type GateAt, momentOf } from './notices';
 import { senderOf } from './sender';
+import { GONE, IS_OVER, pressQuiet } from './tones';
 import { type Facts, reasonOf, type Tone, type WeighedRow, weigh } from './weigh';
 import { CHANNELS, type Channel, type Choice, channelFor, type Moment } from './when';
 
@@ -54,8 +51,6 @@ const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 export const CARD_TOO_OLD = 'Nobody answered it for a while, so quail took it back.';
 /** Why the card of a mail goes that the owner put away on another device (3.4). */
 export const PUT_AWAY = 'You put this mail away.';
-/** Why the card goes of what the owner pressed Not this kind on. */
-const NOT_THIS_KIND = 'You said this kind can wait for the summary.';
 
 /** When the next summary comes, by assistant.digests on this Mac's clock; never, when there are none. */
 export function nextDigestAt(config: Config, now: number): number {
@@ -433,35 +428,14 @@ const hasCard = (cause: string | undefined): boolean =>
 export type NudgePress = 'later' | 'quiet';
 
 /**
- * The person a press of Not this kind is about: an address code can stand behind, else none, and then the press keeps
- * the kind from anyone. A sender of whom only the domain is proven is never made into all of that domain, or one press
- * on a mail from gmail.com would keep everybody there for the summary.
- */
-function personSaid(person: Writer | undefined): string | undefined {
-  return person?.startsWith('mail:') ? person.slice('mail:'.length) : undefined;
-}
-
-/**
  * Does what the owner pressed on a nudge (4.3). Later brings it back in two hours, or with the next summary if that is
  * sooner. Not this kind ends it and its card, and keeps this kind from this person for the summary: from anyone, where
  * code can't stand behind who it is from. The sentence says what now holds.
  */
 export function pressNudge(id: number, press: NudgePress, on: Surface, config: Config, now: number): Told {
   const nudge = readNudge(id);
-  if (!nudge) return { ok: false, text: 'Nothing was done: quail no longer has what this was about.' };
-  if (press === 'later') {
-    if (!react(id, 'later', on, now, nextDigestAt(config, now)))
-      return { ok: false, text: 'Nothing was done: it is over already.' };
-    return { ok: true, text: 'Quail tells you again later.' };
-  }
-  return inTransaction((): Told => {
-    if (!react(id, 'quiet', on, now)) return { ok: false, text: 'Nothing was done: it is over already.' };
-    const who = personSaid(nudge.person);
-    const said = who
-      ? `Quail keeps mail like this from ${who} for the summary.`
-      : `Quail keeps ${NUDGE_KINDS[nudge.kind].plural} for the summary.`;
-    addTone({ kind: nudge.kind, person: who ? (nudge.person ?? '') : '', say: 'digest', said, nudge: id }, now);
-    if (nudge.cause) withdrawCards(nudge.cause, NOT_THIS_KIND, now);
-    return { ok: true, text: said };
-  });
+  if (!nudge) return { ok: false, text: GONE };
+  if (press === 'quiet') return pressQuiet(nudge, { whose: 'person', say: 'digest', on }, now);
+  if (!react(id, 'later', on, now, nextDigestAt(config, now))) return { ok: false, text: IS_OVER };
+  return { ok: true, text: 'Quail tells you again later.' };
 }

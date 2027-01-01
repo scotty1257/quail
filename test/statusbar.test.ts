@@ -92,6 +92,8 @@ describe('what the assistant has for the owner', () => {
     expect(said({ waiting: 2 })).toEqual(['2 waiting']);
     expect(said({ waiting: 0, next: NOW + 10 * 60_000 })).toEqual(['1 goes out 14:32']);
     expect(said({ waiting: 2, next: NOW + 10 * 60_000 })).toEqual(['2 waiting · 1 goes out 14:32']);
+    expect(said({ waiting: 0, told: 1 })).toEqual(['1 for you']);
+    expect(said({ waiting: 2, told: 3 })).toEqual(['3 for you · 2 waiting']);
     expect(said(undefined)).toEqual([]);
   });
 

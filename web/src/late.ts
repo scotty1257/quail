@@ -201,6 +201,14 @@ export const LATE = {
   // A question from macOS with nobody there to answer it.
   'assistant.permission': press('ask macOS', 'Press Allow again'),
   'assistant.refresh': 'reads',
+  // What quail said by itself. Each names its line, its wish or its word, and the engine refuses one that is over.
+  'assistant.nudge.react': 'safe',
+  'assistant.nudge.draft': press('draft an answer', 'Press Draft again'),
+  'assistant.want.add': 'own',
+  'assistant.want.end': 'safe',
+  'assistant.tone.set': 'own',
+  'assistant.tone.end': 'safe',
+  'assistant.digest': 'safe',
 
   // Pictures drawn on the Mac. A drawing takes it a minute or more, which nobody may want by then.
   'pictures.list': 'reads',

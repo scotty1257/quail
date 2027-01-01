@@ -320,6 +320,24 @@ enum Methods {
             opt("smtp", .text(min: 0, max: 300)),
         ],
         "assistant.phone": [opt("believe", .text(min: 1, max: 400)), opt("forget", .text(min: 1, max: 400))],
+        // 1.40. `want.add` takes the words alone, or with `ok` what was understood; `tone.set` takes a nudge with `for`,
+        // or an address with `unread`. FrameDecoder checks which.
+        "assistant.nudge.react": [
+            req("id", .sequence), req("reaction", .oneOf(["opened", "done", "later", "quiet", "sooner"])),
+        ],
+        "assistant.nudge.draft": [req("id", .sequence)],
+        "assistant.want.add": [
+            req("words", .text(min: 1, max: 1000)), opt("ok", .trueValue), opt("who", .text(min: 0, max: 100)),
+            opt("when", .oneOf(["at_once", "soon", "summary"])), opt("every", .bool),
+            opt("by", .text(min: 0, max: 10)), said,
+        ],
+        "assistant.want.end": [req("id", .sequence), opt("keep", .trueValue)],
+        "assistant.tone.set": [
+            opt("nudge", .sequence), opt("for", .oneOf(["person", "anyone"])),
+            opt("address", .text(min: 0, max: 320)), req("say", .oneOf(["digest", "never", "sooner", "unread"])),
+        ],
+        "assistant.tone.end": [req("id", .sequence)],
+        "assistant.digest": [opt("before", .sequence)],
         // 1.35, hub only: the pictures drawn on this Mac, for the operator (the desktop app) alone.
         "pictures.list": [],
         "pictures.draw": [

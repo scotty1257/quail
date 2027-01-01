@@ -3,7 +3,22 @@ import { homedir } from 'node:os';
 import { type Config, readConfig } from '../config';
 import { setTomlValue, type TomlScalar } from '../config/edit';
 import { deviceName, type ServerPasskey } from '../doorbell/mac';
-import type { AssistantView, EffectView } from '../interaction/assistant';
+import { pressNudge } from '../initiative/deliver';
+import { askDraft } from '../initiative/draft';
+import {
+  BACK_SAID,
+  GONE,
+  IS_OVER,
+  neverReadFrom,
+  pressQuiet,
+  pressSooner,
+  type Quieter,
+  type Whose,
+} from '../initiative/tones';
+import { digestView, initiativeNow, nudgeView } from '../initiative/view';
+import { readWish, unfit } from '../initiative/wants';
+import { endWish, keepRead, keepWatching, unwatched } from '../initiative/watch';
+import type { AssistantView, DigestView, EffectView, NudgeView, WishForm } from '../interaction/assistant';
 import { lapse } from '../keeper/news';
 import type { KeeperState, NewItem } from '../keeper/types';
 import { configPath } from '../paths';
@@ -36,6 +51,7 @@ import {
   YES,
 } from '../store/assistant';
 import { getDb, inTransaction } from '../store/db';
+import { endTone, liveTones, markDigestRead, react as reactTo, readNudge } from '../store/nudges';
 import { effectTool } from '../tools/assistant/effecttools';
 import { ASSISTANT_OFF, onSameClock, TIME_PASSED } from '../tools/assistant/mail';
 import { plainLine } from '../util/text';
@@ -105,9 +121,18 @@ export const isStrong = (on: Surface): boolean => mayGrant(on) || on === 'passke
 
 /**
  * What came of it. `text` is ready to show. `said`: what the owner has to read first, for the caller to show and to send
- * back with the next press.
+ * back with the next press. `tone`: the word about how loud something is that holds now, by which it is taken back.
+ * `atTheMac`: refused because of where the owner is.
  */
-export type Told = { ok: true; text: string } | { ok: false; text: string; needsPasskey?: true; said?: string };
+export type Told =
+  | { ok: true; text: string; tone?: number }
+  | { ok: false; text: string; needsPasskey?: true; atTheMac?: true; said?: string };
+
+/** `form`: with `said`, what quail understood. */
+export type WishTold = Told & { form?: WishForm };
+
+/** What the owner can press on something quail said. `opened` is only noted. */
+export type Reaction = 'opened' | 'done' | 'later' | 'quiet' | 'sooner';
 
 /**
  * What the owner answers a card with. A yes counts for what they read, and only the caller knows what it drew: another
@@ -185,10 +210,41 @@ export interface Desk {
   believe(key: ServerPasskey, on: Surface): Told;
   /** Believes a yes from it no more. It only takes away. */
   forget(passkey: string): Told;
+
+  // What quail said by itself (spec-initiative.md, 11.3). Quieter goes from anywhere. What has quail speak more, or has
+  // a model read a mail, goes only from the Mac, as a standing yes does.
+
+  /** One thing quail said, or kept to itself, whatever became of it. */
+  said(nudge: number): NudgeView | undefined;
+  /** What the owner pressed on something quail said. `sooner` lets quail interrupt them. */
+  react(nudge: number, reaction: Reaction, on: Surface): Told;
+  /** Has quail draft an answer for it now. The draft waits on a card. */
+  draft(nudge: number, on: Surface): Told;
+  /** How loud what is like this nudge may be, from this person or anyone. */
+  tone(nudge: number, whose: Whose, say: Quieter | 'sooner', on: Surface): Told;
+  /** Reads no mail from an address, or '@example.com', any more, and throws away the text there was. */
+  neverRead(address: string): Told;
+  /** Takes back a word about how loud something is. That makes quail louder, but for a Sooner. */
+  endTone(id: number, on: Surface): Told;
+  /**
+   * Watches the mail for what the owner typed. Without `yes` nothing is stored: it is refused with what quail would
+   * watch for (`said`) and what it understood (`form`). Both come back with the yes.
+   */
+  watch(
+    words: string,
+    on: Surface,
+    o: { yes?: { form: WishForm; said?: string }; signal: AbortSignal },
+  ): Promise<WishTold>;
+  unwatch(wish: number): Told;
+  /** Watches for a wish for longer. */
+  keepWatching(wish: number, on: Surface): Told;
+  /** The last summary, or the last before `before`, which the owner has then read. `problem`: why it can't be shown. */
+  digest(before?: number): { digest?: DigestView; problem?: string };
 }
 
 const ok = (text: string): Told => ({ ok: true, text });
 const no = (text: string): Told => ({ ok: false, text });
+const notFromHere = (): Told => ({ ok: false, text: 'You can do that in Quail on your Mac.', atTheMac: true });
 
 const NOT_WHAT_WAS_SHOWN = 'This is no longer what you were shown, so nothing was done.';
 const NOT_PERMITTED = "Your permissions don't allow this any more.";
@@ -478,7 +534,9 @@ class OwnersDesk implements Desk {
 
   view(): AssistantView {
     noticeOtherRecords();
-    const view = viewNow(this.look(), this.keeper());
+    const look = this.look();
+    const initiative = initiativeNow(look);
+    const view = { ...viewNow(look, this.keeper()), ...(initiative && { initiative }) };
     // The time alone changes it too, as when a card runs out. What only the receipts show is in the version.
     const seen = JSON.stringify([versionNow(), { ...view, now: 0 }]);
     if (seen !== this.seen) this.rev++;
@@ -1035,6 +1093,97 @@ class OwnersDesk implements Desk {
   }
 
   /** Throws when it can't, since a mission may not end while something of it goes on. */
+  // What quail said by itself
+
+  said(nudge: number): NudgeView | undefined {
+    const found = readNudge(nudge);
+    return found && nudgeView(found, this.look());
+  }
+
+  react(nudge: number, reaction: Reaction, on: Surface): Told {
+    if (reaction === 'sooner') return this.tone(nudge, 'person', 'sooner', on);
+    return this.act(() => {
+      const now = Date.now();
+      if (reaction === 'later' || reaction === 'quiet')
+        return pressNudge(nudge, reaction, on, settingsNow(this.config), now);
+      if (!readNudge(nudge)) return no(GONE);
+      if (!reactTo(nudge, reaction, on, now)) return no(IS_OVER);
+      return ok(reaction === 'done' ? 'Done.' : 'Noted.');
+    });
+  }
+
+  draft(nudge: number, on: Surface): Told {
+    if (!mayGrant(on)) return notFromHere();
+    return this.act(() => {
+      const about = readNudge(nudge);
+      return about ? askDraft(about, settingsNow(this.config), Date.now()) : no(GONE);
+    });
+  }
+
+  tone(nudge: number, whose: Whose, say: Quieter | 'sooner', on: Surface): Told {
+    if (say === 'sooner' && !mayGrant(on)) return notFromHere();
+    return this.act(() => {
+      const about = readNudge(nudge);
+      if (!about) return no(GONE);
+      const now = Date.now();
+      if (say !== 'sooner') return pressQuiet(about, { whose, say, on, again: true }, now);
+      if (whose === 'anyone') return no('Quail can tell you sooner of one person or event, not of anyone.');
+      return pressSooner(about, on, now);
+    });
+  }
+
+  neverRead(address: string): Told {
+    return this.act(() => neverReadFrom(address, Date.now()));
+  }
+
+  endTone(id: number, on: Surface): Told {
+    return this.act(() => {
+      const tone = liveTones().find((t) => t.id === id);
+      if (!tone) return no('You have said nothing of that number, or took it back already.');
+      if (tone.say !== 'sooner' && !mayGrant(on)) return notFromHere();
+      endTone(id, Date.now());
+      return ok(BACK_SAID[tone.say]);
+    });
+  }
+
+  async watch(
+    words: string,
+    on: Surface,
+    { yes, signal }: { yes?: { form: WishForm; said?: string }; signal: AbortSignal },
+  ): Promise<WishTold> {
+    if (!mayGrant(on)) return notFromHere();
+    const config = settingsNow(this.config);
+    if (yes) {
+      const { form, said: read } = yes;
+      return this.act(() => keepRead({ words, form: { ...form, about: 'mail' }, read }, config, Date.now()));
+    }
+    const why = unfit(words) ?? unwatched(config);
+    if (why) return no(why);
+    const found = await readWish(config, words, { now: Date.now, signal });
+    if ('problem' in found) return no(found.problem);
+    const { about: _, ...form } = found.said;
+    return { ok: false, text: 'Quail would watch your mail for this.', said: found.lines.join('\n'), form };
+  }
+
+  unwatch(wish: number): Told {
+    return this.act(() => endWish(wish, Date.now()));
+  }
+
+  keepWatching(wish: number, on: Surface): Told {
+    if (!mayGrant(on)) return notFromHere();
+    return this.act(() => keepWatching(wish, Date.now()));
+  }
+
+  digest(before?: number): { digest?: DigestView; problem?: string } {
+    const digest = digestView(before, this.look());
+    if (digest === 'unreadable') return { problem: "Quail can't read that summary any more." };
+    if (!digest) return {};
+    if (markDigestRead(digest.id, Date.now())) this.changed();
+    return { digest };
+  }
+
+  // Missions
+
   endMission(mission: string, why: string): void {
     const now = Date.now();
     const idsOf = (sql: string) =>

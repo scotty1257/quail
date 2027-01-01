@@ -172,6 +172,7 @@ const PRESSES: Partial<Record<Method, string>> = {
   'assistant.allow': late('allow it', 'Allow it again'),
   'assistant.renew': late('keep it', 'Press Keep again'),
   'assistant.goOn': late('note that it should go on', 'Press Go on again'),
+  'assistant.nudge.draft': late('draft an answer', 'Press Draft again'),
   'assistant.permission': late('ask macOS', 'Press Allow again'),
   'assistant.setUp': late('set this up', 'Answer again'),
   'assistant.mailSetup': late('set up mail', 'Press Connect again'),
@@ -194,6 +195,7 @@ const ANY_TIME: Method[] = [
   'mockup.picture',
   ...(['assistant.answer', 'assistant.reply', 'assistant.takeBack', 'assistant.settle'] as const),
   ...(['assistant.wrong', 'assistant.notNow', 'assistant.end'] as const),
+  ...(['assistant.nudge.react', 'assistant.want.end', 'assistant.tone.end'] as const),
   'pictures.stop',
 ];
 const changes = [...(Object.keys(PRESSES) as Method[]), ...ANY_TIME];

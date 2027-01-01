@@ -15,6 +15,7 @@ const BENCH_RESULT: readonly Flag[] = ['label', 'model', 'out'];
 const FLAGS: Readonly<Record<string, readonly Flag[]>> = {
   assistant: [],
   'assistant may': ['for-good'],
+  'assistant quiet': ['anyone', 'never'],
   'assistant yes': ['from-now-on'],
   bench: [],
   'bench context': [...BENCH_RESULT, 'depths'],

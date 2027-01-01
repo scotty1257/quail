@@ -5,6 +5,7 @@ import { lastMonth } from '../src/autonomy/lastmonth';
 import { projectEvent } from '../src/engine/host';
 import * as store from '../src/store/assistant';
 import { getDb } from '../src/store/db';
+import { react } from '../src/store/nudges';
 import {
   ADD_REMINDERS,
   ANA,
@@ -20,6 +21,7 @@ import {
   propose,
   reminder,
 } from './fakes/assistant-rows';
+import { toldNudge } from './fakes/nudge-rows';
 
 vi.mock('../src/autonomy/perform', async (real) => (await import('./fakes/performers')).withStandIns(await real()));
 vi.mock('../src/tools/assistant/effecttools', async (real) =>
@@ -38,6 +40,17 @@ describe('what the status line knows of the assistant', () => {
     ask('Which day?');
     became(propose(mail('Another.')), 'unknown');
     expect(glance()).toEqual({ waiting: 3, next: undefined });
+  });
+
+  it('counts what quail told the owner, but not a mail from before setup nor one they answered', () => {
+    toldNudge({ key: 'old|1' });
+    toldNudge({ isShown: false });
+    const glance = glancing();
+    expect(glance()).toBeUndefined();
+    const id = toldNudge();
+    expect(glance()).toEqual({ waiting: 0, next: undefined, told: 1 });
+    react(id, 'done', 'terminal', NOW);
+    expect(glance()).toBeUndefined();
   });
 
   it('leaves out what ran out, a while after nobody wrote anything', () => {

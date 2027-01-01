@@ -366,7 +366,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
   }),
   command('/assistant', {
     title: 'Show what quail does by itself',
-    help: 'what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · did · may · pause 1h · resume)',
+    help: 'what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · told · why 31 · summary · watching · did · may · pause 1h · resume)',
     category: 'personal',
     args: 'words',
     destination: 'Assistant page',

@@ -46,6 +46,7 @@ import {
 import { countOf } from '../util/count';
 import { headText, plainLine } from '../util/text';
 import { CARD_TOO_OLD, CARDS_WAITING, factsOf, momentFor, nextDigestAt } from './deliver';
+import type { DigestBody } from './digestbody';
 import { ANSWERED_YOURSELF } from './jobs';
 import type { NudgeKind } from './kinds';
 import { LOOK, lineOf } from './look';
@@ -66,34 +67,7 @@ import { clockSaid, daySaid, isSameDay, whyWords } from './why';
  * in one transaction: a crash leaves all of it or none.
  */
 
-export interface DigestBody {
-  /** 'Monday 28 December' */
-  heading: string;
-  /** Today until 14:00, else tomorrow. */
-  day: 'today' | 'tomorrow';
-  /** `title` is whoever wrote the event's. `leave` and `note` are quail's own sentences. */
-  events: { external: string; time: string; title: string; leave?: string; note?: string }[];
-  weather?: string;
-  /** What is due by the end of that day, or was before. */
-  reminders: string[];
-  moreReminders: number;
-  /** Those with something in them. `more`: how many lines are in it beyond `nudges`; their rows name this summary too. */
-  parts: { heading: string; nudges: number[]; more: number }[];
-  /** News of missions, by title. */
-  missions: string[];
-  /** What a standing yes let through since the last summary, by effect, in the order of didLines(). */
-  did: number[];
-  /** Goes out by itself before that day is over, by effect. */
-  held: number[];
-  /** Cards that wait for the owner's yes. */
-  waiting: number;
-  /** Mails quail saw no reason to mention. */
-  quiet: number;
-  /** What quail couldn't read, in sentences. While there is one, nothing says that the day is empty. */
-  unread: string[];
-  /** What quail gave up since the last summary, in its own sentences. */
-  failed: string[];
-}
+export type { DigestBody } from './digestbody';
 
 /** One thing to say, as composeDigest sorts it into a part. */
 export interface DigestLine {

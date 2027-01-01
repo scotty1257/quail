@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDesk } from '../src/autonomy/desk';
 import { NotDone } from '../src/autonomy/effect';
 import { LOOKS_LATER } from '../src/autonomy/said';
 import { readState } from '../src/autonomy/state';
@@ -9,9 +10,12 @@ import { assistantCommand, type OwnersTerminal } from '../src/cli/assistant';
 import { commandFor } from '../src/cli/commands';
 import { refuseUnreadFlags } from '../src/cli/flags';
 import { readConfig } from '../src/config';
+import { setProviders } from '../src/llm/providers';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/assistant';
 import { getDb } from '../src/store/db';
+import { addWant, liveTones, openWants } from '../src/store/nudges';
+import { FakeOpenAI } from './fake-openai';
 import {
   ADD_REMINDERS,
   ANA,
@@ -32,6 +36,7 @@ import {
   TO_ANA,
 } from './fakes/assistant-rows';
 import { ASKED_ABOUT, ELSEWHERE_THEN, mood } from './fakes/effect-tools';
+import { summaryRow, toldNudge } from './fakes/nudge-rows';
 import { type FakePerformer, standIn } from './fakes/performers';
 
 vi.mock('../src/autonomy/perform', async (real) => (await import('./fakes/performers')).withStandIns(await real()));
@@ -108,7 +113,7 @@ describe('who may type it', () => {
   const NEEDS_OWNER = [
     ...['setup', 'on', 'resume', 'yes 1', 'yes 1 --from-now-on', 'edit 1', 'reply 1 Tuesday', 'now 2', 'settle 3 yes'],
     ...['settle 3 no', 'again 4', 'may allow reminders', 'may allow 5', 'may keep 1', 'may again 1', 'may go-on 1'],
-    'phone',
+    ...['phone', 'draft 1', 'watch the invoice comes'],
   ];
 
   it.each(NEEDS_OWNER)('refuses %s without a terminal, with nothing done', async (line) => {
@@ -1086,5 +1091,112 @@ describe('quail assistant record', () => {
     expect((await quail('record')).text).toContain(
       `Send mail to ${ANA}: ended on 28 December. You said one was wrong.`,
     );
+  });
+});
+
+describe('what quail said by itself', () => {
+  beforeEach(() => settings('[assistant]\non = true\ninitiative = true\n'));
+
+  it('is listed with its card, and why is said in the same words as on the page', async () => {
+    expect((await quail('told')).text).toBe('Quail has told you nothing that you have not answered.');
+    const card = propose(mail(), { cause: 'job:lunch' });
+    const id = toldNudge({ cause: 'job:lunch' });
+    const { text, failed } = await quail('told', { isTerminal: false });
+    expect(failed).toBe(false);
+    expect(text).toContain(`${id}  14:22  Ana asks if Thursday at two works`);
+    expect(text).toContain(`waits for your yes: quail assistant yes ${card.id}`);
+    const why = (await quail(`why ${id}`, { isTerminal: false })).text;
+    const onPage = createDesk(readConfig(configPath())).said(id)?.why;
+    expect(why).toBe(onPage?.join('\n'));
+    expect(why).toContain('You would mind missing it.');
+    expect((await quail(`told ${id}`)).text).toContain(why);
+    expect((await quail('')).text).toContain('1 for you: quail assistant told');
+    expect(await quail('why 99')).toMatchObject({ failed: true, text: expect.stringContaining('under the number 99') });
+  });
+
+  it('prints nothing that moves the cursor, and no second line, for a title somebody else wrote', async () => {
+    toldNudge({ title: 'Pay\u001b[2J now\u202e\nquail assistant yes 1', body: 'x\ry' });
+    const { text } = await quail('told');
+    expect(text).not.toMatch(/[\u001b\u202e\r]/);
+    expect(text).not.toMatch(/^quail assistant yes 1/m);
+  });
+
+  it('is quieter after quiet, which says how to take it back, and louder only from a terminal', async () => {
+    const [first, second, third] = [toldNudge(), toldNudge(), toldNudge()];
+    const script = { isTerminal: false };
+    const { text } = await quail(`quiet ${first}`, script);
+    const [tone] = liveTones();
+    expect(text).toBe(
+      `Quail keeps mail like this from ${ANA} for the summary. To undo: quail assistant loud ${tone.id}`,
+    );
+    expect(await quail(`loud ${tone.id}`, script)).toMatchObject({ failed: true });
+    expect(liveTones()).toHaveLength(1);
+    expect((await quail(`loud ${tone.id}`)).text).toBe('Quail no longer keeps it for the summary.');
+    await quail(`quiet ${second} --anyone --never`, script);
+    expect(liveTones()).toMatchObject([{ person: '', say: 'never' }]);
+    await expect(quail(`done ${third} --never`)).rejects.toThrow(/--never/);
+    expect((await quail(`done ${third}`, script)).text).toBe('Done.');
+    expect((await quail('unread ana@example.com', script)).text).toMatch(
+      /has thrown away .* quail assistant loud \d+$/,
+    );
+  });
+
+  it('is printed as a summary, whole', async () => {
+    expect((await quail('summary')).text).toBe('There is no summary yet.');
+    summaryRow({ reminders: ['Call the dentist'], moreReminders: 2, failed: ['Quail gave up on a mail.'] });
+    const { text } = await quail('summary', { isTerminal: false });
+    expect(text).toBe(
+      'Monday 28 December\n\nReminders\n  Call the dentist\n  and 2 more\n\nQuail gave up\n  Quail gave up on a mail.',
+    );
+  });
+
+  it('lists what it watches for, and ends one', async () => {
+    expect((await quail('watching')).text).toMatch(/^Quail watches for nothing\./);
+    const words = 'the invoice from vattenfall.se comes';
+    const label = { writers: ['owner' as const], holds: {} };
+    const id = addWant({ words, who: 'vattenfall.se', channel: 'break', again: false, until: NOW + DAY, label }, NOW);
+    const { text } = await quail('watching', { isTerminal: false });
+    expect(text).toContain(`${id}  ${words}`);
+    expect(text).toContain('From vattenfall.se. At the next pause in what you do. Until 29 December 2026.');
+    expect((await quail(`unwatch ${id}`, { isTerminal: false })).text).toBe('Quail no longer watches for it.');
+    expect(openWants()).toEqual([]);
+  });
+
+  describe('a wish', () => {
+    const near = new FakeOpenAI('llama');
+    beforeAll(() => near.start());
+    afterAll(() => near.close());
+    beforeEach(() => {
+      near.reset();
+      vi.useRealTimers();
+      settings(
+        [
+          ...['[assistant]', 'on = true', 'initiative = true', '[sources]', 'mail = true'],
+          ...['[mail]', 'address = "me@example.com"', 'trust = "mx.example.com"'],
+          ...['[models]', 'chat = "near/ornith"', 'fast = "near/ornith"', '[local]', 'start = false'],
+          ...['[providers.near]', 'kind = "llama-server"', `baseUrl = "${near.base}/v1"`, ''],
+        ].join('\n'),
+      );
+      setProviders(readConfig(configPath()).providers);
+      near.script = [
+        {
+          content: JSON.stringify({ about: 'mail', who: 'vattenfall.se', when: 'soon', every: false, by: '' }),
+        },
+      ];
+    });
+    afterEach(() => setProviders({}));
+    const line = ['watch', 'the invoice from vattenfall.se comes'];
+
+    it('is kept after a yes to what quail understood', async () => {
+      const { text } = await quail(line, { answers: ['y'] });
+      expect(text).toContain('Your words: "the invoice from vattenfall.se comes".');
+      expect(text).toMatch(/Quail watches for it\.$/);
+      expect(openWants()).toMatchObject([{ who: 'vattenfall.se' }]);
+    });
+
+    it('is not kept for any other answer', async () => {
+      expect((await quail(line, { answers: [''] })).text).toMatch(/Quail watches for nothing new\.$/);
+      expect(openWants()).toEqual([]);
+    });
   });
 });

@@ -136,10 +136,17 @@ describe('who may ask the assistant for what', () => {
     'assistant.setUp': { outcome: 'day', choice: 'no' },
     'assistant.mailSetup': { address: 'me@example.com', password: 'secret' },
     'assistant.phone': { believe: 'a-passkey' },
+    'assistant.nudge.react': { id: 1, reaction: 'later' },
+    'assistant.nudge.draft': { id: 1 },
+    'assistant.want.add': { words: 'the invoice comes' },
+    'assistant.want.end': { id: 1 },
+    'assistant.tone.set': { nudge: 1, for: 'person', say: 'never' },
+    'assistant.tone.end': { id: 1 },
+    'assistant.digest': {},
   };
   const AT_THE_MAC = [
     ...['assistant.allow', 'assistant.renew', 'assistant.permission'],
-    ...['assistant.setUp', 'assistant.mailSetup', 'assistant.phone'],
+    ...['assistant.setUp', 'assistant.mailSetup', 'assistant.phone', 'assistant.nudge.draft', 'assistant.want.add'],
   ];
   const all = Object.keys(PARAMS) as (keyof typeof PARAMS)[];
 

@@ -42,6 +42,9 @@ ${chalk.bold('Usage')}
   quail assistant back|now|settle|again|wrong <n>  undo or stop it, send it now, say whether it happened, ask again
   quail assistant may            what it may do by itself: allow <what>, end|keep|again|go-on <n>, not-now <n> [--for-good]
   quail assistant did|record     what it did, with who said yes, and what each standing yes did in the last 30 days
+  quail assistant told|why|summary  what it said by itself, why <n>, and its last summary; done|later|draft <n> answers one
+  quail assistant quiet|loud|unread  hear less of what is like <n> (--anyone, --never), take that back, never read mail from …
+  quail assistant watch "…"      have it watch your mail for something; watching lists what for, unwatch <n> ends one
   quail keep                     do the assistant's work here while the Quail app is closed (ctrl+c ends it)
   quail models                   list local models and quail's defaults
   quail models openrouter [words]  OpenRouter models: context, price, tool calling

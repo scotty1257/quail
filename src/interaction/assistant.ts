@@ -2,6 +2,8 @@ import type { EffectShown, EffectState } from '../autonomy/effect';
 import type { Grant } from '../autonomy/grant';
 import type { DataKind } from '../autonomy/label';
 import type { Outcome } from '../autonomy/outcomes';
+import type { DigestBody } from '../initiative/digestbody';
+import type { NudgeKind } from '../initiative/kinds';
 import type { AssistantNotice, KeeperState, SourceHealth, SourceName } from '../keeper/types';
 
 /**
@@ -43,10 +45,84 @@ export interface AssistantView {
   recording: ('screen' | 'demonstration' | 'call' | 'live')[];
   /** Set while assistant.phone is on. */
   phone?: { reaches: boolean; devices: string[] };
-  /** Initiative's own part of the page. That feature says what is in it. */
-  initiative?: unknown;
+  /** What quail said by itself, and what the owner said about that. Absent while there is none of it. */
+  initiative?: InitiativeView;
   /** The missions' part, in the same way. */
   missions?: unknown;
+}
+
+/** What quail said by itself and why, what it watches for, and what it keeps quiet about (src/initiative/view.ts). */
+export interface InitiativeView {
+  /** What the owner was told and has not answered, the newest first. */
+  told: NudgeView[];
+  watching: WantView[];
+  quiet: ToneView[];
+  digest?: DigestView;
+  /** macOS showed none of the last three notifications with a sound. */
+  unseen?: true;
+}
+
+/** What the owner can press on something quail said. */
+export type NudgeCan = 'done' | 'later' | 'quiet' | 'sooner' | 'draft';
+
+/** One thing quail said. `title` and `text` can have a stranger's words in them: one line each, with nothing hidden. */
+export interface NudgeView {
+  id: number;
+  title: string;
+  text: string;
+  /** When the thing happened. */
+  at: number;
+  kind: NudgeKind;
+  /** "You would really mind missing it.": why quail said it, and why then. By code, a line each. */
+  why: string[];
+  /** The cards of the same look that still wait. */
+  effects: EffectView[];
+  can: NudgeCan[];
+  /** A mail from before quail was set up. */
+  old?: true;
+  /** What Draft is called for this one. */
+  draft?: string;
+}
+
+/** What quail watches the mail for. */
+export interface WantView {
+  id: number;
+  /** As the owner typed it. */
+  words: string;
+  who?: string;
+  /** How it tells them: "In the next summary." */
+  when: string;
+  until: number;
+  /** They are told when it has not come by then. */
+  missingBy?: number;
+}
+
+/** What a model read in the words of a wish, to be sent back with the yes. Code checks it against the words each time. */
+export interface WishForm {
+  /** An address, a domain or a name; empty for anybody. */
+  who: string;
+  when: 'at_once' | 'soon' | 'summary';
+  every: boolean;
+  /** YYYY-MM-DD, or empty. */
+  by: string;
+}
+
+/** A word of the owner's about how loud something may be. */
+export interface ToneView {
+  id: number;
+  said: string;
+  /** `sooner` can be ended from anywhere. Ending one of the others makes quail louder: only at the Mac. */
+  say: 'unread' | 'never' | 'digest' | 'sooner';
+}
+
+/** A summary. `lines`: what its parts name, as it is by now. `text`: all of it as lines, for a terminal. */
+export interface DigestView {
+  id: number;
+  body: DigestBody;
+  shown: number;
+  read?: number;
+  lines: NudgeView[];
+  text: string;
 }
 
 export interface OutcomeView {

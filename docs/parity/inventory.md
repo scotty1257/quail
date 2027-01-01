@@ -179,6 +179,7 @@ Classifications:
 | config:web.provider | config | web.provider |  |
 | config:web.searxngUrl | config | web.searxngUrl |  |
 | flag:--allow | flag | --allow |  |
+| flag:--anyone | flag | --anyone |  |
 | flag:--auto | flag | --auto |  |
 | flag:--ctx | flag | --ctx |  |
 | flag:--days | flag | --days |  |
@@ -196,6 +197,7 @@ Classifications:
 | flag:--metric | flag | --metric |  |
 | flag:--model | flag | --model |  |
 | flag:--models | flag | --models |  |
+| flag:--never | flag | --never |  |
 | flag:--no-draft | flag | --no-draft |  |
 | flag:--no-think | flag | --no-think |  |
 | flag:--origin | flag | --origin |  |
@@ -225,7 +227,7 @@ Classifications:
 | session-command:today | session-command | today |  |
 | session-command:work | session-command | work |  |
 | slash:/agents | slash | list subagents (add your own in .quail/agents/) |  |
-| slash:/assistant | slash | what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · did · may · pause 1h · resume) |  |
+| slash:/assistant | slash | what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · told · why 31 · summary · watching · did · may · pause 1h · resume) |  |
 | slash:/chat | slash | switch this conversation to chat mode (the personal assistant) |  |
 | slash:/clear | slash | start a fresh conversation |  |
 | slash:/code | slash | switch this conversation to code mode (edit files, run commands) |  |
@@ -606,6 +608,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:voice.rate | config | The macOS say speaking rate. |
 | config:voice.speak | config | Reads answers aloud with macOS say. |
 | config:warmup | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| flag:--anyone | flag | What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you. |
 | flag:--ctx | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--depths | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--fixtures | flag | Measures local models from the command line; nothing to measure from a browser. |
@@ -618,6 +621,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--label | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--metric | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--models | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--never | flag | What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you. |
 | flag:--no-draft | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--out | flag | Measures local models from the command line; nothing to measure from a browser. |
 | flag:--output-format | flag | For scripts and pipes: stdout and exit codes reach a shell, not a page. |

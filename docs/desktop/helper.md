@@ -1138,3 +1138,30 @@ Each takes a `model` id and a `mode`, and replies with `{ think, thinkLevels }`,
 - `thinking.get`: the level a new conversation on that model starts at in that mode, and the levels the model takes.
 - `thinking.set`: also takes a `level`, and saves it for the model, in every mode, as `/think` does. Conversations that
   are open keep theirs. A level the model doesn't take is `invalid`, with the sentence to show.
+
+## Protocol 1.40
+
+1.40 adds what quail said by itself, and why, to the assistant's page, and seven methods for it. It changes no earlier
+shape.
+
+- The `assistant` frame has `told`: how many things quail said that the owner has not answered. It is absent when there
+  are none, so a client from before 1.40, which takes no field it doesn't know, reads the frame as before until quail
+  first says something.
+- The view of `assistant.get` has `initiative` once there is any of it: `told` (each with its title, text, `why` in
+  sentences, the cards that wait for it, and in `can` what can be pressed), `watching`, `quiet`, and `digest`, the last
+  summary. `leftOut` counts the rows of these that one frame had no room for, too.
+- `assistant.nudge.react`: takes an `id` and a `reaction`: `opened`, `done`, `later`, `quiet` or `sooner`.
+- `assistant.nudge.draft`: has quail draft an answer to what the nudge is about. The draft waits on a card.
+- `assistant.want.add`: takes `words`, what the owner typed. Without `ok` nothing is stored: the reply has `said`, what
+  quail would watch for, and `understood`. With `ok: true` the fields of `understood` and `said` come back with the words,
+  and the wish is kept. When `said` is no longer what quail would say, nothing is kept and the reply has the new one.
+- `assistant.want.end`: stops watching for the wish `id`, or with `keep: true` goes on for longer.
+- `assistant.tone.set`: either `nudge`, `for` (`person` or `anyone`) and `say` (`digest`, `never` or `sooner`), or an
+  `address` and `say: 'unread'`. The reply has `tone`, the id to take it back with.
+- `assistant.tone.end`: takes back the word with that `id`.
+- `assistant.digest`: the last summary, or the last before the one with the id `before`. It counts as read from then on.
+
+What has quail speak more, or has a model read a mail, is `untrusted` for a client that is not the desktop app, with a
+passkey or without: `nudge.draft`, `want.add`, a `sooner`, `want.end` with `keep`, and `tone.end` of a word that keeps
+something quiet. Quieter and ending a wish is taken from any client.
+`nudge.react`, `nudge.draft`, `want.add` and `tone.set` are among the requests that must not be made twice.

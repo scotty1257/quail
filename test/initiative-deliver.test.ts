@@ -586,6 +586,7 @@ describe('what the owner presses on a notification', () => {
     expect(pressNudge(id, 'quiet', 'desktop', k.config, k.now)).toEqual({
       ok: true,
       text: 'Quail keeps mail like this from ana@example.com for the summary.',
+      tone: liveTones()[0].id,
     });
     expect(readNudge(id)).toMatchObject({ state: 'ended', reaction: 'quiet' });
     expect(cardState(card)?.state).toBe('expired');

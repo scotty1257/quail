@@ -23,6 +23,8 @@ export const OPTIONS = {
   send: { type: 'boolean' },
   'from-now-on': { type: 'boolean' },
   'for-good': { type: 'boolean' },
+  anyone: { type: 'boolean' },
+  never: { type: 'boolean' },
   vision: { type: 'boolean' },
   refresh: { type: 'boolean' },
   raw: { type: 'boolean' },

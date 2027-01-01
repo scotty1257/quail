@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import type { EggLook } from '../../art/egglook';
-import type { AssistantView, EffectView } from '../../interaction/assistant';
+import type { AssistantView, DigestView, EffectView, WishForm } from '../../interaction/assistant';
 import type { CommandArgs, CommandCategory } from '../../interaction/commands';
 import type { ContextBreakdown } from '../../interaction/contextview';
 import type { SHOWN_IMAGE_MIMES } from '../../interaction/images';
@@ -426,6 +426,12 @@ type Empty = Record<string, never>;
  */
 export type AssistantTold = { text: string; said?: string };
 
+/** The same about how loud something is (1.40). `tone` is the word that holds now: assistant.tone.end takes it back. */
+export type ToneTold = AssistantTold & { tone?: number };
+
+/** The same about a wish (1.40). Beside `said` is what quail understood, for the page to send back with `ok`. */
+export type WantTold = AssistantTold & { understood?: WishForm };
+
 /** The result of each method's ok reply. Every method in intents.ts has one (test/desktop-results.test.ts checks). */
 export type MethodResults = {
   'session.open': OpenResult;
@@ -665,6 +671,14 @@ export type MethodResults = {
   'assistant.setUp': AssistantTold;
   'assistant.mailSetup': AssistantTold;
   'assistant.phone': AssistantTold;
+  'assistant.nudge.react': ToneTold;
+  'assistant.nudge.draft': AssistantTold;
+  'assistant.want.add': WantTold;
+  'assistant.want.end': AssistantTold;
+  'assistant.tone.set': ToneTold;
+  'assistant.tone.end': AssistantTold;
+  /** No `digest`: there is none yet, or none before that one. `leftOut` as in assistant.get, of its `lines`. */
+  'assistant.digest': { digest?: DigestView; leftOut?: number };
   /**
    * The newest first. `more`: there are older ones, for which one frame has no room. `jobs` are those of the `pictures`
    * frame, and `missing` the whole paths of the files that drawing needs and that aren't there. `folder` is where the

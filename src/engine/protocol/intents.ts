@@ -716,7 +716,8 @@ function oneOf<T extends string>(names: Record<T, true>) {
  * What the owner does about the assistant that works by itself (1.33, hub only): the Assistant page, its cards and its
  * setup. src/engine/assistant.ts says who may ask for which, by the connection: `allow`, `renew`, `permission`,
  * `setUp`, `mailSetup`, `phone` and the `fromNowOn` of an answer are the desktop app's alone, and are refused for
- * anyone else.
+ * anyone else. So is what has quail speak more or a model read a mail (1.40): `nudge.draft`, `want.add`, a `sooner`, a
+ * wish kept for longer, and the end of a word that keeps something quiet.
  *
  * `said` is what the owner read before they agreed to it, as the page had it: the engine compares it with what it would
  * be now, and with another text nothing is allowed and the reply has the one to read (`MethodResults`).
@@ -815,6 +816,43 @@ function assistantMethodSchemas() {
       imap: server,
       smtp: server,
     }),
+    /** What the owner pressed on something quail said (1.40). `opened` is only noted. */
+    'assistant.nudge.react': z.strictObject({
+      id,
+      reaction: z.enum(['opened', 'done', 'later', 'quiet', 'sooner']),
+    }),
+    /** Has quail draft an answer for it, which then waits on a card. */
+    'assistant.nudge.draft': z.strictObject({ id }),
+    /**
+     * Watches the mail for what the owner typed. Without `ok` nothing is stored: the reply says what quail would watch
+     * for. With it come back what was understood and `said`, the lines the owner read.
+     */
+    'assistant.want.add': z.union(
+      [
+        z.strictObject({ words: z.string().min(1).max(1000) }),
+        z.strictObject({
+          ...{ words: z.string().min(1).max(1000), ok: z.literal(true) },
+          ...{ who: z.string().max(100).optional(), when: z.enum(['at_once', 'soon', 'summary']) },
+          ...{ every: z.boolean().optional(), by: z.string().max(10).optional(), said },
+        }),
+      ],
+      { error: 'must have the words alone, or with ok what was understood' },
+    ),
+    /** Stops watching, or with `keep` goes on for longer. */
+    'assistant.want.end': z.strictObject({ id, keep: z.literal(true).optional() }),
+    /** How loud what is like a nudge may be, or an address whose mail quail reads no more. */
+    'assistant.tone.set': z.union(
+      [
+        z.strictObject({
+          ...{ nudge: id, for: z.enum(['person', 'anyone']), say: z.enum(['digest', 'never', 'sooner']) },
+        }),
+        z.strictObject({ address: typed('An address', 320), say: z.literal('unread') }),
+      ],
+      { error: 'must name a nudge and how loud, or an address that is not to be read' },
+    ),
+    'assistant.tone.end': z.strictObject({ id }),
+    /** The last summary, or the last before the one with the id `before`. It counts as read from then on. */
+    'assistant.digest': z.strictObject({ before: id.optional() }),
     /** Which of the owner's passkeys may answer a card through the doorbell, by the passkey's id. */
     'assistant.phone': z.union([z.strictObject({ believe: passkey }), z.strictObject({ forget: passkey })], {
       error: 'must have one passkey to believe or to forget',

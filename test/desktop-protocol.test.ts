@@ -45,6 +45,7 @@ describe('valid and invalid frame fixtures', () => {
 
   it('has every valid frame fixture', () => {
     expect(valid.map((f) => f.name)).toEqual([
+      'assistant-told.json',
       'assistant.json',
       'event-approval-requested-args.json',
       'event-approval-requested-command.json',
@@ -113,11 +114,14 @@ describe('valid and invalid frame fixtures', () => {
       'request-assistant-allow.json',
       'request-assistant-answer-edit.json',
       'request-assistant-answer.json',
+      'request-assistant-digest.json',
       'request-assistant-end.json',
       'request-assistant-get.json',
       'request-assistant-go-on.json',
       'request-assistant-mail-setup.json',
       'request-assistant-not-now.json',
+      'request-assistant-nudge-draft.json',
+      'request-assistant-nudge-react.json',
       'request-assistant-pause.json',
       'request-assistant-permission.json',
       'request-assistant-phone.json',
@@ -130,6 +134,12 @@ describe('valid and invalid frame fixtures', () => {
       'request-assistant-set-up.json',
       'request-assistant-settle.json',
       'request-assistant-take-back.json',
+      'request-assistant-tone-end.json',
+      'request-assistant-tone-set-unread.json',
+      'request-assistant-tone-set.json',
+      'request-assistant-want-add-ok.json',
+      'request-assistant-want-add.json',
+      'request-assistant-want-end.json',
       'request-assistant-wrong.json',
       'request-command-invoke-image.json',
       'request-config-set.json',
@@ -312,7 +322,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(132);
+    expect(Object.keys(methodSchemas)).toHaveLength(139);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -400,6 +410,13 @@ describe('request params are checked against their method', () => {
         'assistant.setUp',
         'assistant.mailSetup',
         'assistant.phone',
+        'assistant.nudge.react',
+        'assistant.nudge.draft',
+        'assistant.want.add',
+        'assistant.want.end',
+        'assistant.tone.set',
+        'assistant.tone.end',
+        'assistant.digest',
         'pictures.list',
         'pictures.draw',
         'pictures.again',
@@ -573,8 +590,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.39, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 39 });
+  it('is 1.40, and offers what only the hub serves from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 40 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

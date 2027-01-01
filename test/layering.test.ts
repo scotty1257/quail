@@ -407,7 +407,10 @@ describe('the assistant that acts', () => {
     ['src/store/assistant', 'YES', ['src/autonomy/desk']],
     ['src/store/assistant', 'SEND_NOW', ['src/autonomy/desk']],
     // A wish can wake the owner at night: only what they typed makes one, after their yes.
-    ['src/store/nudges', 'addWant', ['src/interaction/slash/tellmewhen']],
+    ['src/store/nudges', 'addWant', ['src/initiative/watch']],
+    // Each uses one of these two. A dynamic import counts as all of a module, so both have both.
+    ['src/initiative/watch', 'keepWish', ['src/interaction/slash/tellmewhen', 'src/autonomy/desk']],
+    ['src/initiative/watch', 'keepRead', ['src/interaction/slash/tellmewhen', 'src/autonomy/desk']],
   ];
 
   /**
@@ -534,6 +537,8 @@ describe('the assistant that acts', () => {
         ['src/tools/assistant/later.ts', "import { addWant } from '../../store/nudges';"],
         ['src/initiative/wants.ts', "import { addWant as add, openWants } from '../store/nudges';"],
         ['src/engine/host.ts', "const { addWant } = await import('../store/nudges');"],
+        ['src/tools/assistant/assistant.ts', "import { keepRead } from '../../initiative/watch';"],
+        ['src/engine/assistant.ts', "const { keepWish } = await import('../initiative/watch');"],
       ],
       allows: [
         ['src/modes/index.ts', "import { createActions } from '../autonomy/actions';"],
@@ -541,7 +546,9 @@ describe('the assistant that acts', () => {
         ['src/mail/imap.ts', "import { readMailPassword } from './account';"],
         ['src/autonomy/desk.ts', "import { addGrant, SEND_NOW, startRunning, YES } from '../store/assistant';"],
         ['src/autonomy/desk.ts', "import { startEpoch } from './epoch';"],
-        ['src/interaction/slash/tellmewhen.ts', "const { addWant } = await import('../../store/nudges');"],
+        ['src/initiative/watch.ts', "import { addWant, openWants } from '../store/nudges';"],
+        ['src/interaction/slash/tellmewhen.ts', "const { keepWish } = await import('../../initiative/watch');"],
+        ['src/autonomy/desk.ts', "import { endWish, keepRead } from '../initiative/watch';"],
         ['src/initiative/look.ts', "import { openWants } from '../store/nudges';"],
         ['src/keeper/keeper.ts', "import { checkEpoch } from '../autonomy/epoch';"],
         ['src/keeper/keeper.ts', "import { endPause, NEXT_JOB, stopRunning } from '../store/assistant';"],

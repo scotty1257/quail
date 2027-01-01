@@ -309,6 +309,8 @@ const WEB: Record<string, WebMapping> = {
   'flag:--send': notInBrowser(MAIL_ACCOUNT),
   'flag:--from-now-on': notInBrowser(ASSISTANT),
   'flag:--for-good': notInBrowser(ASSISTANT),
+  'flag:--anyone': notInBrowser(ASSISTANT),
+  'flag:--never': notInBrowser(ASSISTANT),
   'flag:--url': notInBrowser(LOCAL_SERVER),
   'flag:--id': notInBrowser(LOCAL_SERVER),
   'flag:--ctx': notInBrowser(LOCAL_SERVER),

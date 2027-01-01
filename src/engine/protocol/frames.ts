@@ -157,6 +157,13 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('assistant.setUp'),
   requestFor('assistant.mailSetup'),
   requestFor('assistant.phone'),
+  requestFor('assistant.nudge.react'),
+  requestFor('assistant.nudge.draft'),
+  requestFor('assistant.want.add'),
+  requestFor('assistant.want.end'),
+  requestFor('assistant.tone.set'),
+  requestFor('assistant.tone.end'),
+  requestFor('assistant.digest'),
   requestFor('pictures.list'),
   requestFor('pictures.draw'),
   requestFor('pictures.again'),
@@ -250,7 +257,8 @@ const savedFrame = z.strictObject({
 /**
  * How the assistant that works by itself stands (1.33), for the badge of every client. The hub sends it to every
  * client, at most twice a second, when something changed. It has no word of the owner's in it: a client that shows more
- * reads assistant.get again when `rev` is higher than the one it drew. `waiting` counts cards and questions.
+ * reads assistant.get again when `rev` is higher than the one it drew. `waiting` counts cards and questions. `told` (1.40)
+ * is how many things quail said that the owner has not answered; absent is none.
  */
 export const assistantFrame = z.strictObject({
   kind: z.literal('assistant'),
@@ -258,6 +266,7 @@ export const assistantFrame = z.strictObject({
   state: z.enum(['off', 'starting', 'working', 'paused', 'elsewhere']),
   waiting: count,
   held: count,
+  told: count.optional(),
   recording: z.array(z.enum(['screen', 'demonstration', 'call', 'live'])),
   extensions: extensionsSchema.optional(),
 });

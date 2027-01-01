@@ -1815,6 +1815,19 @@
     }
   },
   {
+    "id": "flag:--anyone",
+    "kind": "flag",
+    "label": "--anyone",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you."
+    }
+  },
+  {
     "id": "flag:--auto",
     "kind": "flag",
     "label": "--auto",
@@ -2064,6 +2077,19 @@
     "web": {
       "status": "not-in-browser",
       "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
+  },
+  {
+    "id": "flag:--never",
+    "kind": "flag",
+    "label": "--never",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you."
     }
   },
   {
@@ -2494,7 +2520,7 @@
   {
     "id": "slash:/assistant",
     "kind": "slash",
-    "label": "what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · did · may · pause 1h · resume)",
+    "label": "what waits for your answer and what goes out (yes 12 · no 12 · back 41 · now 41 · told · why 31 · summary · watching · did · may · pause 1h · resume)",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

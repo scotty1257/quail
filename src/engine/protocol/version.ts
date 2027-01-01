@@ -2,7 +2,7 @@
  * The protocol version this build speaks. A hello with another major is refused, because the frame shapes differ
  * between majors; the minor only grows by adding optional fields.
  */
-export const PROTOCOL = { major: 1, minor: 39 } as const;
+export const PROTOCOL = { major: 1, minor: 40 } as const;
 
 /**
  * The largest frame, in UTF-8 bytes, newline excluded. Both ends refuse bigger lines (the app and the helper must
@@ -54,7 +54,8 @@ export const HELPER_CAPABILITIES = CAPABILITIES.filter((c) => !HUB_ONLY.includes
  * was continued on another device meanwhile, an undo made again takes back the change before, and a scheduled question
  * added or run again (1.30) asks everything twice. So does what the owner says to the assistant (1.33): a yes made
  * again reads "already answered", as if something else had answered it, and a Go on made again (1.34) counts the
- * owner's take-backs from then on. And a picture asked for again (1.35) takes the Mac from a minute to an hour or more, and an
+ * owner's take-backs from then on. A press on something quail said (1.40) made again reads "over already", and a wish
+ * would be watched for twice. And a picture asked for again (1.35) takes the Mac from a minute to an hour or more, and an
  * account or a holding added again (1.36) counts twice. The hub remembers its reply to each, so a client whose
  * connection dropped before that reply asks for it (request.outcome) and never has to guess whether to ask again.
  * Shared by the hub and the browser client.
@@ -83,6 +84,10 @@ export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'assistant.setUp',
   'assistant.mailSetup',
   'assistant.phone',
+  'assistant.nudge.react',
+  'assistant.nudge.draft',
+  'assistant.want.add',
+  'assistant.tone.set',
   'pictures.draw',
   'pictures.again',
   'pictures.remove',

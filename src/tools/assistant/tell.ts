@@ -3,6 +3,7 @@ import { QUAIL_SAID, savable, UNLABELLED } from '../../autonomy/label';
 import { whenSaid } from '../../autonomy/said';
 import { MODEL_KINDS } from '../../initiative/kinds';
 import { wishesIn } from '../../initiative/pieces';
+import { isPressed } from '../../initiative/pressed';
 import { personOf } from '../../initiative/sender';
 import { jobRow, wokeOf } from '../../keeper/earlier';
 import type { InboxItem } from '../../keeper/types';
@@ -35,11 +36,16 @@ function timeOf(by: string): number | undefined {
   return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime();
 }
 
-/** The new mails the run's job is about, oldest first. */
-function mailsOfJob(job: number | undefined): InboxItem[] {
+/**
+ * The new mails the run's job is about, oldest first. With `isAsked`, when the owner pressed Draft an answer, also one
+ * from before setup or one of their own, which no look is about otherwise.
+ */
+function mailsOfJob(job: number | undefined): { mails: InboxItem[]; isAsked: boolean } {
   const row = job === undefined ? undefined : jobRow(job);
-  if (!row) return [];
-  return wokeOf(row).filter(({ source, kind }) => source === 'mail' && kind === 'mail.new');
+  const woke = row ? wokeOf(row) : [];
+  const isAsked = isPressed(woke);
+  const kinds = isAsked ? ['mail.new', 'mail.old', 'mail.sent'] : ['mail.new'];
+  return { mails: woke.filter(({ source, kind }) => source === 'mail' && kinds.includes(kind)), isAsked };
 }
 
 /** Who wrote the newest of them, as far as code can stand behind it (sender.ts). */
@@ -92,7 +98,7 @@ export const tellTool = defineTool({
     const want = a.want !== undefined && wishesIn(host.run.pieces).includes(a.want) ? a.want : undefined;
     if (a.want !== undefined && want === undefined)
       notes.push(`want was left out: wish ${a.want} is not in your message.`);
-    const mails = mailsOfJob(host.run.job);
+    const { mails, isAsked } = mailsOfJob(host.run.job);
     const newest = mails.at(-1);
     const person = personOfNewest(mails);
     const nudge: NewNudge = {
@@ -109,6 +115,7 @@ export const tellTool = defineTool({
         welcome: a.welcome,
         loss: a.if_missed,
         fades: a.fades,
+        ...(isAsked && { asked: true as const }),
         ...(ctx.model && { model: ctx.model }),
       },
       at: newest?.at ?? Date.now(),

@@ -4,9 +4,11 @@ import type { Label } from '../src/autonomy/label';
 import { noteSpent } from '../src/background/budget';
 import { runBackground } from '../src/background/run';
 import type { Config } from '../src/config';
+import { askDraft } from '../src/initiative/draft';
 import { initiativeRunner } from '../src/initiative/initiative';
 import { lineOf, NEWER_MAIL, NO_MODEL_READS } from '../src/initiative/look';
 import { nudgesRunner } from '../src/initiative/nudges';
+import { neverReadFrom } from '../src/initiative/tones';
 import { beforeOf, causeOf, wokeOf } from '../src/keeper/earlier';
 import type { AssistantNotice, InboxItem, Job } from '../src/keeper/types';
 import { cutOff } from '../src/keeper/work';
@@ -16,7 +18,16 @@ import { PURPOSES } from '../src/modes/background';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/assistant';
 import { closeDb, getDb } from '../src/store/db';
-import { addNudge, addTone, addWant, noteWritten, nudgesAbout } from '../src/store/nudges';
+import {
+  addNudge,
+  addTone,
+  addWant,
+  chooseChannel,
+  noteWritten,
+  nudgesAbout,
+  readNudge,
+  showNudge,
+} from '../src/store/nudges';
 import type { Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 import { backgroundConfigFor, backgroundHome, HOSTED, toFake } from './fakes/background';
@@ -567,5 +578,57 @@ describe('what a mail can make quail say', () => {
     const answer = JSON.stringify(near.requests[1]);
     expect(answer).toContain('want was left out: wish 7 is not in your message.');
     expect(answer).toContain('by was left out:');
+  });
+});
+
+describe('a look the owner asked for with Draft an answer', () => {
+  /** A line the owner was told about these mails, with Draft pressed on it. */
+  function pressed(config: Config, mails: InboxItem[], key = 'sort|shown'): number {
+    const label = mails[0].label;
+    const line = { key, topic: `mail:${THREAD}`, kind: 'reply', title: 'Ana: Lunch?', label, at: NOW } as const;
+    const said = { by: 'sort', welcome: 'maybe', loss: 'small', fades: 'days' } as const;
+    const id = addNudge({ ...line, said, woke: mails.map((m) => m.id) }, NOW) as number;
+    chooseChannel(id, 'digest', { glad: 0, most: 'digest', least: 'digest' } as never, NOW);
+    showNudge(id, { now: NOW, way: 'silent', counts: false });
+    const nudge = readNudge(id);
+    expect(nudge && askDraft(nudge, config, NOW).ok).toBe(true);
+    return id;
+  }
+
+  it('reads the mail from before setup too, says what was pressed, and puts the card in place of the line', async () => {
+    const config = configFor();
+    const mail = mailFrom();
+    getDb().prepare("UPDATE inbox SET kind = 'mail.old' WHERE id = ?").run(mail.id);
+    const line = pressed(config, [mail], 'old|1');
+    const send = standIn('mail.send');
+    near.script = answersAna();
+    expect(await runNext(config, NOW)).toBe(true);
+    expect(messagesOf(0)[1].content).toContain('Does Thursday at one work for you?');
+    expect(messagesOf(0)[1].content).toContain('Your owner pressed "Prepare an answer".');
+    expect(readNudge(line)?.state).toBe('ended');
+    expect(open()).toMatchObject([{ title: TOLD, said: { asked: true } }]);
+    expect(effects()).toMatchObject([{ kind: 'mail.send', state: 'waiting' }]);
+    expect(send.asked).toEqual([]);
+  });
+
+  it('leaves the line there when nothing came of it', async () => {
+    const config = configFor();
+    const line = pressed(config, [mailFrom()]);
+    near.script = [call('finish', { said: 'Nothing to answer.' })];
+    await runNext(config, NOW);
+    expect(open().map(({ id }) => id)).toEqual([line]);
+    expect(effects()).toEqual([]);
+  });
+
+  it('has its conversation deleted when the owner has quail read no more of them', async () => {
+    const config = configFor();
+    wakeLook(mailFrom());
+    near.script = answersAna();
+    await runNext(config, NOW);
+    const looks = () => getDb().prepare('SELECT count(*) AS n FROM sessions WHERE purpose IS NOT NULL').get()?.n;
+    expect(looks()).toBeGreaterThan(0);
+    expect(neverReadFrom(ANA, NOW).ok).toBe(true);
+    expect(looks()).toBe(0);
+    expect(effects()).toMatchObject([{ state: 'expired' }]);
   });
 });

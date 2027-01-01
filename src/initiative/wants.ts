@@ -56,6 +56,9 @@ const DAYS = 90;
 /** What the model fills in, before code checks it. */
 export type Said = z.infer<typeof wish>;
 
+/** What the words ask for, with what the model read in them: the yes sends that back, and code checks it again. */
+export type Read = Understood & { said: Said };
+
 export interface Understood {
   /** What the yes stores, to the letter. */
   want: NewWant;
@@ -401,6 +404,12 @@ const linesFor = (now: number): string[] => [
   daysAhead(now),
 ];
 
+/** What the settings say of how a wish can be met. */
+export const whatHolds = (config: Config): { hasSummaries: boolean; canProve: boolean } => ({
+  hasSummaries: digestTimes(config).length > 0,
+  canProve: config.mail.trust.trim() !== '',
+});
+
 /** As much as the form takes: five short fields. */
 const MAX_TOKENS = 300;
 
@@ -422,9 +431,7 @@ export function wishFrom(
   answer: { got: Said; label: Label },
   now: number,
 ): Understood | Refused {
-  const hasSummaries = digestTimes(config).length > 0;
-  const canProve = config.mail.trust.trim() !== '';
-  return understood(words, answer.got, { now, hasSummaries, canProve, label: answer.label });
+  return understood(words, answer.got, { ...whatHolds(config), now, label: answer.label });
 }
 
 /** Asks the assistant's model what the words ask for, and has code check what it said. Stores nothing. */
@@ -432,13 +439,24 @@ export async function readWish(
   config: Config,
   typed: string,
   o: { now: () => number; signal: AbortSignal },
-): Promise<Understood | Refused> {
+): Promise<Read | Refused> {
   const words = typed.trim();
   const why = unfit(words);
   if (why) return { problem: why };
   const answer = await askWish(config, words, o);
-  return 'problem' in answer ? { problem: answer.text } : wishFrom(config, words, answer, o.now());
+  if ('problem' in answer) return { problem: answer.text };
+  const found = wishFrom(config, words, answer, o.now());
+  return 'problem' in found ? found : { ...found, said: answer.got };
 }
+
+/** How long quail watches for a wish the owner wants kept: as long as for a new one. */
+export const keptUntil = (now: number): number => now + DAYS * DAY;
+
+/** "28 March" alone would leave the year open: "Sunday 28 March 2027". */
+export const untilDay = (w: Pick<Want, 'until'>): string => dateSaid(w.until);
+
+/** The key of the line that says that quail is about to stop watching. */
+export const endingKey = (id: number): string => `want|${id}|ending`;
 
 // --- What becomes of it -------------------------------------------------------------------------------------------
 

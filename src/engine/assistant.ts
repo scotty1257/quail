@@ -1,6 +1,6 @@
 import { type Answer, createDesk, mayGrant, type Surface, settleAfterStart, type Told } from '../autonomy/desk';
 import { type Config, readConfig } from '../config';
-import type { AssistantView, EffectView } from '../interaction/assistant';
+import type { AssistantView, DigestView, EffectView, WishForm } from '../interaction/assistant';
 import { A_MOMENT_MS, workingOn } from '../interaction/assistantcard';
 import { Troubles } from '../keeper/troubles';
 import type { Keeper, SourceName } from '../keeper/types';
@@ -10,7 +10,7 @@ import { atMostEvery } from '../util/atmostevery';
 import { within } from '../util/within';
 import type { ErrorCode } from './protocol/errors';
 import type { AssistantFrame, AssistantRequest } from './protocol/frames';
-import type { AssistantTold, MethodResult, RequestOutcome } from './protocol/results';
+import type { AssistantTold, MethodResult, RequestOutcome, ToneTold } from './protocol/results';
 import { MAX_FRAME_BYTES, RECEIPTS_AT_ONCE, REPLY_OVERHEAD_BYTES } from './protocol/version';
 
 /**
@@ -60,6 +60,10 @@ const AT_THE_MAC: ReadonlySet<AssistantRequest['method']> = new Set([
   'assistant.setUp',
   'assistant.mailSetup',
   'assistant.phone',
+  // What has quail speak more by itself, or a model read a mail for it. `tone.set` with a Sooner, `tone.end` and a wish
+  // that is kept for longer do too, and others of theirs don't: the desk knows which.
+  'assistant.nudge.draft',
+  'assistant.want.add',
 ]);
 
 const ONLY_AT_THE_MAC = 'You can do that in Quail on your Mac.';
@@ -71,6 +75,9 @@ const NO_PHONE_YET = "Quail can't be reached from a phone yet.";
 
 /** How long signing in to the owner's mail servers may take, both ways. As long as `quail mail setup` waits. */
 const MAIL_PATIENCE_MS = 90_000;
+/** How long the model may take to read the words of a wish. */
+const WISH_PATIENCE_MS = 90_000;
+const TOOK_TOO_LONG = 'The model took too long, so quail watches for nothing new. Try again once it is less busy.';
 /** How long an engine that stops waits for what the owner had it begin. Less than the app waits for its engine. */
 const LAST_ACTS_MS = 8_000;
 
@@ -83,10 +90,20 @@ const refused = (code: ErrorCode, message: string): RequestOutcome => ({ ok: fal
  */
 function outcomeOf(told: Told): RequestOutcome {
   const { text } = told;
-  if (told.ok) return ok({ text } satisfies AssistantTold);
+  if (told.ok) return ok({ text, ...(told.tone !== undefined && { tone: told.tone }) } satisfies ToneTold);
+  if (told.atTheMac) return refused('untrusted', text);
   if (told.needsPasskey) return refused('needsPasskey', text);
   if (told.said === undefined) return refused('invalid', text);
   return ok({ text, said: told.said } satisfies AssistantTold);
+}
+
+type WantAdd = Extract<AssistantRequest, { method: 'assistant.want.add' }>['params'];
+
+/** What the page sends back with the yes to a wish, as the desk takes it: nothing is stored without that `ok`. */
+function wishYes(params: WantAdd): { form: WishForm; said?: string } | undefined {
+  if (!('ok' in params)) return undefined;
+  const { who = '', when, every = false, by = '', said } = params;
+  return { form: { who, when, every, by }, said };
 }
 
 export class AssistantService {
@@ -180,7 +197,40 @@ export class AssistantService {
         return refused('unavailable', NO_PERMISSIONS_YET);
       case 'assistant.phone':
         return refused('unavailable', NO_PHONE_YET);
+      case 'assistant.nudge.react':
+        return outcomeOf(desk.react(frame.params.id, frame.params.reaction, on));
+      case 'assistant.nudge.draft':
+        return outcomeOf(desk.draft(frame.params.id, on));
+      case 'assistant.want.add':
+        return this.followed(this.watch(on, frame.params));
+      case 'assistant.want.end': {
+        const { id, keep } = frame.params;
+        return outcomeOf(keep ? desk.keepWatching(id, on) : desk.unwatch(id));
+      }
+      case 'assistant.tone.set': {
+        const { params } = frame;
+        if ('address' in params) return outcomeOf(desk.neverRead(params.address));
+        return outcomeOf(desk.tone(params.nudge, params.for, params.say, on));
+      }
+      case 'assistant.tone.end':
+        return outcomeOf(desk.endTone(frame.params.id, on));
+      case 'assistant.digest': {
+        const { digest, problem } = desk.digest(frame.params.before);
+        if (problem) return refused('unavailable', problem);
+        return ok(digest ? digestThatFits(digest) : {});
+      }
     }
+  }
+
+  /** Asks the model what the words ask for, and once the owner read that, keeps it. */
+  private async watch(on: Surface, params: WantAdd): Promise<RequestOutcome> {
+    const signal = AbortSignal.any([AbortSignal.timeout(WISH_PATIENCE_MS), this.closing.signal]);
+    const told = await this.desk.watch(params.words, on, { yes: wishYes(params), signal }).catch((e: unknown) => {
+      if (signal.aborted) return { ok: false, text: TOOK_TOO_LONG } as const;
+      throw e;
+    });
+    const outcome = outcomeOf(told);
+    return outcome.ok && 'form' in told ? ok({ ...outcome.result, understood: told.form }) : outcome;
   }
 
   /** The page. Without a keeper there is an assistant all the same: the one on the owner's Mac. */
@@ -281,7 +331,10 @@ export class AssistantService {
     const { rev, state, waiting, questions, held, recording } = view;
     if (rev === this.toldRev) return;
     this.toldRev = rev;
-    const counts = { waiting: waiting.length + questions.length, held: held.length };
+    const said = view.initiative?.told.filter(({ old }) => !old).length;
+    // Left out for none, so that a page from before 1.40, which takes no field it doesn't know, hears of the rest.
+    const told = said ? { told: said } : {};
+    const counts = { waiting: waiting.length + questions.length, held: held.length, ...told };
     this.parts.tell({ kind: 'assistant', rev, state, ...counts, recording });
   }
 
@@ -314,26 +367,50 @@ const bytesOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(val
 const LISTS = ['waiting', 'questions', 'held', 'unknown', 'grants', 'ended', 'offers'] as const;
 
 /**
- * The page, without the last rows of its largest list, and then the next, when it is too much for one frame. A row is
- * there whole or not at all, since the owner says yes to what they read. Those behind come when the first are dealt
- * with.
+ * How many rows of each list there is room for when all of them are `over` too many bytes: the last rows of the largest
+ * list go, and then of the next. A row is there whole or not at all, since the owner says yes to what they read.
  */
-function viewThatFits(view: AssistantView): MethodResult<'assistant.get'> {
-  let over = bytesOf(view) - MOST_BYTES;
-  if (over <= 0) return { view };
-  const rows = LISTS.map((name) => ({ name, sizes: (view[name] as readonly unknown[]).map(bytesOf) }));
-  const all = rows.map((list) => ({ ...list, bytes: list.sizes.reduce((sum, size) => sum + size, 0) }));
+function roomFor(lists: readonly (readonly unknown[])[], over: number): { kept: number[]; leftOut: number } {
+  const all = lists.map((rows) => {
+    const sizes = rows.map(bytesOf);
+    return { sizes, bytes: sizes.reduce((sum, size) => sum + size, 0) };
+  });
   let leftOut = 0;
-  while (over > 0) {
+  for (let left = over; left > 0; leftOut++) {
     const largest = all.reduce((a, b) => (b.bytes > a.bytes ? b : a));
     const last = largest.sizes.pop();
     if (last === undefined) break;
     largest.bytes -= last;
-    over -= last;
-    leftOut++;
+    left -= last;
   }
-  const kept = Object.fromEntries(all.map(({ name, sizes }) => [name, view[name].slice(0, sizes.length)]));
-  return { view: { ...view, ...kept }, leftOut };
+  return { kept: all.map(({ sizes }) => sizes.length), leftOut };
+}
+
+/**
+ * The page, without the rows it has no room for in one frame. Those behind come when the first are dealt with. What is
+ * in a summary can be had with assistant.digest.
+ */
+function viewThatFits(view: AssistantView): MethodResult<'assistant.get'> {
+  const over = bytesOf(view) - MOST_BYTES;
+  if (over <= 0) return { view };
+  const { told = [], digest } = view.initiative ?? {};
+  const { kept, leftOut } = roomFor([...LISTS.map((name) => view[name]), told, digest?.lines ?? []], over);
+  const [ofTold, ofDigest] = kept.slice(LISTS.length);
+  const lists = Object.fromEntries(LISTS.map((name, i) => [name, view[name].slice(0, kept[i])]));
+  const initiative = view.initiative && {
+    ...view.initiative,
+    told: told.slice(0, ofTold),
+    ...(digest && { digest: { ...digest, lines: digest.lines.slice(0, ofDigest) } }),
+  };
+  return { view: { ...view, ...lists, ...(initiative && { initiative }) }, leftOut };
+}
+
+/** A summary, without the last of its lines that one frame has no room for. */
+function digestThatFits(digest: DigestView): MethodResult<'assistant.digest'> {
+  const over = bytesOf(digest) - MOST_BYTES;
+  if (over <= 0) return { digest };
+  const { kept, leftOut } = roomFor([digest.lines], over);
+  return { digest: { ...digest, lines: digest.lines.slice(0, kept[0]) }, leftOut };
 }
 
 /** As many receipts as one frame has room for, from the first on. `isNamed`: these were asked for, so none is older. */
