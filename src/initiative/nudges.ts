@@ -8,6 +8,7 @@ import { AGENDA, agendaJob, bounceJob, followJob, refFor, sentJob, wayJob, waysD
 import { gaveUpLook, LOOK } from './look';
 import { anyToTell, type GateAt, meetingsAt, tellNotices } from './notices';
 import { OLD, oldDue, oldJob } from './old';
+import { MISSING_JOB, seeToWishes, wishesDue } from './wants';
 
 /**
  * The runner `nudges` (docs/superpowers/specs/2026-12-27-assistant/spec-initiative.md, 10): code alone, so it waits
@@ -36,6 +37,17 @@ interface Work {
 }
 
 /**
+ * `tell`, once it is settled which lines meet a wish of the owner's: that decides how loud each may be. When it can't be,
+ * the rest is told all the same, and the job `missing` fails where the page says so.
+ */
+function afterWishes<T>({ config, now, gate }: Work, tell: (gate: Work['gate']) => T): T {
+  try {
+    seeToWishes(config, now);
+  } catch {}
+  return tell(gate);
+}
+
+/**
  * What each ref does, one line each, by the name before its colon: `way:<event>|<rev>|<key>` is a job of `way`. A ref
  * that isn't here is one a later feature brings.
  */
@@ -44,8 +56,9 @@ const JOBS: ReadonlyMap<string, (w: Work) => string | Promise<string>> = new Map
   (w: Work) => string | Promise<string>
 >([
   [NOTICES, ({ gate }: Work) => tellNotices(gate)],
-  [DELIVER, ({ gate }: Work) => deliver(gate)],
-  [DIGEST, ({ gate }: Work) => tellDigest(gate)],
+  [MISSING_JOB, ({ config, now }: Work) => seeToWishes(config, now)],
+  [DELIVER, (w: Work) => afterWishes(w, deliver)],
+  [DIGEST, (w: Work) => afterWishes(w, tellDigest)],
   [OLD, ({ gate }: Work) => oldJob(gate.at())],
   [SEEN, ({ config, now }: Work) => seen(config, now)],
   [AGENDA, ({ job, now }: Work) => agendaJob(job, now)],
@@ -138,6 +151,8 @@ export function nudgesRunner(config: Config, parts: Pick<KeeperParts, 'now' | 'p
       // Before `deliver`: what waits for a pause is in the summary, not in a notification beside it. The look back goes
       // first, so that the first summary has what it found.
       ...(initiative() && !catchingUp && isDue(() => oldDue(config)) ? [OLD] : []),
+      // Before both: that something hasn't come is said where the rest is. Not while the mail that may bring it comes in.
+      ...(initiative() && !catchingUp && isDue(() => wishesDue(now)) ? [MISSING_JOB] : []),
       ...(initiative() && !catchingUp && isDue(() => digestDue(at(now))) ? [DIGEST] : []),
       ...(initiative() && !catchingUp && deliverIsDue(at(now)) ? [DELIVER] : []),
       ...(initiative() && !catchingUp ? waysAreDue(config, now) : []),

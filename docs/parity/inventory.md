@@ -255,6 +255,7 @@ Classifications:
 | slash:/schedule | slash | questions quail asks itself at set times (add "weekdays 8:00" "What is due today?" · run 1 · rm 1) |  |
 | slash:/sessions | slash | search past sessions: /sessions <words> |  |
 | slash:/settings | slash | change settings (models, approvals, interface, voice…) and save them to config.toml |  |
+| slash:/tell-me-when | slash | have quail watch your mail and tell you: /tell-me-when the invoice from vattenfall.se comes, by 8 January |  |
 | slash:/think | slash | set how much the model thinks: off, low, medium, high or on |  |
 | slash:/todos | slash | show open todos |  |
 | slash:/trust | slash | trust this project: its settings, instructions, agents, skills, command shell and models, and language servers |  |
@@ -637,6 +638,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
 | slash:/image | slash | Pictures are drawn on the Mac; the cloud engine makes them through OpenRouter. |
 | slash:/schedule | slash | launchd starts them on the Mac; the cloud engine runs in a container that has none. |
+| slash:/tell-me-when | slash | What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you. |
 | slash:/unload | slash | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | tool:chat:reminders | tool | A macOS tool; the cloud engine runs on Linux. |
 | tool:chat:screen | tool | A macOS tool; the cloud engine runs on Linux. |

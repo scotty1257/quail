@@ -11,8 +11,8 @@ const ALIASES = {
 };
 
 describe('command descriptors', () => {
-  it('has the 47 built-in commands', () => {
-    expect(COMMAND_DESCRIPTORS).toHaveLength(47);
+  it('has the 48 built-in commands', () => {
+    expect(COMMAND_DESCRIPTORS).toHaveLength(48);
   });
 
   it('gives each command a unique id of slash: plus its name', () => {
@@ -63,6 +63,7 @@ describe('command descriptors', () => {
     expect(asking.map((d) => [d.name, d.needsWords])).toEqual([
       ['/image', 'What to draw'],
       ['/rename', 'New title'],
+      ['/tell-me-when', 'What to tell you about'],
     ]);
   });
 

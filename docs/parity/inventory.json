@@ -3007,6 +3007,19 @@
     }
   },
   {
+    "id": "slash:/tell-me-when",
+    "kind": "slash",
+    "label": "have quail watch your mail and tell you: /tell-me-when the invoice from vattenfall.se comes, by 8 January",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "What quail does by itself is done on the Mac it runs on, and allowed there: a server does none of it for you."
+    }
+  },
+  {
     "id": "slash:/think",
     "kind": "slash",
     "label": "set how much the model thinks: off, low, medium, high or on",

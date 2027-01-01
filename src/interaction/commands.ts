@@ -371,6 +371,14 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'words',
     destination: 'Assistant page',
   }),
+  command('/tell-me-when', {
+    title: 'Tell me when a mail comes',
+    help: 'have quail watch your mail and tell you: /tell-me-when the invoice from vattenfall.se comes, by 8 January',
+    needsWords: 'What to tell you about',
+    category: 'personal',
+    args: 'text',
+    destination: 'Composer: /tell-me-when, asked before it is kept',
+  }),
   command('/config', {
     title: 'Show where the config files are',
     help: 'show config file locations',

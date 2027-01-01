@@ -185,6 +185,10 @@ const WEB_COMMANDS: Record<string, WebCommand> = {
     group: 'Tools and memory',
     here: 'Show what waits for your answer, and what Quail did by itself on your Mac.',
   },
+  '/tell-me-when': {
+    group: 'Tools and memory',
+    here: 'Have Quail watch your mail for something, and tell you when it comes.',
+  },
   '/settings': { group: 'Settings', here: 'Open Settings: models, approvals, interface and voice.' },
   '/config': { group: 'Settings', here: 'Show where the config files are.' },
   '/help': { group: 'Help', here: 'Show commands and shortcuts.' },

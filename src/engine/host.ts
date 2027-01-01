@@ -1347,7 +1347,7 @@ export class SessionHost {
     });
     live.working.set(stop, { phase, ended, end, ...(input ? { input } : {}) });
     // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
-    if (phase === 'compacting' || phase === 'rewinding' || phase === 'drawing')
+    if (phase === 'compacting' || phase === 'rewinding' || phase === 'drawing' || phase === 'asking')
       this.statusChanged(live, { busy: true });
   }
 
@@ -2477,6 +2477,11 @@ const PHASES: Record<WorkingPhase, { command: string; doing: string; done: strin
   compacting: { command: '/compact', doing: 'summarizing this conversation', done: 'summarized this conversation' },
   rewinding: { command: '/rewind', doing: 'putting the files back', done: 'put the files back' },
   drawing: { command: '/image', doing: 'drawing a picture', done: 'drawn the picture' },
+  asking: {
+    command: '/tell-me-when',
+    doing: 'reading what you want to hear of',
+    done: 'read what you want to hear of',
+  },
   preparing: { command: '', doing: 'preparing a command', done: 'prepared a command' },
   resending: { command: '', doing: 'getting a message ready', done: 'got a message ready' },
 };

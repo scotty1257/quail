@@ -15,6 +15,7 @@ describe('spinnerLabel', () => {
     expect(spinnerLabel('rewinding', 'Pecking')).toBe('Putting the files back');
     expect(spinnerLabel('drawing', 'Pecking')).toBe('Drawing');
     expect(spinnerLabel('drawing', 'Pecking', 'Drawing, step 3 of 8')).toBe('Drawing, step 3 of 8');
+    expect(spinnerLabel('asking', 'Pecking')).toBe('Reading what you want to hear of');
     expect(spinnerLabel('remembering', 'Pecking')).toBe('Looking for things worth remembering');
   });
   it("shows the turn's verb while the prompt is read, never a token count", () => {

@@ -28,6 +28,7 @@ import { cmdMockup } from './mockup';
 import { cmdConnect, cmdHeavy, cmdModel } from './model';
 import { cmdSchedule } from './schedule';
 import { cmdConfig, cmdCopy, cmdExport, cmdMemory, cmdResume, cmdSwitchMode, cmdTodos } from './session';
+import { cmdTellMeWhen } from './tellmewhen';
 import { cmdTune } from './tune';
 import { cmdUnload } from './unload';
 import { cmdView3d } from './view3d';
@@ -77,6 +78,7 @@ const HANDLERS: Record<string, CommandHandler> = {
   '/todos': cmdTodos,
   '/schedule': cmdSchedule,
   '/assistant': cmdAssistant,
+  '/tell-me-when': cmdTellMeWhen,
   '/config': cmdConfig,
   '/settings': (c) => c.host.open('settings'),
   '/doctor': cmdDoctor,

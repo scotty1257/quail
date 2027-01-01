@@ -225,6 +225,7 @@ const WEB: Record<string, WebMapping> = {
     'Assistant page: what waits, what goes out and what quail did, each with Undo; /assistant opens it',
     'test/web-assistant.test.ts',
   ),
+  'slash:/tell-me-when': notInBrowser(ASSISTANT),
   'slash:/unload': notInBrowser(LOCAL_SERVER),
   'slash:/image': notInBrowser(DRAWN_HERE),
   'slash:/edit': native(

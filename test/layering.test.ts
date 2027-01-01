@@ -78,6 +78,7 @@ describe('module layering', () => {
       'model.ts',
       'schedule.ts',
       'session.ts',
+      'tellmewhen.ts',
       'tune.ts',
       'unload.ts',
       'view3d.ts',
@@ -405,6 +406,8 @@ describe('the assistant that acts', () => {
     // The owner's yes to one act, and their Send now: a standing yes is judged again at the claim, and these are not.
     ['src/store/assistant', 'YES', ['src/autonomy/desk']],
     ['src/store/assistant', 'SEND_NOW', ['src/autonomy/desk']],
+    // A wish can wake the owner at night: only what they typed makes one, after their yes.
+    ['src/store/nudges', 'addWant', ['src/interaction/slash/tellmewhen']],
   ];
 
   /**
@@ -502,7 +505,7 @@ describe('the assistant that acts', () => {
       ],
     },
     {
-      says: 'who makes the actions of a session, reads the mail password, says yes for the owner, or says that quail runs or that its records are whole',
+      says: 'who makes the actions of a session, reads the mail password, says yes for the owner, makes a wish of theirs, or says that quail runs or that its records are whole',
       broken: (l) =>
         FUNCTION_ONLY_FROM.some(
           ([module, name, from]) =>
@@ -528,6 +531,9 @@ describe('the assistant that acts', () => {
         ['src/engine/assistant.ts', "import * as store from '../store/assistant';"],
         ['src/autonomy/actions.ts', "import { proposeRow, YES } from '../store/assistant';"],
         ['src/keeper/pass.ts', "import { SEND_NOW as SOONER } from '../store/assistant';"],
+        ['src/tools/assistant/later.ts', "import { addWant } from '../../store/nudges';"],
+        ['src/initiative/wants.ts', "import { addWant as add, openWants } from '../store/nudges';"],
+        ['src/engine/host.ts', "const { addWant } = await import('../store/nudges');"],
       ],
       allows: [
         ['src/modes/index.ts', "import { createActions } from '../autonomy/actions';"],
@@ -535,6 +541,8 @@ describe('the assistant that acts', () => {
         ['src/mail/imap.ts', "import { readMailPassword } from './account';"],
         ['src/autonomy/desk.ts', "import { addGrant, SEND_NOW, startRunning, YES } from '../store/assistant';"],
         ['src/autonomy/desk.ts', "import { startEpoch } from './epoch';"],
+        ['src/interaction/slash/tellmewhen.ts', "const { addWant } = await import('../../store/nudges');"],
+        ['src/initiative/look.ts', "import { openWants } from '../store/nudges';"],
         ['src/keeper/keeper.ts', "import { checkEpoch } from '../autonomy/epoch';"],
         ['src/keeper/keeper.ts', "import { endPause, NEXT_JOB, stopRunning } from '../store/assistant';"],
         ['src/autonomy/actions.ts', "import { readGrants, stopRunning, worldNow } from '../store/assistant';"],

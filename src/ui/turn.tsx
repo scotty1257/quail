@@ -42,6 +42,7 @@ export type Phase =
   | 'compacting'
   | 'rewinding'
   | 'drawing'
+  | 'asking'
   | 'remembering';
 
 /** The tool call in progress, shown as a live line with its latest output. */
@@ -111,6 +112,7 @@ export function spinnerLabel(phase: Phase, verb: string, words?: string): string
   if (phase === 'compacting') return 'Summarizing earlier conversation';
   if (phase === 'rewinding') return 'Putting the files back';
   if (phase === 'drawing') return words ?? 'Drawing';
+  if (phase === 'asking') return 'Reading what you want to hear of';
   if (phase === 'remembering') return 'Looking for things worth remembering';
   return verb;
 }
