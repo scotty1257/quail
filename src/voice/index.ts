@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Writable } from 'node:stream';
 import type { Config } from '../config';
+import type { Source } from '../interaction/citations';
+import { speechChunks } from '../interaction/spokentext';
 import { shutdown as quailShutdown, type Shutdown } from '../shutdown';
 import { osascriptBin } from '../util/osascript';
 import { findExecutable } from './dictate';
@@ -14,7 +16,6 @@ import {
   resolveSpeech,
   type Speech,
   type SpeechPlan,
-  speechChunks,
   synthesize,
   warmSpeech,
   wavBytes,
@@ -24,7 +25,7 @@ export { speakable };
 
 type VoiceConfig = Config['voice'];
 
-/** What `speak` uses; tests pass a fake synthesizer so they never load the model. */
+/** What `speak` uses besides the answer and the settings; tests pass a fake synthesizer so they never load the model. */
 export interface SpeakDeps {
   synthesize?: (
     plan: SpeechPlan,
@@ -33,6 +34,8 @@ export interface SpeakDeps {
   ) => Promise<Speech>;
   platform?: NodeJS.Platform;
   shutdown?: Shutdown;
+  /** What the answer's `[n]` refer to, so that it is heard where a fact comes from. */
+  sources?: readonly Source[];
 }
 
 /**
@@ -211,7 +214,7 @@ function player(sd: Shutdown): Player | undefined {
   return afplay ? (signal) => whole(afplay, sd, signal) : undefined;
 }
 
-/** Read `text` with macOS `say`; false where there is no `say`. */
+/** Read `text` with macOS `say`, which pauses at a line's end; false where there is no `say`. */
 function sayAloud(text: string, v: VoiceConfig, signal: AbortSignal, platform: NodeJS.Platform): Promise<void> | false {
   const say = platform === 'darwin' ? findExecutable('say') : undefined;
   if (!say || !text.trim()) return false;
@@ -224,14 +227,13 @@ function sayAloud(text: string, v: VoiceConfig, signal: AbortSignal, platform: N
  */
 async function readWithVoice(
   plan: SpeechPlan,
-  markdown: string,
+  chunks: readonly string[],
   v: VoiceConfig,
   play: Player,
   make: NonNullable<SpeakDeps['synthesize']>,
   signal: AbortSignal,
   platform: NodeJS.Platform,
 ): Promise<void> {
-  const chunks = speechChunks(markdown);
   const made = (i: number) => {
     const out = play(signal);
     const speech = make(plan, chunks[i], { signal, onPcm: out.take });
@@ -247,7 +249,7 @@ async function readWithVoice(
       spoken = await speech;
     } catch {
       const heard = await out.fail();
-      if (i === 0 && !heard && !signal.aborted) await (sayAloud(speakable(markdown), v, signal, platform) || undefined);
+      if (i === 0 && !heard && !signal.aborted) await (sayAloud(chunks.join('\n'), v, signal, platform) || undefined);
       return;
     }
     next = i + 1 < chunks.length && !signal.aborted ? made(i + 1) : undefined;
@@ -269,16 +271,16 @@ export function prepareSpeech(v: VoiceConfig): void {
 export function speak(markdown: string, v: VoiceConfig, deps: SpeakDeps = {}): boolean {
   const platform = deps.platform ?? process.platform;
   stopSpeaking();
-  const chunks = speechChunks(markdown);
+  const chunks = speechChunks(markdown, { sources: deps.sources });
   if (!chunks.length) return false;
   const stop = new AbortController();
   const resolved = resolveSpeech(v);
   const play = resolved.ok ? player(deps.shutdown ?? quailShutdown) : undefined;
   let done: Promise<void> | false;
   if (resolved.ok && play) {
-    done = readWithVoice(resolved.plan, markdown, v, play, deps.synthesize ?? synthesize, stop.signal, platform);
+    done = readWithVoice(resolved.plan, chunks, v, play, deps.synthesize ?? synthesize, stop.signal, platform);
   } else {
-    done = sayAloud(speakable(markdown), v, stop.signal, platform);
+    done = sayAloud(chunks.join('\n'), v, stop.signal, platform);
   }
   if (!done) return false;
   const r: Reading = { stop, done: done.catch(() => {}) };

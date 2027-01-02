@@ -1,3 +1,5 @@
+import { type Source, sourcesForAnswer } from '../../../src/interaction/citations';
+
 /**
  * Where Talk mode is. `listening`: the mic is open and the detector waits for the end of speech. `transcribing`: the
  * clip is with the engine. `thinking`: the words were sent (spoken: true) and the turn runs. `speaking`: quail reads
@@ -131,14 +133,16 @@ function closeAll(phase: TalkPhase): TalkEffect[] {
  * The final words of a turn, the part Talk mode and "Read answers aloud" speak: the turn's last answer that has
  * text, never its thinking or tool output. Empty when the turn has none.
  */
-export function finalAnswer(
-  blocks: readonly { kind: string; turnId?: string; text?: string }[],
-  turnId: string,
-): string {
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const b = blocks[i];
-    if (b.turnId !== turnId) continue;
-    if (b.kind === 'assistant' && (b.text ?? '').trim()) return b.text ?? '';
-  }
-  return '';
+export function finalAnswer(blocks: AnswerBlocks, turnId: string): string {
+  return blocks[finalAnswerAt(blocks, turnId)]?.text ?? '';
 }
+
+/** The sources that answer's `[n]` refer to, or undefined when it cites none. */
+export const finalAnswerSources = (blocks: AnswerBlocks, turnId: string): Source[] | undefined =>
+  sourcesForAnswer(blocks, finalAnswerAt(blocks, turnId));
+
+type AnswerBlocks = readonly { kind: string; turnId?: string; text?: string; sources?: Source[] }[];
+
+/** Where the turn's last answer with text is, or -1. */
+const finalAnswerAt = (blocks: AnswerBlocks, turnId: string): number =>
+  blocks.findLastIndex((b) => b.turnId === turnId && b.kind === 'assistant' && (b.text ?? '').trim() !== '');

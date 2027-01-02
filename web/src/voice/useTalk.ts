@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Source } from '../../../src/interaction/citations';
 import { giveBackSpoken, unheardLine } from '../composing';
 import { unsentStore } from '../unsent';
 import type { VoiceRequest } from './clip';
@@ -8,6 +9,7 @@ import { getReadAloud } from './readaloud';
 import { speakAnswer, stopSpeaking } from './speaker';
 import {
   finalAnswer,
+  finalAnswerSources,
   TALK_OFF,
   type TalkEffect,
   type TalkEvent,
@@ -19,7 +21,7 @@ import {
 /** Silence in Talk mode that ends a clip and starts a fresh one (and counts toward the two minutes). */
 const NO_SPEECH_MS = 8000;
 
-type Blocks = readonly { kind: string; turnId?: string; text?: string }[];
+type Blocks = readonly { kind: string; turnId?: string; text?: string; sources?: Source[] }[];
 
 export interface TalkInput {
   request: VoiceRequest;
@@ -73,6 +75,8 @@ export function useTalk(input: TalkInput): Talk {
   const micRun = useRef(0);
   /** The turn the last spoken message started; undefined when it was queued or Talk began mid-turn. */
   const awaitedTurn = useRef<string | undefined>(undefined);
+  /** What the last ended turn's answer cites, for the voice to name. */
+  const cited = useRef<Source[] | undefined>(undefined);
 
   const dispatch = useCallback((event: TalkEvent) => {
     const next = talkStep(current.current, event);
@@ -167,9 +171,11 @@ export function useTalk(input: TalkInput): Talk {
         );
         return;
       case 'speak':
-        void speakAnswer(i.request, effect.text, (e) => latest.current.onError(voiceErrorText(e))).then((outcome) => {
-          if (outcome !== 'stopped') dispatch({ type: 'spoken' });
-        });
+        void speakAnswer(i.request, effect.text, (e) => latest.current.onError(voiceErrorText(e)), cited.current).then(
+          (outcome) => {
+            if (outcome !== 'stopped') dispatch({ type: 'spoken' });
+          },
+        );
         return;
       case 'stopSpeaking':
         return stopSpeaking();
@@ -195,6 +201,7 @@ export function useTalk(input: TalkInput): Talk {
       return;
     }
     const answer = ended.outcome === 'done' ? finalAnswer(i.blocks, ended.turnId) : '';
+    cited.current = finalAnswerSources(i.blocks, ended.turnId);
     const phase = current.current.phase;
     if (phase === 'thinking' || phase === 'paused') {
       if (awaitedTurn.current && awaitedTurn.current !== ended.turnId) return;
@@ -202,7 +209,7 @@ export function useTalk(input: TalkInput): Talk {
       return dispatch({ type: 'turnEnded', answer });
     }
     if (phase === 'off' && live && i.caughtUp && i.available && answer && getReadAloud()) {
-      void speakAnswer(i.request, answer, (e) => latest.current.onError(voiceErrorText(e)));
+      void speakAnswer(i.request, answer, (e) => latest.current.onError(voiceErrorText(e)), cited.current);
     }
   }, [endedId, dispatch]);
   useEffect(() => {

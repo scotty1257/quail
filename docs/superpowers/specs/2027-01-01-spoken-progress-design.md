@@ -22,10 +22,12 @@ Markdown and chunking rules in `src/voice/tts.ts` and `web/src/voice/speech.ts`.
 - `spokenLines(markdown: string, sources?: readonly Source[]): string[]`: plain lines as they should be heard.
 - `speechChunks(markdown: string, o?: { max?: number; sources?: readonly Source[] }): string[]`: today's chunk rules
   (200 characters, first clause split, about 2000 characters read, then "The rest is on screen."). Words are expanded
-  before sentences are split, so "Rd." never ends one and no chunk grows past the limit.
+  before sentences are split, so "Rd." ends one only when a new sentence clearly follows, and no chunk grows past the
+  limit.
 - `src/voice/speakable.ts` stays for desktop notifications, which are read by eye: no expansion there.
 - `speak()` in the terminal and `speakAnswer()` on the page take the answer's sources (`sourcesForItems`,
-  `sourcesForAnswer`) and pass them on. The `say` fallback gets the same words.
+  `sourcesForAnswer`) and pass them on. The `say` fallback gets the same words,
+  one chunk to a line, so that it pauses after a heading.
 
 What is heard:
 
@@ -38,16 +40,30 @@ What is heard:
 | `02903-1234` after a state | zero two nine zero three, one two three four |
 | `240 people`, `in 2024` | unchanged |
 | `5 km`, `60 mph`, `72°F` | 5 kilometers, 60 miles per hour, 72 degrees Fahrenheit |
+| `8 oz. cream cheese` | 8 ounces cream cheese |
+| `Ohio St. beat Michigan`, `on Ohio St.` | Ohio State beat Michigan, on Ohio Street |
+| `length * width`, `2**8` | length times width, 2 to the power of 8 |
 | `e.g.`, `i.e.`, `etc.`, `vs.`, `approx.` | for example, that is, et cetera, versus, approximately |
 
-- A state is expanded only before a ZIP code, or after a comma that follows a capitalised place name. "OK", "IN", "OR",
-  "ME" and "HI" as ordinary words are left alone. A ZIP code is five digits after a state; no other number is spelled out.
+- A state is expanded only in a street address; before a ZIP code that the state can have, after a place with a comma or
+  of several words; or after "in", "near", "from", "to", "at", "around" or "outside" and a place ("in Providence, RI",
+  and the places listed after it). Anything else stays as written: "Warning, CO is toxic", "Error AL 10234", but also
+  "Weather for Tulsa, OK". Codes that are words or degrees (OK, IN, OR, ME, HI, ID, AR, CT, GA, MD, PA) must end their
+  clause too, and DE and DC need an address or a ZIP code. No other number than a ZIP code is spelled out.
+- "St." without a house number is a street only after a word like "on", or at a crossing. After a school's name it is
+  "State"; otherwise it stays.
 - House numbers are read as an address only when a street type follows within a few capitalised words.
-- `[n]`: "from *site*" before the sentence's closing mark, using `findCitations`. The site is the part of the page's
-  title that matches its host (`Menu | Yelp` at yelp.com is Yelp), else the host as said ("ri dot gov"). Several sites
-  join with "and". The same source in consecutive citations is said once. A marker with no known source is dropped when
-  it is a lone small number after a word; `[2024]` keeps its words without brackets; code such as `a[1]` is left alone.
-- No bracket, asterisk, backtick or pipe is left for the voice to name.
+- `[n]`: "from *site*" before the sentence's closing mark. The site is the part of the page's title that matches the name
+  its host is registered under (`News | BBC` at news.bbc.co.uk is BBC), else the host as said ("ri dot gov"). Several
+  sites join with "and". The same source in consecutive citations is said once.
+- A citation that the sentence leans on is named in its place: "According to Yelp, it opens at 9", "Yelp says 9".
+  Brackets that hold only citations go with them: "open (see [1])".
+- `[1]`, `[1, 3]` or `[1-3]` after a word names the sources that are known, and nothing when none is. `[2024]` keeps its
+  words without brackets; an index such as `a[1]` or `items[1]` is left alone.
+- A list of sources that ends an answer is skipped: it is on screen.
+- A star between two operands is "times", but not in a path or file name. Only HTML's own tags are taken out:
+  `<Enter>` and `List<String>` keep their words.
+- No bracket, asterisk, backtick or pipe is left for the voice to name, but for an index's brackets.
 
 Tests: every row above; `[1, 3]` and `[1-2]`; a citation before and after the full stop; no sources; text with no
 abbreviation unchanged; the same result from the terminal and the page; notifications not expanded.

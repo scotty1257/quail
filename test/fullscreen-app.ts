@@ -34,6 +34,9 @@ export async function fullscreenApp(
     /** Settings of the display; without them quail neither rings nor notifies. */
     ui?: Partial<Config['ui']>;
     hooks?: Config['hooks'];
+    /** Where web_search looks; without it, quail's own choice. */
+    web?: Partial<Config['web']>;
+    voice?: Partial<Config['voice']>;
     /** The address of a llama-server that has the model, in place of `fake`. */
     llama?: string;
   },
@@ -67,6 +70,8 @@ export async function fullscreenApp(
     models: { ...DEFAULTS.models, chat: model, code: model, fast: model, heavy: model },
     ui: { ...DEFAULTS.ui, notify: false, ...o.ui },
     hooks: o.hooks ?? [],
+    web: { ...DEFAULTS.web, ...o.web },
+    voice: { ...DEFAULTS.voice, ...o.voice },
   };
   const cwd = tempDir('small-terminal-cwd');
   if (o.llama) setProviders(config.providers);

@@ -1,4 +1,7 @@
-/** Turn a Markdown answer into something worth hearing: no code, links read as their text, no markup. */
+/**
+ * A Markdown answer as plain text for a desktop notification: no code, links as their text, no markup. It is read by
+ * eye, so abbreviations and numbers stay as written; what is heard comes from src/interaction/spokentext.ts.
+ */
 export function speakable(md: string, max = 2000): string {
   let t = md
     .replace(/```[\s\S]*?```/g, ' (code omitted) ')

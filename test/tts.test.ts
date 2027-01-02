@@ -10,13 +10,11 @@ import {
   closeSpeech,
   defaultTtsModel,
   defaultVoiceClip,
-  MAX_CHUNK,
   pcm16,
   QWEN_MODEL_ID,
   QWEN_SAMPLE_RATE,
   qwenVenv,
   resolveSpeech,
-  speechChunks,
   speechText,
   wavBytes,
 } from '../src/voice/tts';
@@ -29,80 +27,6 @@ const CHECKOUT_VOICE = join(__dirname, '..', 'assets', 'voice');
 
 afterEach(() => {
   vi.unstubAllEnvs();
-});
-
-describe('speechChunks', () => {
-  it('splits an answer into sentences, after stripping the markdown', () => {
-    expect(speechChunks('## Done\n\nI fixed **the bug**. Tests pass! Want more?')).toEqual([
-      'Done',
-      'I fixed the bug.',
-      'Tests pass!',
-      'Want more?',
-    ]);
-  });
-  it('does not split after abbreviations such as e.g., i.e. and Dr.', () => {
-    expect(speechChunks('Use a flag, e.g. --force, to skip it. Ask Dr. Smith, i.e. the owner. Then stop.')).toEqual([
-      'Use a flag, e.g. --force, to skip it.',
-      'Ask Dr. Smith, i.e. the owner.',
-      'Then stop.',
-    ]);
-  });
-  it('keeps decimals and version numbers whole', () => {
-    expect(speechChunks('Version 3.5 is out. It is 2.5 times faster than v1.2.3 was.')).toEqual([
-      'Version 3.5 is out.',
-      'It is 2.5 times faster than v1.2.3 was.',
-    ]);
-  });
-  it('splits at an ellipsis only when a new sentence follows', () => {
-    expect(speechChunks('Well... maybe not. Wait… Then it worked.')).toEqual([
-      'Well... maybe not.',
-      'Wait…',
-      'Then it worked.',
-    ]);
-  });
-  it('reads each list item as its own chunk', () => {
-    expect(speechChunks('Three steps:\n\n- install sox\n- download the model\n1. run quail')).toEqual([
-      'Three steps:',
-      'install sox',
-      'download the model',
-      'run quail',
-    ]);
-  });
-  it('makes chunks no longer than the protocol lets a client ask to speak', () => {
-    expect(MAX_CHUNK).toBe(VOICE_LIMITS.speechChars);
-  });
-  it('splits a long sentence at commas and semicolons, each chunk at most 200 characters', () => {
-    const clause = 'this clause is about forty characters long';
-    const long = `${Array.from({ length: 12 }, () => clause).join(', ')}; ${clause}.`;
-    const chunks = speechChunks(long);
-    expect(chunks.length).toBeGreaterThan(1);
-    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(200);
-    expect(chunks.join(' ').replace(/\s+/g, ' ')).toBe(long);
-  });
-  it('splits a long run without punctuation at spaces', () => {
-    const chunks = speechChunks(`${'word '.repeat(150)}end.`, 100);
-    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(100);
-    expect(chunks.join(' ')).toBe(`${'word '.repeat(150)}end.`);
-  });
-  it('splits a long first sentence at its first clause, so the first audio comes sooner', () => {
-    expect(
-      speechChunks('I fixed the failing test in the parser; it wanted three more seconds to finish. Then it passed.'),
-    ).toEqual([
-      'I fixed the failing test in the parser;',
-      'it wanted three more seconds to finish.',
-      'Then it passed.',
-    ]);
-  });
-  it('leaves a short first sentence, and later ones, whole', () => {
-    expect(speechChunks('Yes, done. Later, a long sentence with a comma, several clauses and more words.')).toEqual([
-      'Yes, done.',
-      'Later, a long sentence with a comma, several clauses and more words.',
-    ]);
-  });
-  it('gives nothing for an answer that is only code', () => {
-    expect(speechChunks('')).toEqual([]);
-    expect(speechChunks('   \n ')).toEqual([]);
-  });
 });
 
 describe('speechText', () => {

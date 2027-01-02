@@ -243,6 +243,33 @@ describe('speak with Qwen3-TTS', () => {
   });
 });
 
+describe('speak: the words that are heard', () => {
+  const answer = 'Go to 240 Road Name Rd, RI 01234 [1].';
+  const sources = [{ title: 'Menu | Yelp', url: 'https://yelp.com/a' }];
+  const said = 'Go to two forty Road Name Road, Rhode Island, zero one two three four, from Yelp.';
+
+  it('writes short forms out and names the source, with the voice', async () => {
+    const synth = fakeSynth(fakeBin({ play: FAKE_PLAY }));
+    speak(answer, voice({ ttsModel: readyModel() }), { ...deps(synth), sources });
+    await speechSettled();
+    expect(synth.calls.map((c) => c.text).join(' ')).toBe(said);
+  });
+
+  it('gives say the same words', async () => {
+    const bin = fakeBin({ say: 'cat > "$(dirname "$0")/say.in"' });
+    speak(answer, voice({ engine: 'say' }), { ...deps({}), sources });
+    await speechSettled();
+    expect(readFileSync(join(bin, 'say.in'), 'utf8').replaceAll('\n', ' ')).toBe(said);
+  });
+
+  it('has say pause after a heading', async () => {
+    const bin = fakeBin({ say: 'cat > "$(dirname "$0")/say.in"' });
+    speak('# Hours\n\nOpen at 9', voice({ engine: 'say' }), deps({}));
+    await speechSettled();
+    expect(readFileSync(join(bin, 'say.in'), 'utf8')).toBe('Hours.\nOpen at 9');
+  });
+});
+
 describe('speak without Qwen3-TTS', () => {
   it('uses macOS say when the model is missing', async () => {
     const bin = fakeBin({
@@ -253,7 +280,7 @@ describe('speak without Qwen3-TTS', () => {
     expect(speak('**Done.** All good.', voice(), deps(synth))).toBe(true);
     await speechSettled();
     expect(synth.calls).toEqual([]);
-    expect(readFileSync(join(bin, 'say.in'), 'utf8')).toBe('Done. All good.');
+    expect(readFileSync(join(bin, 'say.in'), 'utf8')).toBe('Done.\nAll good.');
     expect(readFileSync(join(bin, 'say.args'), 'utf8').trim()).toBe('');
   });
 

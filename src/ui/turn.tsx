@@ -274,6 +274,7 @@ export function useTurn({
     let text$ = '';
     let links: Links | undefined;
     let spoken = ''; // this turn's last answer, for /say
+    let spokenSources: readonly Source[] | undefined; // what that answer cites
     // Load the voice while the model thinks, so reading the answer doesn't wait for it (once per session).
     if (s.config.voice.speak) prepareSpeech(s.config.voice);
     let thinking$ = '';
@@ -390,7 +391,10 @@ export function useTurn({
             live.soon();
             break;
           case 'assistant':
-            if (ev.message.content.trim()) spoken = ev.message.content;
+            if (ev.message.content.trim()) {
+              spoken = ev.message.content;
+              spokenSources = sources;
+            }
             await endBlock();
             turnStats = addRequest(turnStats, ev.stats);
             tps = ev.stats.tokensPerSec;
@@ -466,7 +470,7 @@ export function useTurn({
             break;
         }
       }
-      if (!cutShort && s.config.voice.speak && spoken) speak(spoken, s.config.voice);
+      if (!cutShort && s.config.voice.speak && spoken) speak(spoken, s.config.voice, { sources: spokenSources });
       const wall = (Date.now() - turnStarted) / 1000;
       setLastStats((p) => ({ tps: p?.tps ?? 0, wall }));
       if (turnStats.requests.some((r) => r.decodeTokens > 0))

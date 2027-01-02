@@ -9,15 +9,14 @@ import { realRoot } from '../pathutil';
 import { type Confinement, confinement } from '../sandbox';
 import { childEnv } from '../util/childenv';
 import { findExecutable } from './dictate';
-import { speakable } from './speakable';
 
 /**
  * Voice output: Qwen3-TTS (1.7B Base, 8-bit, through mlx-audio) copying the voice of a short reference clip, made on
  * this machine through a persistent Python subprocess (src/voice/quail_tts.py) that keeps the model loaded and streams
  * the audio back. quail's own voice is the clip in assets/voice; `[voice] name` points at another. The audio is 24 kHz,
  * the model's own rate, which also lets the WAV of a 200-character chunk fit one protocol frame. Chunks are one short
- * sentence or clause, so that the first one plays sooner. The text helpers are pure so the tests never load the model;
- * the helper is spawned only when speech is first made.
+ * sentence or clause (`speechChunks` in src/interaction/spokentext.ts), so that the first one plays sooner. The helper
+ * is spawned only when speech is first made.
  */
 
 type VoiceConfig = Config['voice'];
@@ -52,12 +51,6 @@ export function defaultVoiceClip(): string {
   const checkout = join(here, '..', '..', 'assets', 'voice', 'refined.wav');
   return !existsSync(packed) && existsSync(checkout) ? checkout : packed;
 }
-
-/**
- * The longest chunk `speechChunks` gives: one chunk's WAV must fit a protocol frame, so it matches the protocol's
- * VOICE_LIMITS.speechChars (a test keeps the two in step; this module doesn't import the protocol).
- */
-export const MAX_CHUNK = 200;
 
 /** Everything needed to make speech. */
 export interface SpeechPlan {
@@ -151,117 +144,12 @@ export function resolveSpeech(v: VoiceConfig): { ok: true; plan: SpeechPlan } | 
   return { ok: true, plan: { model, python, sox, refAudio, refText, speed: v.speed } };
 }
 
-// ——— Chunks ———
-
-/** Words a period follows without ending the sentence. */
-const ABBREVIATIONS = new Set([
-  'e.g',
-  'i.e',
-  'etc',
-  'vs',
-  'mr',
-  'mrs',
-  'ms',
-  'dr',
-  'st',
-  'jr',
-  'sr',
-  'prof',
-  'approx',
-  'fig',
-  'no',
-  'cf',
-  'inc',
-  'ltd',
-]);
-
-/** Split one line into sentences: after . ! ? or an ellipsis, followed by a space, unless the period is an abbreviation's. */
-function lineSentences(line: string): string[] {
-  const out: string[] = [];
-  let start = 0;
-  const end = /([.!?]+|…)["')\]”’]*(?=\s+(\S))/g;
-  for (let m = end.exec(line); m; m = end.exec(line)) {
-    const stop = m.index + m[0].length;
-    const mark = m[1];
-    const next = m[2];
-    if (mark === '.' || mark === '…' || mark === '...') {
-      const word = line.slice(start, m.index).split(/\s+/).pop() ?? '';
-      if (mark === '.' && ABBREVIATIONS.has(word.toLowerCase().replace(/^[("'“]+/, ''))) continue;
-      // An initial ("J. R. R. Tolkien") or a lower-case word after an ellipsis carries the sentence on.
-      if (mark === '.' && /^[A-Za-z]$/.test(word)) continue;
-      if (/[a-z]/.test(next)) continue;
-    }
-    out.push(line.slice(start, stop).trim());
-    start = stop;
-  }
-  out.push(line.slice(start).trim());
-  return out.filter(Boolean);
-}
-
-/** Break `text` at spaces into pieces of at most `max` characters (a single longer word is cut). */
-function atSpaces(text: string, max: number): string[] {
-  const out: string[] = [];
-  let cur = '';
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    for (let w = word; w; w = w.slice(max)) {
-      const piece = w.slice(0, max);
-      if (cur && cur.length + 1 + piece.length > max) {
-        out.push(cur);
-        cur = piece;
-      } else cur = cur ? `${cur} ${piece}` : piece;
-    }
-  }
-  if (cur) out.push(cur);
-  return out;
-}
-
-/** A sentence longer than `max`, packed into clauses split after commas, semicolons and colons, then at spaces. */
-function packClauses(sentence: string, max: number): string[] {
-  const clauses = sentence.split(/(?<=[,;:])\s+/).flatMap((c) => (c.length > max ? atSpaces(c, max) : [c]));
-  const out: string[] = [];
-  let cur = '';
-  for (const c of clauses) {
-    if (cur && cur.length + 1 + c.length > max) {
-      out.push(cur);
-      cur = c;
-    } else cur = cur ? `${cur} ${c}` : c;
-  }
-  if (cur) out.push(cur);
-  return out;
-}
-
-/**
- * An answer as the pieces to make speech from, in order: `speakable` (no code, no markup), then one sentence each,
- * with a sentence longer than `max` split at commas and semicolons. Each line (a list item, a heading) is its own
- * sentence. Short pieces matter: the first audio can play once the first piece is made.
- */
-export function speechChunks(markdown: string, max = MAX_CHUNK): string[] {
-  const chunks = speakable(markdown)
-    .split('\n')
-    .flatMap(lineSentences)
-    .flatMap((s) => (s.length > max ? packClauses(s, max) : [s]));
-  return [...firstClause(chunks[0] ?? ''), ...chunks.slice(1)].filter(Boolean);
-}
-
-/** A first chunk longer than this is split at its first clause: nothing plays until the first chunk is made. */
-const FIRST_CHUNK = 60;
-
-/**
- * The first chunk, split after its first comma, semicolon or colon when it is long. Nothing plays until the first
- * chunk is made, so a short one brings the first audio forward. A clause of fewer than 20 characters ("Yes, ...") is
- * kept with what follows.
- */
-function firstClause(chunk: string): string[] {
-  if (chunk.length <= FIRST_CHUNK) return [chunk];
-  const m = /^(.{20,}?[,;:])\s+(\S.*)$/s.exec(chunk);
-  return m ? [m[1], m[2]] : [chunk];
-}
-
 // ——— Text ———
 
 /**
- * Text as the voice should hear it. Numbers, versions, paths and code identifiers are left to the model; a minute with
- * a leading zero is written the way it is said aloud, "oh five" or "o'clock". That is the one rewrite.
+ * Text as the voice should hear it. What is written for the eye was taken out before (src/interaction/spokentext.ts);
+ * here a minute with a leading zero is written the way it is said aloud, "oh five" or "o'clock", and the rest is left
+ * to the model.
  */
 export function speechText(text: string): string {
   return text.replace(/(?<![\d:])(\d{1,2}):0(\d)\b(?!:)/g, (_, h, m) => (m === '0' ? `${h} o'clock` : `${h} oh ${m}`));

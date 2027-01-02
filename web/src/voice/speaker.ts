@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react';
+import type { Source } from '../../../src/interaction/citations';
+import { speechChunks } from '../../../src/interaction/spokentext';
 import type { VoiceRequest } from './clip';
 import { audioSink, type SpeechOutcome, SpeechQueue, synthesizer } from './player';
-import { speechChunks } from './speech';
 
 /**
  * The page's one voice: Talk mode and "Read answers aloud" share it, so a new answer always replaces the one being
@@ -19,13 +20,14 @@ function speakerFor(request: VoiceRequest): SpeechQueue {
   return queue;
 }
 
-/** Reads an answer's Markdown aloud, sentence by sentence; resolves with how it ended. */
+/** Reads an answer's Markdown aloud, sentence by sentence, naming the `sources` it cites; resolves with how it ended. */
 export function speakAnswer(
   request: VoiceRequest,
   markdown: string,
   onError?: (e: Error) => void,
+  sources?: readonly Source[],
 ): Promise<SpeechOutcome> {
-  return speakerFor(request).speak(speechChunks(markdown), onError);
+  return speakerFor(request).speak(speechChunks(markdown, { sources }), onError);
 }
 
 /** Stops whatever is being read aloud, at once. */

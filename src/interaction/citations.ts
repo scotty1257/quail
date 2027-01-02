@@ -1,4 +1,3 @@
-import type { Block } from './blocks';
 import { isPlainLine, plainLabel } from './plainline';
 
 /**
@@ -185,12 +184,15 @@ export function citationTitle(source: Pick<Source, 'title' | 'url'>): string {
   return host ? `${source.title} (${host})` : source.title;
 }
 
+/** What sourcesForAnswer reads of a Block, so that a list of them with fewer fields will do. */
+type AnswerBlock = { kind: string; turnId?: string; sources?: Source[] };
+
 /**
  * The sources an answer block's `[n]` refer to: those of the latest tool block with sources at or before it in the
  * same turn (the search the model read last before writing). Undefined when there is none, so the answer's brackets
  * stay text. A later search, or one in another turn, never counts.
  */
-export function sourcesForAnswer(blocks: readonly Block[], answerIndex: number): Source[] | undefined {
+export function sourcesForAnswer(blocks: readonly AnswerBlock[], answerIndex: number): Source[] | undefined {
   const turnId = blocks[answerIndex]?.turnId;
   if (turnId === undefined) return undefined;
   for (let i = answerIndex; i >= 0 && blocks[i].turnId === turnId; i--) {

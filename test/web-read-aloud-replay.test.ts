@@ -11,9 +11,11 @@ import { installFakeWindow } from './fake-dom';
  */
 
 const spoken = vi.hoisted(() => [] as string[]);
+const cited = vi.hoisted(() => [] as unknown[]);
 vi.mock('../web/src/voice/speaker', () => ({
-  speakAnswer: async (_request: unknown, markdown: string) => {
+  speakAnswer: async (_request: unknown, markdown: string, _onError: unknown, sources?: unknown) => {
     spoken.push(markdown);
+    cited.push(sources);
     return 'done';
   },
   stopSpeaking: () => {},
@@ -43,6 +45,7 @@ afterEach(async () => {
   for (const root of roots) await act(async () => root.unmount());
   roots = [];
   spoken.length = 0;
+  cited.length = 0;
 });
 
 type Shown = Pick<TalkInput, 'caughtUp' | 'ended' | 'blocks'>;
@@ -109,5 +112,32 @@ describe('reading answers aloud after a replay', () => {
     expect(spoken).toEqual([]);
     await show({ caughtUp: true, ...answered('t2', 'Done, with tabs.') });
     expect(spoken).toEqual(['Done, with tabs.']);
+  });
+});
+
+describe('the sources of an answer that is read aloud', () => {
+  const sources = [{ title: 'Menu | Yelp', url: 'https://yelp.com/a' }];
+  const searched = (turnId: string) => ({
+    ended: { turnId, outcome: 'done' as const },
+    blocks: [
+      { kind: 'tool', turnId, sources },
+      { kind: 'assistant', turnId, text: 'Open at 9 [1].' },
+    ],
+  });
+
+  it('go with the answer, and not with one that searched nothing', async () => {
+    const show = await mount({ caughtUp: true, blocks: [] });
+    await show({ caughtUp: true, ...searched('t1') });
+    await show({ caughtUp: true, ...answered('t2', 'Yes.') });
+    expect(cited).toEqual([sources, undefined]);
+  });
+
+  it('go with the answer in Talk', async () => {
+    const show = await mount({ caughtUp: true, blocks: [] });
+    await act(async () => talk.toggle());
+    await act(async () => mic.speech('end'));
+    await show({ caughtUp: true, ...searched('t1') });
+    expect(spoken).toEqual(['Open at 9 [1].']);
+    expect(cited).toEqual([sources]);
   });
 });
