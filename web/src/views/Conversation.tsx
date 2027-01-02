@@ -81,6 +81,7 @@ import { useRevisions } from './Revise';
 import { SentPlace } from './SentPlace';
 import { copyText, downloadFile, ShareMenu } from './ShareMenu';
 import { SideRow } from './SideRow';
+import { PerchedQuail, useStart } from './StartQuail';
 import { StatusBar } from './StatusBar';
 import { TerminalPane } from './Terminal';
 import { ThemeButton } from './ThemeButton';
@@ -139,6 +140,7 @@ function ConversationView({
   };
   const state = useSyncExternalStore((fn) => conversations.subscribe(fn), now, now);
   const { text: error, say: setError, sending } = useErrorLine();
+  const start = useStart();
   // One question at a time, the oldest: the one being read is never swapped for a newer one under the owner's finger.
   const question = state?.prompts.at(0);
   const questionFocused = useFocusAfterQuestion(question?.promptId);
@@ -563,7 +565,7 @@ function ConversationView({
         inert={comparing !== undefined}
       >
         <ChatLayout
-          scrollButton={<JumpToLatest behind={follow.behind} onJump={follow.jump} />}
+          scrollButton={<JumpToLatest behind={follow.behind} onJump={follow.jump} raised={start.words !== undefined} />}
           composer={
             gone ? (
               <div className="dock" ref={measureDock}>
@@ -573,6 +575,7 @@ function ConversationView({
             ) : (
               // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
               <div className="dock" ref={measureDock} onKeyDown={revisions.onDockKeyDown}>
+                <PerchedQuail />
                 {stoppedLine}
                 <UnsureLine unsure={unsure} />
                 <ErrorLine text={error} onDismiss={() => setError(undefined)} />

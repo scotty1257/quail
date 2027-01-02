@@ -49,6 +49,7 @@ import { onEscape, RisingBanner, saveAndClose, usePending } from './page';
 import { RowMore, SteadyRows, useRowMenu } from './RowMenu';
 import { type RenameKeeper, useKeptRename } from './renames';
 import { rowMenu } from './Sessions';
+import { CornerQuail } from './StartQuail';
 
 /**
  * The pages, in the order the sidebar lists them. Their icons (PAGE_ICON) are passed as components, not elements, so
@@ -797,11 +798,10 @@ export function ShellNav({
  * and the gear.
  */
 export function Shell({
-  notice,
   error,
   children,
   ...props
-}: Omit<ShellNavProps, 'panel'> & { notice?: string; error?: string; children: ReactNode }): ReactNode {
+}: Omit<ShellNavProps, 'panel'> & { error?: string; children: ReactNode }): ReactNode {
   const panel = usePopover({
     dialogLabel: 'Recent conversations',
     closeButtonLabel: 'Close recent conversations',
@@ -810,13 +810,7 @@ export function Shell({
   });
   // Only the desktop app can hide its sidebar; a browser keeps the rail.
   const hidden = useCollapsible('hidden').isCollapsed && props.client === 'desktop';
-  const banners =
-    notice || error ? (
-      <>
-        {notice && <RisingBanner status="info" title={notice} collapsible={false} />}
-        {error && <RisingBanner status="error" title={error} role="alert" collapsible={false} />}
-      </>
-    ) : undefined;
+  const banners = error ? <RisingBanner status="error" title={error} role="alert" collapsible={false} /> : undefined;
   return (
     <AppShell
       height="fill"
@@ -826,6 +820,7 @@ export function Shell({
     >
       {hidden && <SidebarToggle hide={false} className="shell-reveal" />}
       {children}
+      <CornerQuail />
       <RecentPanel
         popover={panel}
         current={props.current}

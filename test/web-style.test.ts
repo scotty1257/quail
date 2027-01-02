@@ -907,7 +907,7 @@ describe('the browser stylesheet', () => {
   it('moves controls smoothly, and steps only the pixel art, whose frames must not blend', () => {
     // Stepped motion on a control reads as dropped frames. The birds, the egg and the hatch are
     // frames of pixel art: a frame between two would blur the art pixels.
-    const art = ['.home-bird-hop', '.bird-pecking', '.egg-busy', '.hatch-chick', '.hatch-wobble'];
+    const art = ['.home-bird-hop', '.home-bird-asleep', '.bird-pecking', '.egg-busy', '.hatch-chick', '.hatch-wobble'];
     const stepped = rulesOf(CSS)
       .filter((r) => /steps\(/.test(r.body))
       .flatMap((r) => r.selectors);

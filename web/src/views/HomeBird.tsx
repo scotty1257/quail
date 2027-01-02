@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useReducer, useRef } from 'react';
 import { chirp } from '../chirp';
-import { Quail } from '../pixel/Art';
+import { Quail, QuailAsleep } from '../pixel/Art';
+import { HomeStartBubble } from './StartQuail';
 
 /** What the start screens' bird is doing. */
 export interface BirdState {
@@ -46,10 +47,25 @@ export function birdNext(state: BirdState, event: BirdEvent): BirdState {
  * another line. The bubble goes when the pointer leaves, the focus moves on, Escape is pressed or something else on
  * the page is touched. The bubble is for the eye and hidden from screen readers; beside it is a polite live region,
  * always in the page, that is given the line only when the bird was pressed. Under reduced motion the bird stands
- * still.
+ * still. While quail starts it is `asleep`, and answers nobody; it wakes with a hop.
  */
-export function HomeBird(): ReactNode {
-  const [bird, send] = useReducer(birdNext, QUIET_BIRD);
+export function HomeBird({ asleep = false }: { asleep?: boolean }): ReactNode {
+  const wasAsleep = useRef(false);
+  if (asleep) wasAsleep.current = true;
+  if (asleep)
+    return (
+      <div className="home-bird home-bird-asleep" aria-hidden="true">
+        <QuailAsleep className="quail-lg" />
+        <span className="snore">z</span>
+        <span className="snore">z</span>
+      </div>
+    );
+  return <AwakeBird hops={wasAsleep.current ? 1 : 0} />;
+}
+
+/** The bird to say hello to. With `hops` it arrives hopping. */
+function AwakeBird({ hops }: { hops: number }): ReactNode {
+  const [bird, send] = useReducer(birdNext, { ...QUIET_BIRD, hops });
   const root = useRef<HTMLDivElement>(null);
   const pass = () => send({ type: 'greet', seed: Date.now() });
   const press = () => send({ type: 'greet', seed: Date.now(), pressed: true });
@@ -93,6 +109,7 @@ export function HomeBird(): ReactNode {
       <span className="sr-only" role="status">
         {bird.aloud}
       </span>
+      <HomeStartBubble />
     </div>
   );
 }

@@ -170,6 +170,6 @@ export function pageDrawn(): void {
 
 /**
  * Whether the page had already drawn once: what is shown from then on came after page load and may move into place.
- * A notice shown with the page (the connection's first "Connecting…") is part of page load, and stays still.
+ * A banner shown with the page is part of page load, and stays still.
  */
 export const afterPageLoad = (): boolean => drawn;

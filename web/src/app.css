@@ -3603,8 +3603,178 @@ button.row-title:disabled {
   animation: quail-nod var(--quail-peck) ease-in-out infinite;
 }
 
+/*
+ * The quail while it starts (StartQuail.tsx). Asleep beside the greeting it breathes, sinking one art pixel, and two
+ * small z's rise from it in turn.
+ */
+@keyframes quail-breathe {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(calc(var(--quail-pixel) * 1));
+  }
+}
+
+.home-bird-asleep .pixel-quail {
+  animation: quail-breathe var(--quail-snore) steps(1) infinite;
+}
+
+@keyframes quail-snore {
+  0%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+
+  25% {
+    opacity: 1;
+  }
+
+  80% {
+    opacity: 0;
+    transform: translate(var(--spacing-2), calc(-1 * var(--spacing-5)));
+  }
+}
+
+.snore {
+  position: absolute;
+  inset-block-start: calc(var(--spacing-0-5) * 9);
+  inset-inline-start: calc(100% + var(--spacing-0-5));
+  color: var(--color-accent);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  line-height: 1;
+  opacity: 0;
+  animation: quail-snore var(--quail-snore) ease-out infinite;
+}
+
+.snore + .snore {
+  margin: calc(-1 * var(--spacing-2)) 0 0 var(--spacing-2);
+  animation-delay: calc(var(--quail-snore) / 3);
+}
+
+/* The pecking quail: its head is a drawing of its own, laid over the body. */
+.quail-pecking {
+  position: relative;
+  display: block;
+}
+
+.quail-pecking .sprite-head {
+  position: absolute;
+  inset: 0;
+}
+
+/*
+ * Standing on a conversation's message box, or in the window's corner. It takes no room: it lies over the transcript's
+ * end, above whatever is docked on the box. It is the size of home's bird, 2px an art pixel.
+ */
+.start-quail {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-2);
+  max-inline-size: 100%;
+}
+
+.start-quail .quail-perched {
+  --quail-pixel: var(--spacing-0-5);
+  display: block;
+  flex: none;
+}
+
+.start-quail-box {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline: var(--spacing-4) 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.start-quail-corner {
+  position: fixed;
+  inset-block-end: calc(var(--spacing-4) + env(safe-area-inset-bottom));
+  inset-inline-end: var(--spacing-4);
+  max-inline-size: calc(100% - var(--spacing-8));
+  z-index: 2;
+}
+
+/* Room at the end of Settings, so the engine's log scrolls clear of the quail in the corner (StartRoom). */
+.start-room {
+  flex: none;
+  block-size: calc(var(--spacing-8) * 3);
+}
+
+.start-bubble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2) var(--spacing-4);
+  min-inline-size: 0;
+  margin-block-end: var(--spacing-1-5);
+  padding: var(--spacing-2) var(--spacing-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-card);
+  box-shadow: var(--shadow-low);
+  color: var(--color-text-primary);
+  pointer-events: auto;
+}
+
+.start-words {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--spacing-2);
+  margin: 0;
+}
+
+/* Two lines when there is something to do about it: what happened, then why. */
+.start-bubble[data-view="failed"] .start-words {
+  flex-direction: column;
+}
+
+.start-bubble[data-view="failed"] .start-line {
+  font-weight: 500;
+}
+
+.start-more {
+  color: var(--color-text-secondary);
+}
+
+.start-actions {
+  display: flex;
+  flex: none;
+  gap: var(--spacing-2);
+}
+
+/* Beside home's bird, where its speech bubble is, and over it. */
+.home-start-bubble {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: calc(100% + var(--spacing-3));
+  inline-size: max-content;
+  max-inline-size: calc(100cqi - var(--quail-pixel) * 28);
+  margin: 0;
+}
+
+/* Over the quail's bubble while it stands on the message box. */
+.jump-latest-raised {
+  margin-block-end: calc(var(--spacing-8) * 2);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .home-bird-hop .pixel-quail {
+    animation: none;
+  }
+
+  .snore {
+    opacity: 1;
+  }
+
+  .home-bird-asleep .pixel-quail,
+  .snore,
+  .snore + .snore {
     animation: none;
   }
 
@@ -3686,6 +3856,11 @@ button.row-title:disabled {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* The suggestions wait for quail to wake. They keep their room, so the page stands still when they come back. */
+.home[data-asleep] .suggestion-chips {
+  visibility: hidden;
 }
 
 .suggestion-chips > li {

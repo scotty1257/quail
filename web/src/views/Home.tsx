@@ -38,6 +38,7 @@ import { HomeMeadow } from './HomeMeadow';
 import { ModelPicker, useModels } from './ModelPicker';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
 import { SideRow } from './SideRow';
+import { useStart, useStartPlace } from './StartQuail';
 import { TerminalPane, TerminalWaiting } from './Terminal';
 import { ThinkMenu } from './ThinkMenu';
 import { TalkButton } from './Voice';
@@ -212,6 +213,9 @@ export function HomePage({
 }): ReactNode {
   const [last] = useState(() => (startMode ? { mode: startMode } : readHomeStart(browserStorage())));
   const [mode, setMode] = useState<Mode>(last.mode);
+  // Home's own bird and greeting say how quail is starting, so nothing stands in the corner.
+  useStartPlace();
+  const start = useStart();
   const opening = useGreeting();
   // The folder picked on this page ('' for none); until one is, the last start's shows (below).
   const [pickedProject, setProject] = useState<string>();
@@ -411,14 +415,16 @@ export function HomePage({
     </>
   );
 
+  // In a browser the bubble beside the bird offers Try now, so there it stays awake once the connection dropped.
+  const asleep = start.view === 'starting' || (start.view === 'again' && start.client === 'desktop');
   const page = (
     <div className="home-stage">
-      {hasMeadow && <HomeMeadow sending={starting} />}
-      <div className="home" data-mode={shownMode(mode)}>
+      {hasMeadow && <HomeMeadow sending={starting} asleep={asleep} />}
+      <div className="home" data-mode={shownMode(mode)} data-asleep={asleep || undefined}>
         <h1 className="sr-only">New conversation</h1>
-        <HomeBird />
+        <HomeBird asleep={asleep} />
         <Text as="p" type="display-3" className="home-greeting">
-          {greetingLine(opening, name)}
+          {start.words && start.view !== 'back' ? start.words.greeting : greetingLine(opening, name)}
         </Text>
         <div className="home-compose">
           <ErrorLine text={error} onDismiss={() => setError(undefined)} />

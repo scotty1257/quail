@@ -468,9 +468,8 @@ describe('the app shell', () => {
     expect(render({ current: 'home' })).toMatch(/<a [^>]*class="astryx-side-nav-heading[^"]*\bshell-heading\b/);
   });
 
-  it('shows the connection notice and an error as banners', () => {
-    const html = render({ current: 'home', notice: 'Offline. Reconnecting…', error: 'It broke' });
-    expect(html).toContain('Offline. Reconnecting…');
+  it('shows an error as a banner', () => {
+    const html = render({ current: 'home', error: 'It broke' });
     expect(html).toContain('It broke');
     expect(html).toContain('role="alert"');
     const quiet = render({ current: 'home' });

@@ -1074,7 +1074,7 @@ Run `quail doctor` first; it names most of these. The common ones:
   `NVIDIA_API_KEY`, `NOUS_API_KEY`) or run `quail setup <provider>`; `quail doctor` checks the key.
 - **The desktop app says the engine stopped.** Quail restarts it, and Settings shows its last output (it is also in
   `~/Library/Logs/Quail/engine.log`). After six stops in a minute it stops trying: fix the cause, often a
-  config.toml it can't read, then quit and reopen Quail.
+  config.toml it can't read, then press **Start again**.
 
 ### Choosing models: `quail eval`
 

@@ -124,11 +124,22 @@ export class EngineSupervisor<P> {
 
   /**
    * Starts the engine, unless one is running, a restart is pending, shutdown has begun or the supervisor gave up
-   * (which lasts until the app is reopened, as the failure text says).
+   * (which lasts until startAgain or the app is reopened).
    */
   start(): void {
     if (this.stopping || this.failure || this.child || this.restartTimer) return;
     this.spawn();
+  }
+
+  /**
+   * The owner's Start again, after the supervisor gave up: it starts the engine, and counts its exits from none. While
+   * an engine runs or a restart is on its way there is nothing to do.
+   */
+  startAgain(): void {
+    if (!this.failure) return;
+    this.failure = undefined;
+    this.exits = [];
+    this.start();
   }
 
   /**
@@ -295,7 +306,7 @@ export class EngineSupervisor<P> {
     if (delay === undefined) {
       this.failure =
         `Quail's engine stopped ${this.exits.length} times in a minute, so Quail stopped restarting it. ` +
-        'Its output says why: fix that, then quit and reopen Quail.';
+        'Its output says why: fix that, then press Start again.';
       this.note(`The engine exited with code ${code}. ${this.failure}`);
       this.o.onStopped?.({ code, failure: this.failure });
       return;

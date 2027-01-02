@@ -18,6 +18,8 @@ interface Meadow {
   /** Where the pointer is in the window, in CSS pixels; none when it has left. */
   pointerAt?: { x: number; y: number };
   isSending: boolean;
+  /** Quail sleeps beside the greeting, so neither it nor its chicks walk here. */
+  isAsleep: boolean;
   /** The clock's time when the last send began. */
   sentAt?: number;
 }
@@ -67,11 +69,12 @@ function pointerOn(canvas: HTMLCanvasElement, at: Meadow['pointerAt']): { x: num
   return { x: (at.x - box.left) / MEADOW_PX, y: (at.y - box.top) / MEADOW_PX };
 }
 
-function paint(canvas: HTMLCanvasElement, frame: MeadowFrame): void {
+function paint(canvas: HTMLCanvasElement, { frame, isAsleep }: Meadow): void {
   const g = canvas.getContext('2d');
   if (!g) return;
   g.clearRect(0, 0, frame.width, frame.height);
-  drawMeadow(frame, (x, y, w, h, color, _part, alpha) => {
+  drawMeadow(frame, (x, y, w, h, color, part, alpha) => {
+    if (isAsleep && (part === 'quail' || part === 'chick')) return;
     g.globalAlpha = alpha;
     g.fillStyle = color;
     g.fillRect(x, y, w, h);
@@ -82,15 +85,19 @@ function paint(canvas: HTMLCanvasElement, frame: MeadowFrame): void {
  * The meadow behind home (pixel/meadow.ts) on a canvas that fills the main area, first in `.home-stage` with `.home`
  * after it. It is decoration: hidden from screen readers, and presses go through it. `sending` is whether a
  * conversation is being opened; each time it turns true a gust crosses the grass and the birds take off, whatever
- * becomes of the send. Under Reduce Motion it is one still picture that answers neither the pointer nor a send.
+ * becomes of the send. `asleep` is whether quail sleeps beside the greeting: it is not here then. Under Reduce Motion it is one still picture that answers neither the pointer nor a send.
  */
-export function HomeMeadow({ sending }: { sending: boolean }): ReactNode {
+export function HomeMeadow({ sending, asleep = false }: { sending: boolean; asleep?: boolean }): ReactNode {
   const canvas = useRef<HTMLCanvasElement>(null);
   const theme = useTheme();
   const name = useThemeName();
   const isStill = useReducedMotion();
   const time = useFrame(1000 / FRAMES_A_SECOND) / FRAMES_A_SECOND;
-  const meadow = useRef<Meadow>({ frame: { width: 0, height: 0, theme, name, time }, isSending: false });
+  const meadow = useRef<Meadow>({
+    frame: { width: 0, height: 0, theme, name, time },
+    isSending: false,
+    isAsleep: asleep,
+  });
 
   // Before the frame below, so the first picture is the right size. The canvas is drawn here too, not through a
   // render, so a page being resized never shows a frame of the old size.
@@ -102,7 +109,7 @@ export function HomeMeadow({ sending }: { sending: boolean }): ReactNode {
     if (typeof ResizeObserver !== 'function') return;
     const watch = new ResizeObserver(() => {
       measure(el, meadow.current);
-      paint(el, meadow.current.frame);
+      paint(el, meadow.current);
     });
     for (const part of [stage, ...wordsOf(stage)]) watch.observe(part);
     return () => watch.disconnect();
@@ -132,6 +139,7 @@ export function HomeMeadow({ sending }: { sending: boolean }): ReactNode {
     if (isStill) now.sentAt = undefined;
     else if (sending && !now.isSending) now.sentAt = time;
     now.isSending = sending;
+    now.isAsleep = asleep;
     now.frame = {
       ...now.frame,
       theme,
@@ -142,8 +150,8 @@ export function HomeMeadow({ sending }: { sending: boolean }): ReactNode {
         : easePointer(now.frame.pointer, pointerOn(el, now.pointerAt), time - now.frame.time),
       sinceSend: now.sentAt === undefined ? undefined : time - now.sentAt,
     };
-    paint(el, now.frame);
-  }, [theme, name, time, isStill, sending]);
+    paint(el, now);
+  }, [theme, name, time, isStill, sending, asleep]);
 
   // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a canvas with no tabindex takes no focus; the rule counts every canvas as if it did.
   return <canvas ref={canvas} className="home-meadow" aria-hidden="true" />;

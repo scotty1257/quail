@@ -158,6 +158,9 @@ const slug = (title: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
 
+/** The app's section with its version and its engine's log: what Show log opens (StartQuail). */
+export const ENGINE_SECTION = 'Engine';
+
 /** The id of a section's element, made from its name: what the sidebar and the phone's selector scroll to. */
 export function sectionId(title: string): string {
   return `settings-${slug(title)}`;

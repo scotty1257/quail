@@ -974,6 +974,7 @@ function listenToPages(): void {
   listen(IPC.theme, (_event, choice, pair) => setTheme(choice, pair));
   listen(IPC.assistive, (event) => event.sender.send(IPC.assistive, assistive.answer()));
   answer(IPC.engineInfo, (): EngineInfo => ({ appVersion: QUAIL_VERSION, configPath: configPath(), ...engine.info() }));
+  answer(IPC.startEngine, () => engine.startAgain());
   answer(IPC.keys, () => storedKeys.statuses(engineEnv));
   answer(IPC.setKey, (_event, name, value) => changeKey(storedKeys.set(name, value)));
   answer(IPC.removeKey, (_event, name) => changeKey(storedKeys.remove(name, engineEnv)));

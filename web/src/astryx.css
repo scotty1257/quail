@@ -258,6 +258,7 @@
   /* Home's bird hops in five whole steps. The working bird pecks every 1.6s, dropping its head two art pixels; an
      art pixel is one unit of the sprite's own 20 by 16 grid, so 2px here is 2 art pixels at every bird size. */
   --quail-hop: 520ms;
+  --quail-snore: 3.2s;
   --quail-peck: 1.6s;
   --quail-peck-drop: 2px;
   /* An answered approval's buttons fold away over this. */

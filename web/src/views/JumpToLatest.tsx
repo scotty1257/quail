@@ -9,12 +9,21 @@ import { focusAfterJump } from '../follow';
  * the page. A finger's leaves the focus where it was. The pill's row hears the press, and which pointer made it, before
  * the pill's own click.
  */
-export function JumpToLatest({ behind, onJump }: { behind: boolean; onJump: () => void }): ReactNode {
+export function JumpToLatest({
+  behind,
+  onJump,
+  raised = false,
+}: {
+  behind: boolean;
+  onJump: () => void;
+  /** Quail stands on the composer (PerchedQuail): the pill keeps clear over it. */
+  raised?: boolean;
+}): ReactNode {
   // The pointer of the last press on the pill: a click carries no pointer type in every browser, its pointerdown does.
   const pointer = useRef('');
   return (
     <ChatLayoutScrollButton
-      className="jump-latest"
+      className={raised ? 'jump-latest jump-latest-raised' : 'jump-latest'}
       label="Jump to latest"
       isVisible={behind}
       onClick={onJump}

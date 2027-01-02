@@ -5,7 +5,6 @@ import {
   type DesktopBridge,
   markTitleBar,
   menuPressTime,
-  offlineText,
   PORT_CLOSED_MESSAGE,
   PORT_MESSAGE,
   recordsFolder,
@@ -440,16 +439,6 @@ describe('markTitleBar', () => {
     const plain = { dataset: {} as DOMStringMap };
     markTitleBar(plain, { titleBarHidden: true, liquidGlass: false });
     expect(plain.dataset.glass).toBeUndefined();
-  });
-});
-
-describe('offlineText', () => {
-  const stopped = 'quail stopped. Check config.toml.';
-  it('says why the engine stopped when the app knows, and otherwise reconnects', () => {
-    expect(offlineText({ failure: stopped })).toBe(stopped);
-    expect(offlineText({})).toBe('Offline. Reconnecting…');
-    expect(offlineText(undefined)).toBe('Offline. Reconnecting…');
-    expect(offlineText({ failure: '' })).toBe('Offline. Reconnecting…');
   });
 });
 

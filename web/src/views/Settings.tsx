@@ -25,6 +25,7 @@ import {
   changesModelList,
   clearsModel,
   currentSection,
+  ENGINE_SECTION,
   fieldSections,
   isModelField,
   modelButtonFacts,
@@ -66,6 +67,7 @@ import {
   useTypedSince,
 } from './page';
 import { schedulesPageSection } from './Schedules';
+import { StartRoom } from './StartQuail';
 import { ThemeSwatch } from './ThemeSwatch';
 
 export type { FieldWithValue };
@@ -1491,7 +1493,7 @@ export function SettingsPage({
   };
   const keys = keysBridge(desktop);
   const engineSection: PageSection | undefined = desktop && {
-    title: 'Engine',
+    title: ENGINE_SECTION,
     items: [],
     keywords: 'app version config.toml open log output crash stopped exit restart',
     isPinnedOpen: enginePinnedOpen(engine),
@@ -1514,8 +1516,9 @@ export function SettingsPage({
         fields={fields.data ?? []}
         onSet={onSet}
         startQuery={startQuery}
-        // Not before the settings are there: they come in above the section and would push it out of view.
-        openAt={fields.data || fields.error ? section : undefined}
+        // Not before the settings are there: they come in above the section and would push it out of view. The log
+        // doesn't wait for them, because an engine that can't start never sends them.
+        openAt={fields.data || fields.error || section === ENGINE_SECTION ? section : undefined}
         models={{ loaded: models, onOpenChange: setPickingModel }}
         before={voice ? [appearance, voiceSection] : [appearance]}
         after={engineSection ? [...appSections, engineSection] : deviceSections(devices, setError)}
@@ -1526,6 +1529,7 @@ export function SettingsPage({
           </>
         }
       />
+      <StartRoom />
     </Page>
   );
 }

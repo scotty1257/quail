@@ -1,6 +1,6 @@
 import { Card } from '@astryxdesign/core/Card';
 import { Text } from '@astryxdesign/core/Text';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { Announcer } from './announcer';
@@ -18,7 +18,6 @@ import {
   desktopBridge,
   markTitleBar,
   menuPressTime,
-  offlineText,
   recordsFolder,
   runCommand,
   stateTeller,
@@ -46,8 +45,10 @@ import { followAssistive } from './resting';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
 import { watchSeen } from './seen';
+import { ENGINE_SECTION, sectionId } from './settingspage';
 import { askShortcuts } from './shortcuts';
 import { getCollapsed, noteAssistant, setCollapsed, useCollapsible } from './sidebar';
+import { type Client, StartWatch, startWords } from './starting';
 import { stopOf } from './stop';
 import { Conversations, isWorking } from './store';
 import { pageName, TabTitle } from './tabtitle';
@@ -79,6 +80,7 @@ import { SettingsPage } from './views/Settings';
 import { Shell } from './views/Shell';
 import { ShortcutsSheet } from './views/Shortcuts';
 import { Enroll, SignIn } from './views/SignIn';
+import { type StartContext, StartQuailProvider } from './views/StartQuail';
 import { useVoiceAvailable } from './voice/available';
 
 /** Defined only in the desktop app, where the page reaches the engine over a port and there is no sign-in. */
@@ -127,6 +129,22 @@ const pictures = bridge && new PicturesStore(connection);
 if (pictures) addEventListener('focus', pictures.refresh);
 /** Tells a screen reader what happens in the conversation on screen, and when the page is offline. */
 const announcer = new Announcer(conversations);
+
+const client: Client = bridge ? 'desktop' : 'browser';
+
+/** What the page says while quail starts, and when it stopped. */
+const startWatch = new StartWatch(
+  bridge ? { failed: async () => (await bridge.engineInfo()).failure !== undefined } : undefined,
+);
+connection.onState((state) => startWatch.heard(state));
+
+/** The next try waits up to half a minute for its turn; the network or the owner coming back is reason enough not to. */
+const tryNow = () => connection.retryNow();
+addEventListener('online', tryNow);
+addEventListener('focus', tryNow);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') tryNow();
+});
 
 /** How long after a turn starts its first message is saved, so a new conversation is in the list by then. */
 const FIRST_SAVE_MS = 1500;
@@ -182,13 +200,6 @@ function contentOf(route: Route): PageContent | undefined {
   return { here, subscribe: (fn) => conversations.subscribe(fn) };
 }
 
-const STATE_TEXT: Record<ConnectionState, string> = {
-  connecting: 'Connecting…',
-  ready: '',
-  offline: 'Offline. Reconnecting…',
-  signedOut: '',
-};
-
 function App() {
   const [state, setState] = useState<ConnectionState>('connecting');
   const [route, setRoute] = useState<Route>(routeFor(location.pathname + location.search));
@@ -197,7 +208,7 @@ function App() {
   // The iPhone app's challenge, kept from the address the page opened on: signing in replaces it, fragment and all.
   const appChallenge = useRef(route.page === 'app-signin' ? challengeFrom(location.hash) : undefined);
   const appTold = useAppToldSignedOut(state === 'signedOut');
-  const stoppedWhy = useEngineFailure(state);
+  const startView = useSyncExternalStore(startWatch.subscribe, startWatch.view);
 
   // The rail's list. The open conversation's live title is read from the store so a rename shows at once.
   const openId = route.page === 'conversation' ? route.id : undefined;
@@ -254,14 +265,15 @@ function App() {
     return () => clearTimeout(again);
   }, [state, activities]);
 
-  const notice = (state === 'offline' && bridge ? offlineText(stoppedWhy) : STATE_TEXT[state]) || undefined;
   useEffect(() => announcer.show(openId), [openId]);
   useEffect(() => seen.show(openId), [openId]);
   useEffect(() => {
-    if (state === 'offline' && notice) announcer.offline(notice);
+    const words = startWords(startView, client);
+    if (words && (startView === 'again' || startView === 'failed'))
+      announcer.offline([words.line, words.more].filter(Boolean).join(' '));
     if (state === 'ready') announcer.online();
     if (state === 'signedOut') announcer.clear();
-  }, [state, notice]);
+  }, [state, startView]);
 
   // Every other page comes in through here, so each glides in the same way (morph.ts); flushSync draws the new page
   // inside the transition's update, where the browser looks for it.
@@ -364,6 +376,29 @@ function App() {
   };
   const menu = useDesktopWindow({ route, go, open, fail: setError, beside });
   const drawsPictures = usePicturesOffered(connection) === true;
+  const startContext = useMemo<StartContext>(
+    () => ({
+      watch: startWatch,
+      client,
+      tryNow,
+      ...(bridge
+        ? {
+            startAgain: async () => {
+              await bridge.startEngine();
+              startWatch.startedAgain();
+              connection.retryNow();
+            },
+            showLog: () => {
+              // Settings on screen already has the log; going there again would not move it.
+              const log = document.getElementById(sectionId(ENGINE_SECTION));
+              if (log) log.scrollIntoView({ block: 'start', behavior: 'instant' });
+              else void go({ page: 'settings', section: ENGINE_SECTION });
+            },
+          }
+        : {}),
+    }),
+    [go],
+  );
   const signedIn = () => {
     connection.connect();
     go(appChallenge.current ? { page: 'app-signin' } : { page: 'home' });
@@ -392,40 +427,41 @@ function App() {
   }
 
   return (
-    <Shell
-      current={route.page}
-      notice={notice}
-      error={error}
-      recent={recent}
-      currentId={openId}
-      recentMenu={recentMenu.menu}
-      working={working}
-      title={title}
-      client={bridge ? 'desktop' : 'browser'}
-      pictures={drawsPictures}
-      onSignOut={signOutAndLeave}
-    >
-      <Body
-        route={route}
-        open={open}
-        go={go}
-        search={search}
-        activities={activities}
-        appChallenge={appChallenge.current}
-      />
-      {recentMenu.dialogs}
-      <ActionSearch
-        route={route}
-        connection={connection}
-        conversations={conversations}
-        saved={saved}
-        desktop={bridge}
-        go={go}
-        menu={menu}
-        fail={setError}
-      />
-      <ShortcutsSheet app={bridge !== undefined} route={route} />
-    </Shell>
+    <StartQuailProvider value={startContext}>
+      <Shell
+        current={route.page}
+        error={error}
+        recent={recent}
+        currentId={openId}
+        recentMenu={recentMenu.menu}
+        working={working}
+        title={title}
+        client={client}
+        pictures={drawsPictures}
+        onSignOut={signOutAndLeave}
+      >
+        <Body
+          route={route}
+          open={open}
+          go={go}
+          search={search}
+          activities={activities}
+          appChallenge={appChallenge.current}
+        />
+        {recentMenu.dialogs}
+        <ActionSearch
+          route={route}
+          connection={connection}
+          conversations={conversations}
+          saved={saved}
+          desktop={bridge}
+          go={go}
+          menu={menu}
+          fail={setError}
+        />
+        <ShortcutsSheet app={bridge !== undefined} route={route} />
+      </Shell>
+    </StartQuailProvider>
   );
 }
 
@@ -437,23 +473,6 @@ function useAppToldSignedOut(signedOut: boolean): boolean {
   const [told, setTold] = useState(false);
   useLayoutEffect(() => setTold(signedOut && tellAppSignedOut(appBridge())), [signedOut]);
   return told;
-}
-
-/** Why the app stopped the engine, asked whenever the connection goes offline in the app; never asked in a browser. */
-function useEngineFailure(state: ConnectionState): { failure?: string } | undefined {
-  const [info, setInfo] = useState<{ failure?: string }>();
-  useEffect(() => {
-    if (!bridge || state !== 'offline') return;
-    let current = true;
-    bridge.engineInfo().then(
-      (i) => current && setInfo(i),
-      () => {},
-    );
-    return () => {
-      current = false;
-    };
-  }, [state]);
-  return info;
 }
 
 /** What the window does itself for a menu command. */

@@ -17,6 +17,7 @@ export const IPC = {
   openConversation: 'quail:open-conversation',
   openSettingsFile: 'quail:open-settings-file',
   engineInfo: 'quail:engine-info',
+  startEngine: 'quail:start-engine',
   command: 'quail:command',
   readDocument: 'quail:read-document',
   saveDocument: 'quail:save-document',

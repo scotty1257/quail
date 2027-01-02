@@ -51,6 +51,33 @@ export const QUAIL_W = QUAIL[0].length;
 /** The quail's grid: 32 art pixels tall. */
 export const QUAIL_H = QUAIL.length;
 
+/** The head, from the plume to the throat: these rows, from this column on. It moves by itself when quail pecks. */
+const HEAD = { rows: 15, from: 19 };
+
+const isHead = (x: number, y: number): boolean => y < HEAD.rows && x >= HEAD.from;
+const only = (keep: (x: number, y: number) => boolean): string[] =>
+  QUAIL.map((row, y) => [...row].map((ch, x) => (keep(x, y) ? ch : '.')).join(''));
+
+/** The quail in two drawings on one grid, so the head can peck over a body that stands still. */
+export const QUAIL_HEAD = only(isHead);
+export const QUAIL_BODY = only((x, y) => !isHead(x, y));
+
+/** The rows of the body a sleeping quail shows (its legs are under it), and how far it and its head sink. */
+const ASLEEP = { body: { from: 14, to: 28, sinks: 3 }, head: { to: 15, sinks: 8 } };
+
+/** The quail asleep: sitting on its legs on the line it stood on, the head sunk into the breast, the eye shut. */
+export const QUAIL_ASLEEP: string[] = (() => {
+  const grid = QUAIL.map(() => Array.from({ length: QUAIL_W }, () => '.'));
+  const { body, head } = ASLEEP;
+  for (let y = body.from; y <= body.to; y++)
+    for (let x = 0; x < QUAIL_W; x++) if (y > head.to + 1 || x < HEAD.from) grid[y + body.sinks][x] = QUAIL[y][x];
+  for (let y = 0; y <= head.to; y++)
+    for (let x = HEAD.from; x < QUAIL_W; x++) if (QUAIL[y][x] !== '.') grid[y + head.sinks][x] = QUAIL[y][x];
+  // The eye is two rows of two: its upper row closes over, and the lower one is the shut lid.
+  const lid = QUAIL.findLastIndex((row) => row.includes('e')) + head.sinks;
+  return grid.map((row, y) => row.map((ch) => ('ei'.includes(ch) ? (y === lid ? 'f' : 'h') : ch)).join(''));
+})();
+
 /**
  * The shading steps the larger grid adds, each a fifth of the way from one of the small sprite's feathers to white
  * (lit) or black (shaded), so they follow the feathers into any theme.

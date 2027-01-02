@@ -244,9 +244,11 @@ Logging out, restarting or shutting down the Mac quits Quail without the questio
 run, so every conversation is saved and the logout isn't held up; a document with unsaved changes still asks.
 
 **When the engine stops.** If the engine exits unexpectedly, the app restarts it and every window reconnects; a
-notification says so, and Settings shows when it stopped and its last output. If it stops six times in a minute (a
-config.toml it can't read, say), the app stops restarting it and Settings says why. Fix the cause, then quit and
-reopen Quail.
+notification says so, and Settings shows when it stopped and its last output. When that takes longer than a second, a
+quail on the message box says so (on home it sleeps beside the greeting, elsewhere it stands in the corner), and you can
+keep typing. If the engine stops six times in a minute (a config.toml it can't read, say), the app stops restarting it.
+The quail then offers **Show log**, which opens the engine's output in Settings, and **Start again**: fix the cause,
+then press it.
 
 **Its own permissions.** macOS asks for Screen Recording, Accessibility, Reminders, Calendar (to control the app, and to
 see your calendars) and, the first time you record, the microphone in Quail's name, and lists Quail under System

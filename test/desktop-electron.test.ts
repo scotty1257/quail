@@ -948,6 +948,37 @@ describe('EngineSupervisor', () => {
     expect(s.children).toHaveLength(6);
   });
 
+  it('starts again when the owner asks after it gave up, with a fresh count of its exits', () => {
+    const s = supervise();
+    s.supervisor.start();
+    s.supervisor.startAgain();
+    expect(s.children).toHaveLength(1);
+    for (let i = 0; i < 6; i++) {
+      s.last().exit(1);
+      vi.advanceTimersByTime(8_000);
+    }
+    s.supervisor.startAgain();
+    expect(s.children).toHaveLength(7);
+    expect(s.supervisor.info().failure).toBeUndefined();
+    expect(s.supervisor.connect('asked again')).toBe(true);
+    s.last().ready();
+    expect(s.last().posted).toEqual([{ msg: { type: 'connect' }, ports: ['asked again'] }]);
+    s.last().exit(1);
+    expect(s.stopped.at(-1)).toEqual({ code: 1, restartInMs: 0 });
+  });
+
+  it('does not start again once the app is quitting', () => {
+    const s = supervise();
+    s.supervisor.start();
+    for (let i = 0; i < 6; i++) {
+      s.last().exit(1);
+      vi.advanceTimersByTime(8_000);
+    }
+    void s.supervisor.shutdown();
+    s.supervisor.startAgain();
+    expect(s.children).toHaveLength(6);
+  });
+
   it('passes on only well-formed messages, and is ready even when the ready is malformed', () => {
     const s = supervise();
     s.supervisor.start();

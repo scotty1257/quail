@@ -224,6 +224,8 @@ export class Connection {
   private socket?: WebSocketLike;
   private state: ConnectionState = 'offline';
   private retryMs = FIRST_RETRY_MS;
+  /** The try that waits for its turn after a drop (retry). */
+  private waitingTry: (() => void) | undefined;
   private nextId = 0;
   /**
    * This page load's own start for its request ids, so none is ever another tab's or an earlier load's: the hub finds
@@ -606,6 +608,7 @@ export class Connection {
   }
 
   private open(): void {
+    this.waitingTry = undefined;
     this.setState('connecting');
     const socket = (this.o.socket ?? browserSocket)(this.o.url);
     this.socket = socket;
@@ -789,10 +792,24 @@ export class Connection {
   private retry(): void {
     const wait = this.retryMs;
     const epoch = this.epoch;
-    this.retryMs = Math.min(this.retryMs * 2, MAX_RETRY_MS);
-    (this.o.schedule ?? ((ms, fn) => void setTimeout(fn, ms)))(wait, () => {
+    const again = () => {
+      if (this.waitingTry !== again) return;
+      this.waitingTry = undefined;
       if (!this.stopped && epoch === this.epoch) this.open();
-    });
+    };
+    this.waitingTry = again;
+    this.retryMs = Math.min(this.retryMs * 2, MAX_RETRY_MS);
+    (this.o.schedule ?? ((ms, fn) => void setTimeout(fn, ms)))(wait, again);
+  }
+
+  /**
+   * Makes the next try now when one waits for its turn: the network or the window is back, or the owner asked. The
+   * waits after it start short again. Nothing otherwise, so a try that is on its way is left alone.
+   */
+  retryNow(): void {
+    if (!this.waitingTry) return;
+    this.retryMs = FIRST_RETRY_MS;
+    this.waitingTry();
   }
 
   private setState(state: ConnectionState): void {

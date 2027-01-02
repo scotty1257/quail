@@ -185,6 +185,8 @@ export interface DesktopBridge {
   openSettingsFile(): void;
   /** The app's version, config.toml's path, the engine's recent output, and why it stopped, if it did. */
   engineInfo(): Promise<EngineInfo>;
+  /** Starts the engine after the app gave up on it. Does nothing while one runs or is being restarted. */
+  startEngine(): Promise<void>;
   /** A document this window was opened on: its text and modification time, or why it can't be read. */
   readDocument(path: string): Promise<DocumentRead>;
   /**
@@ -567,13 +569,6 @@ function answerAction(view: CommandView, answer: 'yes' | 'no'): CommandAction | 
   const { sessionId, pending } = view;
   if (!sessionId || !pending?.choices.includes(answer)) return undefined;
   return { request: ['decision.answer', { sessionId, decisionId: pending.decisionId, answer }] };
-}
-
-const OFFLINE_TEXT = 'Offline. Reconnecting…';
-
-/** The status line when the connection is offline: why the app stopped the engine, when it says so, else the usual. */
-export function offlineText(info: { failure?: string } | undefined): string {
-  return info?.failure || OFFLINE_TEXT;
 }
 
 /** The part of a conversation the window's state is made from, so a streamed frame that changes none of it is no news. */

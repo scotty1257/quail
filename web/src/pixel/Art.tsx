@@ -3,7 +3,7 @@ import { pixelRuns } from '../../../src/art/sprite';
 import { useTheme } from '../theme';
 import { Egg } from './Egg';
 import { NEST, NEST_BACK, NEST_DARK, NEST_FRONT, NEST_LIGHT } from './nest';
-import { QUAIL, QUAIL_DARK, QUAIL_LIGHT } from './quail';
+import { QUAIL, QUAIL_ASLEEP, QUAIL_BODY, QUAIL_DARK, QUAIL_HEAD, QUAIL_LIGHT } from './quail';
 
 /**
  * A grid of palette characters as an SVG, one rect for each run of a colour, on a viewBox of the grid's own size: the
@@ -39,6 +39,23 @@ export function PixelArt({
 export function Quail({ className }: { className: string }): ReactNode {
   const palette = useTheme() === 'light' ? QUAIL_LIGHT : QUAIL_DARK;
   return <PixelArt rows={QUAIL} palette={palette} className={`pixel-quail ${className}`} />;
+}
+
+/** The same quail asleep, on the same grid, so one takes the other's place without a move. */
+export function QuailAsleep({ className }: { className: string }): ReactNode {
+  const palette = useTheme() === 'light' ? QUAIL_LIGHT : QUAIL_DARK;
+  return <PixelArt rows={QUAIL_ASLEEP} palette={palette} className={`pixel-quail ${className}`} />;
+}
+
+/** The same quail pecking, as the small bird does (Sprite): the head, a drawing of its own, dips over the body. */
+export function QuailPecking({ className }: { className: string }): ReactNode {
+  const palette = useTheme() === 'light' ? QUAIL_LIGHT : QUAIL_DARK;
+  return (
+    <span className="quail-pecking bird-pecking">
+      <PixelArt rows={QUAIL_BODY} palette={palette} className={`pixel-quail ${className}`} />
+      <PixelArt rows={QUAIL_HEAD} palette={palette} className={`pixel-quail ${className} sprite-head`} />
+    </span>
+  );
 }
 
 /** The nest with nothing in it, for a place that has nothing yet. `className` picks its size (nest-sm). */

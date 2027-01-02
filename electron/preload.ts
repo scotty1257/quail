@@ -54,6 +54,9 @@ const bridge: DesktopBridge = {
   openConversation: (sessionId) => ipcRenderer.send(IPC.openConversation, sessionId),
   openSettingsFile: () => ipcRenderer.send(IPC.openSettingsFile),
   engineInfo: () => ipcRenderer.invoke(IPC.engineInfo) as ReturnType<DesktopBridge['engineInfo']>,
+  startEngine: async () => {
+    await ipcRenderer.invoke(IPC.startEngine);
+  },
   readDocument: (path) => ipcRenderer.invoke(IPC.readDocument, path) as Promise<DocumentRead>,
   saveDocument: (o) => ipcRenderer.invoke(IPC.saveDocument, o) as Promise<DocumentSaved>,
   documentEdited: (edited) => ipcRenderer.send(IPC.documentEdited, edited === true),
