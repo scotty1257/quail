@@ -75,23 +75,39 @@ New `web/src/voice/progress.ts`: the phrases, and a pure scheduler with the time
 - **Acknowledge** as soon as the transcribed words are sent (never for an empty clip): "Let me see.", "One moment.",
   "Let me think."
 - **Thinking**: nothing heard for 6 s and no tool running: "I'm thinking about the best option.", "Still working on
-  it.", and so on. The wait doubles each time, up to 24 s.
+  it.", and so on. The wait doubles each time, up to 24 s. While a tool keeps running the same waits apply, with words
+  that are true of any work: "Still working on it.", "This is taking a little longer."
 - **Tool**: one phrase when a tool starts, by tool name: location "I'm trying to find that place.", web_search "I'm
   searching the web.", fetch_url "I'm reading a page.", weather "I'm checking the weather.", and likewise for the other
   tools quail has; any unknown tool gets a neutral phrase. Never the tool's arguments: they can be private or long.
-- At least 4 s between the end of one phrase and the start of the next. The same tool isn't announced twice in a row, and
-  a phrase isn't repeated back to back. A phrase that comes due during a gap is dropped, not queued.
+- At least 4 s between the end of one phrase and the start of the next, and 1.5 s after an acknowledgement, so "Let me
+  see." is soon followed by what the first tool does. The same tool isn't announced twice in a row, and a phrase isn't
+  repeated back to back.
+- A tool that starts while a phrase plays or during the gap is held. When the gap ends, the newest held tool that still
+  runs is announced and the others are let go of: never a backlog. If none still runs, nothing is said. An approval,
+  Escape and the answer let go of it too.
 - Phrases are made with `voice.synthesize` and kept on the page. They are made one at a time and only while Talk listens,
   acknowledgements first, so they don't compete with the model. One that is due and not ready is made then, and
-  played only if quail is still thinking. Changing a voice setting forgets them. A failure to make one is silent.
+  played only if quail is still thinking. They are forgotten when the engine restarts, which is
+  when a voice setting takes effect. A failure to make one is silent.
 - The answer waits for the phrase being played and its own speech is made meanwhile. Every other way out of `thinking`
   (an approval, a turn with no answer, Talk off, leaving) cuts the phrase before the mic opens, so quail never hears itself.
-- Escape during a phrase silences phrases for the rest of that turn. It doesn't stop the turn.
+- Escape during a phrase, or within 1.5 s after one, silences phrases for the rest of that turn. It doesn't stop the
+  turn; the next Escape does, as usual. For a phone, the Talk strip is a button for as long, and does the same.
+- A card that already waits when Talk comes on, or comes while the words are written down, pauses Talk at once: nothing
+  is said over it, and Talk goes on when it is answered.
+- A turn can be lost without its end being heard: the engine restarts, or the turn ends while the page is offline and
+  comes back under another id. Once the page has caught up again, the engine has answered for the words sent, and nothing
+  has run for 2 s, Talk listens again. A turn of a replay never counts as the one Talk waits for.
+- Nothing is said while the page is offline or catching up, nor while a dictation records.
+- A phrase that can't start within 4 s of being due isn't said, and an answer waits at most 8 s for a phrase to end.
 - Settings ▸ Voice has a switch, on by default and kept on this device like Read answers aloud: "Say what quail is doing
   in Talk".
 
-Tests: the scheduler (quick turn, long thought, ten tools, same tool twice, approval, Escape), the answer following a
-phrase without cutting it, the mic never opening during a phrase, no phrase for an empty clip, the switch off.
+Tests: the scheduler (quick turn, long thought, long tool, ten tools, same tool twice, approval, Escape), a tool held
+through a gap (still running, ended, several, and an approval, Escape or the answer meanwhile), the answer following a
+phrase without cutting it, the mic never opening during a phrase, no phrase for an empty clip, the switch off, a card that
+already waits, a lost turn, the page offline, a dictation, and Escape or a tap just after a phrase.
 
 ## Both
 

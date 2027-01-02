@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isReplayedTurn } from '../../../src/interaction/blocks';
 import type { Source } from '../../../src/interaction/citations';
 import { giveBackSpoken, unheardLine } from '../composing';
 import { unsentStore } from '../unsent';
 import type { VoiceRequest } from './clip';
 import { voiceErrorText } from './errors';
 import { type Listening, listen } from './listen';
+import { ALL_PHRASES, runningTools } from './progress';
+import { ProgressVoice } from './progressvoice';
 import { getReadAloud } from './readaloud';
-import { speakAnswer, stopSpeaking } from './speaker';
+import { sayPhrase, speakAnswer, stopSpeaking, useSpeaking, warmPhrases } from './speaker';
 import {
   finalAnswer,
   finalAnswerSources,
@@ -17,14 +20,36 @@ import {
   type TalkState,
   talkStep,
 } from './talk';
+import { getTalkProgress } from './talkprogress';
 
 /** Silence in Talk mode that ends a clip and starts a fresh one (and counts toward the two minutes). */
 const NO_SPEECH_MS = 8000;
 
-type Blocks = readonly { kind: string; turnId?: string; text?: string; sources?: Source[] }[];
+/** How long after a phrase Escape and a tap are still meant for it, and not for the turn. */
+const QUIET_GRACE_MS = 1500;
+
+/**
+ * How long nothing runs before the turn Talk waits for is given up, once the page has caught up after it lost touch.
+ * A turn starts a moment after the engine takes its message, or after the turn before it ends.
+ */
+const TURN_LOST_MS = 2000;
+
+type Blocks = readonly {
+  kind: string;
+  turnId?: string;
+  text?: string;
+  /** What a tool call found, for the answer's `[n]`. */
+  sources?: Source[];
+  /** A tool call's own, to say what quail is doing. */
+  callId?: string;
+  name?: string;
+  state?: string;
+}[];
 
 export interface TalkInput {
   request: VoiceRequest;
+  /** Which start of the engine the page is connected to (Connection.instance). */
+  engine?: string;
   sessionId: string;
   /** The engine offers voice; Talk turns off if it stops offering it. */
   available: boolean;
@@ -37,6 +62,8 @@ export interface TalkInput {
   blocks: Blocks;
   /** The page has caught up: a turn that ends now ended live, not in a replay. */
   caughtUp: boolean;
+  /** Whether the page hears the engine now and holds all it said (Conversations.holdsAll); asked as it is needed. */
+  inTouch: () => boolean;
   onError: (message: string) => void;
 }
 
@@ -47,15 +74,18 @@ export interface Talk {
   /** The last thing said about Talk, for the polite live region. */
   announcement: string;
   toggle: () => void;
-  /** Esc or a tap on the speaking indicator: stop speaking and listen. */
+  /** Quail says what it is doing, or has just done so: `interrupt` quiets it, and Escape must not stop the turn. */
+  canQuiet: boolean;
+  /** Esc or a tap on the speaking indicator: stop speaking and listen, or think on without a word. */
   interrupt: () => void;
 }
 
 /**
  * Talk mode for one conversation: runs the loop talkStep describes (listen, write down, send with spoken: true,
- * speak the final answer, listen again), carrying out its effects on the mic, the engine and the speaker. It turns
- * off when the conversation is left or is gone; what was said and not sent by then goes to the message box. With Talk
- * off, a finished answer is still read aloud when "Read answers aloud" is on.
+ * speak the final answer, listen again), carrying out its effects on the mic, the engine and the speaker. While quail
+ * thinks it says what it is doing (ProgressVoice). Talk turns off when the conversation is left or is gone; what was
+ * said and not sent by then goes to the message box. With Talk off, a finished answer is still read aloud when "Read
+ * answers aloud" is on.
  */
 export function useTalk(input: TalkInput): Talk {
   const [state, setState] = useState<TalkState>(TALK_OFF);
@@ -78,12 +108,59 @@ export function useTalk(input: TalkInput): Talk {
   /** What the last ended turn's answer cites, for the voice to name. */
   const cited = useRef<Source[] | undefined>(undefined);
 
-  const dispatch = useCallback((event: TalkEvent) => {
-    const next = talkStep(current.current, event);
-    current.current = next.state;
-    setState(next.state);
-    for (const effect of next.effects) runner.current(effect);
-  }, []);
+  /** The engine has not yet said what became of the words sent last. */
+  const [sending, setSending] = useState(false);
+  /** The page lost touch since quail began on this turn, and has caught up again: the turn may be gone. */
+  const [caughtUpSince, setCaughtUpSince] = useState(false);
+  /** A phrase plays, or ended less than QUIET_GRACE_MS ago. */
+  const [lingers, setLingers] = useState(false);
+
+  /** Whether phrases are made and said at all, asked each time. */
+  const phrasesIn = (phase: TalkPhase) => current.current.phase === phase && getTalkProgress();
+  // Made once; it reads only refs, so the first render's functions do.
+  const [progress] = useState(
+    () =>
+      new ProgressVoice((text, wanted) => {
+        const { request, engine } = latest.current;
+        return sayPhrase(text, {
+          request,
+          engine,
+          wanted: () => wanted() && phrasesIn('thinking') && latest.current.inTouch(),
+        });
+      }),
+  );
+
+  /** Quail begins on a turn, which a card of an earlier one may hold up: then nothing is said until it is answered. */
+  const beginTurn = useCallback(
+    (acknowledge: boolean) => {
+      const now = Date.now();
+      const thinking = current.current.phase === 'thinking';
+      setCaughtUpSince(false);
+      progress.dispatch({ type: 'begin', acknowledge: acknowledge && thinking, now });
+      if (!thinking) progress.dispatch({ type: 'pause', now });
+    },
+    [progress],
+  );
+
+  const dispatch = useCallback(
+    (event: TalkEvent) => {
+      const before = current.current.phase;
+      const next = talkStep(current.current, event);
+      current.current = next.state;
+      setState(next.state);
+      const now = Date.now();
+      const { phase } = next.state;
+      if (before === 'thinking' && phase !== 'thinking') {
+        progress.dispatch({ type: 'pause', now });
+        setLingers(false);
+      }
+      // What was just said is acknowledged once it is sent ('send').
+      if (before === 'off' && (phase === 'thinking' || phase === 'paused')) beginTurn(false);
+      if (before === 'paused' && phase === 'thinking') progress.dispatch({ type: 'resume', now });
+      for (const effect of next.effects) runner.current(effect);
+    },
+    [progress, beginTurn],
+  );
 
   const closeMic = useCallback(() => {
     micRun.current += 1;
@@ -147,13 +224,14 @@ export function useTalk(input: TalkInput): Talk {
           dispatch(event);
         };
         words.then(
-          (text) => heardAs({ type: 'transcribed', text }),
+          (text) => heardAs({ type: 'transcribed', text, waiting: latest.current.approvalWaiting }),
           (e) => heardAs({ type: 'failed', message: voiceErrorText(e) }),
         );
         return;
       }
       case 'send':
         awaitedTurn.current = undefined;
+        setSending(true);
         i.request('turn.submit', {
           sessionId: i.sessionId,
           text: effect.text,
@@ -163,13 +241,15 @@ export function useTalk(input: TalkInput): Talk {
         }).then(
           (reply) => {
             awaitedTurn.current = typeof reply.turnId === 'string' ? reply.turnId : undefined;
+            setSending(false);
           },
           (e) => {
+            setSending(false);
             giveBackSpoken(i.sessionId, effect.text, e as Error);
             dispatch({ type: 'failed', message: voiceErrorText(e) });
           },
         );
-        return;
+        return beginTurn(true);
       case 'speak':
         void speakAnswer(i.request, effect.text, (e) => latest.current.onError(voiceErrorText(e)), cited.current).then(
           (outcome) => {
@@ -179,14 +259,18 @@ export function useTalk(input: TalkInput): Talk {
         return;
       case 'stopSpeaking':
         return stopSpeaking();
+      case 'silenceProgress':
+        progress.dispatch({ type: 'silence' });
+        setLingers(false);
+        return stopSpeaking();
     }
   }
 
   // A turn that ends: Talk speaks the answer to its spoken message; otherwise "Read answers aloud" may read it.
   const endedId = input.ended?.turnId;
   const seenEnd = useRef(endedId);
-  // Whether the page was caught up at the last render, kept by the effect after this one. A replay reaches the page
-  // in one render, already caught up, with its last turn's end in it; that end was not live, so it is never read aloud.
+  // Whether the page was caught up at the last render, kept by an effect below. A replay reaches the page in one
+  // render, already caught up, with its last turn's end in it; that end was not live, so it is never read aloud.
   const wasCaughtUp = useRef(false);
   useEffect(() => {
     const live = wasCaughtUp.current;
@@ -204,6 +288,8 @@ export function useTalk(input: TalkInput): Talk {
     cited.current = finalAnswerSources(i.blocks, ended.turnId);
     const phase = current.current.phase;
     if (phase === 'thinking' || phase === 'paused') {
+      // A turn of a replay is no news: the one that is waited for still runs, or is lost (below).
+      if (isReplayedTurn(ended.turnId)) return;
       if (awaitedTurn.current && awaitedTurn.current !== ended.turnId) return;
       awaitedTurn.current = undefined;
       return dispatch({ type: 'turnEnded', answer });
@@ -212,13 +298,68 @@ export function useTalk(input: TalkInput): Talk {
       void speakAnswer(i.request, answer, (e) => latest.current.onError(voiceErrorText(e)), cited.current);
     }
   }, [endedId, dispatch]);
-  useEffect(() => {
-    wasCaughtUp.current = input.caughtUp;
-  });
 
   useEffect(() => {
     dispatch({ type: 'approval', waiting: input.approvalWaiting });
   }, [input.approvalWaiting, dispatch]);
+
+  // The tools that start, for the progress phrases. After the approval, so one that waits for it is not announced. A
+  // call the page is sent again with the rest of the conversation has not just started, so it is never announced.
+  const running = runningTools(input.blocks);
+  const runningKey = [...running.keys()].join(' ');
+  const ranBefore = useRef<ReadonlySet<string>>(new Set());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runningKey stands for `running`, which is new each render.
+  useEffect(() => {
+    const live = wasCaughtUp.current && latest.current.caughtUp;
+    const isNew = (key: string) => live && !ranBefore.current.has(key) && !isReplayedTurn(key);
+    const started = [...running.keys()].filter(isNew);
+    ranBefore.current = new Set(running.keys());
+    progress.dispatch({ type: 'tools', started, running, now: Date.now() });
+  }, [runningKey, progress]);
+
+  // After the two effects that read it.
+  useEffect(() => {
+    if (input.caughtUp && !wasCaughtUp.current) setCaughtUpSince(true);
+    wasCaughtUp.current = input.caughtUp;
+  });
+
+  // A turn can be gone without its end being heard: the engine started again, or the turn ended while the page was
+  // offline and came back under another id. Talk would wait for it, and say so, for ever.
+  const isLost = state.phase === 'thinking' && !sending && caughtUpSince && input.caughtUp && !input.busy;
+  useEffect(() => {
+    if (!isLost) return;
+    const timer = setTimeout(() => {
+      if (!latest.current.inTouch()) return;
+      awaitedTurn.current = undefined;
+      dispatch({ type: 'turnEnded', answer: '' });
+    }, TURN_LOST_MS);
+    return () => clearTimeout(timer);
+  }, [isLost, dispatch]);
+
+  // While quail thinks, the only thing it can be saying is a phrase.
+  const saysPhrase = useSpeaking() && state.phase === 'thinking';
+  useEffect(() => {
+    if (saysPhrase) setLingers(true);
+  }, [saysPhrase]);
+  useEffect(() => {
+    if (saysPhrase || !lingers) return;
+    const timer = setTimeout(() => setLingers(false), QUIET_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [saysPhrase, lingers]);
+  const canQuiet = state.phase === 'thinking' && (saysPhrase || lingers);
+
+  // The phrases are made ahead while Talk listens, when the model has nothing to do.
+  const listens = state.phase === 'listening';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: phrasesIn reads only refs.
+  useEffect(() => {
+    if (!listens) return;
+    let here = true;
+    const { request, engine } = latest.current;
+    void warmPhrases(ALL_PHRASES, { request, engine, wanted: () => here && phrasesIn('listening') });
+    return () => {
+      here = false;
+    };
+  }, [listens]);
 
   /** Turns Talk off for the owner, who did not: `words` go to the message box of the conversation they were for. */
   const endTalk = useCallback(
@@ -263,10 +404,11 @@ export function useTalk(input: TalkInput): Talk {
     if (on) stopSpeaking();
     // Turned off by the owner: they want what is being written down no more.
     else writing.current = undefined;
-    dispatch({ type: 'switch', on, busy: latest.current.busy, now: Date.now() });
+    const { busy, approvalWaiting } = latest.current;
+    dispatch({ type: 'switch', on, busy, waiting: approvalWaiting, now: Date.now() });
   }, [dispatch]);
 
   const interrupt = useCallback(() => dispatch({ type: 'interrupt' }), [dispatch]);
 
-  return { phase: state.phase, level, announcement, toggle, interrupt };
+  return { phase: state.phase, level, announcement, toggle, canQuiet, interrupt };
 }

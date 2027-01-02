@@ -59,8 +59,8 @@ describe('the voice controls in the composer', () => {
 });
 
 describe('the Talk strip', () => {
-  const strip = (phase: Parameters<typeof TalkStatus>[0]['phase']) =>
-    renderToStaticMarkup(createElement(TalkStatus, { phase, level: 0.5, onInterrupt: () => {} }));
+  const strip = (phase: Parameters<typeof TalkStatus>[0]['phase'], canQuiet = false) =>
+    renderToStaticMarkup(createElement(TalkStatus, { phase, level: 0.5, canQuiet, onInterrupt: () => {} }));
 
   it('is absent while Talk is off', () => {
     expect(strip('off')).toBe('');
@@ -71,6 +71,14 @@ describe('the Talk strip', () => {
     expect(strip('listening')).toContain('voice-level');
     expect(strip('thinking')).toContain('bird-pecking');
     expect(strip('paused')).toContain('Paused until you answer');
+  });
+
+  it('is a button that quiets quail while it says what it is doing, as a phone has no Escape', () => {
+    expect(strip('thinking')).toMatch(/^<div/);
+    const button = strip('thinking', true);
+    expect(button).toMatch(/^<button type="button"/);
+    expect(button).toContain('Thinking. Tap or press Escape to quiet Quail');
+    expect(button).toContain('bird-pecking');
   });
 
   it('is a button that stops the speech while quail speaks', () => {
@@ -84,9 +92,11 @@ describe('the Read answers aloud setting', () => {
   it('shows in a Voice section only when the engine offers voice', () => {
     const page = (voice: boolean) => renderToStaticMarkup(createElement(SettingsPage, { request: never, voice }));
     expect(page(false)).not.toContain('Read answers aloud');
+    expect(page(false)).not.toContain('Say what quail is doing');
     const shown = page(true);
     expect(shown).toContain('id="settings-voice"');
     expect(shown).toContain('Read answers aloud');
     expect(shown).toContain('Kept in this browser');
+    expect(shown).toContain('Say what quail is doing in Talk');
   });
 });

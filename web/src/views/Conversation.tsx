@@ -250,6 +250,7 @@ function ConversationView({
   const blocksNow = state?.transcript.blocks ?? [];
   const talk = useTalk({
     request: connection.request.bind(connection),
+    engine: connection.instance,
     sessionId,
     available: voice,
     gone,
@@ -258,6 +259,7 @@ function ConversationView({
     ended: state?.ended,
     blocks: blocksNow,
     caughtUp: state?.caughtUp ?? false,
+    inTouch: () => conversations.holdsAll(sessionId),
     onError: setError,
   });
   // Home's Talk button opened this conversation: Talk comes on once the engine says voice is offered.
@@ -269,20 +271,23 @@ function ConversationView({
   useEffect(() => {
     if (gone) stopSpeaking();
   }, [gone]);
-  /** Stops speech: in Talk it then listens, outside it just goes quiet. */
+  /**
+   * Stops speech: an answer in Talk, which then listens, or what quail says while it thinks, which goes on thinking.
+   * Outside Talk it just goes quiet.
+   */
   const hush = useCallback(() => {
-    if (talk.phase === 'speaking') talk.interrupt();
+    if (talk.phase === 'speaking' || talk.phase === 'thinking') talk.interrupt();
     else stopSpeaking();
   }, [talk.phase, talk.interrupt]);
   // Escape does it wherever the focus is.
   useEffect(() => {
-    if (!speaking) return;
+    if (!speaking && !talk.canQuiet) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isImeKeyEvent(e)) hush();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [speaking, hush]);
+  }, [speaking, talk.canQuiet, hush]);
   // What the page had seen when it began showing this conversation, so a turn it did not watch never hatches. Set in
   // render: hatchOnScreen is pure, so a render that runs twice changes nothing.
   const shown = useRef<Shown>(undefined);
@@ -607,7 +612,12 @@ function ConversationView({
                   onError={setError}
                 />
                 {revisions.bar}
-                <TalkStatus phase={talk.phase} level={talk.level} onInterrupt={talk.interrupt} />
+                <TalkStatus
+                  phase={talk.phase}
+                  level={talk.level}
+                  canQuiet={talk.canQuiet}
+                  onInterrupt={talk.interrupt}
+                />
                 {talk.phase === 'off' && speaking && <ReadingAloud onStop={stopSpeaking} />}
                 {voice && <VoiceAnnouncer text={talk.announcement} />}
                 {/* Last before the composer, so the card meets it (.approval-dock in app.css). */}
@@ -631,7 +641,7 @@ function ConversationView({
                   stop={stopOf(sessionId, state)}
                   approvalWaiting={approvalWaiting}
                   escapeTaken={pageTakesEscape({
-                    speaking: speaking || talk.phase === 'speaking',
+                    speaking: speaking || talk.phase === 'speaking' || talk.canQuiet,
                     editing,
                     prompt: question !== undefined,
                     comparing: comparing !== undefined,

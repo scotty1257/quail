@@ -22,6 +22,8 @@ const sent: [string, unknown][] = [];
 let refusal: Error | undefined;
 const input: TalkInput = {
   request: (async (method: string, params: unknown) => {
+    // The progress phrases, which are made while Talk listens.
+    if (method === 'voice.synthesize') throw new Error('No voice.');
     sent.push([method, params]);
     if (refusal) throw refusal;
     return { queued: true };
@@ -32,6 +34,7 @@ const input: TalkInput = {
   approvalWaiting: false,
   blocks: [],
   caughtUp: true,
+  inTouch: () => true,
   onError: () => {},
 };
 

@@ -57,16 +57,21 @@ function joinWavs(a: Uint8Array, b: Uint8Array): Uint8Array {
   return encodeWav(samples, first.rate);
 }
 
+/** The longest an answer waits for the phrase being played: a player that never says it is done can't hold it back. */
+export const PHRASE_MAX_MS = 8000;
+
 /**
  * Speaks chunks in order, pulling them from the engine one ahead: chunk N+1 is asked for when N starts playing, never
  * sooner, so a long answer costs the engine only what is heard, and stopping is just not asking again. stop() is
  * immediate: the sink goes quiet and a chunk still being made is thrown away when it comes. A newer speak() stops the
- * older one. Pure apart from the sink, so the tests drive it with a fake engine and a fake sink.
+ * older one, but lets a short phrase (playPhrase) finish first. Pure apart from the sink, so the tests drive it with a fake engine and a fake sink.
  */
 export class SpeechQueue {
   /** Counts speak() and stop() calls: a run that sees a later count has been replaced or stopped. */
   private run = 0;
   private speaking = false;
+  /** The phrase that is playing, until it ends. */
+  private phrase?: Promise<void>;
 
   constructor(
     private readonly synthesize: Synthesize,
@@ -79,7 +84,9 @@ export class SpeechQueue {
   }
 
   async speak(chunks: readonly string[], onError?: (e: Error) => void): Promise<SpeechOutcome> {
-    this.stop();
+    const phrase = chunks.length > 0 ? this.phrase : undefined;
+    if (phrase) this.run += 1;
+    else this.stop();
     const run = this.run;
     if (chunks.length === 0) return 'done';
     this.setSpeaking(true);
@@ -91,6 +98,8 @@ export class SpeechQueue {
     };
     let next: Promise<Uint8Array> | undefined = fetch(0);
     try {
+      if (phrase) await this.phraseOver(phrase, run);
+      if (run !== this.run) return 'stopped';
       for (let i = 0; next; i++) {
         const wav = await next;
         if (run !== this.run) return 'stopped';
@@ -108,10 +117,41 @@ export class SpeechQueue {
     }
   }
 
+  /** Plays one phrase that is already made. It never cuts off what is being spoken: it is then not played. */
+  async playPhrase(wav: Uint8Array): Promise<SpeechOutcome> {
+    if (this.speaking) return 'stopped';
+    const run = ++this.run;
+    this.setSpeaking(true);
+    let outcome: SpeechOutcome = 'done';
+    const playing = this.sink.play(wav).catch(() => {
+      outcome = 'failed';
+    });
+    this.phrase = playing;
+    await playing;
+    if (this.phrase === playing) this.phrase = undefined;
+    if (run !== this.run) return 'stopped';
+    this.setSpeaking(false);
+    return outcome;
+  }
+
   stop(): void {
     this.run += 1;
+    this.phrase = undefined;
     this.sink.stop();
     this.setSpeaking(false);
+  }
+
+  /** Resolves when `phrase` has ended, or was cut off for taking longer than any phrase does. */
+  private async phraseOver(phrase: Promise<void>, run: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        if (run === this.run) this.sink.stop();
+        resolve();
+      }, PHRASE_MAX_MS);
+    });
+    await Promise.race([phrase, tooLong]);
+    clearTimeout(timer);
   }
 
   private setSpeaking(speaking: boolean): void {
@@ -132,32 +172,43 @@ interface AudioOut {
 /**
  * A sink on an AudioContext. The WAV is decoded from its bytes (decodeAudioData), so no blob: URL or media element is
  * involved and the page's CSP needs no media-src. The context is made on first use; browsers let it start only after
- * a tap or key, which the mic button and Talk switch are.
+ * a tap or key, which the mic button and Talk switch are. stop() also holds for a WAV that is still being decoded, which
+ * would otherwise start after it, into a mic that has just opened.
  */
 export function audioSink(make: () => AudioOut = () => new AudioContext()): SpeechSink {
   let context: AudioOut | undefined;
   let source: AudioBufferSourceNode | undefined;
   let finish: (() => void) | undefined;
+  /** Counts play() and stop() calls: a sound that sees a later count does not start. */
+  let run = 0;
+  const sound = async (wav: Uint8Array, mine: number): Promise<void> => {
+    context ??= make();
+    const out = context;
+    await out.resume();
+    if (mine !== run) return;
+    const buffer = await out.decodeAudioData(wav.slice().buffer as ArrayBuffer);
+    if (mine !== run) return;
+    await new Promise<void>((resolve) => {
+      const node = out.createBufferSource();
+      node.buffer = buffer;
+      node.connect(out.destination);
+      source = node;
+      node.onended = () => {
+        if (source === node) source = undefined;
+        resolve();
+      };
+      node.start();
+    });
+  };
   return {
-    async play(wav) {
-      context ??= make();
-      await context.resume();
-      const buffer = await context.decodeAudioData(wav.slice().buffer as ArrayBuffer);
-      await new Promise<void>((resolve) => {
-        const node = context?.createBufferSource();
-        if (!node || !context) return resolve();
-        node.buffer = buffer;
-        node.connect(context.destination);
-        source = node;
+    play(wav) {
+      const stopped = new Promise<void>((resolve) => {
         finish = resolve;
-        node.onended = () => {
-          if (source === node) source = undefined;
-          resolve();
-        };
-        node.start();
       });
+      return Promise.race([sound(wav, ++run), stopped]);
     },
     stop() {
+      run += 1;
       try {
         source?.stop();
       } catch {

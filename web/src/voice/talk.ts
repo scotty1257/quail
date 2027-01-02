@@ -15,17 +15,19 @@ export interface TalkState {
 }
 
 export type TalkEvent =
-  /** The switch, or the conversation being left (on: false). `busy`: a turn runs now, so its answer comes first. */
-  | { type: 'switch'; on: boolean; busy?: boolean; now: number }
+  /** The switch, or the conversation being left (on: false). `busy`: a turn runs now, so its answer comes first. `waiting`: and
+   * a card of it waits for the owner. */
+  | { type: 'switch'; on: boolean; busy?: boolean; waiting?: boolean; now: number }
   | { type: 'speechStart'; now: number }
   | { type: 'speechEnd' }
   /** The detector heard nothing for a while (8 s). */
   | { type: 'noSpeech'; now: number }
-  | { type: 'transcribed'; text: string }
+  /** `waiting`: a card came meanwhile, or waited all along, which `approval` only says as it changes. */
+  | { type: 'transcribed'; text: string; waiting?: boolean }
   /** The turn the spoken message started ended; `answer` is its final words (empty when it has none to speak). */
   | { type: 'turnEnded'; answer: string }
   | { type: 'spoken' }
-  /** Esc, or a tap on the speaking indicator. */
+  /** Esc, or a tap on the speaking indicator. While quail thinks, it is for the phrases that say what it is doing. */
   | { type: 'interrupt' }
   | { type: 'approval'; waiting: boolean }
   /** Something failed (the mic, a request): Talk stops and the message is shown. */
@@ -39,6 +41,8 @@ export type TalkEffect =
   | { type: 'send'; text: string }
   | { type: 'speak'; text: string }
   | { type: 'stopSpeaking' }
+  /** No more progress phrases in this turn, the one being said included. */
+  | { type: 'silenceProgress' }
   | { type: 'announce'; text: string };
 
 /** Two minutes without speech turns Talk off: a forgotten open mic is not left listening. */
@@ -59,6 +63,9 @@ export const PHASE_ANNOUNCEMENT: Record<TalkPhase, string> = {
 /**
  * One step of the Talk loop: listen → transcribe → send (spoken) → speak the answer → listen again. Pure: the state
  * and an event in, the next state and the effects out, so every turn of the loop is tested without a microphone.
+ *
+ * While it thinks, quail may be saying what it is doing (progress.ts). Every way out cuts that off before the mic
+ * opens, or quail would hear itself, except the answer, which waits for the phrase to end (SpeechQueue.speak).
  */
 export function talkStep(state: TalkState, event: TalkEvent): { state: TalkState; effects: TalkEffect[] } {
   const go = (phase: TalkPhase, effects: TalkEffect[] = [], heardAt = state.heardAt) => ({
@@ -71,6 +78,7 @@ export function talkStep(state: TalkState, event: TalkEvent): { state: TalkState
   if (event.type === 'switch') {
     if (!event.on) return state.phase === 'off' ? stay : go('off', closeAll(state.phase));
     if (state.phase !== 'off') return stay;
+    if (event.waiting) return go('paused', [], event.now);
     return event.busy ? go('thinking', [], event.now) : go('listening', [{ type: 'listen' }], event.now);
   }
   if (event.type === 'failed') {
@@ -98,14 +106,18 @@ export function talkStep(state: TalkState, event: TalkEvent): { state: TalkState
     case 'transcribing':
       if (event.type === 'transcribed') {
         const text = event.text.trim();
-        return text ? go('thinking', [{ type: 'send', text }]) : go('listening', [{ type: 'listen' }]);
+        const send: TalkEffect[] = text ? [{ type: 'send', text }] : [];
+        if (event.waiting) return go('paused', send);
+        return text ? go('thinking', send) : go('listening', [{ type: 'listen' }]);
       }
       return stay;
     case 'thinking':
-      if (event.type === 'approval' && event.waiting) return go('paused');
+      if (event.type === 'approval' && event.waiting) return go('paused', [{ type: 'stopSpeaking' }]);
+      if (event.type === 'interrupt') return { state, effects: [{ type: 'silenceProgress' }] };
       if (event.type === 'turnEnded') {
         const answer = event.answer.trim();
-        return answer ? go('speaking', [{ type: 'speak', text: answer }]) : go('listening', [{ type: 'listen' }]);
+        if (answer) return go('speaking', [{ type: 'speak', text: answer }]);
+        return go('listening', [{ type: 'stopSpeaking' }, { type: 'listen' }]);
       }
       return stay;
     case 'speaking':
@@ -125,7 +137,7 @@ export function talkStep(state: TalkState, event: TalkEvent): { state: TalkState
 /** What leaving a phase must undo: a mic that is open, a clip being written down, speech playing. */
 function closeAll(phase: TalkPhase): TalkEffect[] {
   if (phase === 'listening' || phase === 'transcribing') return [{ type: 'stopListening' }];
-  if (phase === 'speaking') return [{ type: 'stopSpeaking' }];
+  if (phase === 'speaking' || phase === 'thinking') return [{ type: 'stopSpeaking' }];
   return [];
 }
 

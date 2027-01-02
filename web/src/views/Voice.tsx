@@ -117,28 +117,35 @@ export const TALK_LABEL: Record<Exclude<TalkPhase, 'off'>, string> = {
   paused: 'Paused until you answer',
 };
 
+/** What the strip says while quail thinks aloud, or has just done so (Talk.canQuiet). */
+const QUIET_LABEL = 'Thinking. Tap or press Escape to quiet Quail';
+
 /**
  * The strip above the composer while Talk is on: the small quail (pecking while it thinks), the phase in words, and
- * the level while it listens. Speaking, the strip is a button that stops the speech and listens.
+ * the level while it listens. Speaking, the strip is a button that stops the speech and listens. While quail says what it
+ * is doing it is one too, which quiets it: a phone has no Escape.
  */
 export function TalkStatus({
   phase,
   level,
+  canQuiet,
   onInterrupt,
 }: {
   phase: TalkPhase;
   level: number;
+  canQuiet: boolean;
   onInterrupt: () => void;
 }): ReactNode {
   if (phase === 'off') return null;
+  const quiets = phase === 'thinking' && canQuiet;
   const body = (
     <>
       <Bird pecking={phase === 'thinking' || phase === 'transcribing'} />
-      <span className="talk-words">{TALK_LABEL[phase]}</span>
+      <span className="talk-words">{quiets ? QUIET_LABEL : TALK_LABEL[phase]}</span>
       {phase === 'listening' && <LevelBars level={level} />}
     </>
   );
-  if (phase === 'speaking') {
+  if (phase === 'speaking' || quiets) {
     return (
       <button type="button" className="talk-status talk-speaking" onClick={onInterrupt}>
         {body}

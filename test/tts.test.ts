@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { validateConfig } from '../src/config/check';
 import { voiceOutputCheck } from '../src/doctor/voice';
-import { VOICE_LIMITS } from '../src/engine/protocol';
 import { cmdSay } from '../src/interaction/slash/general';
 import {
   closeSpeech,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceRequest } from './clip';
 import { voiceErrorText } from './errors';
 import { type Listening, listen } from './listen';
-import { stopSpeaking } from './speaker';
+import { holdPhrases, stopSpeaking } from './speaker';
 
 /** Where the mic button is: waiting, opening the mic, recording, or waiting for the words. */
 export type DictationPhase = 'idle' | 'starting' | 'recording' | 'transcribing';
@@ -37,13 +37,21 @@ export function useDictation(o: {
   const run = useRef(0);
   const latest = useRef(o);
   latest.current = o;
+  /** Lets Talk's progress phrases be said again, once the mic is closed. */
+  const release = useRef<(() => void) | undefined>(undefined);
+  const micClosed = useCallback(() => {
+    release.current?.();
+    release.current = undefined;
+  }, []);
 
   const stop = useCallback(() => {
     const current = listening.current;
     if (!current) return;
     listening.current = undefined;
     setPhase('transcribing');
-    current.finish().then(
+    const words = current.finish();
+    micClosed();
+    words.then(
       (text) => {
         setPhase('idle');
         if (text) latest.current.onText(text);
@@ -53,7 +61,7 @@ export function useDictation(o: {
         latest.current.onError(voiceErrorText(e));
       },
     );
-  }, []);
+  }, [micClosed]);
 
   const cancel = useCallback(() => {
     run.current += 1;
@@ -61,12 +69,14 @@ export function useDictation(o: {
     listening.current = undefined;
     setPhase('idle');
     void current?.cancel();
-  }, []);
+    micClosed();
+  }, [micClosed]);
 
   const start = useCallback(() => {
     const mine = ++run.current;
-    // Quail reading aloud would be recorded too.
+    // Quail reading aloud would be recorded too, and so would what it says while it works.
     stopSpeaking();
+    release.current = holdPhrases();
     setPhase('starting');
     setLevel(0);
     setSeconds(0);
@@ -84,11 +94,12 @@ export function useDictation(o: {
       },
       (e) => {
         if (mine !== run.current) return;
+        micClosed();
         setPhase('idle');
         latest.current.onError(voiceErrorText(e));
       },
     );
-  }, [stop]);
+  }, [stop, micClosed]);
 
   const toggle = useCallback(() => {
     if (phase === 'idle') start();

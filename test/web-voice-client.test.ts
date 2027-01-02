@@ -277,7 +277,7 @@ describe('the Talk loop', () => {
     const thinking = step(listening, { type: 'speechEnd' }, { type: 'transcribed', text: 'hi' }).state;
     expect(step(thinking, { type: 'turnEnded', answer: '' })).toMatchObject({
       state: { phase: 'listening' },
-      effects: ['listen'],
+      effects: ['stopSpeaking', 'listen'],
     });
   });
 
@@ -332,6 +332,27 @@ describe('the Talk loop', () => {
       'stopSpeaking',
     ]);
     expect(step(TALK_OFF, { type: 'switch', on: false, now: 0 }).effects).toEqual([]);
+  });
+
+  it('is paused at once when a card already waits as Talk comes on, or as the words are written down', () => {
+    const on = step(TALK_OFF, { type: 'switch', on: true, busy: true, waiting: true, now: 0 });
+    expect(on).toMatchObject({ state: { phase: 'paused' }, effects: [] });
+    expect(step(on.state, { type: 'approval', waiting: false }).state.phase).toBe('thinking');
+    const transcribing: TalkState = { phase: 'transcribing', heardAt: 0 };
+    const said = step(transcribing, { type: 'transcribed', text: 'hi', waiting: true });
+    expect(said).toMatchObject({ state: { phase: 'paused' }, effects: ['send:hi'] });
+    const unsaid = step(transcribing, { type: 'transcribed', text: ' ', waiting: true });
+    expect(unsaid).toMatchObject({ state: { phase: 'paused' }, effects: [] });
+  });
+
+  it('cuts off what quail says while it thinks on every way out but the answer, before the mic opens', () => {
+    const thinking: TalkState = { phase: 'thinking', heardAt: 0 };
+    expect(step(thinking, { type: 'turnEnded', answer: '' }).effects).toEqual(['stopSpeaking', 'listen']);
+    expect(step(thinking, { type: 'approval', waiting: true }).effects).toEqual(['stopSpeaking']);
+    expect(step(thinking, { type: 'switch', on: false, now: 0 }).effects).toEqual(['stopSpeaking']);
+    expect(step(thinking, { type: 'failed', message: 'No.' }).effects).toEqual(['stopSpeaking']);
+    expect(step(thinking, { type: 'turnEnded', answer: 'Noon.' }).effects).toEqual(['speak:Noon.']);
+    expect(step(thinking, { type: 'interrupt' })).toEqual({ state: thinking, effects: ['silenceProgress'] });
   });
 
   it('turns off on a failure and says why', () => {

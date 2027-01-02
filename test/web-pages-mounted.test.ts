@@ -123,10 +123,11 @@ describe('the Voice section', () => {
     };
   }
 
-  it("is one section when the engine offers speech: this device's switch, then the terminal's settings", async () => {
+  it("is one section when the engine offers speech: this device's switches, then the terminal's settings", async () => {
     const page = await sections(true);
     expect(page.titles.filter((t) => t === 'Voice')).toHaveLength(1);
-    expect(page.voice).toEqual([['Read answers aloud on this device', 'Read answers aloud', 'Voice input (ctrl+t)']]);
+    const own = ['Read answers aloud on this device', 'Say what quail is doing in Talk'];
+    expect(page.voice).toEqual([[...own, 'Read answers aloud', 'Voice input (ctrl+t)']]);
   });
 
   it("is the terminal's settings alone when the engine offers no speech", async () => {

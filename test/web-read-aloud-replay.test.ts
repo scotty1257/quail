@@ -19,6 +19,9 @@ vi.mock('../web/src/voice/speaker', () => ({
     return 'done';
   },
   stopSpeaking: () => {},
+  useSpeaking: () => false,
+  sayPhrase: async () => {},
+  warmPhrases: async () => {},
 }));
 
 const mic = vi.hoisted(() => ({ speech: (_: 'start' | 'end') => {} }));
@@ -59,6 +62,7 @@ function Harness(shown: Shown) {
     available: true,
     busy: false,
     approvalWaiting: false,
+    inTouch: () => true,
     onError: () => {},
     ...shown,
   });

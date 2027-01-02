@@ -247,7 +247,7 @@ export class Connection {
    */
   capabilities: readonly string[] = [];
   /** Which start of the engine the socket reached, from its ready frame; an engine before 1.25 names none. */
-  private instance?: string;
+  instance?: string;
   private readonly pending = new Map<
     string,
     /**

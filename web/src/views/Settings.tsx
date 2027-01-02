@@ -49,6 +49,7 @@ import {
 import { disclosure, useCollapsible } from '../sidebar';
 import { setTheme, setThemeName, type ThemeChoice, useThemeChoice, useThemePair } from '../theme';
 import { setReadAloud, useReadAloud } from '../voice/readaloud';
+import { setTalkProgress, useTalkProgress } from '../voice/talkprogress';
 import { type LoadedModels, ModelPicker, useModels } from './ModelPicker';
 import {
   ErrorLine,
@@ -1006,6 +1007,26 @@ export function ReadAloudSwitch({ on, setting }: { on: boolean; setting: Searcha
   );
 }
 
+/** What a search reads of the switch for the progress phrases in Talk, which is kept on this device too. */
+export const talkProgressSetting = (inApp: boolean): Searchable => ({
+  label: 'Say what quail is doing in Talk',
+  key: '',
+  help: `Quail says a few words while it works on an answer, such as "I'm searching the web." Escape silences them for that answer. ${keptIn(inApp)}.`,
+});
+
+/** The switch for the progress phrases in Talk, showing `on`; a change is stored on this device. */
+export function TalkProgressSwitch({ on, setting }: { on: boolean; setting: Searchable }): ReactNode {
+  return (
+    <Switch
+      label={setting.label}
+      description={setting.help}
+      size="sm"
+      value={on}
+      onChange={(checked) => setTalkProgress(checked)}
+    />
+  );
+}
+
 interface Devices {
   passkeys: { id: string; device: string; created: number; lastUsed: number | null }[];
   devices: { device: string; sessions: number; tokens: number; current: boolean }[];
@@ -1415,7 +1436,7 @@ export function SettingsPage({
   desktop?: Pick<DesktopBridge, 'openSettingsFile' | 'engineInfo' | 'keys' | 'setKey' | 'removeKey'>;
   startQuery?: string;
   section?: string;
-  /** The engine offers voice: the Voice section, with Read answers aloud, shows. */
+  /** The engine offers voice: the Voice section, with this device's switches, shows. */
   voice?: boolean;
 }): ReactNode {
   const [error, setError] = useState<string>();
@@ -1423,6 +1444,7 @@ export function SettingsPage({
   const themes = useThemePair();
   const homeBackground = useHomeBackground();
   const readAloud = useReadAloud();
+  const talkProgress = useTalkProgress();
   const fields = useLoad(async () => (await request('config.fields', {})).fields, []);
   // An answer lost with the connection may have been to a save that was made.
   useBackOnline(connection, fields.reload);
@@ -1461,6 +1483,7 @@ export function SettingsPage({
   const [lightItem, darkItem] = [themeNameSetting('light'), themeNameSetting('dark')];
   const homeBackgroundItem = homeBackgroundSetting(inApp);
   const readAloudItem = readAloudSetting(inApp);
+  const talkProgressItem = talkProgressSetting(inApp);
   const appearance: PageSection = {
     title: 'Appearance',
     items: [themeItem, lightItem, darkItem, homeBackgroundItem],
@@ -1483,12 +1506,17 @@ export function SettingsPage({
   };
   const voiceSection: PageSection = {
     title: 'Voice',
-    items: [readAloudItem],
+    items: [readAloudItem, talkProgressItem],
     keywords: 'speech speak read aloud talk microphone',
     body: (matches) => (
-      <div className="field-row field-block" hidden={!matches(readAloudItem)}>
-        <ReadAloudSwitch on={readAloud} setting={readAloudItem} />
-      </div>
+      <>
+        <div className="field-row field-block" hidden={!matches(readAloudItem)}>
+          <ReadAloudSwitch on={readAloud} setting={readAloudItem} />
+        </div>
+        <div className="field-row field-block" hidden={!matches(talkProgressItem)}>
+          <TalkProgressSwitch on={talkProgress} setting={talkProgressItem} />
+        </div>
+      </>
     ),
   };
   const keys = keysBridge(desktop);
