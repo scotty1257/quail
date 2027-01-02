@@ -518,6 +518,9 @@ defaults and docs that described features that didn't exist. Fixed and landed on
      the terminal plays it as it comes. Chosen by ear from a bake-off. Spec and plan:
      docs/superpowers/specs/2026-12-29-qwen3-voice-design.md, docs/superpowers/plans/2026-12-29-qwen3-voice.md.
      Not yet tried with the real model in Talk or Quail.app.
+  10. [x] **Spoken progress in Talk, and answers read as a person would say them** (2027-01-01, owner request). Spec and
+     plan: docs/superpowers/specs/2027-01-01-spoken-progress-design.md. The real voice made a phrase in 0.5 to 0.75 s
+     and whisper heard the address right; not yet tried in Quail.app with a microphone.
 - [ ] **A built-in terminal in Quail.app** (2026-12-14, owner request). Ghostty's terminal core (ghostty-web, the
   WASM build of libghostty-vt) in a pane beside the transcript, a login shell from node-pty in the main process, app
   only. Attach to message puts its screen in the composer; the agent never types in it. Spec:
